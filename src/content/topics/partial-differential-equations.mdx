@@ -1,0 +1,127 @@
+---
+title: "Partial differential equations"
+ask: "How does heat know where to go?"
+summary: "It does not. Each point only compares itself with its neighbours, and that is enough."
+date: 2026-12-23
+remember:
+  - "A PDE has derivatives in more than one variable, usually time and space."
+  - "The heat equation moves each point towards the average of its neighbours."
+  - "You need boundary conditions as well as a starting state."
+example: "A 100 cm rod, hot in the middle third. The sharp corners vanish within seconds, the broad hump lasts."
+source: "Joseph Fourier, Analytical Theory of Heat (1822)."
+questions:
+  - q: "What is the difference between the heat equation and the wave equation?"
+    a: "Heat has one time derivative, so differences smooth out and die. The wave equation has two, so disturbances travel and keep going."
+  - q: "Why can you not run the heat equation backwards?"
+    a: "Fine details decay extremely fast forwards, so backwards they grow extremely fast. Any tiny measurement error explodes. The problem is ill-posed."
+tough:
+  - kind: Maths
+    q: "A frozen pizza that is **1 cm** thick thaws in 1 hour. How long does a **3 cm** block of the same food take?\n\nAnd if you halve the grid spacing of an explicit heat simulation in 3D, how much longer does it run?"
+    hints:
+      - "In $u_t = \\alpha u_{xx}$, compare the units of time and length."
+      - "Time grows with length squared."
+      - "For the simulation, count the grid points **and** the allowed time step, $\\Delta t \\le \\frac{\\Delta x^2}{6\\alpha}$ in 3D."
+    a: "**Pizza:** diffusion time grows with **length squared**. Three times thicker takes $3^2 =$ **9 hours**.\n\n**Simulation:** half the spacing means $2^3 = 8$ times more points. Stability also forces a time step 4 times shorter. Together: **32 times** longer.\n\n**What a strong candidate adds:** this is why people use implicit solvers (no time step limit), adaptive meshes (small cells only where needed), and now neural surrogates. It is also why cells in your body are small and lungs are folded: diffusion is quick over micrometres and hopeless over centimetres."
+---
+
+<Story fig="odes/rod">
+
+<Step do={{"t": 0}}>
+
+### Two directions of change
+
+Temperature depends on **where** and on **when**. So there are two kinds of slope, and the equation links them. That makes it *partial*.
+
+</Step>
+
+<Step do={{"t": 2}}>
+
+### Corners go first
+
+A point changes when it differs from the **average of its neighbours**. At a sharp corner that difference is huge.
+
+</Step>
+
+<Step do={{"t": 15, "ms": 1800}}>
+
+### Smooth
+
+Now it is a soft hump. Heat equations destroy detail. That is why you cannot run them backwards.
+
+</Step>
+
+<Step do={{"t": 60, "ms": 2500}}>
+
+### Nearly flat
+
+The ends are kept at 0 °C, so in time everything drains away.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Raise the conductivity. Nothing new happens, it only happens sooner.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Second derivative in space means "**how different am I from my neighbours?**". Learn to read that one term and you can read most of physics. Diffusion models for images use the same equation: they learn to run the blur **backwards**.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Name | Equation | Behaviour |
+|---|---|---|
+| Heat (parabolic) | $u_t = \alpha\,u_{xx}$ | Smooths out |
+| Wave (hyperbolic) | $u_{tt} = c^2 u_{xx}$ | Travels, keeps its shape |
+| Laplace (elliptic) | $u_{xx} + u_{yy} = 0$ | Already settled |
+| Navier-Stokes | adds $u\,u_x$ | Nonlinear: turbulence |
+
+- You need a **starting state** and **boundary conditions**: fixed value (Dirichlet) or fixed flow (Neumann).
+- **Separation of variables:** waves of the form $\sin(n\pi x)$ each decay at the rate $\alpha n^2\pi^2$.
+- **Solvers:** finite differences (grids), finite volumes (fluids), finite elements (odd shapes).
+
+</Tools>
+
+<Terms>
+
+<Note term="Boundary condition">What happens at the edges.</Note>
+<Note term="Diffusivity">How fast it spreads, written α.</Note>
+<Note term="Mesh">The small pieces a computer cuts space into.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the rod into pieces and store one temperature each", "Choose a time step below Δx² / 2α", "For each inside point: compare it with the average of its two neighbours", "Move it a little towards that average", "Set the ends to their fixed values", "?Is the end time reached? | No: go back to step 3"]}>
+
+```python
+import numpy as np
+
+n, alpha = 101, 1.0                    # 1 cm pieces, cm²/s
+dx = 1.0
+dt = 0.4 * dx**2 / alpha               # below the 0.5 limit
+u = np.zeros(n)
+u[35:66] = 100                         # hot middle
+
+for _ in range(round(200 / dt)):       # 200 seconds
+    u[1:-1] += alpha * dt / dx**2 * (u[2:] - 2 * u[1:-1] + u[:-2])
+
+print(u[50].round(0), u[10].round(1))
+```
+
+```text
+56.0 9.5
+```
+
+</Recipe>

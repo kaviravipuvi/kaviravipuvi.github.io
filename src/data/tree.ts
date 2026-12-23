@@ -9,9 +9,10 @@ export const tree: Group[] = [
   {
     id: 'maths', title: 'Maths foundations', summary: 'The few ideas that everything else is built on.',
     items: [
-      { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['~Vectors', 'matrices', 'eigenvectors', '~Singular value decomposition'] },
-      { id: 'calculus', title: 'Calculus', summary: 'How things change, and how change adds up.', items: ['derivatives', '~The chain rule', '~Gradients', '~Integrals'] },
-      { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', '~Second-order systems', '~Laplace transform', '~Partial differential equations'] },
+      { id: 'algebra', title: 'Algebra basics', summary: 'Functions, powers and logs.', items: ['equations', 'logarithms'] },
+      { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['vectors', 'matrices', 'linear-systems', 'determinants', 'projections', 'eigenvectors', 'svd'] },
+      { id: 'calculus', title: 'Calculus', summary: 'How things change, and how change adds up.', items: ['derivatives', 'chain-rule', 'gradients', 'integrals', 'taylor-series', 'constrained-optimisation'] },
+      { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', 'order-and-linearity', 'first-order-odes', 'second-order-odes', 'coupled-odes', 'chaos', 'laplace-transform', 'numerical-solvers', 'partial-differential-equations'] },
     ],
   },
   {

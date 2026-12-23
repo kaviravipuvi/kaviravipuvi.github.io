@@ -1,0 +1,127 @@
+---
+title: "Numerical solvers"
+ask: "Why did the simulation explode?"
+summary: "A computer cannot flow through time. It takes steps, and steps can be too long."
+date: 2026-12-23
+remember:
+  - "Halving the step halves Euler's error and cuts RK4's by 16."
+  - "Explicit methods explode if the step is too long for the fastest part."
+  - "Use an implicit solver for stiff problems."
+example: "For y' = −4y, Euler explodes when the step is longer than 0.5 seconds."
+source: "Euler's method (1768). Runge and Kutta, about 1900."
+questions:
+  - q: "What makes a problem stiff?"
+    a: "It mixes very fast and slow behaviour. The fast part dies out quickly, but it still limits the step size of an explicit solver through stability."
+  - q: "How does gradient descent relate to Euler's method?"
+    a: "It is Euler's method applied to the equation where w changes with minus the gradient. The learning rate is the step size, and too large a rate explodes for the same reason."
+tough:
+  - kind: Case
+    q: "You train an RL agent on a simulated heat pump with **15-minute** steps. It learns to switch on and off every single step, and the simulator says the room is perfectly stable. On the real system it fails.\n\nWhat do you suspect in the simulator, and how do you check it?"
+    hints:
+      - "The room is slow. Which part of a heating system is fast?"
+      - "The pipe and the pump react in a minute or two. What does Euler do with a 15-minute step there?"
+      - "Run the same actions with a much smaller inner step and compare."
+    a: "**Suspect the integration step.** The room has a time constant of hours, but the water loop reacts in a minute or two. An explicit step of 15 minutes is far beyond $2\\tau$ for that part, so it oscillates or explodes, and someone probably clipped the values to hide it. The agent has learned to **exploit the numerical error**.\n\n**Check:** replay the agent's actions with 10-second inner steps. If the results differ, the simulator is wrong. Halve the step until nothing changes.\n\n**Fix:** keep the 15-minute decision step but integrate with many small steps or an implicit solver. Add what really makes switching expensive: minimum run time, start-up losses, wear.\n\n**What a strong candidate adds:** a policy that looks oddly good is a bug report. RL searches for exactly the places where your simulator is wrong. Randomise the parameters in training, so that no single flaw can be exploited."
+---
+
+<Story fig="odes/solvers">
+
+<Step do={{"h": 0.1}}>
+
+### Follow the slope
+
+Euler's method looks at the slope **now**, walks in a straight line for one step, and looks again. With short steps it is nearly right.
+
+</Step>
+
+<Step do={{"h": 0.2}}>
+
+### Longer steps
+
+It falls too far, since the slope was steepest at the start. Runge-Kutta looks at **four** slopes per step and stays close.
+
+</Step>
+
+<Step do={{"h": 0.4}}>
+
+### It jumps over zero
+
+The step is so long that Euler lands below zero, then above. The real thing never does that.
+
+</Step>
+
+<Step do={{"h": 0.55}}>
+
+### Explosion
+
+Each step multiplies the error by more than 1. The physics is calm. **The method** is unstable.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find the exact limit. It is $2/4 = 0.5$.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Accuracy and stability are different things. A method can be accurate enough and still explode, because one part of the system reacts very **fast** even after it has stopped mattering. That is called stiffness, and it is why implicit solvers exist.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Euler:** $y_{n+1} = y_n + h f(y_n)$. Total error of order $h$.
+- **RK4:** four slopes. Total error of order $h^4$: halve the step, 16 times better.
+- **Implicit Euler:** $y_{n+1} = y_n + h f(y_{n+1})$. You must solve an equation each step, but for decaying systems it is stable at any step size.
+- **Adaptive** (RK45): compares two estimates and picks the step itself.
+- For orbits and long energy-keeping runs, use a **symplectic** method such as leapfrog.
+
+</Tools>
+
+<Terms>
+
+<Note term="Explicit">Uses only what is known now.</Note>
+<Note term="Implicit">Uses the unknown next value too.</Note>
+<Note term="Stiff">Fast and slow parts together, so stability limits the step.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take one step of size h, twice: once roughly, once precisely", "The difference estimates the error", "?Is the error small enough? | No: shrink h and try again", "Accept the step. Make h a little larger.", "?Does h stay tiny although the solution is smooth? | Yes: it is stiff. Use an implicit solver."]}>
+
+```python
+from scipy.integrate import solve_ivp
+
+def euler(h, y=1.0):
+    for _ in range(round(3 / h)):
+        y += h * (-4 * y)
+    return y
+
+print(abs(euler(0.1)) < 0.01)
+print(abs(euler(0.6)) > 5)
+
+stiff = lambda t, y: [-1000 * (y[0] - 1)]
+for method in ("RK45", "Radau"):
+    run = solve_ivp(stiff, (0, 5), [0], method=method)
+    print(method, "needs over 1000 steps:", len(run.t) > 1000)
+```
+
+```text
+True
+True
+RK45 needs over 1000 steps: True
+Radau needs over 1000 steps: False
+```
+
+</Recipe>

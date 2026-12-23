@@ -1,0 +1,139 @@
+---
+title: "Linear systems and row echelon form"
+ask: "How much is in one bundle of grain?"
+summary: "A 2,000-year-old puzzle, solved the way computers still do it."
+date: 2026-12-23
+remember:
+  - "Row operations change the rows but never the solution."
+  - "Echelon form is a staircase of pivots. The number of pivots is the rank."
+  - "A row of zeros equal to a non-zero number means no solution."
+example: "3 good + 2 medium + 1 poor bundles give 39 measures, and two more facts like it. Good is 9.25, medium 4.25, poor 2.75."
+source: "The Nine Chapters on the Mathematical Art, China, about 2,000 years ago. Chapter 8 solves this problem by elimination."
+questions:
+  - q: "What is the difference between echelon and reduced echelon form?"
+    a: "Echelon form has zeros below each pivot. Reduced form also makes each pivot 1 and has zeros above it, so you can read the solution directly."
+  - q: "Why avoid computing a matrix inverse?"
+    a: "It costs more and loses more accuracy than solving the system directly, for example with LU or Cholesky."
+tough:
+  - kind: Maths
+    q: "For which value of $k$ does this system have **no solution**, and for which does it have infinitely many?\n\n$x + 2y = 3$ and $2x + ky = 7$"
+    hints:
+      - "Take 2 times the first row away from the second."
+      - "You get $(k - 4)\\,y = 1$."
+      - "What happens to that when $k = 4$? Can the right side ever become 0?"
+    a: "Elimination gives $(k-4)\\,y = 1$.\n\n- $k \\ne 4$: exactly one solution, $y = \\frac{1}{k-4}$.\n- $k = 4$: it says $0 = 1$, so **no solution**. The lines are parallel.\n- **Infinitely many never happens.** That needs the right side to be 0 too, so the second equation would have to end in 6.\n\n**What a strong candidate adds:** with $k = 4.001$ there is a solution, but $y = 1000$. A tiny error in the data moves the answer enormously. The matrix is *ill-conditioned*, and in regression that is called multicollinearity."
+---
+
+<Story fig="maths/echelon">
+
+<Step do={{"k": 0}}>
+
+### Three facts, three unknowns
+
+Three bundles of good grain, two of medium and one of poor give 39 measures. Two more facts are below it.
+
+Write only the numbers. Each **row** is a fact.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### Knock out the first column
+
+You may add a multiple of one fact to another. It stays true. Use row 1 to make **zeros** below it.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### A staircase
+
+Do it again with row 2. This shape is **row echelon form**: each row starts further to the right.
+
+The last row has one unknown left: $2.4z = 6.6$.
+
+</Step>
+
+<Step do={{"k": 5}}>
+
+### Climb back up
+
+Put $z$ into row 2, then both into row 1. With a single 1 in each column it is called **reduced** row echelon form.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Step through it slowly. The total column always changes along with its row.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The number of steps on the staircase is the **rank**: how many facts were really new. If a row turns into all zeros, that fact was only a repeat of the others. If it says $0 = 5$, your facts contradict each other.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Three moves, none of which changes the answer:** swap rows, multiply a row by a non-zero number, add a multiple of one row to another.
+
+| Last rows look like | Meaning |
+|---|---|
+| A pivot in every column | One solution |
+| A column without a pivot | Infinitely many |
+| 0 0 0 and a number that is not 0 | No solution |
+
+- Elimination costs about $\frac{2}{3}n^3$ operations.
+- **LU decomposition** saves the steps, so a new right-hand side costs only $2n^2$.
+- In code, solve the system. Do not compute the inverse.
+
+</Tools>
+
+<Terms>
+
+<Note term="Pivot">The first non-zero number in a row of echelon form.</Note>
+<Note term="Rank">The number of pivots.</Note>
+<Note term="Free variable">An unknown whose column has no pivot. It can be anything.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write the numbers as rows, with the totals on the right", "For each column, swap in the row with the largest number (the pivot)", "Subtract multiples of the pivot row to make zeros below it", "?Is every pivot different from zero? | No: there is no single answer. Stop.", "Work out the last unknown, then go up row by row"]}>
+
+```python
+import numpy as np
+
+def solve(A, b):
+    M = np.column_stack([A, b]).astype(float)
+    n = len(b)
+    for i in range(n):
+        p = i + abs(M[i:, i]).argmax()       # best pivot
+        M[[i, p]] = M[[p, i]]
+        for j in range(i + 1, n):            # zeros below it
+            M[j] -= M[j, i] / M[i, i] * M[i]
+    x = np.zeros(n)
+    for i in reversed(range(n)):             # climb back up
+        x[i] = (M[i, -1] - M[i, i+1:n] @ x[i+1:]) / M[i, i]
+    return x
+
+A = [[3, 2, 1], [2, 3, 1], [1, 2, 3]]
+print(solve(A, [39, 34, 26]))
+print(np.linalg.solve(A, [39, 34, 26]))
+```
+
+```text
+[9.25 4.25 2.75]
+[9.25 4.25 2.75]
+```
+
+</Recipe>

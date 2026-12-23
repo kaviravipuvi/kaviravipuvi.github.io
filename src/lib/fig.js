@@ -1,8 +1,9 @@
 // Shared helpers for interactive figures.
 // "main" is the colour of the subject the page belongs to.
-export const C = { main: getComputedStyle(document.body).getPropertyValue('--accent').trim(), gold: '#c98f12', ink: '#17191a', muted: '#666c70', line: '#e4e4df', red: '#c0482e', blue: '#2456a6', purple: '#6a3fa0', grey: '#a3a9a1', pale: '#d5d7d1', panel: '#fafaf8' };
+const live = typeof document !== 'undefined';
+export const C = { main: live ? getComputedStyle(document.body).getPropertyValue('--accent').trim() : '', gold: '#c98f12', ink: '#17191a', muted: '#666c70', line: '#e4e4df', red: '#c0482e', blue: '#2456a6', purple: '#6a3fa0', grey: '#a3a9a1', pale: '#d5d7d1', panel: '#fafaf8' };
 export const SET = [C.main, C.gold, C.blue, C.red, C.purple];
-export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const calm = live && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Run setup on every copy of a figure. */
 export const figure = (name, setup) =>
@@ -87,3 +88,17 @@ export function legend(el, items) {
     return `<li><svg viewBox="0 0 24 16" aria-hidden="true">${m}</svg>${name}</li>`;
   }).join('');
 }
+export const rect = (x, y, w, h, fill, o = '') => `<rect x="${(+x).toFixed(1)}" y="${(+y).toFixed(1)}" width="${Math.max(0, w).toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" fill="${fill}" ${o}/>`;
+export function arrow(x1, y1, x2, y2, col, w = 3) {
+  const a = Math.atan2(y2 - y1, x2 - x1), s = 5 + w * 2, L = Math.hypot(x2 - x1, y2 - y1);
+  if (L < 2) return '';
+  const k = Math.min(1, s / L), p = (d) => `${(x2 - s * Math.cos(a + d)).toFixed(1)},${(y2 - s * Math.sin(a + d)).toFixed(1)}`;
+  return seg(x1, y1, x2 - (x2 - x1) * k * 0.7, y2 - (y2 - y1) * k * 0.7, col, w) + `<polygon points="${x2.toFixed(1)},${y2.toFixed(1)} ${p(0.42)} ${p(-0.42)}" fill="${col}"/>`;
+}
+export const trace = (pts, col, w = 3, o = '') => `<path d="${path(pts)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round" ${o}/>`;
+/** Draw y = f(x) on a chart. */
+export const plot = (c, f, a, b, col, w = 3, o = '', n = 160) => trace(Array.from({ length: n + 1 }, (_, i) => { const x = a + ((b - a) * i) / n; return [c.X(x), c.Y(f(x))]; }), col, w, o);
+/** Text in the middle of a point. */
+export const label = (x, y, s, col = C.ink, size = 14, o = '') => `<text x="${x.toFixed ? x.toFixed(1) : x}" y="${y.toFixed ? y.toFixed(1) : y}" font-size="${size}" fill="${col}" text-anchor="middle" ${o}>${s}</text>`;
+export const box = (x, y, w, h, s, fill, ink = '#fff', size = 14) => rect(x, y, w, h, fill, 'rx="6"') + label(x + w / 2, y + h / 2 + size * 0.35, s, ink, size);
+export const span = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);

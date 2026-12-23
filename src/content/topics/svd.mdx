@@ -1,0 +1,121 @@
+---
+title: "Singular value decomposition"
+ask: "How much of a picture can you throw away?"
+summary: "Every table of numbers is a stack of simple layers. The first few carry almost everything."
+date: 2026-12-23
+remember:
+  - "Every matrix is a rotation, a stretch and another rotation."
+  - "Keeping the k largest singular values gives the best rank-k approximation."
+  - "PCA is the SVD of centred data."
+example: "A 40 by 40 picture has 1,600 numbers. Five layers use 405 and it is already easy to recognise."
+source: "The low-rank theorem is by Eckart and Young (1936)."
+questions:
+  - q: "What is the difference between SVD and eigendecomposition?"
+    a: "SVD works for any matrix, even rectangular, with two orthonormal sets and non-negative values. Eigendecomposition needs a square matrix, and its eigenvectors need not be orthogonal. They agree for symmetric positive semi-definite matrices."
+  - q: "How does SVD compress an image?"
+    a: "Keep only the k largest singular values with their vectors. You store k(m + n + 1) numbers instead of m times n, with the smallest possible squared error for that rank."
+tough:
+  - kind: Case
+    q: "You have a ratings table: **1 million users by 10,000 films**, with 99% of it empty. A colleague fills the gaps with 0 and runs an SVD with 50 layers.\n\nWhat goes wrong, and what do you do?"
+    hints:
+      - "What does a 0 mean to the SVD? What does an empty cell really mean?"
+      - "99% of the squared error now comes from cells nobody rated."
+      - "Fit the factors only on the cells you know. What stops it from overfitting users with 3 ratings?"
+    a: "To the SVD, a 0 is a **real, terrible rating**. 99% of the error it minimises is about reproducing zeros, so it predicts that everybody dislikes everything.\n\n**Do this:** minimise only over the known cells, with a penalty:\n\n$$\\sum_{(u,i)\\ \\text{known}} \\left(r_{ui} - \\mu - b_u - b_i - p_u^\\top q_i\\right)^2 + \\lambda\\left(\\lVert p_u\\rVert^2 + \\lVert q_i\\rVert^2\\right)$$\n\nTrain with SGD or alternating least squares. The biases $b_u$, $b_i$ handle strict users and popular films. The penalty protects users with few ratings.\n\n**What a strong candidate adds:** ratings are not missing at random. People watch what they expect to like. For ranking, use implicit feedback (watched or not) with weights, and check the result with an online test."
+---
+
+<Story fig="maths/picture">
+
+<Step do={{"k": 1}}>
+
+### One layer
+
+One layer is a single column of numbers times a single row. Blurry, but it already knows sky from ground.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### Add the next strongest
+
+Each new layer fixes what the earlier ones got wrong. The bars show how **strong** each layer is.
+
+</Step>
+
+<Step do={{"k": 8}}>
+
+### Good enough
+
+Eight layers. The eye is happy, and you stored less than half the numbers.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find the point where more layers stop helping. The bars tell you before your eyes do.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+SVD says that **every** matrix, whatever it is, does three simple things: turn, stretch, turn. The stretches are the singular values. Small stretches are detail or noise, so you can drop them. Compression, denoising, recommendations and LoRA are all this one trick.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+A = U \Sigma V^\top = \sum_i \sigma_i\, u_i v_i^\top
+$$
+
+- $U$ and $V$ have orthonormal columns. $\Sigma$ holds $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$.
+- Keeping $k$ layers gives the **best possible** rank-$k$ copy. The squared error is $\sum_{i>k}\sigma_i^2$.
+- Storage: $k(m + n + 1)$ numbers instead of $mn$.
+- $\sigma_i^2$ are the eigenvalues of $A^\top A$. Works for any shape, unlike eigenvectors.
+- **PCA is the SVD** of the centred data: the rows of $V^\top$ are the components.
+
+</Tools>
+
+<Terms>
+
+<Note term="Singular value">How much a layer stretches. Never negative.</Note>
+<Note term="Rank-k approximation">The matrix rebuilt from its k strongest layers.</Note>
+<Note term="Condition number">Largest singular value divided by the smallest. Large means fragile.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take any matrix A", "Split it: A = U Σ Vᵀ, strongest layer first", "Choose k, for example to keep 95% of the energy", "Keep k columns of U, k values and k rows of Vᵀ", "Multiply them back together"]}>
+
+```python
+import numpy as np
+
+y, x = np.mgrid[0:64, 0:64]
+photo = np.sin(x / 9) * np.cos(y / 7) + (x > y) * 0.6   # any grey picture
+
+U, s, Vt = np.linalg.svd(photo)
+
+def rebuild(k):
+    return U[:, :k] * s[:k] @ Vt[:k]
+
+for k in (1, 5, 20):
+    error = np.linalg.norm(photo - rebuild(k)) / np.linalg.norm(photo)
+    print(k, "layers,", k * 129, "numbers, error", error.round(3))
+```
+
+```text
+1 layers, 129 numbers, error 0.605
+5 layers, 645 numbers, error 0.125
+20 layers, 2580 numbers, error 0.061
+```
+
+</Recipe>

@@ -1,0 +1,132 @@
+---
+title: "Nonlinear systems and chaos"
+ask: "Why can nobody forecast the weather for next month?"
+summary: "The rules are exact. The start is not. Tiny gaps double, and double again."
+date: 2026-12-23
+remember:
+  - "Chaotic systems are deterministic but sensitive to the start."
+  - "Small errors grow exponentially, so better data buys only a little more time."
+  - "Report chaos with ensembles, not with one forecast."
+example: "Two starts that differ by 0.001 stay together for a while. Then they have nothing in common."
+source: "Edward Lorenz, Deterministic Nonperiodic Flow (1963)."
+questions:
+  - q: "What is the difference between chaos and randomness?"
+    a: "Chaos is fully deterministic: the same start gives the same future. It only looks random because tiny differences in the start grow exponentially."
+  - q: "Why do weather services run ensembles?"
+    a: "To see how uncertainty in the starting state spreads. The share of runs with rain is the probability of rain."
+tough:
+  - kind: Maths
+    q: "Errors in a weather model double every **2 days**. Today's measurements have an error of 1 unit, and a forecast is useless at **64 units**.\n\nHow many days can you forecast? A new satellite makes measurements **4 times better**. How many days do you gain?"
+    hints:
+      - "How many doublings from 1 to 64?"
+      - "Six doublings. Now start from one quarter."
+      - "From 1/4 to 1 takes two doublings."
+    a: "From 1 to 64 is 6 doublings, so **12 days**. Starting at 1/4 adds 2 doublings, so you gain **4 days**.\n\nTo gain another 4 days you need 4 times better again. Accuracy grows by multiplying, the horizon only by adding.\n\n**What a strong candidate adds:** small swirls double their error much faster than large ones. So even a perfect measurement of everything above 1 km leaves a hard limit of roughly two weeks. Averages, such as \"next summer will be warmer than usual\", are a different question and can still be predictable."
+---
+
+<Story fig="odes/butterfly">
+
+<Step do={{"e": 0.001, "t": 5}}>
+
+### Two forecasts
+
+Same equations. The starting points differ by one part in a thousand. You cannot see any gap.
+
+</Step>
+
+<Step do={{"e": 0.001, "t": 9, "ms": 1500}}>
+
+### Still fine
+
+The gap grows **exponentially**, but it began very small, so nothing shows.
+
+</Step>
+
+<Step do={{"e": 0.001, "t": 30, "ms": 4000}}>
+
+### And then
+
+Within a short time they are completely different. Both are perfectly good weather. Only one will happen.
+
+</Step>
+
+<Step do={{"e": 0.0001, "t": 30, "ms": 4000}}>
+
+### Measure ten times better
+
+The parting moves a little further out. That is all you get for a much better instrument.
+
+</Step>
+
+<Step do={{"e": 1e-05, "t": 30, "free": 1}}>
+
+### Your turn
+
+Try the smallest gap. Each factor of ten buys about the same extra time.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Chaos is not randomness. Run it twice from exactly the same start and you get exactly the same answer. The limit is on **prediction**, not on the law. So forecasters run many copies with slightly different starts, and report how many of them rain.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\dot x = 10(y - x), \quad \dot y = x(28 - z) - y, \quad \dot z = xy - \tfrac{8}{3}z
+$$
+
+- The gap grows like $\delta(t) \approx \delta_0\,e^{\lambda t}$. Here $\lambda \approx 0.9$, the **Lyapunov exponent**.
+- Forecast horizon: $T \approx \frac{1}{\lambda}\ln\frac{\text{tolerance}}{\delta_0}$. It grows only with the **log** of your accuracy.
+- With smooth autonomous equations, chaos needs at least **3 variables**.
+
+</Tools>
+
+<Terms>
+
+<Note term="Deterministic">The same start always gives the same result.</Note>
+<Note term="Attractor">The set of states the system ends up moving on.</Note>
+<Note term="Ensemble">Many runs from slightly different starts.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start two copies with a tiny gap δ₀", "Run both for a short time", "Measure the gap and store ln(gap / δ₀)", "Shrink the gap back to δ₀ and repeat", "Average the logs: that is the Lyapunov exponent"]}>
+
+```python
+import numpy as np
+
+def step(s, dt=0.005):
+    f = lambda s: np.array([10 * (s[1] - s[0]),
+                            s[0] * (28 - s[2]) - s[1],
+                            s[0] * s[1] - 8 / 3 * s[2]])
+    a = f(s); b = f(s + dt/2 * a); c = f(s + dt/2 * b); d = f(s + dt * c)
+    return s + dt / 6 * (a + 2*b + 2*c + d)
+
+s = np.array([1.0, 1, 20])
+for _ in range(4000): s = step(s)            # reach the butterfly
+
+d0, logs = 1e-8, []
+other = s + [d0, 0, 0]
+for _ in range(60000):
+    s, other = step(s), step(other)
+    gap = np.linalg.norm(other - s)
+    logs.append(np.log(gap / d0))
+    other = s + (other - s) * d0 / gap
+print(round(np.mean(logs) / 0.005, 1))
+```
+
+```text
+0.9
+```
+
+</Recipe>

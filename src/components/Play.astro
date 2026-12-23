@@ -1,0 +1,40 @@
+---
+// A figure written as a small definition in src/figs. See "Figures" in the README.
+import Fig from './Fig.astro';
+import Slide from './Slide.astro';
+const { fig } = Astro.props;
+const [file, key] = fig.split('/');
+const files = import.meta.glob('../figs/*.js', { eager: true }) as any;
+const d = files[`../figs/${file}.js`]?.[key];
+if (!d) throw new Error(`No figure called ${fig}`);
+---
+<Fig name="play" title={d.t} box={`0 0 600 ${d.h ?? 340}`} alt={d.alt ?? d.t} data={fig}>
+  <Fragment slot="controls">
+    {(d.s ?? []).map(([k, label, min, max, step, value, unit = '']: any) => Array.isArray(min)
+      ? <label>{label} <select data-k={k}>{min.map((o: string, i: number) => <option value={o} selected={i === 0}>{o}</option>)}</select></label>
+      : <Slide k={k} label={label} min={min} max={max} step={step} value={value} unit={unit} dp={(String(step).split('.')[1] ?? '').length} />)}
+  </Fragment>
+</Fig>
+<script>
+  import { legend, controls, story, glide, C } from '../lib/fig.js';
+  const files = import.meta.glob('../figs/*.js');
+  document.querySelectorAll<HTMLElement>('[data-play]').forEach(async (el, n) => {
+    const [file, key] = el.dataset.play!.split('/');
+    let last: any;
+    el.addEventListener('step', (e: any) => { last ??= e.detail; });
+    const d = ((await files[`../figs/${file}.js`]()) as any)[key];
+    const pic = el.querySelector('[data-main]')!, says = el.querySelector('[data-says]')!;
+    if (d.l) legend(el, d.l(C)); else el.querySelector('[data-legend]')!.remove();
+    const [v, set] = controls(el, () => { glide(`play${n}`, 0, () => {}); draw(); });
+    const draw = (w = v) => { const [g, s = ''] = d.draw(w); pic.innerHTML = g; says.innerHTML = s; };
+    const act = ({ free, ms = 900, ...to }: any) => {
+      const from = { ...v }, keys = Object.keys(to).filter((k) => typeof to[k] === 'number' && typeof from[k] === 'number' && to[k] !== from[k]);
+      for (const k in to) set(k, to[k]);
+      if (!keys.length) return draw();
+      glide(`play${n}`, ms, (q: number) => { const w: any = { ...v }; if (q < 1) for (const k of keys) { const st = +(el.querySelector(`[data-k="${k}"]`) as any).step || 1; w[k] = Math.round((from[k] + (to[k] - from[k]) * q) / st) * st; } draw(w); });
+    };
+    draw();
+    story(el, act);
+    if (last) act(last);
+  });
+</script>
