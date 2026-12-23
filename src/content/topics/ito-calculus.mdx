@@ -1,0 +1,128 @@
+---
+title: "Itô calculus"
+ask: "Why does ordinary calculus fail for prices?"
+summary: "Because a random path is so rough that even its squared steps count."
+date: 2026-12-23
+remember:
+  - "For random paths, the square of a step is as big as dt."
+  - "Itô's formula is the chain rule plus half the second derivative times σ²."
+  - "Typical growth is μ minus half of σ²."
+example: "A share with 10% growth and 20% volatility grows at 8% on a typical path. The missing 2% is Itô's term."
+source: "Kiyosi Itô (1944)."
+questions:
+  - q: "Why is there an extra term in Itô's formula?"
+    a: "Brownian steps have size √dt, so their squares have size dt and do not vanish. The second-order Taylor term therefore survives."
+  - q: "What is the difference between mean and median growth of a share?"
+    a: "The mean grows at μ, pulled up by a few huge winners. The median, the typical path, grows at μ − σ²/2."
+tough:
+  - kind: Maths
+    q: "Compute $\\displaystyle\\int_0^T W_t\\,dW_t$.\n\nOrdinary calculus says $\\frac{1}{2}W_T^2$. Show that this cannot be right, then find the true answer."
+    hints:
+      - "What is the mean of an Itô integral? What is the mean of $\\frac{1}{2}W_T^2$?"
+      - "Use Itô's formula on $f(x) = \\frac{1}{2}x^2$."
+      - "$f' = x$ and $f'' = 1$."
+    a: "An Itô integral is a fair game, so its mean is 0. But $\\mathbb{E}[\\frac{1}{2}W_T^2] = T/2$. So the school answer is wrong.\n\nItô with $f = \\frac{1}{2}x^2$: $\\;d\\left(\\tfrac{1}{2}W^2\\right) = W\\,dW + \\tfrac{1}{2}dt$. Therefore\n\n$$\\int_0^T W\\,dW = \\frac{1}{2}W_T^2 - \\frac{T}{2}$$\n\n**The trading picture:** \"hold as many shares as the price has risen\". You buy after it goes up and sell after it goes down. In a wiggle that ends where it began, you lose, by exactly $T/2$.\n\n**What a strong candidate adds:** it matters that we use the value at the **start** of each step. With the midpoint (Stratonovich) you get $\\frac{1}{2}W_T^2$, and ordinary calculus is back. Physics often uses that. Finance cannot, since the midpoint needs tomorrow's price."
+---
+
+<Story fig="finance/brown">
+
+<Step do={{"m": 1, "mu": 1, "s": 0.1}}>
+
+### Smooth curves
+
+Zoom in on an ordinary curve and it becomes a straight line. The square of a tiny step is **nothing**. So calculus drops it.
+
+</Step>
+
+<Step do={{"m": 1, "mu": 0, "s": 1}}>
+
+### Rough paths
+
+Zoom in on this one, and it stays rough. Each step is about $\sqrt{dt}$, so its square is $dt$. **That does not vanish.**
+
+</Step>
+
+<Step do={{"m": 40, "mu": 0, "s": 1}}>
+
+### On every path the same
+
+Squared steps are random one by one, but there are so many that their sum is certain. So we may write $(dW)^2 = dt$.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Change the volatility and watch the sum of squares follow σ².
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+One extra term, $\frac{1}{2}f''\sigma^2$, is all of Itô calculus. It says: **if you bend randomness, you gain or lose on average**. Options gain from it. Your savings lose from it: growth is $\mu - \sigma^2/2$, so two funds with the same average return can end up far apart.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Itô's formula** for $dX = \mu\,dt + \sigma\,dW$:
+
+$$
+df(t, X) = \left(\frac{\partial f}{\partial t} + \mu \frac{\partial f}{\partial x} + \frac{1}{2}\sigma^2 \frac{\partial^2 f}{\partial x^2}\right)dt + \sigma\frac{\partial f}{\partial x}\,dW
+$$
+
+- **Rules:** $dt \cdot dt = 0$, $\;dt \cdot dW = 0$, $\;dW \cdot dW = dt$
+- **Itô integral** $\int H\,dW$: choose $H$ **before** the step. No peeking. Its mean is 0.
+- **Itô isometry:** $\mathbb{E}\left[\left(\int H\,dW\right)^2\right] = \mathbb{E}\int H^2\,dt$
+- **Girsanov:** changing the drift means only changing the chances of paths, not the paths. That is how we get to risk-neutral pricing.
+
+<Maths title="The most famous use: the price of a share">
+
+Let $dS = \mu S\,dt + \sigma S\,dW$ and take $f = \ln S$. Then $f' = 1/S$ and $f'' = -1/S^2$:
+
+$$
+d\ln S = \left(\mu - \tfrac{1}{2}\sigma^2\right)dt + \sigma\,dW \;\Rightarrow\; S_t = S_0\,e^{(\mu - \sigma^2/2)t + \sigma W_t}
+$$
+
+</Maths>
+
+</Tools>
+
+<Terms>
+
+<Note term="Geometric Brownian motion">Percentage changes are random, so the price never goes below zero.</Note>
+<Note term="Stochastic differential equation">A differential equation with a random push.</Note>
+<Note term="Adapted">Uses only what is known so far.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write the rule for X: dX = μ dt + σ dW", "Choose the function f you care about", "Take its slopes: in t, in x, and twice in x", "Put them into the formula. Replace (dW)² by dt.", "?Is the drift now constant? | Yes: integrate directly. No: simulate it."]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+mu, sigma, years, n = 0.10, 0.20, 20, 400_000
+
+S = np.exp((mu - sigma**2 / 2) * years + sigma * np.sqrt(years) * rng.normal(size=n))
+print("average result:", S.mean().round(2), "| formula:", np.exp(mu * years).round(2))
+print("typical result:", np.median(S).round(2), "| formula:", np.exp((mu - sigma**2 / 2) * years).round(2))
+print(f"people below the average: {(S < S.mean()).mean():.0%}")
+```
+
+```text
+average result: 7.36 | formula: 7.39
+typical result: 4.95 | formula: 4.95
+people below the average: 67%
+```
+
+</Recipe>

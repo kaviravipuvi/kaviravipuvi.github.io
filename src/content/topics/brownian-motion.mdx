@@ -1,0 +1,120 @@
+---
+title: "Random walks and Brownian motion"
+ask: "How far will a price wander in a year?"
+summary: "Not 250 times as far as in a day. Only about 16 times."
+date: 2026-12-23
+remember:
+  - "The spread grows with the square root of time, the trend with time."
+  - "Yearly volatility is daily volatility times about 16."
+  - "Squared steps add up to the elapsed time, on every path."
+example: "If a share moves 1% on a normal day, it moves about 16% in a normal year, since the square root of 252 is 15.9."
+source: "Louis Bachelier (1900) used it for prices, five years before Einstein used it for atoms."
+questions:
+  - q: "What is a martingale?"
+    a: "A process whose expected future value, given everything known now, is its present value. A fair game."
+  - q: "When is the square root of time rule wrong?"
+    a: "When returns are not independent: trends make long-run risk larger, mean reversion makes it smaller. Also when volatility itself changes over time."
+tough:
+  - kind: Maths
+    q: "A trader earns **10% a year on average, with 20% volatility**.\n\nWhat is the chance that a year ends in a loss? A month? A day? How many years must you wait before you are 97.5% sure that the average is really above zero?"
+    hints:
+      - "For a period of $t$ years: mean $0.10\\,t$, spread $0.20\\sqrt t$."
+      - "Their ratio is $0.5\\sqrt t$. The chance of a loss is $\\Phi(-0.5\\sqrt t)$."
+      - "For the last part, the average over $t$ years needs to be 1.96 standard errors above 0."
+    a: "The ratio of trend to noise is $0.5\\sqrt t$:\n\n| Period | Ratio | Chance of a loss |\n|---|---|---|\n| Year | 0.50 | 31% |\n| Month | 0.144 | 44% |\n| Day | 0.0315 | 48.7% |\n\nFor proof you need $0.5\\sqrt t \\ge 1.96$, so $t \\ge$ **15.4 years**.\n\n**What a strong candidate adds:** 0.5 is a respectable Sharpe ratio, so for most people a career is too short to prove their skill. Trading **more often on independent bets** is the way out: the ratio grows with the square root of the number of bets, not with the number of ticks you look at. Checking daily returns instead of yearly ones adds no evidence about the mean."
+---
+
+<Story fig="finance/brown">
+
+<Step do={{"m": 1, "mu": 0, "s": 1}}>
+
+### One path
+
+Flip a coin, step up or down, repeat endlessly with smaller and smaller steps. The result is continuous, but so jagged that it has **no slope anywhere**.
+
+</Step>
+
+<Step do={{"m": 60, "mu": 0, "s": 1}}>
+
+### Sixty paths
+
+You cannot know one path, but you know the crowd. The band grows with the **square root** of time.
+
+</Step>
+
+<Step do={{"m": 60, "mu": 1, "s": 0.4}}>
+
+### Add a drift
+
+A trend grows with **time** itself. So in the long run trend beats noise, and in the short run noise beats trend.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Look at the last number under the figure. It hardly changes from path to path. That is the seed of Itô's formula.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Over one day, a share with 10% yearly growth drifts 0.04% and shakes 1%. **Noise is 25 times bigger.** So a week of results tells you nothing about skill. Over 25 years it is the other way round. Almost every argument about "good traders" ignores this.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Brownian motion $W_t$:** starts at 0, independent steps, $W_t - W_s \sim N(0,\, t - s)$, continuous.
+
+- $\mathbb{E}[W_t] = 0$, $\;\mathrm{Var}(W_t) = t$, $\;\mathrm{Cov}(W_s, W_t) = \min(s, t)$
+- **Martingale:** the best guess for tomorrow is today. $W_t$ is one, and so is $W_t^2 - t$.
+- **Quadratic variation:** the squared steps add up to exactly $t$. For any smooth curve they add up to 0.
+- **Highest point so far:** $P(\max_{s \le t} W_s \ge a) = 2P(W_t \ge a)$ (reflection principle).
+- Scale volatility with $\sqrt{t}$: yearly = daily $\times \sqrt{252}$.
+
+</Tools>
+
+<Terms>
+
+<Note term="Drift">The steady trend, μ.</Note>
+<Note term="Volatility">The size of the shaking, σ.</Note>
+<Note term="Stationary increments">Steps look the same whenever you start.</Note>
+<Note term="Markov">Only the present matters, not how you got there.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Choose the time step dt", "Draw a normal number z", "Step = μ·dt + σ·√dt·z", "Add it to the position", "?End of the period? | No: go back to step 2", "Repeat for many paths and look at the crowd"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+steps, paths = 1000, 20000
+dW = rng.normal(0, np.sqrt(1 / steps), (paths, steps))
+W = dW.cumsum(1)
+
+print("spread at t = 0.25:", W[:, 249].std().round(2), "| at t = 1:", W[:, -1].std().round(2))
+print("squared steps, 3 paths:", (dW[:3] ** 2).sum(1).round(2))
+print("chance of touching 1:", (W.max(1) >= 1).mean().round(3),
+      "| twice the chance of ending above 1:", (2 * (W[:, -1] >= 1).mean()).round(3))
+print("1% a day is", round(np.sqrt(252), 1), "% a year")
+```
+
+```text
+spread at t = 0.25: 0.5 | at t = 1: 1.0
+squared steps, 3 paths: [0.96 1.05 0.97]
+chance of touching 1: 0.307 | twice the chance of ending above 1: 0.318
+1% a day is 15.9 % a year
+```
+
+</Recipe>

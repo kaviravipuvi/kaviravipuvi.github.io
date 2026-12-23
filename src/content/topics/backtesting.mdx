@@ -1,0 +1,125 @@
+---
+title: "Systematic trading and back-tests"
+ask: "You tried 200 ideas and one is brilliant. Is it?"
+summary: "Toss 200 coins ten times each. One of them will look like a genius."
+date: 2026-12-23
+remember:
+  - "The best of many tries looks good by luck alone."
+  - "Count every attempt and correct for it."
+  - "Costs and look-ahead errors kill most back-tests."
+example: "The best of 200 useless strategies shows a Sharpe ratio of 1.67 in the back-test. Afterwards it is 0.46, and its true value is 0."
+questions:
+  - q: "What is look-ahead bias?"
+    a: "Using information in the test that was not known at that moment, such as revised figures, the day's closing price, or a normalisation computed over the whole period."
+  - q: "How do you guard against overfitting a back-test?"
+    a: "Start from an economic reason, keep few settings, record all trials, leave a final period untouched, add costs, and check that results do not collapse when settings change slightly."
+tough:
+  - kind: Case
+    q: "A junior shows you a strategy with a Sharpe ratio of **2.5** over 4 years. It trades 300 shares, **turns over the whole portfolio every day**, and earns 25% a year before costs with 10% volatility. Costs are 5 basis points per trade, one way.\n\nWhat is left? Which three questions do you ask next?"
+    hints:
+      - "Turning over everything means selling all and buying all. How many trades is that a day?"
+      - "Two times 5 basis points, 252 days."
+      - "Now compare that with 25%."
+    a: "Selling everything and buying again: $2 \\times 0.05\\% = 0.10\\%$ a day, times 252 days = **25.2% a year**. Return after costs: about **zero**. The Sharpe ratio is 0.\n\n**Then ask:**\n1. **How many versions did you try?** The best of 100 useless ones over 4 years already shows about $\\sqrt{2\\ln 100/4} = 1.5$.\n2. **At what moment do you know the signal, and at what price do you trade?** Using the close to compute the signal and also to trade at that close is the most common error.\n3. **What were the 300 shares, on which date were they chosen?** Today's index members are the survivors.\n\n**What a strong candidate adds:** the idea may still be worth something. Trade only when the expected gain is larger than the cost, hold for five days instead of one, and use limit orders. Turnover falls by 80%, and if the signal decays slowly, most of the return stays."
+---
+
+<Story fig="finance/luck">
+
+<Step do={{"n": 1}}>
+
+### One idea
+
+A pure coin flip. Left of the gold line is the past, on which you test. Right is the future.
+
+</Step>
+
+<Step do={{"n": 20}}>
+
+### Twenty ideas
+
+Pick the best of twenty. It climbs nicely. **You selected it because it climbed.**
+
+</Step>
+
+<Step do={{"n": 200, "ms": 1500}}>
+
+### Two hundred
+
+Now the best looks wonderful. Every single one is still a coin flip. The red part shows what real money sees.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Slide from 1 to 200. The past gets better and better. The future does not.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A back-test is not an experiment. It is a **search**, and searches find things. The honest question is never "how good is it?" but "**how good would the best of N useless ones have been?**" Keep a list of everything you tried. If you do not know N, you know nothing.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Luck from searching:** the best of $N$ useless strategies over $T$ years has a Sharpe ratio of about $\sqrt{2\ln N / T}$ (a little less for small $N$).
+- **Deflated Sharpe ratio:** subtract that before you judge.
+- A fair t-value: at least 3, not 2.
+
+**The usual sins:**
+
+| Sin | Example |
+|---|---|
+| Looking ahead | Using today's closing price to trade today |
+| Survivors only | Testing on companies that still exist |
+| No costs | Ignoring spread, impact, borrowing fees |
+| Tuning on the test | Trying again until it works |
+
+**Families of strategies:** trend following, mean reversion, carry, value, market making, relative value.
+
+</Tools>
+
+<Terms>
+
+<Note term="Walk-forward test">Fit on the past, test on the next piece, move on.</Note>
+<Note term="Survivorship bias">The dead ones are missing from the data.</Note>
+<Note term="Capacity">How much money a strategy can take before it stops working.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down the reason why it should work, before testing", "Fit on the first years, test on the next, move forward", "Take off the spread, the impact and the fees", "Write down how many versions you have tried", "?Is it better than the luckiest of that many? | No: stop here", "Trade small with real money, and compare with the test"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+years, days = 3, 252
+
+def best_of(n, repeats=300):
+    past = rng.normal(0, 1, (repeats, n, years * days))
+    sharpe = past.mean(2) / past.std(2) * np.sqrt(days)
+    return sharpe.max(1).mean()
+
+for n in (1, 20, 200):
+    rule = np.sqrt(2 * np.log(n) / years) if n > 1 else 0
+    print(f"best of {n:>3} useless strategies: Sharpe {best_of(n):.2f}  (rule of thumb {rule:.2f})")
+```
+
+```text
+best of   1 useless strategies: Sharpe -0.04  (rule of thumb 0.00)
+best of  20 useless strategies: Sharpe 1.13  (rule of thumb 1.41)
+best of 200 useless strategies: Sharpe 1.60  (rule of thumb 1.88)
+```
+
+</Recipe>

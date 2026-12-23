@@ -1,0 +1,133 @@
+---
+title: "Optimal execution"
+ask: "How do you sell a million shares without anyone noticing?"
+summary: "Too fast, and you push the price down. Too slow, and the price may run away."
+date: 2026-12-23
+remember:
+  - "Fast selling costs impact, slow selling costs risk."
+  - "The best plan is a curve found with the calculus of variations."
+  - "Impact grows roughly with the square root of the order size."
+example: "Selling in a hurry with setting 3 costs 1.55 times the impact of an even pace, but leaves only 49% of the risk."
+source: "Robert Almgren and Neil Chriss (2000). In MIT's course it is the example for the calculus of variations."
+questions:
+  - q: "What is implementation shortfall?"
+    a: "The difference between the price at the moment of decision and the average price actually received, including fees and the shares never sold."
+  - q: "Why does the square-root rule matter?"
+    a: "Doubling an order raises the cost per share by about 41%, not 100%, so large funds pay much more in total. It limits how big a strategy can become."
+tough:
+  - kind: Maths
+    q: "You must sell $X$ shares in time $T$ and **do not care about risk**. Impact costs $\\eta v^2$ per unit of time at speed $v$.\n\nProve that an even pace is best, without the calculus of variations. Then: a second trader sells twice as many shares in the same time. How much more does it cost him?"
+    hints:
+      - "The average of $v$ is fixed. What about the average of $v^2$?"
+      - "Use: the mean of squares is at least the square of the mean."
+      - "Put $v = X/T$ into the cost."
+    a: "The average speed must be $X/T$. The cost is $\\eta T$ times the average of $v^2$. Since the mean of squares is at least the square of the mean,\n\n$$\\int_0^T \\eta v^2\\,dt \\;\\ge\\; \\eta T\\left(\\frac{X}{T}\\right)^2 = \\frac{\\eta X^2}{T}$$\n\nwith equality only for a constant speed.\n\nTwice the shares: $X^2$ becomes 4 times, so **four times** the total cost, and twice the cost per share.\n\n**What a strong candidate adds:** real impact is closer to a square root than a straight line in speed, so the total grows like $X^{1.5}$: about 2.8 times. And a perfectly even pace is easy to detect. Others see the pattern, trade ahead of you, and make it worse. So real algorithms add random timing and size."
+---
+
+<Story fig="finance/slice">
+
+<Step do={{"k": 0.1}}>
+
+### Slice evenly
+
+Spread it over the day. Each small sale moves the price only a little. This has the **lowest cost of impact**.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### But the price moves
+
+While you wait, the market may fall. If you fear that, sell **more early on**.
+
+</Step>
+
+<Step do={{"k": 6}}>
+
+### Panic
+
+Nearly two thirds go in the first hour. Hardly any risk left, and a terrible price.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+There is no right answer. There is only a right answer **for how much risk you can stand**.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+You are not choosing a number, you are choosing a **whole curve**. That is what the calculus of variations does: it finds the best path instead of the best point. The same mathematics gives the path of light, the shape of a hanging chain, and the optimal charging of a battery.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+Shares left $x(t)$, speed $v = -\dot x$. Minimise impact plus fear of risk:
+
+$$
+\min_x \int_0^T \left( \eta\,\dot x^2 + \lambda\sigma^2 x^2 \right) dt
+$$
+
+**Euler-Lagrange:** $\dfrac{\partial L}{\partial x} = \dfrac{d}{dt}\dfrac{\partial L}{\partial \dot x}$ gives $\ddot x = k^2 x$ with $k = \sqrt{\lambda\sigma^2/\eta}$. So
+
+$$
+x(t) = X\,\frac{\sinh k(T - t)}{\sinh kT}
+$$
+
+- $k \to 0$: an even pace. This is **TWAP**. Following the usual volume of the day is **VWAP**.
+- **Square-root rule:** impact $\approx \sigma\sqrt{Q/V}$, for a size $Q$ and daily volume $V$.
+- Temporary impact fades. Permanent impact stays, because your trade tells people something.
+
+</Tools>
+
+<Terms>
+
+<Note term="Implementation shortfall">The price when you decided, minus the average price you got.</Note>
+<Note term="TWAP, VWAP">Average price weighted by time, or by volume.</Note>
+<Note term="Functional">A rule that turns a whole curve into one number.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Decide how much risk you can stand", "Estimate the volatility and the impact of a sale", "k = √(risk aversion · volatility² / impact)", "Plan the curve x(t) and cut it into 5-minute slices", "In each slice, place limit orders. Switch to market orders if you fall behind.", "?Has the volatility changed? | Yes: plan the rest again"]}>
+
+```python
+import numpy as np
+
+T, n = 6.0, 72                       # hours, 5-minute slices
+t = np.linspace(0, T, n + 1)
+
+def plan(k):
+    return np.sinh(k * (T - t) / T) / np.sinh(k)
+
+def cost(x):
+    v = -np.diff(x)
+    return (v**2).sum() * n, ((x[:-1] + x[1:]) / 2 @ np.r_[(x[:-1] + x[1:]) / 2]) / n * 3
+
+for k in (0.01, 3, 6):
+    impact, risk = cost(plan(k))
+    print(f"hurry {k}: impact x{impact:.2f}, risk {risk:.0%}, sold in the first hour {1 - plan(k)[12]:.0%}")
+
+# Square-root rule: sell 5% of a day's volume, with 2% daily volatility
+print("cost of 5% of daily volume:", round(0.02 * np.sqrt(0.05) * 1e4), "bp")
+```
+
+```text
+hurry 0.01: impact x1.00, risk 100%, sold in the first hour 17%
+hurry 3: impact x1.55, risk 49%, sold in the first hour 40%
+hurry 6: impact x3.00, risk 25%, sold in the first hour 63%
+cost of 5% of daily volume: 45 bp
+```
+
+</Recipe>

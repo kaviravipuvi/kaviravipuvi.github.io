@@ -1,0 +1,136 @@
+---
+title: "Risk-neutral pricing"
+ask: "Two traders disagree about the future. Why do they agree on the price?"
+summary: "Because you can build the option yourself. Its price is what the parts cost."
+date: 2026-12-23
+remember:
+  - "An option can be copied with shares and a loan."
+  - "So the real chance of a rise does not enter the price."
+  - "Price = average under pretend chances, discounted."
+example: "A share at 100 goes to 120 or 90. The right to buy at 100 costs 6.67, whatever the chance of a rise."
+source: "The binomial tree is by Cox, Ross and Rubinstein (1979)."
+questions:
+  - q: "Why does the expected return of the share not appear in the option price?"
+    a: "Because the option can be copied exactly with the share and a loan. The copy costs the same whatever the share is expected to do, and expectations are already in the share price."
+  - q: "What does risk-neutral probability mean?"
+    a: "The chances under which the share would earn just the interest rate on average. They are a pricing tool, not a forecast."
+tough:
+  - kind: Why
+    q: "A share is at 100. Tomorrow it is **200 with 99% chance**, or **50 with 1% chance**. Interest is zero. A friend sells you the right to buy at 100 for 40.\n\nYour average gain from the option is 99. Is 40 cheap?"
+    hints:
+      - "What does the copy cost?"
+      - "$\\Delta = \\frac{100 - 0}{200 - 50}$."
+      - "Compare 40 with that. Then ask: if you really believe the 99%, what is the better trade?"
+    a: "The copy: $\\Delta = \\frac{100}{150} = 0.667$ shares, and borrow $0.667 \\times 50 = 33.3$. Cost: $66.7 - 33.3 =$ **33.3**. So 40 is **too expensive**. Build it yourself for 33.3.\n\nWhat about the 99%? If it is true, the **share** is absurdly cheap at 100. Your edge is in the share, and it applies to the copy just as well. The option itself adds nothing.\n\n**What a strong candidate adds:** this separates two jobs. *Pricing* uses pretend chances and needs no forecast. *Investing* uses real chances and is only forecast. Mixing them is a classic interview mistake. And the argument breaks if you cannot trade the share, cannot borrow, or the price can land somewhere else than on two points."
+---
+
+<Story fig="finance/tree">
+
+<Step do={{"u": 120, "d": 90, "p": 60}}>
+
+### Two worlds
+
+Tomorrow the share is 120 or 90. The option pays 20 or 0. Interest is zero, to keep it simple.
+
+</Step>
+
+<Step do={{"u": 120, "d": 90, "p": 60}}>
+
+### Copy it
+
+Buy **0.67 shares** and borrow 60. If it rises: $80 - 60 = 20$. If it falls: $60 - 60 = 0$. Exactly the option.
+
+The copy costs $66.67 - 60 =$ **6.67**. So the option must cost 6.67.
+
+</Step>
+
+<Step do={{"u": 120, "d": 90, "p": 95}}>
+
+### Ask an optimist
+
+Sure that it will rise? **The price does not move.** You never used the chance.
+
+</Step>
+
+<Step do={{"u": 140, "d": 80, "p": 60}}>
+
+### More movement
+
+Wider worlds make the option dearer. That is the one thing that matters.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try to change the price with your guess. You cannot.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The price comes out **as if** the chance of a rise were 33%, and nobody cared about risk. Nobody believes that 33%. It is just a neat way to write down the cost of copying. All pricing of derivatives is: find these pretend chances, take the average, discount.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Shares in the copy:** $\Delta = \dfrac{V_u - V_d}{S_u - S_d}$
+- **Pretend chance:** $q = \dfrac{S(1 + r) - S_d}{S_u - S_d}$
+- **Price:** $V = \dfrac{q V_u + (1-q) V_d}{1 + r}$
+- With many steps, use $u = e^{\sigma\sqrt{\Delta t}}$ and $d = 1/u$. With more and more steps, the tree gives the **Black-Scholes** price.
+- **Fundamental theorem:** there is no free money exactly when such pretend chances exist. They are unique when everything can be copied.
+- **American options:** at each point take the larger of "wait" and "use it now".
+
+</Tools>
+
+<Terms>
+
+<Note term="Replicating portfolio">A mix of simple things that gives the same result in every case.</Note>
+<Note term="Risk-neutral measure">The pretend chances under which every asset earns the interest rate.</Note>
+<Note term="Complete market">Everything can be copied.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Build the tree of share prices, step by step", "At the end, write down what the option pays", "Go one step back: average of up and down with q, then discount", "?Is it an American option? | Yes: take the larger of this and using it now", "?At the start? | No: go back to step 3"]}>
+
+```python
+from math import exp, sqrt
+
+def tree(S, K, r, sigma, T, steps, put=False, american=False):
+    dt = T / steps
+    u = exp(sigma * sqrt(dt)); d = 1 / u
+    q = (exp(r * dt) - d) / (u - d)
+    pay = lambda s: max(K - s, 0) if put else max(s - K, 0)
+    V = [pay(S * u**j * d**(steps - j)) for j in range(steps + 1)]
+    for n in reversed(range(steps)):
+        for j in range(n + 1):
+            V[j] = exp(-r * dt) * (q * V[j + 1] + (1 - q) * V[j])
+            if american:
+                V[j] = max(V[j], pay(S * u**j * d**(n - j)))
+    return V[0]
+
+for steps in (1, 10, 500):
+    print(steps, "steps, call:", round(tree(100, 100, 0.05, 0.2, 1, steps), 3))
+print("European put:", round(tree(100, 100, 0.05, 0.2, 1, 500, put=True), 3))
+print("American put:", round(tree(100, 100, 0.05, 0.2, 1, 500, put=True, american=True), 3))
+```
+
+```text
+1 steps, call: 12.162
+10 steps, call: 10.253
+500 steps, call: 10.447
+European put: 5.57
+American put: 6.089
+```
+
+</Recipe>

@@ -1,0 +1,133 @@
+---
+title: "Portfolio theory"
+ask: "Can two risky things be safer than one?"
+summary: "Yes, if they do not fall together. It is the only free lunch in finance."
+date: 2026-12-23
+remember:
+  - "Mixing helps whenever the correlation is below 1."
+  - "The best mix is the one where the line from cash just touches the curve."
+  - "Estimated returns are so noisy that simple weights are hard to beat."
+example: "Bonds have 12% risk, shares 24%. A mix with a fifth in shares has only 11.2%, and earns more than bonds alone."
+source: "Harry Markowitz (1952), William Sharpe (1964)."
+questions:
+  - q: "Why does adding a riskier asset sometimes lower the total risk?"
+    a: "If its correlation is low enough, some of its moves cancel those of the rest. The total depends on covariances, not only on single risks."
+  - q: "Why does plain Markowitz optimisation fail in practice?"
+    a: "It needs expected returns, which are very uncertain. The optimiser puts the most weight where the errors are largest, so results are extreme and unstable."
+tough:
+  - kind: Maths
+    q: "You find **5 strategies**, each with a Sharpe ratio of **0.5**, all independent. What is the Sharpe ratio of an equal mixture? What if every pair has a correlation of 0.3?\n\nHow many such strategies would you need to reach 2.0 in each case?"
+    hints:
+      - "Return adds up. How does risk add up?"
+      - "Independent: return times $n$, risk times $\\sqrt n$."
+      - "With correlation: risk² is $n + n(n-1)\\rho$."
+    a: "**Independent:** $0.5\\sqrt 5 =$ **1.12**. For 2.0 you need $n = 16$.\n\n**Correlation 0.3:** $\\dfrac{0.5\\,n}{\\sqrt{n + n(n-1)\\rho}} = \\dfrac{0.5 \\times 5}{\\sqrt{5 + 6}} =$ **0.75**.\n\nAs $n$ grows it approaches $0.5/\\sqrt{0.3} = 0.91$. So 2.0 is **impossible**, even with a million strategies.\n\n**What a strong candidate adds:** a new idea with a Sharpe of 0.3 and no correlation is worth more than a tenth copy of one with 0.5. And in a crisis correlations jump towards 1, because everyone sells everything at once, so the mixture is weakest just when you need it."
+---
+
+<Story fig="finance/frontier">
+
+<Step do={{"w": 0, "r": 0.1}}>
+
+### Two points
+
+Bonds: less risk, less return. Shares: more of both. Where do the mixtures lie?
+
+</Step>
+
+<Step do={{"w": 20, "r": 0.1}}>
+
+### Not on a straight line
+
+The curve bends **left**. A fifth in shares gives more return **and** less risk than bonds alone.
+
+</Step>
+
+<Step do={{"w": 33, "r": 1}}>
+
+### Moving exactly together
+
+With correlation 1 the bend is gone. No free lunch.
+
+</Step>
+
+<Step do={{"w": 33, "r": -1}}>
+
+### Moving exactly opposite
+
+With correlation −1 the risk disappears at one point. You will never find this for sale.
+
+</Step>
+
+<Step do={{"r": 0.1, "w": 50, "free": 1}}>
+
+### Your turn
+
+The red line adds cash. It touches the curve at the best mix. **Everybody** should hold that same mix, and only differ in how much cash they add.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+What matters is not how risky a thing is alone, but **how it moves with the rest**. A wild asset that is calm when everything else falls makes the whole safer. That is why people hold gold, and why "safe" shares that all depend on the same thing are not safe at all.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- Return: $\mu_p = w^\top \mu$. Risk: $\sigma_p^2 = w^\top \Sigma w$.
+- Lowest risk: $w \propto \Sigma^{-1}\mathbf 1$. Best mix with cash: $w \propto \Sigma^{-1}(\mu - r)$.
+- **Sharpe ratio** $= \dfrac{\mu_p - r}{\sigma_p}$: the slope of the red line.
+- With $n$ equal assets of correlation $\rho$: $\;\sigma_p^2 = \dfrac{\sigma^2}{n} + \rho\sigma^2\left(1 - \dfrac{1}{n}\right)$. The second part never goes away.
+- **Kelly:** to grow fastest, invest the share $f = (\mu - r)/\sigma^2$. Most people use half of that.
+- **Risk parity:** let each asset add the same risk.
+
+**In practice** the inputs are guesses, and the optimiser loves the largest errors. Use shrinkage, limits, or equal weights as a baseline.
+
+</Tools>
+
+<Terms>
+
+<Note term="Efficient frontier">The mixtures with the most return for each level of risk.</Note>
+<Note term="Systematic risk">The part that no mixture removes.</Note>
+<Note term="Tangency portfolio">The mix with the best Sharpe ratio.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Estimate the returns and the covariance matrix", "Shrink both towards something simple", "Solve for the weights with the best return for the risk", "Add limits: no weight above 10%, small changes only", "?Does it beat equal weights on new data? | No: use equal weights", "Rebalance when the weights have drifted far enough"]}>
+
+```python
+import numpy as np
+
+mu = np.array([8.0, 14.0]); cash = 5.0
+S = np.array([[12**2, 0.1 * 12 * 24], [0.1 * 12 * 24, 24**2]])
+inv = np.linalg.inv(S)
+
+safest = inv @ np.ones(2); safest /= safest.sum()
+best = inv @ (mu - cash); best /= best.sum()
+for name, w in (("safest", safest), ("best with cash", best)):
+    r, s = w @ mu, np.sqrt(w @ S @ w)
+    print(f"{name}: shares {w[1]:.0%}, return {r:.1f}%, risk {s:.1f}%, Sharpe {(r - cash) / s:.2f}")
+
+# How much does averaging help when everything has correlation 0.3?
+for n in (1, 10, 100, 10_000):
+    print(n, "shares: risk", round(24 * np.sqrt(1 / n + 0.3 * (1 - 1 / n)), 1))
+```
+
+```text
+safest: shares 17%, return 9.0%, risk 11.1%, Sharpe 0.36
+best with cash: shares 45%, return 10.7%, risk 13.2%, Sharpe 0.43
+1 shares: risk 24.0
+10 shares: risk 14.6
+100 shares: risk 13.3
+10000 shares: risk 13.1
+```
+
+</Recipe>

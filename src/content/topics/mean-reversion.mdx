@@ -1,0 +1,134 @@
+---
+title: "Commodity prices and mean reversion"
+ask: "Why does the price of oil come back, when Apple's does not?"
+summary: "Expensive oil brings new wells. The price itself creates the force that pulls it home."
+date: 2026-12-23
+remember:
+  - "Commodity prices are pulled back by supply and demand."
+  - "The uncertainty of a mean-reverting price levels off."
+  - "Electricity adds seasons, spikes and negative prices."
+example: "With a pull of 1 a year, half of any gap is gone after 0.69 years."
+source: "The Ornstein-Uhlenbeck process (1930). Oldřich Vašíček used it for interest rates (1977), Eduardo Schwartz for commodities (1997)."
+questions:
+  - q: "How do you estimate the speed of mean reversion?"
+    a: "Regress tomorrow's value, or the change, on today's value. For an AR(1) with coefficient φ per step, κ = −ln φ / Δt and the half-life is ln 2 / κ."
+  - q: "Why is electricity priced differently from oil?"
+    a: "It cannot be stored cheaply, so supply and demand must match every second. Prices spike, can be negative, and the futures price cannot be tied to the spot price by storage."
+tough:
+  - kind: Case
+    q: "You find that a regression on a price gives **φ = 0.97 a day**, with 250 days of data. A colleague wants to trade the return to the mean, with a half-life of 23 days.\n\nWhy might there be no pull at all? How do you test it, and how do you size the trade?"
+    hints:
+      - "What does the same regression give, on average, on a pure random walk with 250 days?"
+      - "The estimate of φ is biased downwards, by roughly $5.3/n$ when the truth is 1."
+      - "Which table do you need, instead of the normal one?"
+    a: "Check the half-life: $\\ln 2/(-\\ln 0.97) = 22.8$ days. Correct. But is it real?\n\nOn a **pure random walk** the fitted φ falls below 1 by about $5.3/250 = 0.021$ on average, so 0.98 is a typical result with **no pull whatsoever**. 0.97 is well within luck.\n\n**Test:** Dickey-Fuller. Its critical value is about −2.87 at the 5% level, not −1.65. Here the standard error is about $\\sqrt{(1 - 0.97^2)/250} = 0.0154$, so $t = -0.03/0.0154 = -1.9$. **Not enough.**\n\n**Before trading:** find an economic reason for the pull (cost of production, storage). Use more years. Size it for the case that the pull is absent: a stop at a loss you can bear, because a mean-reversion trader without one buys all the way down.\n\n**What a strong candidate adds:** if you looked at 200 pairs and this was the best, the test must reflect that too. And a true half-life of 23 days with your cost of trading may leave nothing: compute the expected gain per trade first."
+---
+
+<Story fig="finance/revert">
+
+<Step do={{"k": 0, "s": 0.8, "j": 0}}>
+
+### No pull
+
+A random walk. It wanders and has no reason to return. Shares are roughly like this.
+
+</Step>
+
+<Step do={{"k": 1, "s": 0.8, "j": 0}}>
+
+### A pull
+
+Now the further from normal, the **stronger** the pull. High prices bring more supply and less demand.
+
+</Step>
+
+<Step do={{"k": 3, "s": 0.8, "j": 0}}>
+
+### Strong pull
+
+It hardly leaves the normal level. A long-term forecast is easy. A short-term one is not.
+
+</Step>
+
+<Step do={{"k": 3, "s": 0.6, "j": 5}}>
+
+### Electricity
+
+Power cannot be stored cheaply. When a plant fails on a cold evening, the price jumps many times over, and is back within hours.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Set a pull and read the half-life. It decides how long a trade must run.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+For a random walk, uncertainty grows for ever. With a pull it **stops growing**. This changes everything: long options become cheaper, storage becomes a bet on the return, and "it has fallen, so it must rise" is **true** for power and nonsense for shares.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+dX = \kappa(\theta - X)\,dt + \sigma\,dW
+$$
+
+- Expected path: $\theta + (X_0 - \theta)e^{-\kappa t}$. Half-life: $\ln 2/\kappa$.
+- Long-run spread: $\sigma/\sqrt{2\kappa}$.
+- **In discrete time** it is an AR(1): $X_{t+1} = c + \phi X_t + \epsilon$ with $\phi = e^{-\kappa\Delta t}$. So a regression finds $\kappa$.
+- **Power prices:** season + daily pattern + mean reversion + jumps. Prices may be negative, so do not take the log blindly.
+- **Tests:** Dickey-Fuller. The starting guess is "no pull".
+- **Pairs trading:** two prices wander, but their difference returns (cointegration).
+
+</Tools>
+
+<Terms>
+
+<Note term="Half-life">The time in which half the gap closes.</Note>
+<Note term="Spot price">The price for delivery now.</Note>
+<Note term="Convenience yield">The value of having the goods at hand.</Note>
+<Note term="Cointegration">Two wandering series with a stable difference.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Remove the season and the daily pattern", "Plot the change against the level", "Fit a line: change = a − b · level", "?Is b clearly above zero? | No: treat it as a random walk", "Normal level = a/b, half-life = ln 2 / b", "Mark the largest leftovers as jumps, take them out, and fit again"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2)
+kappa, level, sigma, dt = 12.0, 50.0, 60.0, 1 / 365      # per year, daily prices
+x = [95.0]
+for _ in range(3 * 365):
+    x.append(x[-1] + kappa * (level - x[-1]) * dt + sigma * np.sqrt(dt) * rng.normal())
+x = np.array(x)
+
+slope, intercept = np.polyfit(x[:-1], x[1:], 1)
+k = -np.log(slope) / dt
+print(f"normal level {intercept / (1 - slope):.1f}, half-life {np.log(2) / k * 365:.0f} days"
+      f" (true: {np.log(2) / kappa * 365:.0f})")
+
+walk = rng.normal(size=1096).cumsum()                   # no pull at all
+s = np.polyfit(walk[:-1], walk[1:], 1)[0]
+print(f"the same fit on a pure random walk still 'finds' a half-life of {np.log(.5) / np.log(s):.0f} days")
+```
+
+```text
+normal level 47.6, half-life 14 days (true: 21)
+the same fit on a pure random walk still 'finds' a half-life of 157 days
+```
+
+</Recipe>

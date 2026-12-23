@@ -1,0 +1,123 @@
+---
+title: "Value at risk"
+ask: "How much can you lose on a bad day?"
+summary: "One number for the edge of the bad days. The next question is what happens beyond it."
+date: 2026-12-23
+remember:
+  - "VaR is a quantile: losses exceed it only 1% or 5% of the time."
+  - "It says nothing about how large those losses are. Expected shortfall does."
+  - "Back-test by counting how often the line was crossed."
+example: "With 1.5% volatility and a bell curve, the 99% value at risk is 3.49%. With fat tails, the average loss beyond the limit is 6.06%."
+questions:
+  - q: "What is the main weakness of VaR?"
+    a: "It ignores the size of losses beyond the limit, so it can be gamed and it may punish diversification. Expected shortfall fixes both."
+  - q: "How do you scale a 1-day VaR to 10 days?"
+    a: "Multiply by √10, if returns are independent with constant volatility. After a shock, volatility is higher and fades, so the simple rule can be wrong in both directions."
+tough:
+  - kind: Maths
+    q: "Two bonds from different companies. Each loses **100 with a chance of 4%**, otherwise nothing, and they are independent.\n\nWhat is the 95% VaR of each bond? Of both together? What does that say about VaR?"
+    hints:
+      - "For one bond: with 95% confidence, do you lose anything?"
+      - "For both: what is the chance that at least one fails?"
+      - "$1 - 0.96^2 = 7.84\\%$."
+    a: "**One bond:** the chance of a loss is 4%, less than 5%. So the 95% VaR is **0**.\n\n**Both:** the chance of at least one failure is 7.84%, more than 5%. So the VaR is **100**.\n\nVaR says: $0 + 0 = 100$. Diversifying made it look **riskier**. A manager with a VaR limit would put everything into one bond.\n\n**Expected shortfall** behaves. One bond: over the worst 5%, four fifths lose 100, so 80. Both: the worst 5% hold the 0.16% where both fail (200) and 4.84% with a loss of 100, so 103.2. And $103.2 < 160$.\n\n**What a strong candidate adds:** the property is called subadditivity. For bell curves VaR has it, so the problem hides in normal markets and shows up exactly for credit and options, where losses are rare and large."
+---
+
+<Story fig="finance/tail">
+
+<Step do={{"a": 95, "shape": "bell curve"}}>
+
+### Draw the line
+
+Cut off the worst 5% of days. The edge of the red part is the **95% value at risk**.
+
+</Step>
+
+<Step do={{"a": 99, "shape": "bell curve"}}>
+
+### Go further out
+
+At 99% the line moves to 3.49%. This is a day that should come about 2 or 3 times a year.
+
+</Step>
+
+<Step do={{"a": 99, "shape": "fat tails"}}>
+
+### Real markets have fat tails
+
+Same volatility, different shape. The line moves only a little, to 3.93%. But look at what lies **behind** it: 6.06% on average instead of 4.01%.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Compare both shapes at 95%. Surprise: there the fat tail looks **safer**.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+VaR tells you how often it gets bad, **not how bad**. Two books with the same VaR can have completely different disasters. Someone who is judged by VaR alone will sell crash insurance: a small steady income, a perfect VaR, and one day everything is gone.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Three ways to get it:**
+
+| Way | How | Weak point |
+|---|---|---|
+| Formula | $\text{VaR} = z_\alpha\,\sigma\sqrt{t}\,V$ | Bell curve |
+| History | Take the 1% worst of the last 500 days | Only knows the past |
+| Monte Carlo | Simulate thousands of days | Only as good as the model |
+
+- $z_{95} = 1.645$ and $z_{99} = 2.326$
+- **Expected shortfall:** average loss on the days beyond VaR. Banks now use it at 97.5%.
+- **Back-test:** count the days beyond the line. At 99% you expect 2.5 in 250 days.
+- VaR can say that mixing two books **adds** risk. Expected shortfall never does.
+
+</Tools>
+
+<Terms>
+
+<Note term="Confidence level">The share of days on which you stay above the line.</Note>
+<Note term="Expected shortfall">Average loss on the worst days. Also CVaR.</Note>
+<Note term="Stress test">What if 2008 happened again tomorrow?</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Collect the daily results of today's portfolio, revalued on past days", "Sort them from worst to best", "VaR = the result at the 1% mark", "Expected shortfall = average of everything worse", "Next day: was the real loss beyond the line? Count it.", "?Many more than 1% of days? | Yes: the model is too optimistic"]}>
+
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(0)
+days = 1_000_000
+bell = 1.5 * rng.normal(size=days)
+fat = 1.5 * stats.t.rvs(3, size=days, random_state=1) / np.sqrt(3)
+
+def risk(x, level):
+    cut = np.quantile(x, 1 - level)
+    return float(round(-cut, 2)), float(round(-x[x <= cut].mean(), 2))
+
+for name, x in (("bell curve", bell), ("fat tails ", fat)):
+    print(name, "| 95%:", risk(x, 0.95), "| 99%:", risk(x, 0.99), " (VaR, shortfall)")
+```
+
+```text
+bell curve | 95%: (2.47, 3.09) | 99%: (3.49, 4.01)  (VaR, shortfall)
+fat tails  | 95%: (2.03, 3.34) | 99%: (3.93, 6.06)  (VaR, shortfall)
+```
+
+</Recipe>

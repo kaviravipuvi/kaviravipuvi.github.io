@@ -1,0 +1,142 @@
+---
+title: "The Black-Scholes formula"
+ask: "What is the right price for an option?"
+summary: "Hold just enough shares that the risk cancels. What is left must earn the interest rate."
+date: 2026-12-23
+remember:
+  - "A delta hedge removes the risk, so the option must earn the interest rate."
+  - "The growth of the share does not appear in the formula."
+  - "Volatility is the only input you have to guess."
+example: "Share 100, strike 100, one year, 20% volatility, 5% interest: the call is worth 10.45."
+source: "Fischer Black and Myron Scholes (1973), and Robert Merton (1973)."
+questions:
+  - q: "What are the assumptions of Black-Scholes, and which one hurts most?"
+    a: "Lognormal prices with constant volatility, no jumps, no costs, continuous trading, constant interest. Jumps and changing volatility hurt most: hedges fail exactly when moves are large."
+  - q: "What is the volatility smile?"
+    a: "Implied volatility differs by strike. For share indices, low strikes have higher values, because people pay up for crash protection and real returns have fat tails."
+tough:
+  - kind: Case
+    q: "You are asked in an interview: \"The share is at 100. An option at the money with **3 months** to go costs **4**. No calculator. What volatility is the market using? And how large a move per day is that?\""
+    hints:
+      - "Use $C \\approx 0.4\\,S\\,\\sigma\\sqrt T$."
+      - "$\\sqrt{0.25} = 0.5$."
+      - "Divide the yearly number by 16."
+    a: "$4 \\approx 0.4 \\times 100 \\times \\sigma \\times 0.5 = 20\\,\\sigma$, so $\\sigma \\approx$ **20%** a year.\n\nPer day: $20\\% / 16 =$ **1.25%**.\n\nSo if you think the share will typically move *more* than 1.25% a day over these three months, buy the option and hedge it. If less, sell.\n\n**What a strong candidate adds:** the 0.4 is $1/\\sqrt{2\\pi} = 0.399$. It is the average of the positive half of a bell curve. A typical *absolute* daily move is only about 0.8 times the volatility, so 1.0% here. Mixing up the two is a common error when people judge \"it moved 1% every day, so the option was too dear\"."
+---
+
+<Story fig="finance/greeks">
+
+<Step do={{"S": 100, "v": 20, "T": 1}}>
+
+### One year to go
+
+The curve is the value **before** the end. It sits above the kinked line, because there is still time for something good to happen.
+
+</Step>
+
+<Step do={{"S": 120, "v": 20, "T": 1}}>
+
+### The slope
+
+The slope is called **delta**. It is how many shares copy the option at this moment.
+
+</Step>
+
+<Step do={{"S": 100, "v": 40, "T": 1}}>
+
+### More shaking
+
+Double the volatility and the price goes from 10.45 to 18.02. Nothing else changed.
+
+</Step>
+
+<Step do={{"S": 100, "v": 20, "T": 0.1}}>
+
+### Time runs out
+
+The curve sinks onto the kinked line. That loss, day by day, is called **theta**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Where does the slope change fastest? Near the strike, just before the end. That is where sellers sweat.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Of the five inputs, four are printed in the newspaper. Only **volatility** is unknown. So traders turn the formula around: from the market price they read the volatility. An option price **is** a volatility, written differently. And if different strikes give different volatilities, the "smile", the market is telling you that crashes are likelier than the bell curve says.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+C = S\,N(d_1) - K e^{-rT} N(d_2), \qquad d_{1,2} = \frac{\ln(S/K) + (r \pm \sigma^2/2)T}{\sigma\sqrt T}
+$$
+
+- $N(d_2)$: the (pretend) chance that the option is used. $N(d_1)$: delta.
+- **Handy at the money:** $C \approx 0.4\,S\,\sigma\sqrt T$ when interest is near zero.
+- **It assumes** constant volatility, no jumps, no costs, and trading at every moment. All are false, and it is still the common language.
+
+<Maths title="Where it comes from">
+
+Hold one option $V$ and sell $\Delta$ shares. By Itô, choosing $\Delta = \partial V/\partial S$ removes the $dW$ term. A position without risk must earn $r$:
+
+$$
+\frac{\partial V}{\partial t} + \frac{1}{2}\sigma^2 S^2 \frac{\partial^2 V}{\partial S^2} + rS\frac{\partial V}{\partial S} - rV = 0
+$$
+
+The drift $\mu$ has cancelled. With a change of variables this **is the heat equation**. The option value is the kinked payoff, blurred by time.
+
+</Maths>
+
+</Tools>
+
+<Terms>
+
+<Note term="Delta">Change in value for a change of 1 in the share.</Note>
+<Note term="Gamma">How fast delta changes.</Note>
+<Note term="Vega">Change in value for a change in volatility.</Note>
+<Note term="Theta">Value lost as a day passes.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Collect the share price, strike, time and interest rate", "?Do you know the volatility? | No: find the one that gives the market price", "Work out d1 and d2", "Look up the normal chances N(d1) and N(d2)", "Price = S·N(d1) − K·e^(−rT)·N(d2). Hedge with N(d1) shares."]}>
+
+```python
+from math import log, sqrt, exp
+from scipy.stats import norm
+from scipy.optimize import brentq
+
+def call(S, K, r, sigma, T):
+    d1 = (log(S / K) + (r + sigma**2 / 2) * T) / (sigma * sqrt(T))
+    d2 = d1 - sigma * sqrt(T)
+    return S * norm.cdf(d1) - K * exp(-r * T) * norm.cdf(d2)
+
+print("price at 20%:", round(call(100, 100, 0.05, 0.20, 1), 2))
+print("price at 40%:", round(call(100, 100, 0.05, 0.40, 1), 2))
+
+# Turn it around: which volatility explains a market price of 14?
+vol = brentq(lambda s: call(100, 100, 0.05, s, 1) - 14, 0.01, 2)
+print(f"implied volatility: {vol:.1%}")
+```
+
+```text
+price at 20%: 10.45
+price at 40%: 18.02
+implied volatility: 29.4%
+```
+
+</Recipe>

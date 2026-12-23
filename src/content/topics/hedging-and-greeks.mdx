@@ -1,0 +1,145 @@
+---
+title: "Hedging and the Greeks"
+ask: "How does a bank sell options without gambling?"
+summary: "It buys and sells a few shares each day, so that ups and downs cancel."
+date: 2026-12-23
+remember:
+  - "Delta hedging removes the direction of the share."
+  - "What is left is a bet on realised against implied volatility."
+  - "Four times as many hedges halve the error, but costs grow."
+example: "Selling a one-year call: hedged once the result varies by 5.72, daily by only 0.45."
+questions:
+  - q: "Is the buyer or the seller of an option long gamma?"
+    a: "The buyer. They gain from large moves and pay for it with time decay. The seller is short gamma and earns the decay."
+  - q: "Why not hedge every second?"
+    a: "Trading costs grow with the number of trades, while the remaining error shrinks only with its square root. In practice you hedge when delta has moved by more than a set limit."
+tough:
+  - kind: Case
+    q: "You are short options with **gamma −500** (your delta falls by 500 shares for each rise of 1 in the price). You are delta-neutral at 100. Overnight the share **jumps to 110**.\n\nEstimate the loss. What could you have done, and why did daily delta hedging not help?"
+    hints:
+      - "While the price moves, how many shares are you short on average?"
+      - "The loss is $\\frac{1}{2} \\times |\\Gamma| \\times (\\Delta S)^2$."
+      - "What would a move of 1 have cost?"
+    a: "$\\frac{1}{2} \\times 500 \\times 10^2 =$ **25,000**. A normal move of 1 costs only 250. Ten times the move, **a hundred times** the loss.\n\nDelta hedging assumes that you can trade **on the way**. In a jump there is no way: the price is simply somewhere else. Your hedge was right for 100 and useless at 110.\n\n**What helps:** buy other options, for example cheap ones far from the money. They have positive gamma just where you need it. And set limits not on delta alone but on the loss in a set of **scenarios**: ±5%, ±10%, ±20%, each with a rise in volatility.\n\n**What a strong candidate adds:** after the jump you are short 5,000 shares, and so is everybody else who sold these options. All must buy at once, which pushes the price up further. That is a gamma squeeze, and it played a part in GameStop in January 2021."
+---
+
+<Story fig="finance/hedge">
+
+<Step do={{"n": 1, "real": 20}}>
+
+### Sell and pray
+
+Grey: no hedging. Usually you keep the premium, and sometimes you lose 40. Buying shares once at the start already helps.
+
+</Step>
+
+<Step do={{"n": 4, "real": 20}}>
+
+### Adjust four times a year
+
+The share moved, so delta moved. Buy or sell a few shares to catch up. The spread narrows.
+
+</Step>
+
+<Step do={{"n": 250, "real": 20, "ms": 1500}}>
+
+### Every trading day
+
+Now nearly every year ends **close to zero**. The premium you received was the cost of hedging, no more.
+
+</Step>
+
+<Step do={{"n": 250, "real": 35, "ms": 1500}}>
+
+### Wrong volatility
+
+You charged for 20%, and 35% happened. You lose almost every time. Hedging removed the direction. It did **not** remove this.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Set the real volatility below 20%. Now the seller wins.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A hedged option is no longer a bet on the share. It is a **bet on how much it shakes**. You sell high volatility and buy it back day by day: each adjustment means buying after a rise and selling after a fall, so every wiggle costs you a little. If there are fewer wiggles than you were paid for, you win.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Greek | Slope with respect to | Hedge with |
+|---|---|---|
+| Delta | Share price | Shares |
+| Gamma | Share price, second order | Other options |
+| Vega | Volatility | Other options |
+| Theta | Time | Cannot be hedged |
+| Rho | Interest rate | Bonds |
+
+**Daily result of a hedged seller:**
+
+$$
+\text{PnL} \approx \frac{1}{2}\,\Gamma S^2\left(\sigma_{\text{sold}}^2 - \left(\tfrac{\Delta S}{S}\right)^2/\Delta t\right)\Delta t
+$$
+
+- Hedging $n$ times leaves an error of about $1/\sqrt n$. Costs grow with $\sqrt n$. So there is a best frequency.
+
+</Tools>
+
+<Terms>
+
+<Note term="Delta-neutral">Small moves of the share do not matter.</Note>
+<Note term="Long gamma">You gain from large moves, in either direction.</Note>
+<Note term="Realised volatility">What really happened, as opposed to implied.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Sell the option, receive the premium", "Buy delta shares, borrow what is missing", "Wait one period. Interest is added.", "Work out the new delta. Buy or sell the difference.", "?Is it the last day? | No: go back to step 3", "Pay out the option, sell the shares, settle the loan"]}>
+
+```python
+import numpy as np
+from scipy.stats import norm
+
+rng = np.random.default_rng(0)
+
+def d1(S, t, s=0.20, r=0.05, K=100):
+    return (np.log(S / K) + (r + s**2 / 2) * t) / (s * np.sqrt(t))
+
+def sell_and_hedge(n, real_vol, paths=20000, r=0.05, K=100):
+    S = np.full(paths, 100.0); dt = 1 / n
+    delta = norm.cdf(d1(S, 1)); premium = 10.4506
+    cash = premium - delta * S
+    for i in range(1, n + 1):
+        S = S * np.exp((0.08 - real_vol**2 / 2) * dt + real_vol * np.sqrt(dt) * rng.normal(size=paths))
+        cash *= np.exp(r * dt)
+        if i < n:
+            new = norm.cdf(d1(S, 1 - i * dt))
+            cash -= (new - delta) * S
+            delta = new
+    return cash + delta * S - np.maximum(S - K, 0)
+
+for n, vol in [(4, 0.20), (250, 0.20), (250, 0.35)]:
+    x = sell_and_hedge(n, vol)
+    print(f"{n:>3} hedges, real volatility {vol:.0%}: average {x.mean():6.2f}, spread {x.std():.2f}")
+```
+
+```text
+  4 hedges, real volatility 20%: average  -0.02, spread 3.22
+250 hedges, real volatility 20%: average   0.00, spread 0.43
+250 hedges, real volatility 35%: average  -5.92, spread 2.98
+```
+
+</Recipe>

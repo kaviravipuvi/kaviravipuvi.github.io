@@ -1,0 +1,135 @@
+---
+title: "Volatility models"
+ask: "Why do wild days come together?"
+summary: "Nobody can predict the direction of tomorrow. Its size is a different matter."
+date: 2026-12-23
+remember:
+  - "Large moves follow large moves, whatever their direction."
+  - "GARCH: tomorrow's variance is a mix of a base level, yesterday's shock and yesterday's variance."
+  - "Clustering alone produces fat tails."
+example: "With reaction 0.18 and memory 0.80, a shock fades slowly, by only 2% a day."
+source: "Robert Engle (ARCH, 1982) and Tim Bollerslev (GARCH, 1986)."
+questions:
+  - q: "Why do we model variance and not the return itself?"
+    a: "Returns have almost no autocorrelation, since any clear pattern would be traded away. Squared returns have strong, slow-fading autocorrelation, so variance can be forecast."
+  - q: "What does α + β close to 1 mean?"
+    a: "Shocks to volatility die out very slowly. At exactly 1 (IGARCH, or EWMA) they never do, and there is no long-run level."
+tough:
+  - kind: Maths
+    q: "A GARCH model has $\\alpha = 0.10$, $\\beta = 0.85$ and a long-run volatility of **1% a day**. Today the market **fell 5%**, while yesterday's forecast was 1%.\n\nWhat is the volatility forecast for tomorrow? And for 20 trading days from now?"
+    hints:
+      - "Find $\\omega$ from the long-run variance."
+      - "$\\omega = 1 \\times (1 - 0.95) = 0.05$, in units of (percent)²."
+      - "The distance to the long-run variance shrinks by $\\alpha + \\beta$ each day."
+    a: "$\\omega = 0.05$. Tomorrow: $0.05 + 0.10 \\times 25 + 0.85 \\times 1 = 3.4$, so $\\sqrt{3.4} =$ **1.84%**.\n\nAfter that the gap to 1 shrinks by 0.95 a day. Day 20 is 19 steps later: $1 + 2.4 \\times 0.95^{19} = 1.906$, so **1.38%**.\n\n**What a strong candidate adds:** for an option with 20 days to go you need the **average** variance over these days, not the last one: $1 + 2.4 \\times \\frac{1 - 0.95^{20}}{20 \\times 0.05} = 2.54$, so 1.59% a day. That is why short-dated options jump far more after a crash than long-dated ones: the shock fades before they end."
+---
+
+<Story fig="finance/calm">
+
+<Step do={{"a": 0, "b": 0, "seed": 5}}>
+
+### Every day alike
+
+If volatility were constant, returns would look like this: an even grass lawn. **Real markets never do.**
+
+</Step>
+
+<Step do={{"a": 0.18, "b": 0.8, "seed": 5}}>
+
+### Shocks echo
+
+Now a big day makes the next days bigger too. Quiet months, then storms. This is **volatility clustering**.
+
+</Step>
+
+<Step do={{"a": 0.28, "b": 0.4, "seed": 5}}>
+
+### Strong reaction, short memory
+
+It jumps after each shock and forgets quickly.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Watch the kurtosis. Clustering alone creates fat tails, although every single day is drawn from a bell curve.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Returns are nearly unpredictable. **Their squares are not.** That is the most reliable forecast in all of finance. It does not tell you what to buy, but it tells you **how much**: halve your position when the expected shaking doubles.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**GARCH(1,1):**
+
+$$
+r_t = \sigma_t z_t, \qquad \sigma_t^2 = \omega + \alpha\,r_{t-1}^2 + \beta\,\sigma_{t-1}^2
+$$
+
+- Long-run variance: $\dfrac{\omega}{1 - \alpha - \beta}$. It needs $\alpha + \beta < 1$.
+- Half-life of a shock: $\dfrac{\ln 0.5}{\ln(\alpha + \beta)}$. For daily share returns $\alpha + \beta$ is often about 0.98, so roughly 34 days.
+- **EWMA** (RiskMetrics): $\sigma_t^2 = 0.94\,\sigma_{t-1}^2 + 0.06\,r_{t-1}^2$. No long-run level.
+- **GJR, EGARCH:** falls raise volatility more than rises do.
+- Better measurement: use the day's high and low, or 5-minute returns (realised volatility).
+
+</Tools>
+
+<Terms>
+
+<Note term="Kurtosis">How heavy the tails are. A bell curve has 3.</Note>
+<Note term="Persistence">α + β. Close to 1 means shocks last long.</Note>
+<Note term="Leverage effect">Volatility rises more after a fall than after a rise.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take daily returns and subtract their mean", "Start with the overall variance", "Each day: new variance = ω + α·(yesterday's return)² + β·(yesterday's variance)", "Score: how likely were the returns under these variances?", "?Can other values of ω, α, β score higher? | Yes: change them, go back to step 2", "Forecast tomorrow, then further days fading to the long-run level"]}>
+
+```python
+import numpy as np
+from scipy.optimize import minimize
+
+rng = np.random.default_rng(4)
+def simulate(w, a, b, n=5000):
+    r, v = np.empty(n), w / (1 - a - b)
+    for t in range(n):
+        r[t] = np.sqrt(v) * rng.normal()
+        v = w + a * r[t]**2 + b * v
+    return r
+
+r = simulate(0.02, 0.10, 0.88)
+corr = lambda x: np.corrcoef(x[1:], x[:-1])[0, 1].round(2)
+print("today and tomorrow: returns", corr(r), "| squared returns", corr(r**2))
+
+def loss(p):
+    w, a, b = p
+    if w <= 0 or a < 0 or b < 0 or a + b >= 1: return 1e9
+    v, s = r.var(), 0.0
+    for x in r:
+        s += np.log(v) + x * x / v
+        v = w + a * x * x + b * v
+    return s
+
+w, a, b = minimize(loss, [0.05, 0.05, 0.9], method="Nelder-Mead").x
+print(f"found: alpha {a:.2f}, beta {b:.2f}, half-life {np.log(.5) / np.log(a + b):.0f} days")
+```
+
+```text
+today and tomorrow: returns -0.02 | squared returns 0.21
+found: alpha 0.10, beta 0.87, half-life 25 days
+```
+
+</Recipe>

@@ -1,0 +1,134 @@
+---
+title: "Interest rate models"
+ask: "How do you price something that depends on every future rate?"
+summary: "Let the rate wander, but tie it to a rubber band, and match today's curve."
+date: 2026-12-23
+remember:
+  - "Rates are pulled back to normal, unlike share prices."
+  - "A useful model must first reproduce today's curve."
+  - "In HJM the volatilities fix the drift."
+example: "From 2% today, with a normal level of 6% and a pull of 0.5, the average after 10 years is 6.0%, give or take 1.0."
+source: "Vašíček (1977), Hull and White (1990), Heath, Jarrow and Morton (1992)."
+questions:
+  - q: "Why is Hull-White preferred to Vašíček in practice?"
+    a: "Vašíček has too few settings to match today's yield curve, so even plain bonds get wrong prices. Hull-White lets the normal level change with time and fits the curve exactly."
+  - q: "How do you price a cap?"
+    a: "It is a string of calls on the interest rate, one for each period (caplets). Each is priced with Black's formula or by simulation, and they are added up."
+tough:
+  - kind: Why
+    q: "Your model fits today's yield curve **perfectly**. A trader says: \"Then it is right, so use it for this 10-year option on a swap.\"\n\nWhy is a perfect fit to the curve no evidence at all? What must be checked?"
+    hints:
+      - "How many free settings did the fit use?"
+      - "Can two models with very different volatility give the same curve today?"
+      - "What will you do every day after selling the option?"
+    a: "With a time-varying level there is one free setting for **every point of the curve**. It *always* fits, whether the model is good or nonsense. Two models with volatilities of 0.5% and 2% match the same curve and give option prices that differ several times.\n\nThe curve tells you the **average** future. The option depends on the **spread** around it.\n\n**Check:**\n- Does it also match the prices of caps and swaptions with similar dates?\n- Are the settings stable from day to day? If they jump, so do your hedges.\n- **Hedge test:** sell the option in the past, hedge as the model says, and measure the leftover result. That is the test that counts.\n- Do curve moves look real? A one-factor model moves all rates together, so it cannot price a bet on the slope.\n\n**What a strong candidate adds:** hold back a reserve for the gap between plausible models that all fit the liquid prices. That gap is the honest measure of model risk."
+---
+
+<Story fig="finance/rates">
+
+<Step do={{"k": 0.5, "s": 1, "r0": 2}}>
+
+### Many futures
+
+Each line is one possible story of the central bank. They wander, but they are **pulled** towards normal.
+
+</Step>
+
+<Step do={{"k": 0.05, "s": 1, "r0": 2}}>
+
+### Weak pull
+
+The band spreads out for years. Long bonds become very uncertain.
+
+</Step>
+
+<Step do={{"k": 2, "s": 1, "r0": 2}}>
+
+### Strong pull
+
+The rate is soon back to normal. Now only the next year or two are interesting.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Start at 10%. Some paths go below zero. That was once called a flaw of the model. Then it happened.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A share is one number. The interest rate is **a whole curve**, and all points must move so that nobody gets free money. The striking result of Heath, Jarrow and Morton: once you choose the **volatilities**, the drift is no longer yours to choose. It follows.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Vašíček:** $dr = \kappa(\theta - r)\,dt + \sigma\,dW$. Bond prices have a formula: $P(T) = A(T)\,e^{-B(T)\,r}$, $\;B(T) = \dfrac{1 - e^{-\kappa T}}{\kappa}$
+
+| Model | Idea |
+|---|---|
+| Vašíček | One pull, one volatility. Negative rates possible. |
+| CIR | Volatility $\sigma\sqrt r$. Stays positive. |
+| Hull-White | Normal level moves in time, so it **matches today's curve** |
+| HJM | Models the whole forward curve |
+| LMM, SABR | Used for caps and swaptions |
+
+**HJM drift** under risk-neutral chances: $\;\mu(t,T) = \sigma(t,T)\int_t^T \sigma(t,s)\,ds$
+
+- Price of anything: average of (payoff × $e^{-\int r\,dt}$) over many paths.
+
+</Tools>
+
+<Terms>
+
+<Note term="Short rate">The rate for the very next moment.</Note>
+<Note term="Cap">Pays when the rate goes above a level.</Note>
+<Note term="Swaption">The right to enter a swap.</Note>
+<Note term="Calibration">Choosing the settings so that known prices come out right.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take today's yield curve and a few option prices from the market", "Choose a model", "Set its level so that the curve comes out exactly", "Set pull and volatility so that the options come out as well as possible", "Simulate many paths of the rate", "On each path: payoff times discount. Average."]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+k, level, s, r0 = 0.5, 0.06, 0.01, 0.02
+
+def bond(T):                                          # the formula
+    B = (1 - np.exp(-k * T)) / k
+    A = (level - s**2 / (2 * k**2)) * (B - T) - s**2 * B**2 / (4 * k)
+    return np.exp(A - B * r0)
+
+steps, paths, T = 500, 40000, 5
+dt = T / steps
+r, total, cap = np.full(paths, r0), np.zeros(paths), np.zeros(paths)
+for i in range(steps):
+    total += r * dt
+    r = r + k * (level - r) * dt + s * np.sqrt(dt) * rng.normal(size=paths)
+discount = np.exp(-total)
+
+print("5-year bond, formula:   ", round(bond(5) * 100, 2))
+print("5-year bond, simulation:", round(discount.mean() * 100, 2))
+print("right to be paid the excess over 6% on 100, once:", round((discount * np.maximum(r - 0.06, 0)).mean() * 100, 3))
+```
+
+```text
+5-year bond, formula:    79.76
+5-year bond, simulation: 79.77
+right to be paid the excess over 6% on 100, once: 0.201
+```
+
+</Recipe>
