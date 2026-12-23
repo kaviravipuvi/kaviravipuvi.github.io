@@ -63,3 +63,19 @@ It runs every Python example and puts the real output on the page. Change the te
 A block with only `!`, `$`, `*`, `T` or only `F` and Python is added to a lesson that already exists.
 
 A figure in `src/figs/` has a title `t`, sliders `s`, a legend `l` and `draw(values)`, which returns the drawing and one sentence about it. After adding one, run `python3 scripts/thumbs.py` with the preview running on port 4404 to make its small picture.
+
+## The deeper parts of a lesson
+
+`scripts/deep/*.txt` holds the parts that make a lesson hard to forget: the problem first, one example by hand, where the formula comes from, what breaks it, wrong beliefs, code for work and the interview answer. Build them with `python3 scripts/deep.py scripts/deep/llm.txt`.
+
+| Line | Meaning |
+|---|---|
+| `W` | The problem first |
+| `H title`, then `- do \|\| calculation \|\| why` | One example by hand |
+| `D title`, then `- formula \|\| reason` | Derivation |
+| `V caption` and a Python block | A plot of the failure, saved in `public/plots` |
+| `X`, then `- when \|\| what you see \|\| do instead` | What breaks it |
+| `N`, then `- belief \|\| truth` | Wrong beliefs |
+| `P` and a Python block | Code for work, run for real |
+| `I` answer, then `- question \|\| answer` | Interview |
+| `C` and a Python block | Hidden check of the numbers in `H` with `near(a, b)` |

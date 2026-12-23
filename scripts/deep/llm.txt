@@ -1,0 +1,67 @@
+@@ attention
+W You are translating a 40-word sentence with a recurrent network. It reads word by word and squeezes everything into **one list of numbers**. By word 40, the subject from word 2 has been overwritten 38 times. In 2014 people measured exactly this: translation quality collapsed on long sentences.
+
+What would you do? Give the network a bigger memory? That only moves the limit. The better idea: **do not summarise at all.** Keep a note for every word, and when you need something, go back and look. The only open question is *where* to look. Attention is the answer to that question.
+H Three words with two numbers each. What does "it" become? Take $d = 2$.
+- Write down the query of "it" and the keys. || "it": $q = (2, 0)$. Keys: animal $(1.5, 0)$, street $(0, 1.5)$, it $(0.5, 0.5)$ || First number: "alive". The query asks for something alive.
+- Compare the query with each key: dot product. || animal $2 \times 1.5 = 3$, street $0$, it $1$ || Large means: this fits what I look for.
+- Divide by $\sqrt 2 = 1.414$. || $2.121,\; 0,\; 0.707$ || Keeps the scores small when the lists get long.
+- Take $e$ to each power. || $8.34,\; 1,\; 2.03$. Sum $= 11.37$ || Now all are positive.
+- Divide by the sum. || $0.734,\; 0.088,\; 0.178$ || These are the weights. They add to 1.
+- Mix the values. Animal $(10, 0)$, street $(0, 10)$, it $(1, 1)$. || $0.734(10, 0) + 0.088(0, 10) + 0.178(1, 1) = (7.52, 1.06)$ || "it" was nearly empty. Now it carries mostly "animal".
+D We invent it step by step. At each line: what is still wrong?
+- $$c = v_{j^*}, \quad j^* = \arg\max_j \text{score}(q, k_j)$$ || Look up the best match and copy it. Problem: picking one is a hard jump. No slope, so nothing can be learned.
+- $$c = \sum_j a_j v_j, \quad a_j \ge 0, \;\sum_j a_j = 1$$ || Take a bit of everything instead, with weights. A small change in a score now gives a small change in the result.
+- $$a_j = \frac{e^{s_j}}{\sum_k e^{s_k}}$$ || Turn any scores into weights that are positive and add to 1. Softmax is the smooth version of "take the largest".
+- $$s_j = q^\top k_j$$ || The cheapest way to compare two lists. All pairs at once are one matrix product, which is what graphics chips do best.
+- $$\mathrm{Var}(q^\top k) = d \;\Rightarrow\; s_j = \frac{q^\top k_j}{\sqrt d}$$ || With $d$ random terms the score spreads like $\sqrt d$. Then softmax would pick one word with certainty before learning anything. So divide.
+- $$\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt d}\right)V$$ || Write it for all words together. Nothing was left to choose. That is the whole formula.
+V Left: without dividing by √d, one word takes everything as the lists get longer, and learning stops. Right: with more words, the one that matters gets drowned.
+```
+f, (a, b) = panels()
+ds = np.array([4, 16, 64, 256, 1024, 4096]); raw, sc = [], []
+for d in ds:
+    s = rng.normal(size=(1500, 8)) * np.sqrt(d)
+    w = lambda s: (lambda e: (e / e.sum(1, keepdims=True)).max(1).mean())(np.exp(s - s.max(1, keepdims=True)))
+    raw.append(w(s)); sc.append(w(s / np.sqrt(d)))
+a.semilogx(ds, raw, color=R, label="not divided"); a.semilogx(ds, sc, color=G, label="divided by √d"); a.set_ylim(0, 1.05); a.set_xlabel("numbers per word, d"); a.set_title("Largest weight among 8 words"); a.legend(loc="center right")
+n = np.logspace(1, 5, 100)
+for s, c in ((4, M), (8, O), (12, G)): b.semilogx(n, np.exp(s) / (np.exp(s) + n - 1), color=c, label=f"score advantage {s}")
+b.set_xlabel("words in the text"); b.set_title("Weight of the one word that matters"); b.legend(); b.set_ylim(0, 1.05)
+```
+X
+- The text is very long || The right word gets only a few percent, answers become vague || Fetch fewer, better passages. Models trained on long texts
+- Word order matters || "Dog bites man" equals "man bites dog" || Add positions: RoPE
+- The model writes || It peeks at the answer in training and fails in use || Causal mask
+- Two similar facts || It averages them: half of one, half of the other || Several heads. Remove the outdated fact from the text
+N
+- High attention weight means that this word is the reason. || Not safely. Information also flows through the shortcut and through other layers, and very different weights can give the same answer. To test a reason, **change the word** and see whether the answer changes.
+- Attention understands which words are related. || It only compares lists of numbers. All the understanding sits in the learned matrices that *make* the queries and keys.
+- Attention replaced memory. || It moved it. The memory is now the whole text, stored word by word. That is why long chats need so much of it.
+P
+```
+import torch, torch.nn.functional as F
+
+q = torch.tensor([[[2., 0.]]])                                       # batch, words that ask, size
+k = torch.tensor([[[1.5, 0.], [0., 1.5], [.5, .5]]])
+v = torch.tensor([[[10., 0.], [0., 10.], [1., 1.]]])
+print("our example:", F.scaled_dot_product_attention(q, k, v).numpy().round(2))
+
+x = torch.randn(4, 512, 768)                                         # 4 texts of 512 words
+mha = torch.nn.MultiheadAttention(768, 12, batch_first=True)
+mask = torch.nn.Transformer.generate_square_subsequent_mask(512)     # no looking ahead
+y, w = mha(x, x, x, attn_mask=mask)
+print(y.shape, "| weights to later words:", w[0].triu(1).sum().item())
+```
+I Attention lets every word fetch information directly from any other word. Each word makes a query, which says what it looks for. Every word also offers a key and a value. I compare the query with all keys by a dot product, divide by the square root of the dimension, and take a softmax. The result is a set of weights that add to one, and the output is the weighted sum of the values.
+
+It solved the bottleneck of recurrent networks, where a whole sentence had to fit into one vector. The price is quadratic cost: twice the text, four times the comparisons.
+- Why not just use the values as keys? || You could, but then a word would have to be found by the same features it passes on. A name tag and the content of a letter are different things.
+- What happens to the gradient without the scaling? || Softmax gives nearly 0 or 1. Its slope is $p(1 - p)$, which is almost zero, so the first random choice is frozen.
+- How do you make it cheaper for 100,000 words? || Exact but faster: FlashAttention, KV cache. Fewer keys and values: grouped queries. Fewer pairs: windows, or coarse blocks first and then details.
+C
+```
+s = np.array([3, 0, 1]) / sqrt(2); e = np.exp(s); w = e / e.sum()
+for a, b in zip([*e, e.sum(), *w], [8.34, 1, 2.03, 11.37, .734, .088, .178]): near(a, b)
+o = w @ np.array([[10, 0], [0, 10], [1, 1]]); near(o[0], 7.52); near(o[1], 1.06)
+```

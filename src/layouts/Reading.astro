@@ -1,11 +1,15 @@
 ---
 import Base from './Base.astro';
 import { formatDate, getTests } from '../lib/content';
+import { md } from '../lib/md';
+import Deep from '../components/Deep.astro';
 const { data, id, trail, back, prev, next } = Astro.props;
 // Lessons with an opening question have a drawing on top and a figure that follows the steps.
 const test = id && (await getTests()).find((t) => t.lessons.some((l) => l.lesson.id === id));
 const last = test && test.lessons.at(-1)!.lesson.id === id;
 const heroes = import.meta.glob('../components/heroes/*.astro', { eager: true }) as any;
+const deeps = import.meta.glob('../data/deep/*.json', { eager: true }) as any;
+const deep = id && deeps[`../data/deep/${id}.json`]?.default;
 const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
 ---
 <Base title={data.title} description={data.summary} trail={trail} current={id}>
@@ -21,7 +25,14 @@ const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
       </div>
       {Hero && <div class="hero" data-pagefind-ignore><Hero /></div>}
     </header>
-    <div class:list={['prose', { 'bench plain-lesson': id && !data.ask, read: !id }]}><slot /></div>
+    {deep && (
+      <div class="depth" role="group" aria-label="How much to show" data-pagefind-ignore>
+        <button type="button" data-set="1">1 minute</button><button type="button" data-set="2">10 minutes</button><button type="button" data-set="3" aria-pressed="true">Everything</button>
+      </div>
+    )}
+    {deep && <section class="first" data-depth="2"><h2>The problem first</h2><div set:html={md(deep.problem)} /></section>}
+    <div data-depth={deep ? 2 : undefined} class:list={['prose', { 'bench plain-lesson': id && !data.ask, read: !id }]}><slot /></div>
+    {deep && <div class="prose"><Deep d={deep} id={id} /></div>}
     {data.remember?.length > 0 && (
       <section class="remember">
         <h2>Remember this</h2>
@@ -41,3 +52,12 @@ const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
     </div>
   </article>
 </Base>
+<script>
+  const box = document.querySelector<HTMLElement>('.depth');
+  if (box) {
+    const page = box.closest('article')!, set = (n: string) => { page.dataset.show = n; box.querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === n))); };
+    let n = '3'; try { n = localStorage.getItem('depth') || '3'; } catch {}
+    set(n);
+    box.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-set]'); if (!b) return; set(b.dataset.set!); try { localStorage.setItem('depth', b.dataset.set!); } catch {} });
+  }
+</script>
