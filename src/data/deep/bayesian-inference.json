@@ -1,0 +1,116 @@
+{
+"problem": "A new product, three ratings, all five stars. Another: 1,000 ratings, average 4.8. Which one is better? The plain average says: the first. **Your gut says: no way.** Your gut knows something that the average does not: products with 5.0 are rare, and three ratings are quickly gathered.\n\nYour gut mixes *what you knew before* with *what you see now*, and the more you see, the less the prior knowledge counts. Can one calculate exactly how much of each?",
+"hand": {
+"title": "Click rate of adverts. Experience: about 4%, as if we had seen 100 views with 4 clicks. New advert: 5 clicks in 20 views.",
+"rows": [
+[
+"Plain rate.",
+"$5/20 = 25\\%$",
+"Hardly believable."
+],
+[
+"Prior.",
+"Beta(4, 96)",
+"4 clicks, 96 misses \"in the head\"."
+],
+[
+"Add up.",
+"Beta(4 + 5, 96 + 15) = Beta(9, 111)",
+"Updating = counting on."
+],
+[
+"New estimate.",
+"$9/120 = 7.5\\%$",
+"Better than usual, but not 25%."
+],
+[
+"After 500 clicks in 2,000 views.",
+"$504/2100 = 24.0\\%$",
+"Now the data count, the prior hardly."
+],
+[
+"95% range after the 20 views.",
+"$3.5\\%$ to $12.8\\%$",
+"And this one may really be read as \"with 95% probability\"."
+]
+]
+},
+"derive": {
+"title": "Why does the update consist of mere adding?",
+"rows": [
+[
+"$$p(\\theta) \\propto \\theta^{a - 1}(1 - \\theta)^{b - 1}$$",
+"Prior: a Beta distribution."
+],
+[
+"$$P(k \\text{ of } n \\mid \\theta) \\propto \\theta^k(1 - \\theta)^{n - k}$$",
+"The data."
+],
+[
+"$$p(\\theta \\mid k) \\propto \\theta^{a + k - 1}(1 - \\theta)^{b + n - k - 1}$$",
+"Bayes: multiply. Exponents add up. Again a Beta!"
+],
+[
+"$$\\mathbb{E}[\\theta \\mid k] = \\frac{a + k}{a + b + n}$$",
+"The mean."
+],
+[
+"$$= w\\,\\frac kn + (1 - w)\\frac{a}{a + b}, \\quad w = \\frac{n}{n + a + b}$$",
+"Sorted: a weighted mean of data and prior. The weight of the data grows with n."
+]
+]
+},
+"breaks": [
+[
+"Prior too narrow and wrong",
+"Data have no chance",
+"Wide priors, vary them"
+],
+[
+"No formula for the posterior",
+"Not calculable by hand",
+"MCMC (Stan, PyMC), variational"
+],
+[
+"Result depends strongly on the prior",
+"Too few data",
+"Say so openly, show both"
+],
+[
+"MCMC has not converged",
+"Nonsense with decimals",
+"R-hat, several chains, look at the traces"
+]
+],
+"beliefs": [
+[
+"Bayes is subjective, the other way is objective.",
+"Every analysis contains assumptions. Here they are written down and can be criticised."
+],
+[
+"A flat prior means no assumption.",
+"Flat for the rate is not flat for the odds. And it considers a click rate of 95% as likely as 4%."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.stats import beta\nfrom scipy.optimize import minimize\nfrom scipy.special import betaln\nrng = np.random.default_rng(0)\ntrue = rng.beta(4, 96, 2000); views = rng.integers(20, 400, 2000); clicks = rng.binomial(views, true)       # 2,000 adverts\nnll = lambda p: -(betaln(np.exp(p[0]) + clicks, np.exp(p[1]) + views - clicks) - betaln(*np.exp(p))).sum()\na, b = np.exp(minimize(nll, [0, 2]).x); print(f\"prior learned from all adverts: like {a + b:.0f} views with {a / (a + b):.1%} clicks (truth: 100 and 4%)\")\nraw, post = clicks / views, (a + clicks) / (a + b + views)\nprint(f\"typical error: plain rate {np.sqrt(np.mean((raw - true)**2)):.2%}, with prior {np.sqrt(np.mean((post - true)**2)):.2%}\")\ni, j = raw.argmax(), post.argmax(); print(f\"'best' by plain rate shows {raw[i]:.0%}, truth {true[i]:.1%}; best with prior shows {post[j]:.1%}, truth {true[j]:.1%}\")",
+"out": "prior learned from all adverts: like 96 views with 4.0% clicks (truth: 100 and 4%)\ntypical error: plain rate 1.81%, with prior 1.19%\n'best' by plain rate shows 21%, truth 4.4%; best with prior shows 11.7%, truth 11.0%"
+},
+"say": {
+"text": "Bayesian inference starts with a prior that describes what is plausible, multiplies it by the likelihood of the data, and gets a posterior distribution. Everything follows from that: estimates, intervals that really have the meaning people expect, probabilities that A beats B, and predictions that include the uncertainty.\n\nWith conjugate priors updating means adding counts, otherwise one uses MCMC. It is most valuable with little data and with many related groups, where hierarchical models let the groups learn from each other. With a lot of data the prior hardly matters. I always show how sensitive the result is to it.",
+"more": [
+[
+"Credible or confidence interval?",
+"The credible interval contains the parameter with 95% probability, given model and prior. The confidence interval is a statement about the procedure."
+],
+[
+"What is shrinkage?",
+"Extreme estimates from little data are pulled towards the common mean. On average this makes all of them better."
+],
+[
+"How do you choose a prior?",
+"From earlier data, from limits of what is possible, or weakly informative, and then I check which data it would generate."
+]
+]
+}
+}

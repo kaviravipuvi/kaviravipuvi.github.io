@@ -1,0 +1,111 @@
+{
+"problem": "The new checkout has been live since Monday. Revenue: +8%! Success? On Monday was also pay day. And the sun was shining. And the competitor had a breakdown. **You will never know**, since the same week without a new checkout does not exist.\n\nUnless you create it. In the same week, in the same weather: half of the customers see the old one, the other half the new one, and *a coin* decides who. Then both halves are alike in everything, even in things you have never thought of. Except for one.",
+"hand": {
+"title": "Control: 10,000 visitors, 500 buy. New: 10,000 visitors, 565 buy.",
+"rows": [
+[
+"Rates and lift.",
+"$5.00\\%,\\; 5.65\\%$, $\\;+0.65$ points, relative $+13\\%$",
+""
+],
+[
+"Standard error.",
+"$\\sqrt{\\frac{0.0475 + 0.0533}{10000}} = 0.00318$",
+""
+],
+[
+"95% interval.",
+"$0.65 \\pm 0.62$ → $+0.03$ to $+1.27$ points",
+"Just about above 0. Possible: almost nothing, or 25%."
+],
+[
+"Check the split: 10,000 : 10,000?",
+"If it were 10,000 : 10,400: $z = \\dfrac{400}{\\sqrt{20400}} = 2.8$",
+"Then something is broken. Do not interpret!"
+],
+[
+"Rolled out to 1 million visitors a month with ₹800 margin.",
+"$0.0065 \\times 10^6 \\times 800 =$ ₹52 lakh",
+"Between 2.4 lakh and 1 crore."
+]
+]
+},
+"derive": {
+"title": "Why does the coin make comparison fair?",
+"rows": [
+[
+"$$Y_i(1),\\; Y_i(0)$$",
+"Each customer has two possible results: with the new one and with the old. You only ever see one."
+],
+[
+"$$\\mathbb{E}[Y \\mid T = 1] - \\mathbb{E}[Y \\mid T = 0]$$",
+"What you can measure: the difference of the groups."
+],
+[
+"$$= \\underbrace{\\mathbb{E}[Y(1) - Y(0) \\mid T = 1]}_{\\text{effect}} + \\underbrace{\\mathbb{E}[Y(0) \\mid T = 1] - \\mathbb{E}[Y(0) \\mid T = 0]}_{\\text{groups were different from the start}}$$",
+"Insert a zero."
+],
+[
+"$$T \\text{ from a coin} \\Rightarrow T \\perp Y(0)$$",
+"The coin does not know who would have bought anyway."
+],
+[
+"$$\\text{second part} = 0$$",
+"So the difference *is* the effect. No other method can do that without extra assumptions."
+]
+]
+},
+"breaks": [
+[
+"Stopped as soon as it looks good",
+"False alarm rate multiplied",
+"Fix the duration, sequential method"
+],
+[
+"Groups influence each other (taxis, markets)",
+"Effect wrong",
+"Randomise by city or period"
+],
+[
+"Novelty",
+"Great in week 1, gone in week 4",
+"Run longer, look at new customers"
+],
+[
+"Clicks up, returns up",
+"Wrong metric won",
+"Guardrails, long-term metric"
+]
+],
+"beliefs": [
+[
+"An A/B test tells us which version is better.",
+"For *this* metric, *these* customers, *this* season. Why it is better it does not say."
+],
+[
+"If nothing comes out, the test was useless.",
+"At big companies most ideas do nothing. Knowing it saves years of maintenance."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.stats import norm\nrng = np.random.default_rng(0); n = 4000; sims = 3000\nbefore = rng.gamma(2, 50, (sims, 2 * n)); after = .8 * before + rng.gamma(2, 30, (sims, 2 * n)); new = np.r_[np.zeros(n, bool), np.ones(n, bool)]\ndef test(y): d = y[:, new].mean(1) - y[:, ~new].mean(1); s = np.sqrt(y[:, new].var(1) / n + y[:, ~new].var(1) / n); return d, s\nth = np.array([np.cov(a, b)[0, 1] / a.var() for a, b in zip(before[:200], after[:200])]).mean()\nfor name, y in ((\"plain\", after), (\"CUPED\", after - th * before)):\n    d, s = test(y); d = d + 3                                             # a true effect of 3\n    print(f\"{name}: standard error {s.mean():.2f}, finds the effect in {np.mean(abs(d / s) > 1.96):.0%}\")\nx = rng.normal(size=(sims, 28, 200)).mean(2); z = np.cumsum(x, 1) / np.sqrt(np.arange(1, 29) / 200)      # 28 days without any effect\nprint(f\"no effect at all: one look {np.mean(abs(z[:, -1]) > 1.96):.0%} false alarms, a look every day {np.mean((abs(z) > 1.96).any(1)):.0%}\")",
+"out": "plain: standard error 1.58, finds the effect in 49%\nCUPED: standard error 0.95, finds the effect in 89%\nno effect at all: one look 5% false alarms, a look every day 27%"
+},
+"say": {
+"text": "In an A/B test users are assigned to versions at random. So both groups are equal on average in everything, known and unknown, and a difference in the outcome is caused by the change. I define one primary metric, guardrails, the smallest interesting effect and from it the sample size and duration, at least one or two full weeks.\n\nBefore reading results I check the split ratio, since a mismatch means a bug. I do not stop early without a sequential method. I report the effect with an interval and what it means in money. If users influence each other, I randomise by region or time instead.",
+"more": [
+[
+"What is a sample ratio mismatch?",
+"The groups are not split as planned, for example because the new page loads more slowly and people leave before being counted. The results are then worthless."
+],
+[
+"What do you do when you cannot randomise?",
+"Difference in differences, regression discontinuity, synthetic control. All need assumptions that must be defended."
+],
+[
+"How do you deal with many metrics?",
+"One decides. The others are guardrails, or exploratory with correction."
+]
+]
+}
+}

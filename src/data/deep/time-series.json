@@ -1,0 +1,121 @@
+{
+"problem": "Sales of the last 36 months, please forecast the next 6. A colleague trains a wonderful model: R² = 0.97! In use it is **worse than \"same as last year\"**. How can that be?\n\nOrdinary statistics assumes that each row is a new draw. Here each month hangs on the previous one, there is a trend, and every December is a December. 36 rows are not 36 pieces of independent information, perhaps only 5. First you must take the series apart before you may calculate with it.",
+"hand": {
+"title": "Quarterly sales: 10, 20, 30, 20 | 14, 24, 34, 24. Forecast the next four.",
+"rows": [
+[
+"Yearly means.",
+"$20,\\; 24$",
+"Trend: +4 a year, so +1 a quarter."
+],
+[
+"Season: deviation from the yearly mean.",
+"$-10, 0, 10, 0$ in both years",
+"Exactly repeated."
+],
+[
+"Naive: same as last quarter.",
+"$24, 24, 24, 24$",
+""
+],
+[
+"Seasonal naive: same as a year ago.",
+"$14, 24, 34, 24$",
+"The baseline that has to be beaten."
+],
+[
+"With trend.",
+"$18, 28, 38, 28$",
+""
+],
+[
+"Differences to the year before.",
+"$4, 4, 4, 4$",
+"Season and trend gone, only a constant is left. That is the trick of (S)ARIMA."
+],
+[
+"Two series that are independent but both rise: correlation?",
+"Easily $0.9$; of the differences: $\\approx 0$",
+""
+]
+]
+},
+"derive": {
+"title": "Why does differencing help, and how far can one see?",
+"rows": [
+[
+"$$x_t = x_{t-1} + e_t$$",
+"Random walk: the variance grows for ever, there is no fixed mean."
+],
+[
+"$$x_t - x_{t-1} = e_t$$",
+"The differences are harmless. *Integrated* of order 1."
+],
+[
+"$$x_t = \\phi x_{t-1} + e_t, \\quad \\lvert\\phi\\rvert < 1$$",
+"AR(1): pulled back to the mean, remembers a little."
+],
+[
+"$$\\hat x_{t+h} = \\phi^hx_t$$",
+"The best forecast fades to the mean."
+],
+[
+"$$\\mathrm{Var}(\\text{error}_h) = \\sigma^2\\frac{1 - \\phi^{2h}}{1 - \\phi^2} \\to \\mathrm{Var}(x)$$",
+"And the uncertainty rises until the forecast is no better than the mean. For φ = 0.8 after about 10 steps."
+]
+]
+},
+"breaks": [
+[
+"Split at random",
+"Learns from the future",
+"Train on the past, test forward, several times"
+],
+[
+"Two rising series",
+"False relation",
+"Differences, cointegration"
+],
+[
+"Features from the future",
+"Great offline",
+"For each: known at forecast time?"
+],
+[
+"Break (new price, pandemic)",
+"Model lives in the past",
+"Shorter window, mark the event"
+]
+],
+"beliefs": [
+[
+"A complicated model forecasts better.",
+"In big competitions simple methods and averages of several were hard to beat for a long time."
+],
+[
+"A forecast is a line.",
+"It is a *fan*. Without a range one cannot plan stock or money."
+]
+],
+"work": {
+"code": "import numpy as np, statsmodels.api as sm\nfrom statsmodels.tsa.holtwinters import ExponentialSmoothing\nfrom statsmodels.tsa.statespace.sarimax import SARIMAX\ny = sm.datasets.co2.load_pandas().data[\"co2\"].resample(\"MS\").mean().interpolate()[\"1960\":\"1999\"]                 # CO₂ on Mauna Loa, monthly\nerr = {k: [] for k in (\"same as last month\", \"same as a year ago\", \"smoothing with season\", \"SARIMA\")}\nfor end in range(300, 468, 24):                                                                                    # seven honest tests, each 12 months ahead\n    a, b = y.iloc[:end], y.iloc[end:end + 12].values\n    f = {\"same as last month\": np.repeat(a.iloc[-1], 12), \"same as a year ago\": a.values[-12:],\n         \"smoothing with season\": ExponentialSmoothing(a, trend=\"add\", seasonal=\"add\", seasonal_periods=12).fit().forecast(12).values,\n         \"SARIMA\": SARIMAX(a, order=(1, 1, 1), seasonal_order=(0, 1, 1, 12)).fit(disp=0).forecast(12).values}\n    for k in f: err[k].append(abs(f[k] - b).mean())\nfor k, v in err.items(): print(f\"{k:22}: average error {np.mean(v):.2f} ppm\")",
+"out": "same as last month    : average error 2.10 ppm\nsame as a year ago    : average error 1.41 ppm\nsmoothing with season : average error 0.36 ppm\nSARIMA                : average error 0.35 ppm"
+},
+"say": {
+"text": "In a time series the observations depend on each other, so I may not shuffle them. First I plot it and look at trend, season, breaks and autocorrelation. Then I set baselines: the last value and the value one season ago. Any model has to beat those in a rolling, forward-looking test.\n\nClassical models make the series stationary by differencing and then model what is left, like ARIMA, or smooth level, trend and season, like Holt-Winters. With many series or external drivers I use gradient boosting on lags. And I forecast a range, not only a line.",
+"more": [
+[
+"What does stationary mean?",
+"Mean, variance and dependence do not change over time. Otherwise one cannot learn from the past."
+],
+[
+"How do you read ACF and PACF?",
+"ACF cuts off after q lags: MA(q). PACF cuts off after p: AR(p)."
+],
+[
+"What is cointegration?",
+"Two series wander, but their difference stays within limits. The basis for pairs trading."
+]
+]
+}
+}
