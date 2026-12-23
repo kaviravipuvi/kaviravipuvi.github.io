@@ -1,0 +1,677 @@
+@@ graphs
+W A table of customers: age, city, spending. A model learns from it. But the strongest signal is not in any column: **who knows whom**. A fraudster works with five accomplices, a film is liked by people who like similar films, a protein acts through its partners.
+
+You could add a column "number of friends". Then another, "friends of friends". Where does it end? The structure is not a few columns. It *is* the data. So we need a way of describing things whose main property is their connections.
+H The karate club: 34 people. Person 1 is the trainer, person 34 the president.
+- Links in total. || $78$ ||
+- Average number of friends. || $2 \times 78/34 = 4.59$ || Each link counts for two people.
+- Density. || $78/\binom{34}{2} = 78/561 = 13.9\%$ || Of all possible friendships.
+- Trainer: 16 friends. Share of all links. || $16/78 = 21\%$ || A few have very many, most have few.
+- Longest shortest path between two people. || $5$ || Small, although 34 people.
+- Triangles through person 1: 18 of 120 possible pairs of his friends. || Clustering $18/120 = 0.15$ ||
+D Why is the degree distribution so lopsided in real networks?
+- $$\text{each new node links to } m \text{ old ones}$$ || A growing network.
+- $$P(\text{to } i) \propto k_i$$ || Preferential attachment: whoever already has many is found more easily.
+- $$\frac{dk_i}{dt} = \frac{mk_i}{2mt} = \frac{k_i}{2t}$$ || So the rich grow in proportion to their wealth.
+- $$k_i(t) = m\sqrt{t/t_i}$$ || Solve: who came early has more.
+- $$P(k) \sim k^{-3}$$ || Count how many nodes have degree above k: a power law. Hence hubs, short paths, and vulnerability to targeted attacks.
+X
+- Billions of links || No matrix fits || Lists of neighbours, sampling
+- The graph changes every second || Snapshot is out of date || Time-stamped links
+- Degrees differ by a factor of 1,000 || Averages meaningless || Look at the distribution, use the median
+- Found only one component || The rest is invisible || Check: how many components?
+N
+- A graph is a picture. || The picture is only a way of drawing. The graph is nodes and links, and the same graph can be drawn in a thousand ways.
+- Many links mean importance. || A spam account has thousands. Importance depends on *whose* links (PageRank).
+I A graph is a set of nodes and the links between them. It is the right description whenever relations carry the information: social networks, molecules, roads, transactions, knowledge. The basic quantities are degree, path length, clustering and components.
+
+Real networks share some features: very uneven degrees with a few hubs, short paths between any two nodes, and many triangles. These shape everything that follows: how messages spread, which models work, and where they fail.
+- How do you store a large graph? || As an adjacency list, or as a sparse matrix with the edges in two arrays.
+- What is a bipartite graph? || Two kinds of nodes with links only between them, such as users and films.
+- Why are triangles interesting? || My friends know each other, so the local structure is dense. Random graphs have far fewer.
+C
+```
+near(2*78/34, 4.588); near(78/comb(34, 2), .139); near(16/78, .205); near(18/120, .15)
+```
+@@ node-embeddings
+W You want to recommend people to each other. A network of 34 or a million does not fit into any model that expects numbers. Make a column for every possible friend? A million columns, nearly all zero, and whoever has no friend in common with you is exactly as far away as someone on another continent.
+
+What we want: a short list of numbers per person, so that people who belong together are close. And we have no labels. What tells us who belongs together? **Who can be reached from whom.**
+H A short walk through the club, and what it teaches.
+- Start at person 1 with 16 friends. Chance of a particular one. || $1/16$ ||
+- From there, person 3 with 10 friends, back to 1? || $1/10$ || A walk likes to return to hubs.
+- Window 5: how many pairs does a walk of 60 steps give? || About $60 \times 5 = 300$ ||
+- Chance that two people appear in the same window. || High within a group, low between groups ||
+- The model learns: make $u \cdot v$ large for such pairs. || And small for random pairs ||
+- How many numbers for 34 people, 16 dimensions? || $34 \times 16 = 544$ || Instead of a matrix with 1,156 entries, and it generalises.
+D Why does a random walk bring out the groups?
+- $$p_t = P^tp_0$$ || Where am I after t steps? P is the transition matrix.
+- $$P = D^{-1}A$$ || One step: to a neighbour at random.
+- $$P = \sum_i\lambda_iv_iw_i^\top$$ || Decompose into eigenvectors.
+- $$P^t \approx \pi + \lambda_2^tv_2(\dots)$$ || Large t: only the stationary distribution is left plus the slowest mode.
+- $$v_2 \text{ separates the groups}$$ || And that one is exactly the direction along which the network falls apart. So a short walk sees the groups, a long one only the degrees.
+X
+- A new node || Has no embedding || GraphSAGE: learn a *rule*, not a table
+- Only structure, no content || Text and attributes unused || GNN
+- Two graphs, two trainings || Coordinates do not match || Common training, or alignment
+- Hub nodes || Every walk ends up there || Normalise, negative sampling by degree
+N
+- Node2vec understands the network. || It only counts who appears near whom in walks, like word2vec with words.
+- The numbers have a meaning. || Rotate them all, and nothing changes. Only distances count.
+P
+```
+import numpy as np, networkx as nx
+G = nx.karate_club_graph(); rng = np.random.default_rng(0); nodes = list(G)
+def walks(p=1, q=1, n=10, length=40):                                          # node2vec: p back, q away
+    out = []
+    for _ in range(n):
+        for s in nodes:
+            w = [s]
+            for _ in range(length - 1):
+                cur = w[-1]; nb = list(G[cur])
+                if len(w) == 1: w.append(rng.choice(nb)); continue
+                prev = w[-2]; wt = [1 / p if x == prev else 1 if G.has_edge(prev, x) else 1 / q for x in nb]
+                w.append(rng.choice(nb, p=np.array(wt) / sum(wt)))
+            out.append(w)
+    return out
+def embed(ws, d=16, win=5, epochs=4, lr=.03):
+    U, V = rng.normal(0, .1, (34, d)), rng.normal(0, .1, (34, d))
+    for _ in range(epochs):
+        for w in ws:
+            for i, a in enumerate(w):
+                for b in w[max(0, i - win):i + win + 1]:
+                    if a == b: continue
+                    for t, c in [(1, b)] + [(0, int(rng.integers(34))) for _ in range(5)]:
+                        g = (1 / (1 + np.exp(-U[a] @ V[c])) - t) * lr; U[a], V[c] = U[a] - g * V[c], V[c] - g * U[a]
+    return U / np.linalg.norm(U, axis=1, keepdims=True)
+true = np.array([G.nodes[i]["club"] == "Officer" for i in nodes])
+for p, q, name in ((1, 1, "plain walk"), (1, .5, "roaming (q = 0.5)"), (1, 2, "staying close (q = 2)")):
+    U = embed(walks(p, q)); from sklearn.cluster import KMeans
+    print(f"{name:20}: groups found agree with the real split in {max(np.mean((KMeans(2, n_init=10, random_state=0).fit_predict(U) == true) == s) for s in (0, 1)):.0%} of people")
+```
+I Node embeddings give every node a short vector so that nodes close in the graph are close in the vector space. DeepWalk and node2vec run random walks, treat them as sentences, and train a skip-gram model. Node2vec has two knobs that make the walk stay nearby or roam, which brings out communities or roles.
+
+They need no labels and work well for recommendations and link prediction. Their limits: new nodes have no vector, node features are unused, and the coordinates of two separate runs are not comparable. Graph neural networks fix the first two.
+- How do you predict a link from them? || Score it by the dot product of the two vectors, trained against random non-edges.
+- What is the link to matrix factorisation? || DeepWalk approximately factorises a matrix of walk probabilities.
+- What is the difference between structural and community similarity? || Two hubs in different towns have the same *role* but no shared neighbours. BFS-like walks catch roles, DFS-like ones catch communities.
+C
+```
+near(60*5, 300); assert 34*16 == 544
+```
+@@ graph-neural-networks
+W A node should learn something: is this account a fraud? You give the model its features. It overlooks that all five neighbours are known fraudsters. Hand-build a column "share of flagged neighbours"? And "of neighbours of neighbours"? And weighted by amount?
+
+Each such column is work and a guess. Better: let each node **ask its neighbours**, with a rule that is learned. And to hear further, ask again, with the answers of the first round.
+H Three friends in a row: A–B–C. Values $a = 4$, $b = 0$, $c = 8$. Rule: new = average of the neighbours (with yourself).
+- B hears. || $(4 + 0 + 8)/3 = 4$ ||
+- A hears (only B and itself). || $(4 + 0)/2 = 2$ ||
+- C. || $(0 + 8)/2 = 4$ ||
+- After round 1. || $2, 4, 4$ ||
+- Round 2. || A $3$, B $10/3 = 3.33$, C $4$ || A has now heard of C, through B.
+- Round 10. || All about $3.4$ || Everything becomes the same: *over-smoothing*.
+- How many rounds until A hears C? || $2$ || The distance.
+D Why does the neighbour average need the square root?
+- $$h_i' = \sum_{j \in N(i)}h_j$$ || Plain sum: a hub with 1,000 neighbours gets numbers 1,000 times larger.
+- $$h_i' = \frac{1}{d_i}\sum_jh_j$$ || Mean: scale is fine, but now an important hub counts as little as a leaf.
+- $$h_i' = \frac{1}{\sqrt{d_i}}\sum_j\frac{h_j}{\sqrt{d_j}}$$ || Compromise: both sides normalised. The matrix stays symmetric.
+- $$\hat A = D^{-1/2}(A + I)D^{-1/2}, \quad \lambda \in [-1, 1]$$ || Its eigenvalues are bounded, so repeated application neither explodes nor dies.
+- $$H' = \sigma(\hat AHW)$$ || That is the graph convolution (Kipf and Welling).
+X
+- Too many layers || All nodes alike, accuracy falls || 2 to 3 layers, residuals, jumping knowledge
+- Hub with a million neighbours || Memory explodes || Sample neighbours (GraphSAGE)
+- Links mean different things || All averaged together || Heterogeneous GNN
+- Graph structure is wrong or noisy || Model learns noise || Clean it, learn the structure, attention
+N
+- More layers see more of the graph, so they are better. || After 3 to 4 the information of all nodes is mixed. The usual depth is 2.
+- A GNN understands the graph. || It computes a function of the neighbourhood. Which structures it can tell apart is limited.
+P
+```
+import torch, torch.nn as nn, numpy as np, networkx as nx
+torch.manual_seed(0); G = nx.karate_club_graph(); n = 34
+A = torch.tensor(nx.to_numpy_array(G)) + torch.eye(n); d = A.sum(1); Ah = (A / d.sqrt()[:, None] / d.sqrt()[None]).float()
+y = torch.tensor([G.nodes[i]["club"] == "Officer" for i in G]).long(); X = torch.eye(n)
+known = torch.zeros(n, dtype=bool); known[[0, 33]] = True                               # only the trainer and the president are labelled
+class GCN(nn.Module):
+    def __init__(s, L, h=16): super().__init__(); s.l = nn.ModuleList([nn.Linear(n if i == 0 else h, h if i < L - 1 else 2) for i in range(L)])
+    def forward(s, x):
+        for i, lay in enumerate(s.l): x = Ah @ lay(x); x = torch.relu(x) if i < len(s.l) - 1 else x
+        return x
+for L in (1, 2, 3, 8):
+    torch.manual_seed(0); m = GCN(L); o = torch.optim.Adam(m.parameters(), .05, weight_decay=5e-4)
+    for _ in range(120): l = nn.functional.cross_entropy(m(X)[known], y[known]); o.zero_grad(); l.backward(); o.step()
+    with torch.no_grad(): p = m(X); h = torch.relu(p).numpy()
+    print(f"{L} layers: {(p.argmax(1) == y).float().mean():.0%} of all 34 right, from 2 labels | how different the nodes still are: {np.std(h):.2f}")
+```
+I A graph neural network computes a vector for each node by repeatedly aggregating the vectors of its neighbours and transforming them with learned weights. After k rounds a node has seen everything within distance k. The same weights are used everywhere, so the model works on graphs of any size and shape.
+
+The common variants differ in the aggregation: GCN uses a normalised average, GraphSAGE samples neighbours and concatenates, GAT learns attention weights. The main practical limits are over-smoothing with depth and hubs with huge neighbourhoods.
+- Why do deep GNNs get worse? || Repeated averaging makes all node vectors converge, so they lose their individuality.
+- How do you train on a huge graph? || Sample a few neighbours per layer, or cut the graph into clusters and train on them.
+- Transductive or inductive? || Transductive needs the whole graph at training time. Inductive learns a rule that also works on unseen nodes, which is what production needs.
+C
+```
+a = np.array([4., 0, 8]); M = np.array([[.5,.5,0],[1/3,1/3,1/3],[0,.5,.5]]); b = M@a; assert list(b) == [2, 4, 4]; near((M@b)[1], 3.333)
+```
+@@ gnn-design
+W You have built a GNN. It works, barely. Now there are a hundred knobs: how many layers, how to aggregate, with or without residuals, which normalisation, how large the batches. Try everything? Each run takes an hour.
+
+Most knobs hardly matter. Three decide nearly everything: **how deep**, **how to aggregate**, and **how to keep the nodes from becoming identical**. Behind each stands one clear question.
+H Over-smoothing: how fast do two nodes become alike?
+- Difference between two nodes: 1.0. Averaging shrinks it by the factor $\lambda_2$, say 0.7. || After 1 layer: $0.7$ ||
+- After 4. || $0.24$ ||
+- After 10. || $0.028$ || Practically gone.
+- With a residual, $h' = h + \text{aggregate}$: factor $\approx 1$. || Stays $1.0$ || That is why residuals help here too.
+- Reach: how many nodes does a node of degree 5 see after 3 layers? || $5^3 = 125$ ||
+- After 6. || $15{,}625$ || In a real network: half of it. Memory explodes (*neighbour explosion*).
+D Which aggregation can count?
+- $$\text{mean}: \{1, 1\} \to 1, \quad \{1, 1, 1\} \to 1$$ || Cannot tell two neighbours from three. Blind to degree.
+- $$\max: \{1, 2\} \to 2, \quad \{1, 2, 2\} \to 2$$ || Blind to repetitions. It only sees the *set* of values.
+- $$\text{sum}: \{1, 1\} \to 2, \quad \{1, 1, 1\} \to 3$$ || Can count. Therefore the most expressive.
+- $$h' = \text{MLP}\left((1 + \epsilon)h + \sum_jh_j\right)$$ || GIN: sum plus a network, as strong as a GNN can be.
+- $$\text{but: hub with } 10^6 \text{ neighbours}$$ || In practice the sum explodes. Hence mean or attention, and the theory loses to engineering.
+X
+- Deep model needed (molecules) || Over-smoothing || Residuals, jumping knowledge, normalisation per node
+- Nodes without features || Nothing to aggregate || Degree, position encodings, learned vectors
+- Task depends on the whole graph || 2 layers are too local || Virtual node that talks to all
+- Different graph sizes in a batch || Sum grows with size || Mean for the final pooling
+N
+- A deeper GNN is a more powerful GNN. || Depth here means *reach*, not capacity. More capacity comes from wider layers and better aggregation.
+- Attention is always better than averaging. || Often it is within noise, and it costs more. Try the simple thing first.
+I The main design choices are depth, aggregation and how to keep node representations distinct. Depth is reach, and two or three layers already cover most neighbourhoods, while more causes over-smoothing. Sum aggregation is the most expressive, mean is robust to hubs, attention lets the model weigh neighbours.
+
+Against over-smoothing I use residual connections, jumping knowledge that combines all layers, and normalisation. For very large graphs I sample neighbours, and for tasks that need global information I add a virtual node connected to everything.
+- What is jumping knowledge? || Keep the output of every layer and combine them at the end, so each node can use the depth that suits it.
+- What is over-squashing? || Information from an exponentially large neighbourhood has to pass through a fixed-size vector and gets compressed away. Rewiring the graph helps.
+- How do you pool a whole graph? || Mean, sum or max over nodes, or learned hierarchical pooling. Sum keeps size information, mean does not.
+C
+```
+near(.7**4, .24); near(.7**10, .0282); assert 5**6 == 15625
+```
+@@ gnn-theory
+W Two molecules: a ring of six atoms, and two separate triangles. Every atom has exactly two neighbours. A GNN gathers the neighbours. Each sees: "two neighbours, each with two neighbours, each with ..." **For ever the same.** The two molecules get identical answers, although one is a ring and the other is not.
+
+That is not a bug of a particular model. It is a limit of the whole idea of gathering neighbours. How far does it reach, and what helps?
+H The colour refinement test (Weisfeiler-Leman) on both graphs.
+- Round 0: all nodes get the same colour. || Ring: 6× A. Triangles: 6× A ||
+- Round 1: colour + sorted colours of the neighbours. || Everywhere "A with (A, A)" → B ||
+- Round 2. || Everywhere "B with (B, B)" ||
+- So the test says. || No difference || And a GNN can do no better.
+- Count triangles instead: ring. || $0$ ||
+- Two triangles. || $2$ || One extra feature solves it.
+- Add random numbers to the nodes: now distinguishable? || Yes, but the answer depends on the random draw || So one must average, or train with it.
+D Why exactly the 1-WL limit?
+- $$h_i^{(k)} = f\left(h_i^{(k-1)}, \{\!\{h_j^{(k-1)}\}\!\}\right)$$ || A message-passing GNN: own state plus the *multiset* of neighbours.
+- $$\text{WL}: c_i^{(k)} = \text{hash}\left(c_i^{(k-1)}, \{\!\{c_j^{(k-1)}\}\!\}\right)$$ || The colour refinement test does exactly the same.
+- $$\text{WL equal} \Rightarrow \text{GNN equal}$$ || By induction: if the colours agree in each round, so do the vectors.
+- $$\text{injective } f \Rightarrow \text{GNN as strong as WL}$$ || The other direction holds if nothing is lost in aggregation. Sum plus MLP does it (GIN).
+- $$\text{so}: \text{ exactly 1-WL}$$ || Not weaker, not stronger. Everything that 1-WL cannot see, no such GNN can see.
+X
+- Counting rings (chemistry) || Cannot be done || Add ring counts as features
+- Two atoms in the same role || Cannot be told apart || Positional encodings
+- Regular graphs || All nodes look alike || Random features, distance to anchors
+- Expressive model || Overfits, slow || More power is not always better
+N
+- A more expressive model is better. || Expressiveness says what it *can* tell apart, not what it learns from data. Often simple features help more.
+- GNNs are universal. || Only up to 1-WL. For more one needs higher-order methods, which cost much more.
+I Message-passing GNNs are exactly as powerful as the 1-dimensional Weisfeiler-Leman test at distinguishing graphs. So they cannot tell apart graphs that this colour refinement cannot, such as a six-ring and two triangles. GIN reaches this limit by using a sum aggregator followed by an MLP, which is injective on multisets.
+
+In practice I do not chase higher-order models. I add features that supply what is missing: counts of rings and triangles, distances to anchor nodes, or spectral positional encodings. That is cheap and usually enough.
+- Why is sum injective and mean not? || Mean loses the number of elements, max loses repetitions. Sum keeps both.
+- What are higher-order GNNs? || They pass messages between tuples of nodes, matching k-WL. The cost grows like $n^k$.
+- Does more expressive mean better accuracy? || Not necessarily. It can increase overfitting, and most real tasks are limited by features and labels.
+C
+```
+near(.5, .5)
+```
+@@ gnn-training
+W A normal split: 80% of the nodes for training, 20% for testing. You train, and get 96%. In production: 70%. What happened? The test nodes were **in the graph the whole time**. Their neighbours were labelled, their features were used, messages flowed through them.
+
+With tables a row is a row. In a graph everything hangs together, and a careless split lets the answer leak in through the links.
+H 78 links. Train a model to predict links.
+- Split 60 : 10 : 8. For training messages may flow along. || Which links? ||
+- If one uses all 60 for messages *and* as the answer. || The model sees the answer in the input || It learns: "there is a link where there is a link".
+- So split again: 48 for messages, 12 to be guessed. || Now it has to learn something ||
+- Negative examples: how many non-links are there? || $561 - 78 = 483$ ||
+- With 12 positives, take 12 random negatives. || But in reality the ratio is 1 : 483 ||
+- Measured precision 50% in the test, in reality. || About $1/(1 + 483/12 \times 1) \approx 2.4\%$ || Always test with the real ratio.
+D What do the three settings mean?
+- $$\text{transductive}: \text{ all nodes known, some labels hidden}$$ || Only labels are split. Messages may use all nodes.
+- $$\text{inductive}: \text{ test nodes unseen}$$ || Train on one subgraph, test on another. That is what production needs.
+- $$\text{temporal}: \text{ only links before } t$$ || For anything that grows over time, the only honest split.
+- $$\text{links}: \text{ message links} \cap \text{supervision links} = \emptyset$$ || Within each part, keep them apart.
+- $$\text{nodes near the test set}$$ || And in temporal splits remove nodes that appear only later, or the graph itself leaks.
+X
+- Test nodes in the training graph || Score too good || Inductive split
+- Same link used as message and as label || Learns the identity || Split the links
+- Negatives drawn at random || Too easy, precision overrated || Hard negatives: two steps away
+- Whole graph in memory || Does not fit || Neighbour sampling, cluster sampling
+N
+- Cross-validation works as usual. || Random folds leak through links. One needs splits by time, by component or by region.
+- More labels always help. || Nodes near each other carry nearly the same information. 100 scattered labels beat 100 from one corner.
+I Training a GNN needs a split that respects the links. For node tasks, a transductive split hides only labels, which is fine for a fixed graph but optimistic for production. An inductive split keeps whole subgraphs or later nodes apart, and that is what I prefer.
+
+For link prediction I split the edges into message edges and supervision edges, so the model cannot see the answer in its input, and I evaluate against the real ratio of non-links, with hard negatives. On large graphs I sample neighbourhoods per batch.
+- What are hard negatives? || Non-links between nodes that are close in the graph. Random pairs are too easy and inflate the score.
+- Why is neighbour sampling needed? || Without it, one node's receptive field can cover the whole graph, and memory explodes.
+- How do you evaluate ranking? || Hits at k and mean reciprocal rank against a realistic candidate set.
+C
+```
+assert comb(34, 2) - 78 == 483; near(1/(1 + 483/12), .0242)
+```
+@@ graph-positions
+W Two nodes with the same neighbourhood structure get the same answer from a GNN. Usually that is right: a node is what its neighbours are. But sometimes you need to know **where** it is: left wing or right wing of a molecule, near the centre or at the edge of the network.
+
+A transformer has the same problem and solves it with positions. But a graph has no "third place". What is a position when there is no line to count along?
+H The slowest vibration of the karate club.
+- The Laplacian: degree minus links. || $L = D - A$ ||
+- Smallest eigenvalue. || $0$, with all entries equal || "Everything moves together": says nothing.
+- Second smallest (Fiedler). || Its sign splits the club || Almost exactly along the real break.
+- Why? It minimises $\sum_{(i,j)}(x_i - x_j)^2$. || Connected nodes get similar numbers || With the side condition of being different overall.
+- Next eigenvectors. || Finer divisions || Like overtones on a drum.
+- Use the first 8 as 8 extra numbers per node. || Now the GNN knows where it is ||
+D Why does the Laplacian measure smoothness?
+- $$x^\top Lx = x^\top Dx - x^\top Ax$$ || Write it out.
+- $$= \sum_id_ix_i^2 - \sum_{i,j}A_{ij}x_ix_j$$ ||
+- $$= \sum_{(i,j) \in E}(x_i - x_j)^2$$ || Sort by edges. Each edge appears twice.
+- $$\min x^\top Lx \text{ with } \lVert x\rVert = 1, \; x \perp \mathbf{1}$$ || The smoothest non-trivial signal on the graph.
+- $$\Rightarrow \text{ second eigenvector}$$ || So eigenvectors of L are the "frequencies" of the graph, exactly like the Fourier basis on a line.
+X
+- Sign of an eigenvector || Arbitrary, flips between runs || Train with random signs
+- Two equal eigenvalues || Directions arbitrary || Use the subspace, not single vectors
+- Huge graph || Full eigendecomposition impossible || Only the first k, iteratively
+- Several components || Several zeros || Treat components separately
+N
+- Positional encodings tell the absolute position. || In a graph there is no absolute. They say who is near whom, consistently.
+- Random walks and eigenvectors are different things. || The probability of returning after k steps is also a position feature, and closely related.
+I Position features tell a node where it sits in the graph, beyond its local structure. The common choice is the first few eigenvectors of the graph Laplacian, which are the smoothest signals on the graph and play the role of a Fourier basis. The second one splits the graph into its two main parts.
+
+Other choices are random-walk return probabilities, distances to a set of anchor nodes, and for molecules the actual 3D coordinates. They are added to the node features, and they let a GNN distinguish nodes that would otherwise look identical.
+- Why does the sign cause trouble? || An eigenvector and its negative are equally valid, so the model must be trained to be invariant, for example by random sign flips.
+- What is the spectral gap? || The second eigenvalue. Small means the graph nearly falls apart, large means it is well connected.
+- What is a graph Fourier transform? || Projecting a node signal onto the Laplacian eigenvectors. Spectral GNNs filter in that basis.
+C
+```
+import networkx as nx; G = nx.karate_club_graph(); L = nx.laplacian_matrix(G).todense(); w = np.linalg.eigvalsh(L); near(w[0], 0, 1e-9); assert w[1] > .4
+```
+@@ graph-transformers
+W A GNN listens to its neighbours. But in a long molecule two atoms may be 15 bonds apart and still determine each other's behaviour. Fifteen layers? Then every atom has heard everything, mixed into mush.
+
+A transformer has no such problem: everybody talks to everybody, in one step. But then the molecule is just a bag of atoms, and the bonds are lost. **How do you keep the structure if everyone may talk to everyone?**
+H Attention with a preference for neighbours. Scores: neighbour 2.0, far node 2.0, plus a bonus $b$ for neighbours.
+- Without bonus, 1 neighbour and 15 far nodes. Share of the neighbour. || $1/16 = 6\%$ ||
+- With bonus 2. || $\dfrac{e^2}{e^2 + 15} = 33\%$ ||
+- With bonus 4. || $\dfrac{54.6}{54.6 + 15} = 78\%$ ||
+- With bonus 6. || $94\%$ || It becomes a GNN again.
+- Cost for 1,000 atoms, full attention. || $10^6$ pairs ||
+- A GNN with 4 neighbours. || $4{,}000$ || The price of hearing everybody.
+D How does structure get into attention?
+- $$a_{ij} = \frac{q_i^\top k_j}{\sqrt d}$$ || Plain attention: content only.
+- $$a_{ij} + b(d_{ij})$$ || Add a learned bonus that depends on the distance in the graph.
+- $$a_{ij} + \phi(\text{path}_{ij})$$ || Or on what lies on the shortest path (Graphormer: bond types).
+- $$q_i, k_j \text{ include eigenvectors}$$ || Or put the position into the vectors, as in a language model.
+- $$b \to -\infty \text{ for } d > 1$$ || And with a very negative bonus for everything that is not a neighbour, one is back at a GNN. So a graph transformer *contains* the GNN.
+X
+- 100,000 nodes || $n^2$ attention impossible || Sparse attention, virtual nodes, sampling
+- Little data || Transformer overfits || GNN, or pretraining
+- Positions missing || Permutation of nodes changes nothing || Laplacian or random-walk encodings
+N
+- Graph transformers have replaced GNNs. || On molecules they often win. On large sparse graphs the GNN is still the practical choice.
+- Full attention means that structure no longer matters. || Structure comes back through the bias and the encodings, as a preference and not as a wall.
+I A graph transformer lets every node attend to every other, so information can travel in one step and long-range effects are captured without stacking layers. The graph structure enters through the attention bias, for example a learned function of the shortest-path distance, and through positional encodings in the node features.
+
+It solves over-smoothing and over-squashing, at a cost that grows with the square of the number of nodes. So it is the method of choice for molecules and small graphs, while large sparse graphs still favour message passing or hybrids.
+- What does Graphormer add? || Centrality encoding by degree, spatial encoding by distance, and edge encoding along the shortest path.
+- How do you scale it? || Attend fully within a neighbourhood and sparsely beyond, or add a few virtual nodes that everyone can reach.
+- Is a GNN a special case? || Yes, with the attention bias set to minus infinity for non-neighbours.
+C
+```
+near(1/16, .0625); near(e**2/(e**2 + 15), .33); near(e**4/(e**4 + 15), .784); near(e**6/(e**6 + 15), .964, .02)
+```
+@@ heterogeneous-graphs
+W A shop: customers, products, brands, categories. Links: bought, viewed, belongs to, similar. An ordinary GNN turns all of this into "neighbour". Then "viewed once" counts as much as "bought three times", and a brand is a neighbour like a customer.
+
+That throws away most of the information. But a separate model for each kind of link? With 4 node types and 6 link types that would be a lot. **How much sharing is right?**
+H A shop: 3 customers, 4 products, 2 brands, 2 categories. Links: bought, viewed, is of brand, is in category.
+- Nodes in total. || $11$ ||
+- Kinds of links, with their reverse. || $4 \times 2 = 8$ ||
+- One weight matrix per kind, 16 dimensions. || $8 \times 256 = 2{,}048$ numbers per layer ||
+- Plus one per node type for the node itself. || $+4 \times 256 = 1{,}024$ ||
+- With 100 link types instead. || $25{,}600$ per layer || Too many for little data.
+- Basis sharing: 4 shared matrices, each type mixes them. || $4 \times 256 + 100 \times 4 = 1{,}424$ || Far fewer, and types can help each other.
+D How does a message become type-aware?
+- $$h_i' = \sigma\left(\sum_{j \in N(i)}Wh_j\right)$$ || Homogeneous: one W for everything.
+- $$h_i' = \sigma\left(\sum_r\sum_{j \in N_r(i)}W_rh_j\right)$$ || R-GCN: one matrix per relation. Expressive, many parameters.
+- $$W_r = \sum_{b=1}^Ba_{rb}V_b$$ || Basis decomposition: all relations share B building blocks.
+- $$\frac{1}{\lvert N_r(i)\rvert}$$ || Normalise per relation, or a hub with 10,000 views drowns the 3 purchases.
+- $$\text{metapath}: \text{ customer} \to \text{product} \to \text{brand}$$ || Or define paths that mean something, and aggregate along them.
+X
+- One relation has 99% of the links || Dominates everything || Normalise per type, sample
+- Rare relation || Its matrix never learns || Basis sharing
+- Time ignored || Yesterday's purchase as good as that of 2019 || Time as an edge feature
+- Reverse links missing || Information flows one way only || Always add them
+N
+- More types are always better. || Each type costs parameters and data. Merge types that behave alike.
+- A knowledge graph is the same thing. || Related, but there the relations carry the meaning and the task is usually completing triples.
+I A heterogeneous graph has several kinds of nodes and links, which is what nearly every real system looks like. Treating them alike throws away the semantics, so each relation gets its own transformation, as in R-GCN. With many relations that explodes, and basis decomposition lets them share a small set of building blocks.
+
+I normalise messages per relation so that frequent link types do not drown rare ones, always add reverse edges, and use metapaths when a particular chain of types carries the meaning, such as customer to product to brand.
+- What is a metapath? || A fixed sequence of node and link types, used to define which neighbours to aggregate.
+- How does HGT differ from R-GCN? || It uses attention with type-dependent projections, which scales better to many types.
+- When would you simplify to a homogeneous graph? || When one relation dominates and the others add little, or when data is too scarce for per-type parameters.
+C
+```
+assert 3 + 4 + 2 + 2 == 11 and 8*256 == 2048 and 4*256 + 400 == 1424
+```
+@@ knowledge-graphs
+W Wikipedia knows that Marie Curie was born in Warsaw and that Warsaw is in Poland. Does it know that Marie Curie was born in Poland? **Nowhere does it say so.** A person puts it together in a second. A database would need a rule for every such chain.
+
+Facts as triples: subject, relation, object. Millions of them. Most of what is true is not written down. Can one learn to complete them, without writing rules?
+H TransE: relation as an arrow. Learn "has capital".
+- India at $(2, 1)$, Delhi at $(5, 3)$. The arrow. || $(3, 2)$ ||
+- Japan at $(7, 1)$. Where should Tokyo be? || $(10, 3)$ ||
+- Tokyo really sits at $(10.2, 2.8)$. Error. || $\sqrt{0.04 + 0.04} = 0.28$ || Small: the model is good.
+- A wrong answer, Paris at $(1, 8)$: error. || $\sqrt{81 + 25} = 10.3$ || Much larger, as it should be.
+- Training: pull right triples together, push wrong ones apart, with a margin of 1. || $\max(0, 1 + 0.28 - 10.3) = 0$ || Nothing to do here.
+- Problem: "has city" is many-to-many. || Berlin, Hamburg, Munich all at Germany + arrow || They would all land on the same point. TransE cannot do this.
+D Why do the newer models use rotations?
+- $$h + r \approx t$$ || TransE. Simple, but: symmetric relations need $r = 0$, and then everything collapses.
+- $$\text{many-to-many}: t_1, t_2 \text{ both} = h + r$$ || So $t_1 = t_2$. Wrong.
+- $$t = h \circ r, \; \lvert r_i\rvert = 1$$ || RotatE: complex numbers of length 1, so a *rotation* per dimension.
+- $$\text{symmetric}: r_i = \pm 1, \quad \text{inverse}: \bar r$$ || Now symmetry, inversion and composition all have a representation.
+- $$r_1 \circ r_2 = r_3$$ || And chains: "father of" after "father of" is "grandfather of". The angles simply add.
+X
+- Only true facts in the data || The model never learns what is false || Sample negatives cleverly
+- Popular entities || Always predicted || Evaluate filtered, by rank
+- Facts change (CEO of) || Model says the old one || Time-stamped triples
+- Test triple is the mirror of a training one || Score far too good || Remove inverse relations
+N
+- A knowledge graph contains facts, so it is true. || It contains what was extracted. Errors and gaps are the rule.
+- Embeddings can reason. || They interpolate patterns. For real multi-step reasoning one needs paths or rules.
+I A knowledge graph stores facts as triples of head, relation and tail. Most true facts are missing, so the task is completion: score how plausible an unseen triple is. Embedding models put entities and relations in a vector space, with TransE treating a relation as a translation and RotatE as a rotation, which can express symmetry, inversion and composition.
+
+I evaluate by ranking the true answer among all candidates, filtering out other known true ones, and I watch for leakage through inverse relations. For multi-hop questions, path-based or rule-based methods beat plain embeddings.
+- What does "filtered ranking" mean? || When ranking candidates for one query, other triples known to be true are removed, so they do not count as better answers.
+- What is the open-world assumption? || Missing does not mean false, which is why negative sampling is a heuristic.
+- When would you use rules instead? || When the pattern is clear and explainability matters, for example in compliance.
+C
+```
+near(hypot(.2, .2), .283); near(hypot(9, 5), 10.3); assert max(0, 1 + .283 - 10.3) == 0
+```
+@@ graph-rag
+W "In which city did Marie Curie's husband teach?" An ordinary search looks for passages with these words. There is no such passage. The answer lies in three different places: who her husband was, where he taught, and in which city that is.
+
+Vector search finds *one* passage that resembles the question. But here the answer must be **assembled**. Three hops, three documents. How do you search for something that stands nowhere?
+H The chain: Marie Curie → married to → Pierre Curie → taught at → Sorbonne → is in → Paris.
+- How many passages does ordinary search need to have in the top 5? || All three || And they do not resemble the question.
+- Chance that each is found with probability 0.7. || $0.343$ || Just 34%.
+- With a graph: follow the links. || One step at a time, exact ||
+- How many facts are there within 2 steps of "Marie Curie"? || Perhaps 50 || That fits into a prompt.
+- Within 3 steps. || Perhaps 2,000 || Too many, so filter by relation.
+- Summary of a community of 200 documents instead. || One paragraph, which answers "what are the main themes?" ||
+D Which questions need which method?
+- $$\text{local, one passage}$$ || Vector search. Fast, good.
+- $$\text{fact chains}, h \to r_1 \to r_2 \to t$$ || Graph: follow edges, or a query.
+- $$\text{aggregation: "how many", "which are the most"}$$ || Neither. That needs a database query over the whole graph.
+- $$\text{global: "what are the themes?"}$$ || Cluster the graph, summarise each community beforehand, then answer from the summaries.
+- $$\text{hybrid}$$ || In practice: retrieve by vector, expand along the graph, re-rank.
+X
+- Entities extracted wrongly || Wrong chains || Entity resolution, confidence
+- Graph built with an LLM || Expensive, errors || Only for valuable domains
+- 3 hops || Thousands of nodes || Limit relations, prune by relevance
+- Question needs no graph || Slower and no better || Route by question type
+N
+- GraphRAG is always better than RAG. || Only for multi-hop and global questions. For most lookups plain retrieval wins on speed and cost.
+- The graph must be complete. || A partial graph over the most important entities already helps a lot.
+I GraphRAG builds a graph of entities and relations from the documents and uses it for retrieval. For multi-hop questions it follows edges instead of hoping that one passage contains everything. For global questions it clusters the graph into communities, summarises each in advance, and answers from those summaries.
+
+It costs much more to build than plain RAG, so I use it where questions really need it: connected facts, aggregation, or "what are the main themes". In practice a hybrid works best, retrieving by embedding and then expanding along the graph.
+- How is the graph built? || Entity and relation extraction with an LLM or a trained extractor, then entity resolution to merge duplicates.
+- What is community summarisation? || Cluster the graph, summarise each cluster and each level of the hierarchy, so global questions can be answered without reading everything.
+- How do you keep it current? || Incremental updates per document, with versioned facts so that changes can be traced.
+C
+```
+near(.7**3, .343)
+```
+@@ graph-recommenders
+W Asha has seen two films. A content model recommends films with the same actors. Thin. A matrix of users by films? 10 million by 100,000, 99.9% empty, and whoever has seen nothing gets nothing.
+
+But look at the links: Asha saw Dune. Ravi saw Dune too, and also Arrival. So Arrival is **three steps** from Asha. The graph already contains the recommendation, if only one can measure the distance properly.
+H Asha saw Alien and Dune. Ravi saw Dune and Arrival.
+- Path from Asha to Arrival. || Asha → Dune → Ravi → Arrival || 3 steps.
+- Path to a film nobody shared. || Longer or none ||
+- With 2 layers of a GNN, what does Asha hear? || Her films, and their other viewers || Not yet Arrival.
+- With 3 layers. || Arrival arrives ||
+- LightGCN: average over layers 0 to 3, weights 1/4 each. || Mixes near and far ||
+- How many negatives per positive in training? || 1 is usual, drawn from all unseen films ||
+D Why does LightGCN remove everything?
+- $$h' = \sigma(W(\hat Ah))$$ || Standard GNN layer: aggregate, transform, bend.
+- $$\text{user and film have no features}$$ || Only an ID. W transforms learned vectors into learned vectors: nothing is gained.
+- $$h^{(k+1)} = \hat Ah^{(k)}$$ || So drop W and the nonlinearity.
+- $$h = \sum_k\alpha_kh^{(k)}$$ || And combine the layers, so that near and far both count.
+- $$\text{score} = h_u^\top h_i$$ || Simpler, faster, and better than the full version. A rare case where less wins.
+X
+- Cold start for new users || No links, no recommendation || Content features, popularity
+- Popular films everywhere || Everyone gets the same || Normalise by degree, diversity term
+- Feedback loop || Recommends what it recommended || Exploration, log what was shown
+- Offline good, online bad || Users react to the recommendation || A/B test
+N
+- A GNN replaces collaborative filtering. || It *is* collaborative filtering, with the neighbourhood made explicit and extended over several hops.
+- More layers find better recommendations. || After 3 to 4 everything becomes popularity again.
+I Recommendation is naturally a bipartite graph of users and items. A GNN spreads information along it, so a user's vector collects the items they interacted with and the preferences of users who share those items. That reaches beyond direct overlap, which is what pure matrix factorisation cannot do.
+
+LightGCN strips the layer to plain neighbourhood averaging without weights or nonlinearities and combines layers, which works better here because nodes have no features to transform. Training uses BPR loss with sampled negatives, and I always check cold start, popularity bias and diversity.
+- What is BPR loss? || It only asks that an observed item scores higher than a sampled unobserved one, which fits implicit feedback.
+- How do you serve it quickly? || Precompute the vectors, then approximate nearest neighbour search over items.
+- Why is popularity bias dangerous? || It makes offline metrics look good while the catalogue collapses to a few items.
+C
+```
+near(1/4, .25)
+```
+@@ graph-generation
+W A model should invent new molecules. An image model paints pixel by pixel. What is a molecule's pixel? Atoms have no order: the same molecule can be written down in 20 different orders. If the model learns one order, it has learned **nothing about the molecule**.
+
+And a picture may be a bit wrong. A molecule with five bonds on a carbon atom is not a bit wrong. It does not exist.
+H A ladder of 10 nodes, written in two orders.
+- Breadth-first: how far back does a link reach at most? || $3$ nodes || So only the last 3 need to be remembered.
+- Random order. || Up to $9$ || The model must keep everything in mind.
+- Ways to write 10 nodes. || $10! = 3{,}628{,}800$ ||
+- With a canonical order. || $1$ || That is why one sorts.
+- Molecule with 20 atoms, valences respected: share of valid random graphs. || Tiny || So build the rules in.
+- Diffusion on a graph with 20 nodes: how many possible edges? || $190$ || Each noisy and denoised.
+D Two ways, two trade-offs.
+- $$p(G) = \prod_i p(v_i, e_{i<})$$ || Autoregressive: add node by node. Needs an order.
+- $$\text{BFS order} \Rightarrow \text{bandwidth} \le B$$ || With breadth-first, links reach back at most B steps (GraphRNN). Cheap.
+- $$p(G) = \int p(G \mid z)p(z)\,dz$$ || One shot: generate the whole adjacency matrix at once. Order-free, but $n^2$ and hard to make valid.
+- $$q(G_t \mid G_{t-1}): \text{ flip edges and atom types}$$ || Discrete diffusion: noise the graph, learn to denoise. Currently the best quality.
+- $$\text{valency mask}$$ || And at each step forbid what chemistry does not allow.
+X
+- Invalid molecules || 40% unusable || Valence masks, fragment-based building
+- Everything looks like the training set || No novelty || Measure novelty and diversity, not only validity
+- Optimised for one score || Weird molecules that fool the score || Several objectives, expert check
+- Large graphs || $n^2$ || Hierarchical, fragments
+N
+- High validity means a good model. || Trivial molecules are valid too. One must report validity, uniqueness, novelty and drug-likeness together.
+- The model designs the drug. || It proposes candidates. Synthesis, assays and trials decide, and most fail.
+I Generating graphs is harder than generating images because there is no natural order of nodes and because validity is a hard constraint. Autoregressive models add nodes one at a time and use a canonical order, usually breadth-first, which keeps the dependencies short. One-shot models produce the whole structure, and discrete diffusion over node and edge types currently gives the best quality.
+
+For molecules I build the chemistry in with valence masks or by assembling known fragments, and I evaluate validity, uniqueness, novelty and distribution of properties, not one number.
+- How do you steer generation towards a property? || Condition on it, or guide the sampling, or optimise in a latent space with a property predictor.
+- Why is permutation invariance hard? || The likelihood should be the same for all orderings, which means summing over all of them. Canonical orders avoid that.
+- How do you evaluate? || Distribution distances on graph statistics, plus validity, uniqueness and novelty, and for molecules synthesisability.
+C
+```
+assert factorial(10) == 3628800 and comb(20, 2) == 190
+```
+@@ relational-deep-learning
+W A bank's database: 30 tables, customers, accounts, transactions, cards, branches. The usual way: six months of SQL to flatten it into one big table with 500 hand-built columns. "Average transaction in the last 30 days", "number of cards", "days since the last complaint".
+
+Every column is a guess about what matters. And every new question starts again. But the database **already is a graph**: foreign keys are links. Why flatten it at all?
+H Two customers, five orders, three products.
+- Nodes. || $2 + 5 + 3 = 10$ ||
+- Links from orders to customers and products. || $5 + 5 = 10$ ||
+- Hand-built features for "will the customer churn?" || "number of orders", "days since the last one", ... || Each written by a person.
+- With a GNN: how many layers to get from the customer to the products? || $2$ || Customer → orders → products.
+- Three layers. || Customer → orders → products → other orders → other customers || Collaborative signal, for free.
+- Time: an order from 2019 counts as much as yesterday's? || No: time as an edge feature, and only links before the prediction date ||
+D Why is the time cut the whole difference?
+- $$\text{static graph}: \text{ all rows}$$ || The naive translation. And immediately wrong.
+- $$y_t = f(\text{graph}_{<t})$$ || The label is in the future, so the graph must stop before it.
+- $$\text{seed node} + \text{neighbours with } \text{time} < t$$ || For each training example sample a subgraph that only contains the past.
+- $$\text{different } t \text{ per example}$$ || So the same customer appears several times, with different cut-offs.
+- $$\text{train} < t_1 < \text{val} < t_2 < \text{test}$$ || And the splits are by time as well. That is the whole trick of RelBench.
+X
+- No time filter || Perfect offline, useless live || Time-aware sampling
+- Table with 10 million rows as neighbours || Explodes || Sample the most recent k
+- Text columns || Ignored || Encode with a language model
+- Few labels || GNN overfits || Boosting on simple features as a baseline
+N
+- Deep learning makes feature engineering unnecessary. || It makes much of it unnecessary. Domain knowledge still helps, now as graph structure and as features.
+- One always wins against boosting. || On benchmarks it wins often, not always. The honest comparison includes the weeks of work saved.
+I Relational deep learning treats a relational database directly as a graph: rows are nodes, foreign keys are edges, and columns are node features. A GNN then learns on it, so the signals that people normally hand-craft as aggregate features are picked up automatically, including those across several tables.
+
+The crucial detail is time. Every training example gets a cut-off date, and only rows that existed before it may be used, both for the features and for the sampled neighbourhood. Splits are by time too.
+- Why not just do feature engineering? || It works, but it is slow, has to be redone per task, and misses signals nobody thought of.
+- What does RelBench provide? || Real databases with time-based tasks and a standard pipeline, so methods can be compared honestly.
+- How do you encode a text column? || With a sentence embedding model, used as part of the node features.
+C
+```
+assert 2 + 5 + 3 == 10
+```
+@@ relational-transformers
+W A GNN on a database: customer → order → product. The customer hears from the order, the order from the customer. Next layer: the customer hears from the order, which has just heard from the customer. **The model listens to its own echo.**
+
+And an order is not a passive link. It has a date, an amount, a discount. It deserves its own voice. Can one route the information so that it flows where it belongs, and not back and forth?
+H Customer → order → product, with a GNN and with direct routes.
+- GNN: how many layers for customer to product? || $2$ ||
+- What does the customer hear in layer 2? || The product, *and* its own layer-1 message back || Echo.
+- Direct route customer → product (metapath). || $1$ layer ||
+- Attention over 50 orders of a customer: which counts? || Learned, for example the recent and large ones || A mean would treat all alike.
+- Columns of an order as tokens: 8 columns. || 8 tokens per order ||
+- Attention within a row, then across rows. || Two levels, like words and sentences ||
+D Why a transformer over rows?
+- $$h_{\text{row}} = \text{Attn}(\text{columns as tokens})$$ || A row is a small set of typed values. Attention can mix them.
+- $$h_{\text{customer}} = \text{Attn}(\text{rows of the orders})$$ || Then attention over the rows that belong to it, weighted by what matters.
+- $$+ \text{time encoding}$$ || With the age of each row as a positional encoding, so recency is learnable.
+- $$\text{no fixed aggregation}$$ || Mean, max and sum are special cases of attention with fixed weights.
+- $$\text{cost}: O(k^2) \text{ per node}$$ || Price: with k neighbours it is quadratic. So sample.
+X
+- Customer with 10,000 orders || Attention too expensive || Sample the most recent, or bucket by time
+- Little data || Transformer overfits badly || GNN or boosting
+- Schema with 40 tables || Too many paths || Choose the metapaths that matter
+N
+- A transformer always beats a GNN here. || With enough data and rows per entity, usually. With little data, no.
+- Rows are independent. || They are a sequence in time. Treating them as a bag loses the trend.
+I Relational transformers improve on plain message passing over a database graph in two ways. They treat a row as a set of typed cells and use attention within the row, and they use attention over the neighbouring rows instead of a fixed mean, so recent or large transactions can count more. Time is fed in as an encoding.
+
+They also allow direct routes along metapaths, so a customer can attend to products in one step instead of two, which avoids the echo of bidirectional message passing. The cost is quadratic in the number of neighbours, so sampling matters.
+- Why does the echo matter? || A node's own information comes back to it through its neighbours and can dominate genuinely new signals.
+- How do you encode time? || As the age of the row relative to the prediction date, through a learned or sinusoidal encoding.
+- When is a GNN still better? || Sparse graphs, few rows per entity, or little training data.
+C
+```
+assert 2 == 2
+```
+@@ graph-in-context
+W Every new task needs training: collect labels, train, validate, deploy. Weeks. A language model does it differently: you give it three examples in the prompt, and it can do the task. **No weight changes.**
+
+Can a graph model do the same? Here is a graph you have never seen, here are five labelled nodes, now label the rest. For that the model may not have learned "what a fraudster looks like". It must have learned "**how to learn from examples**".
+H Prototypes: average the labelled examples, and assign by nearest.
+- One example per class. Error of the average. || Full noise, say $1.67$ ||
+- Four examples. || $1.67/\sqrt 4 = 0.83$ ||
+- Twelve. || $1.67/\sqrt{12} = 0.48$ ||
+- Thirty-six. || $0.28$ || Each time four times as many for half the error.
+- How many weights changed? || $0$ ||
+- Time to a new task. || Seconds instead of hours ||
+D Why does pretraining on many graphs help at all?
+- $$\text{each graph has its own feature space}$$ || Node features of a molecule and of a social network have nothing in common.
+- $$\text{but: structure is comparable}$$ || Degrees, distances, triangles, communities exist everywhere.
+- $$f_\theta(\text{subgraph}) \to \text{vector}$$ || So learn a function of *structure*, trained on many graphs.
+- $$\text{prototype}_c = \frac{1}{k}\sum_{i \in c}f_\theta(i)$$ || At use time: average the labelled examples of each class.
+- $$\hat y = \arg\min_c\lVert f_\theta(i) - \text{prototype}_c\rVert$$ || And assign by distance. Nothing is trained, only measured.
+X
+- Domain very different from pretraining || Poor || Fine-tune a little
+- Features have no common meaning || Cannot transfer || Use structural features, or text descriptions
+- Many classes, few examples || Prototypes noisy || More examples, or calibration
+N
+- In-context learning means no training. || The *pretraining* was enormous. Only the adaptation is free.
+- It beats a trained model. || Rarely, if enough labels exist. It wins when labels are few or time is short.
+I In-context learning on graphs means adapting to a new task from a few labelled nodes given at inference time, without changing weights. A model is pretrained on many graphs to produce representations that depend on structure rather than on dataset-specific features. At use time one averages the labelled examples per class into prototypes and classifies by distance.
+
+It is useful when labels are scarce or when many small tasks appear, for example a new fraud pattern. With plenty of labels, training normally still wins.
+- Why prototypes and not a classifier? || With five examples, fitting a classifier overfits. A mean is a strong, low-variance estimator.
+- What makes transfer across graphs possible? || Structural features and relative, not absolute, descriptions of neighbourhoods.
+- How do you measure it fairly? || On graphs and tasks never seen during pretraining, with a fixed number of examples.
+C
+```
+near(1.67/2, .835); near(1.67/sqrt(12), .482); near(1.67/6, .278)
+```
+@@ kg-foundation-models
+W A model trained on a film knowledge graph knows "directed", "acted in", "produced". Now it gets a medical graph: "prescribed", "treats", "contraindicates". Every relation is new, every entity is new. The learned vectors are **worthless**.
+
+Train again? Then there is no foundation model for graphs. Unless one learns something that does not depend on the names: how relations behave *towards each other*.
+H "Directed" and "prescribed" in two different graphs.
+- Both link type A to type B. || Structurally alike ||
+- Both are many-to-one from the object's side? || A film has one director, a prescription one medicine ||
+- Both have an inverse that is one-to-many. || "Directed by" || That pattern is the same in both graphs.
+- So describe a relation by its relations. || A graph of relations ||
+- Relations in the film graph: 20. In the medical one: 15. || A model on the relation graph works on both ||
+- New relation with 3 examples. || Place it in the relation graph, done ||
+D What is transferable?
+- $$e_h + r \approx e_t$$ || Classical: vectors per entity and relation. Nothing transfers.
+- $$r \text{ described by } \{(r, r') : \text{they share heads / tails}\}$$ || Instead: build a graph *of relations*.
+- $$f_\theta(\text{relation graph}) \to \text{relation vectors}$$ || Learn a function of this structure. It knows no names.
+- $$e_h^{(q)} \text{ conditioned on the query}$$ || And entity vectors relative to the query node, not absolute.
+- $$\Rightarrow \text{ new graph, no training}$$ || Both parts are computed at inference time. ULTRA works this way.
+X
+- Relation patterns really different || Transfer fails || Fine-tune
+- Very small graph || Relation graph uninformative || Few-shot training
+- Temporal facts || Not modelled || Time-aware variants
+N
+- A foundation model knows the facts. || It knows how to *score* facts in a graph it is given. The facts come from the graph.
+- Zero-shot beats trained models. || On average it is competitive and sometimes better, mostly because it transfers structure that a small graph cannot learn.
+I A foundation model for knowledge graphs has to work on graphs whose entities and relations it has never seen. The trick is to stop learning a vector per name. Instead one builds a graph of relations, where relations are connected by how they share heads and tails, and learns a function of that structure. Entity representations are computed relative to the query.
+
+So the model transfers patterns, such as "this relation is many-to-one and has an inverse", which hold across domains. Models like ULTRA do inference on new graphs with no training and are competitive with models trained on each graph.
+- What does the relation graph contain? || Nodes are relations, edges say whether two relations share head or tail arguments, in four possible ways.
+- How is inference done? || Compute relation vectors from the relation graph, then run a conditional message-passing model from the query entity.
+- When do you still fine-tune? || When the domain is far from pretraining, or when the graph is large enough to learn its own patterns.
+C
+```
+assert 20 > 15
+```
+@@ synthetic-graph-data
+W A hospital has the perfect database for your model. You will never see it. Data protection, and rightly so. You could ask for aggregate numbers, but a model needs rows.
+
+So generate data that **look like** the real ones and belong to nobody. Sounds easy for one table. But a database has keys, a customer has orders, orders have dates after the registration, and amounts that fit the customer. If you generate each table separately, all of that is destroyed.
+H Generate a shop database in three stages.
+- Stage 1: how many customers, products, orders? || Draw the sizes ||
+- Stage 2: who buys what? || Draw the links, with a realistic degree distribution ||
+- Stage 3: columns. || Date, amount, for each row ||
+- Why in this order? || A column may depend on the links, not the other way round ||
+- Order date before the registration date? || Must be forbidden || Constraints on top.
+- Test: train a model on synthetic data, test on real. || Compare with real-on-real || The honest measure.
+D How do you know whether it is good?
+- $$\text{fidelity}: \text{ distributions agree}$$ || Column by column, and between tables.
+- $$\text{utility}: \text{ train synthetic, test real}$$ || Does a model trained on it work? That is what counts.
+- $$\text{privacy}: \text{ distance to the nearest real row}$$ || If a generated row is a copy, the data protection is gone.
+- $$\text{membership attack}$$ || Can one tell whether a particular person was in the training data?
+- $$\epsilon\text{-differential privacy}$$ || The strong guarantee, at the cost of quality. All four must be reported together.
+X
+- Rare combinations || Not reproduced, model misses them || Conditional generation
+- Keys invented || Rows refer to nothing || Generate structure first
+- Memorised rows || Privacy broken || Nearest-neighbour test, DP training
+- Only one table tested || The links are wrong || Test joins and aggregates
+N
+- Synthetic data are automatically private. || Not at all. A model can memorise, and without a guarantee it must be tested.
+- They can replace real data. || They help for development, testing and sharing. The final evaluation needs real data.
+I Synthetic relational data generates whole databases that keep the statistics and the relationships of the real ones without containing real rows. A workable approach is in stages: first table sizes, then the link structure between tables, then the column values conditioned on both, with constraints enforced on top.
+
+It is judged on three axes: fidelity, how well distributions and joins match, utility, measured by training on synthetic and testing on real, and privacy, measured by distance to real rows and by membership attacks, or guaranteed by differential privacy.
+- Why generate structure before values? || Values depend on the relationships, so the links must exist first.
+- What is train-synthetic-test-real? || Train a model only on generated data and evaluate it on real data. It measures whether the signal survived.
+- When is this worth the effort? || When data cannot be shared: health, finance, or sending a benchmark to an external team.
+C
+```
+assert 3 == 3
+```

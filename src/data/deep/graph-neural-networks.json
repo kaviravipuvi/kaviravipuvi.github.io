@@ -1,0 +1,121 @@
+{
+"problem": "A node should learn something: is this account a fraud? You give the model its features. It overlooks that all five neighbours are known fraudsters. Hand-build a column \"share of flagged neighbours\"? And \"of neighbours of neighbours\"? And weighted by amount?\n\nEach such column is work and a guess. Better: let each node **ask its neighbours**, with a rule that is learned. And to hear further, ask again, with the answers of the first round.",
+"hand": {
+"title": "Three friends in a row: A–B–C. Values $a = 4$, $b = 0$, $c = 8$. Rule: new = average of the neighbours (with yourself).",
+"rows": [
+[
+"B hears.",
+"$(4 + 0 + 8)/3 = 4$",
+""
+],
+[
+"A hears (only B and itself).",
+"$(4 + 0)/2 = 2$",
+""
+],
+[
+"C.",
+"$(0 + 8)/2 = 4$",
+""
+],
+[
+"After round 1.",
+"$2, 4, 4$",
+""
+],
+[
+"Round 2.",
+"A $3$, B $10/3 = 3.33$, C $4$",
+"A has now heard of C, through B."
+],
+[
+"Round 10.",
+"All about $3.4$",
+"Everything becomes the same: *over-smoothing*."
+],
+[
+"How many rounds until A hears C?",
+"$2$",
+"The distance."
+]
+]
+},
+"derive": {
+"title": "Why does the neighbour average need the square root?",
+"rows": [
+[
+"$$h_i' = \\sum_{j \\in N(i)}h_j$$",
+"Plain sum: a hub with 1,000 neighbours gets numbers 1,000 times larger."
+],
+[
+"$$h_i' = \\frac{1}{d_i}\\sum_jh_j$$",
+"Mean: scale is fine, but now an important hub counts as little as a leaf."
+],
+[
+"$$h_i' = \\frac{1}{\\sqrt{d_i}}\\sum_j\\frac{h_j}{\\sqrt{d_j}}$$",
+"Compromise: both sides normalised. The matrix stays symmetric."
+],
+[
+"$$\\hat A = D^{-1/2}(A + I)D^{-1/2}, \\quad \\lambda \\in [-1, 1]$$",
+"Its eigenvalues are bounded, so repeated application neither explodes nor dies."
+],
+[
+"$$H' = \\sigma(\\hat AHW)$$",
+"That is the graph convolution (Kipf and Welling)."
+]
+]
+},
+"breaks": [
+[
+"Too many layers",
+"All nodes alike, accuracy falls",
+"2 to 3 layers, residuals, jumping knowledge"
+],
+[
+"Hub with a million neighbours",
+"Memory explodes",
+"Sample neighbours (GraphSAGE)"
+],
+[
+"Links mean different things",
+"All averaged together",
+"Heterogeneous GNN"
+],
+[
+"Graph structure is wrong or noisy",
+"Model learns noise",
+"Clean it, learn the structure, attention"
+]
+],
+"beliefs": [
+[
+"More layers see more of the graph, so they are better.",
+"After 3 to 4 the information of all nodes is mixed. The usual depth is 2."
+],
+[
+"A GNN understands the graph.",
+"It computes a function of the neighbourhood. Which structures it can tell apart is limited."
+]
+],
+"work": {
+"code": "import torch, torch.nn as nn, numpy as np, networkx as nx\ntorch.manual_seed(0); G = nx.karate_club_graph(); n = 34\nA = torch.tensor(nx.to_numpy_array(G)) + torch.eye(n); d = A.sum(1); Ah = (A / d.sqrt()[:, None] / d.sqrt()[None]).float()\ny = torch.tensor([G.nodes[i][\"club\"] == \"Officer\" for i in G]).long(); X = torch.eye(n)\nknown = torch.zeros(n, dtype=bool); known[[0, 33]] = True                               # only the trainer and the president are labelled\nclass GCN(nn.Module):\n    def __init__(s, L, h=16): super().__init__(); s.l = nn.ModuleList([nn.Linear(n if i == 0 else h, h if i < L - 1 else 2) for i in range(L)])\n    def forward(s, x):\n        for i, lay in enumerate(s.l): x = Ah @ lay(x); x = torch.relu(x) if i < len(s.l) - 1 else x\n        return x\nfor L in (1, 2, 3, 8):\n    torch.manual_seed(0); m = GCN(L); o = torch.optim.Adam(m.parameters(), .05, weight_decay=5e-4)\n    for _ in range(120): l = nn.functional.cross_entropy(m(X)[known], y[known]); o.zero_grad(); l.backward(); o.step()\n    with torch.no_grad(): p = m(X); h = torch.relu(p).numpy()\n    print(f\"{L} layers: {(p.argmax(1) == y).float().mean():.0%} of all 34 right, from 2 labels | how different the nodes still are: {np.std(h):.2f}\")",
+"out": "1 layers: 97% of all 34 right, from 2 labels | how different the nodes still are: 0.56\n2 layers: 97% of all 34 right, from 2 labels | how different the nodes still are: 1.02\n3 layers: 97% of all 34 right, from 2 labels | how different the nodes still are: 1.22\n8 layers: 56% of all 34 right, from 2 labels | how different the nodes still are: 1.03"
+},
+"say": {
+"text": "A graph neural network computes a vector for each node by repeatedly aggregating the vectors of its neighbours and transforming them with learned weights. After k rounds a node has seen everything within distance k. The same weights are used everywhere, so the model works on graphs of any size and shape.\n\nThe common variants differ in the aggregation: GCN uses a normalised average, GraphSAGE samples neighbours and concatenates, GAT learns attention weights. The main practical limits are over-smoothing with depth and hubs with huge neighbourhoods.",
+"more": [
+[
+"Why do deep GNNs get worse?",
+"Repeated averaging makes all node vectors converge, so they lose their individuality."
+],
+[
+"How do you train on a huge graph?",
+"Sample a few neighbours per layer, or cut the graph into clusters and train on them."
+],
+[
+"Transductive or inductive?",
+"Transductive needs the whole graph at training time. Inductive learns a rule that also works on unseen nodes, which is what production needs."
+]
+]
+}
+}

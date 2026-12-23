@@ -1,0 +1,116 @@
+{
+"problem": "You want to recommend people to each other. A network of 34 or a million does not fit into any model that expects numbers. Make a column for every possible friend? A million columns, nearly all zero, and whoever has no friend in common with you is exactly as far away as someone on another continent.\n\nWhat we want: a short list of numbers per person, so that people who belong together are close. And we have no labels. What tells us who belongs together? **Who can be reached from whom.**",
+"hand": {
+"title": "A short walk through the club, and what it teaches.",
+"rows": [
+[
+"Start at person 1 with 16 friends. Chance of a particular one.",
+"$1/16$",
+""
+],
+[
+"From there, person 3 with 10 friends, back to 1?",
+"$1/10$",
+"A walk likes to return to hubs."
+],
+[
+"Window 5: how many pairs does a walk of 60 steps give?",
+"About $60 \\times 5 = 300$",
+""
+],
+[
+"Chance that two people appear in the same window.",
+"High within a group, low between groups",
+""
+],
+[
+"The model learns: make $u \\cdot v$ large for such pairs.",
+"And small for random pairs",
+""
+],
+[
+"How many numbers for 34 people, 16 dimensions?",
+"$34 \\times 16 = 544$",
+"Instead of a matrix with 1,156 entries, and it generalises."
+]
+]
+},
+"derive": {
+"title": "Why does a random walk bring out the groups?",
+"rows": [
+[
+"$$p_t = P^tp_0$$",
+"Where am I after t steps? P is the transition matrix."
+],
+[
+"$$P = D^{-1}A$$",
+"One step: to a neighbour at random."
+],
+[
+"$$P = \\sum_i\\lambda_iv_iw_i^\\top$$",
+"Decompose into eigenvectors."
+],
+[
+"$$P^t \\approx \\pi + \\lambda_2^tv_2(\\dots)$$",
+"Large t: only the stationary distribution is left plus the slowest mode."
+],
+[
+"$$v_2 \\text{ separates the groups}$$",
+"And that one is exactly the direction along which the network falls apart. So a short walk sees the groups, a long one only the degrees."
+]
+]
+},
+"breaks": [
+[
+"A new node",
+"Has no embedding",
+"GraphSAGE: learn a *rule*, not a table"
+],
+[
+"Only structure, no content",
+"Text and attributes unused",
+"GNN"
+],
+[
+"Two graphs, two trainings",
+"Coordinates do not match",
+"Common training, or alignment"
+],
+[
+"Hub nodes",
+"Every walk ends up there",
+"Normalise, negative sampling by degree"
+]
+],
+"beliefs": [
+[
+"Node2vec understands the network.",
+"It only counts who appears near whom in walks, like word2vec with words."
+],
+[
+"The numbers have a meaning.",
+"Rotate them all, and nothing changes. Only distances count."
+]
+],
+"work": {
+"code": "import numpy as np, networkx as nx\nG = nx.karate_club_graph(); rng = np.random.default_rng(0); nodes = list(G)\ndef walks(p=1, q=1, n=10, length=40):                                          # node2vec: p back, q away\n    out = []\n    for _ in range(n):\n        for s in nodes:\n            w = [s]\n            for _ in range(length - 1):\n                cur = w[-1]; nb = list(G[cur])\n                if len(w) == 1: w.append(rng.choice(nb)); continue\n                prev = w[-2]; wt = [1 / p if x == prev else 1 if G.has_edge(prev, x) else 1 / q for x in nb]\n                w.append(rng.choice(nb, p=np.array(wt) / sum(wt)))\n            out.append(w)\n    return out\ndef embed(ws, d=16, win=5, epochs=4, lr=.03):\n    U, V = rng.normal(0, .1, (34, d)), rng.normal(0, .1, (34, d))\n    for _ in range(epochs):\n        for w in ws:\n            for i, a in enumerate(w):\n                for b in w[max(0, i - win):i + win + 1]:\n                    if a == b: continue\n                    for t, c in [(1, b)] + [(0, int(rng.integers(34))) for _ in range(5)]:\n                        g = (1 / (1 + np.exp(-U[a] @ V[c])) - t) * lr; U[a], V[c] = U[a] - g * V[c], V[c] - g * U[a]\n    return U / np.linalg.norm(U, axis=1, keepdims=True)\ntrue = np.array([G.nodes[i][\"club\"] == \"Officer\" for i in nodes])\nfor p, q, name in ((1, 1, \"plain walk\"), (1, .5, \"roaming (q = 0.5)\"), (1, 2, \"staying close (q = 2)\")):\n    U = embed(walks(p, q)); from sklearn.cluster import KMeans\n    print(f\"{name:20}: groups found agree with the real split in {max(np.mean((KMeans(2, n_init=10, random_state=0).fit_predict(U) == true) == s) for s in (0, 1)):.0%} of people\")",
+"out": "plain walk          : groups found agree with the real split in 97% of people\nroaming (q = 0.5)   : groups found agree with the real split in 88% of people\nstaying close (q = 2): groups found agree with the real split in 97% of people"
+},
+"say": {
+"text": "Node embeddings give every node a short vector so that nodes close in the graph are close in the vector space. DeepWalk and node2vec run random walks, treat them as sentences, and train a skip-gram model. Node2vec has two knobs that make the walk stay nearby or roam, which brings out communities or roles.\n\nThey need no labels and work well for recommendations and link prediction. Their limits: new nodes have no vector, node features are unused, and the coordinates of two separate runs are not comparable. Graph neural networks fix the first two.",
+"more": [
+[
+"How do you predict a link from them?",
+"Score it by the dot product of the two vectors, trained against random non-edges."
+],
+[
+"What is the link to matrix factorisation?",
+"DeepWalk approximately factorises a matrix of walk probabilities."
+],
+[
+"What is the difference between structural and community similarity?",
+"Two hubs in different towns have the same *role* but no shared neighbours. BFS-like walks catch roles, DFS-like ones catch communities."
+]
+]
+}
+}
