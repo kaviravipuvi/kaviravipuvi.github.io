@@ -1,37 +1,33 @@
 ---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
 ---
-<figure class="figure" data-fig="overfit">
-  <div class="controls">
-    <label>Flexibility <input type="range" data-k="d" min="1" max="12" value="1" /> <output></output></label>
-    <label><input type="checkbox" data-k="show" checked /> Show new points</label>
-  </div>
+<Fig name="overfit" title="Fit a curve to 10 noisy points">
+  <Fragment slot="controls">
+    <Slide k="d" label="Flexibility (degree)" min={0} max={9} value={1} />
+  </Fragment>
   <div class="panels">
-    <svg class="half" data-a viewBox="0 0 420 320" role="img" aria-label="A curve fitted to 15 points"></svg>
-    <svg class="half" data-b viewBox="0 0 420 320" role="img" aria-label="Error on training points and new points for each level of flexibility"></svg>
+    <svg class="half" data-a viewBox="0 0 420 340" role="img" aria-label="Ten points, the true curve and the fitted curve"></svg>
+    <svg class="half" data-b viewBox="0 0 420 340" role="img" aria-label="Error on the ten points and on new points, for each degree"></svg>
   </div>
-  <p class="says" data-says aria-live="polite"></p>
-  <figcaption>Green points were used to fit the curve. Gold points are new, and the curve never saw them. Flexibility is the degree of the polynomial.</figcaption>
-</figure>
+</Fig>
 <script>
-  import { figure, controls, path, text, clamp, C } from '../../lib/fig.js';
-  import { curveData, fitPoly, rmse, GRID } from '../../lib/models.js';
+  import { figure, controls, chart, legend, path, dot, clamp, C } from '../../lib/fig.js';
+  import { rng, gauss, fitPoly, rmse } from '../../lib/models.js';
   figure('overfit', (el, $) => {
-    const seen = curveData(15, 2, 0.8), fresh = curveData(60, 102, 0.8), X = (x) => 15 + x * 39, Y = (y) => 300 - y * 26;
-    const all = Array.from({ length: 12 }, (_, i) => { const f = fitPoly(seen, i + 1); return { f, a: rmse(f, seen), b: rmse(f, fresh) }; });
-    const best = all.reduce((m, r, i) => (r.b < all[m].b ? i : m), 0) + 1;
-    const [v] = controls(el, () => draw());
+    const r = rng(84), f = (x) => Math.sin(2 * Math.PI * x);
+    const seen = Array.from({ length: 10 }, (_, i) => ({ x: (i / 9) * 10, y: f(i / 9) + 0.25 * gauss(r) })), fresh = Array.from({ length: 100 }, () => { const x = r(); return { x: x * 10, y: f(x) + 0.25 * gauss(r) }; });
+    const all = Array.from({ length: 10 }, (_, d) => { const g = d ? fitPoly(seen, d) : ((m) => () => m)(seen.reduce((s, p) => s + p.y, 0) / 10); return { g, a: rmse(g, seen), b: rmse(g, fresh) }; });
+    legend(el, [['The 10 points we learn from', C.main], ['Our fitted curve', C.ink, 'line'], ['True pattern (hidden from the model)', C.grey, 'dash'], ['Error on those 10 points', C.main, 'line'], ['Error on new points', C.gold, 'line']]);
+    const A = chart({ w: 420, h: 340, l: 40, x: [0, 1], y: [-1.6, 1.6], xl: 'Input x', yl: 'Output y', xt: [0, 0.5, 1], yt: [-1, 0, 1] });
+    const B = chart({ w: 420, h: 340, l: 44, x: [0, 9], y: [0, 1.4], xl: 'Flexibility (degree)', yl: 'Typical error', xt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], yt: [0, 0.4, 0.8, 1.2] });
+    const xs = Array.from({ length: 161 }, (_, i) => i / 160), [v] = controls(el, () => draw());
     function draw() {
-      const now = all[v.d - 1];
-      let s = v.show ? fresh.map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4" fill="${C.gold}" opacity=".6"/>`).join('') : '';
-      s += `<path d="${path(GRID.map((x) => [X(x), Y(clamp(now.f(x), -0.7, 12.3))]))}" fill="none" stroke="${C.ink}" stroke-width="3.5"/>`;
-      s += seen.map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="7" fill="${C.green}"/>`).join('');
-      $('[data-a]').innerHTML = s;
-      const x = (i) => 45 + i * 31, y = (e) => 280 - Math.min(e, 3.2) * 76;
-      $('[data-b]').innerHTML = `<rect x="${x(v.d - 1) - 14}" y="24" width="28" height="256" fill="${C.ink}" opacity=".08"/><path d="M28 24V280H405" fill="none" stroke="${C.ink}"/>`
-        + `<path d="${path(all.map((r, i) => [x(i), y(r.a)]))}" fill="none" stroke="${C.green}" stroke-width="4"/><path d="${path(all.map((r, i) => [x(i), y(r.b)]))}" fill="none" stroke="${C.gold}" stroke-width="4"/>`
-        + text(34, 18, 'Error') + text(250, 266, 'training points') + text(130, 150, 'new points') + text(30, 304, 'simple') + text(402, 304, 'flexible', 'text-anchor="end"');
-      $('[data-says]').textContent = (v.d < 4 ? 'Too simple. It misses the pattern everywhere. This is underfitting.' : v.d <= best + 1 ? 'About right. It follows the pattern and ignores the noise.' : 'Too flexible. It chases single points and fails on new ones. This is overfitting.')
-        + ` Error on training points ${now.a.toFixed(2)}, on new points ${now.b.toFixed(2)}.`;
+      const m = all[v.d];
+      $('[data-a]').innerHTML = A.base + `<path d="${path(xs.map((x) => [A.X(x), A.Y(f(x))]))}" fill="none" stroke="${C.grey}" stroke-width="2.5" stroke-dasharray="7 5"/><path d="${path(xs.map((x) => [A.X(x), A.Y(clamp(m.g(x * 10), -1.65, 1.65))]))}" fill="none" stroke="${C.ink}" stroke-width="3.5"/>` + seen.map((p) => dot(A.X(p.x / 10), A.Y(p.y), 7, C.main)).join('');
+      const curve = (k, c) => `<path d="${path(all.map((q, d) => [B.X(d), B.Y(Math.min(1.4, q[k]))]))}" fill="none" stroke="${c}" stroke-width="3.5"/>` + dot(B.X(v.d), B.Y(Math.min(1.4, m[k])), 8, c);
+      $('[data-b]').innerHTML = B.base + curve('a', C.main) + curve('b', C.gold);
+      $('[data-says]').textContent = (v.d < 3 ? 'Underfitting. The curve is too stiff to follow the pattern.' : v.d < 7 ? 'About right. The curve follows the pattern, not the noise.' : 'Overfitting. The curve bends to touch every point and misses the pattern in between.') + ` Error on the 10 points: ${m.a.toFixed(2)}. Error on new points: ${m.b.toFixed(2)}.`;
     }
     draw();
   });

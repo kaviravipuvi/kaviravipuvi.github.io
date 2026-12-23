@@ -10,6 +10,7 @@ export default defineConfig({
   integrations: [mdx()],
   // Addresses from the first version of the site.
   redirects: {
+    '/topics/fitting-a-line': '/topics/linear-regression/',
     '/guides': '/topics/',
     '/notes': '/topics/',
     '/guides/reinforcement-learning': '/topics/reinforcement-learning/',

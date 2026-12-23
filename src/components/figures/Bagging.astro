@@ -1,42 +1,30 @@
 ---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
 ---
-<figure class="figure" data-fig="bagging">
-  <div class="controls">
+<Fig name="bagging" title="Learn the shape of a day's electricity demand from 45 noisy readings" alt="Jagged predictions from single trees and their smoother average">
+  <Fragment slot="controls">
     <button class="btn" type="button" data-play>Grow 60 trees</button>
-    <label>Trees <input type="range" data-k="n" min="1" max="60" value="1" /> <output></output></label>
-    <button class="btn plain" type="button" data-new>New data</button>
-  </div>
-  <svg viewBox="0 0 640 340" role="img" aria-label="Jagged predictions from single trees and their smoother average"></svg>
-  <p class="says" data-says aria-live="polite"></p>
-  <figcaption>Dots are noisy measurements. Thin grey lines are single trees. Green is their average. Dashed gold is the true pattern, which the trees never see.</figcaption>
-</figure>
+    <Slide k="n" label="Trees" min={1} max={60} value={1} />
+  </Fragment>
+</Fig>
 <script>
-  import { figure, controls, whileVisible, path, C } from '../../lib/fig.js';
+  import { figure, controls, whileVisible, chart, legend, path, dot, C } from '../../lib/fig.js';
   import { curveData, bag, average, errorOnTruth, truth, GRID } from '../../lib/models.js';
   figure('bagging', (el, $) => {
-    const X = (x) => 15 + x * 61, Y = (y) => 330 - y * 29;
-    let seed = 3, data, trees, play = false, t = 0;
-    const make = () => { data = curveData(45, seed); trees = bag(data, 60, seed + 50); draw(); };
-    const [v, set] = controls(el, () => { play = false; draw(); });
-    const curve = (ys) => path(ys.map((y, i) => [X(GRID[i]), Y(y)]));
+    const data = curveData(45, 3, 0.9), trees = bag(data, 60, 53), c = chart({ x: [0, 24], y: [10, 95], xl: 'Hour of the day', yl: 'Demand (GW)', xt: [0, 6, 12, 18, 24], yt: [20, 40, 60, 80] });
+    legend(el, [['Noisy reading', C.ink], ['A single tree', C.grey, 'line'], ['Average of all trees so far', C.main, 'line'], ['True demand (hidden)', C.gold, 'dash']]);
+    let play = false, t = 0;
+    const [v, set] = controls(el, () => { play = false; draw(); }), curve = (ys) => path(ys.map((y, i) => [c.X(GRID[i] * 2.4), c.Y(y * 10)]));
+    const one = trees.reduce((q, k) => q + errorOnTruth(k), 0) / 60;
     function draw() {
       const used = trees.slice(0, v.n), avg = average(used);
-      let s = '';
-      if (v.n > 1) used.slice(-14).forEach((c) => { s += `<path d="${curve(c)}" fill="none" stroke="#8b938d" opacity=".35"/>`; });
-      data.forEach((p) => { s += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4.5" fill="${C.ink}" opacity=".55"/>`; });
-      s += `<path d="${curve(GRID.map(truth))}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-dasharray="8 6"/>`;
-      s += `<path d="${curve(avg)}" fill="none" stroke="${C.green}" stroke-width="4.5" stroke-linejoin="round"/>`;
-      $('svg').innerHTML = s;
-      const one = trees.reduce((q, c) => q + errorOnTruth(c), 0) / trees.length;
-      $('[data-says]').textContent = `A typical single tree misses the true pattern by ${one.toFixed(2)}. ${v.n === 1 ? 'This one' : `The average of these ${v.n}`} misses by ${errorOnTruth(avg).toFixed(2)}.`;
+      $('[data-main]').innerHTML = c.base + (v.n > 1 ? used.slice(-12).map((k) => `<path d="${curve(k)}" fill="none" stroke="${C.grey}" stroke-width="1.2" opacity=".55"/>`).join('') : '') + data.map((p) => dot(c.X(p.x * 2.4), c.Y(p.y * 10), 4.5, C.ink, 'opacity=".75"')).join('')
+        + `<path d="${curve(GRID.map(truth))}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-dasharray="8 6"/><path d="${curve(avg)}" fill="none" stroke="${C.main}" stroke-width="4.5" stroke-linejoin="round"/>`;
+      $('[data-says]').textContent = v.n === 1 ? `One tree. It jumps to chase single readings. A typical single tree is off by ${(one * 10).toFixed(1)} GW.` : `The average of ${v.n} trees is off by ${(errorOnTruth(avg) * 10).toFixed(1)} GW. A typical single tree is off by ${(one * 10).toFixed(1)} GW.`;
     }
     $('[data-play]').addEventListener('click', () => { set('n', 1); play = true; t = 0; draw(); });
-    $('[data-new]').addEventListener('click', () => { seed++; make(); });
-    whileVisible(el, (dt) => {
-      if (!play || (t += dt) < 0.09) return;
-      t = 0; set('n', v.n + 1); draw();
-      if (v.n >= 60) play = false;
-    });
-    make();
+    whileVisible(el, (dt) => { if (!play || (t += dt) < 0.09) return; t = 0; set('n', v.n + 1); draw(); if (v.n >= 60) play = false; });
+    draw();
   });
 </script>

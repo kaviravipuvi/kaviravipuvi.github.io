@@ -1,0 +1,33 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="pca" title="Describe 150 iris petals with one number instead of two" box="0 0 600 330" alt="Petals by length and width, dropped onto a line that can be turned">
+  <Fragment slot="controls">
+    <Slide k="a" label="Turn the line" min={-80} max={90} value={-30} unit="°" />
+    <button class="btn" type="button" data-best>Find the best line</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, calm, C } from '../../lib/fig.js';
+  import { kept, bestAngle } from '../../lib/models.js';
+  import data from '../../data/classics.json';
+  figure('pca', (el, $) => {
+    const p = data.iris.map(([x, y]) => ({ x, y })), mx = p.reduce((s, q) => s + q.x, 0) / 150, my = p.reduce((s, q) => s + q.y, 0) / 150;
+    const c = chart({ h: 330, x: [0, 7.4], y: [-0.4, 2.95], xl: 'Petal length (cm)', yl: 'Petal width (cm)', xt: [0, 1, 2, 3, 4, 5, 6, 7], yt: [0, 1, 2] });
+    legend(el, [['One petal', C.main], ['The line we keep', C.gold, 'line'], ['Where the petal lands on the line', C.gold], ['What is lost', C.red, 'line']]);
+    const best = (bestAngle(p) * 180) / Math.PI, [v, set] = controls(el, () => draw());
+    function draw(deg = v.a) {
+      const t = (deg * Math.PI) / 180, C1 = Math.cos(t), S1 = Math.sin(t), on = p.map((q) => { const d = (q.x - mx) * C1 + (q.y - my) * S1; return [mx + d * C1, my + d * S1]; });
+      const R = Math.min(Math.abs(C1) > 1e-3 ? 3.6 / Math.abs(C1) : 99, Math.abs(S1) > 1e-3 ? 1.5 / Math.abs(S1) : 99);
+      $('[data-main]').innerHTML = c.base + seg(c.X(mx - R * C1), c.Y(my - R * S1), c.X(mx + R * C1), c.Y(my + R * S1), C.gold, 3) + p.map((q, i) => seg(c.X(q.x), c.Y(q.y), c.X(on[i][0]), c.Y(on[i][1]), C.red, 1, 'opacity=".55"')).join('') + p.map((q) => dot(c.X(q.x), c.Y(q.y), 4.2, C.main)).join('') + on.map((q) => dot(c.X(q[0]), c.Y(q[1]), 2.6, C.gold)).join('');
+      const k = kept(p, t) * 100;
+      $('[data-says]').textContent = `This line keeps ${k.toFixed(k > 98 ? 1 : 0)}% of the spread.` + (Math.abs(deg - best) < 1 ? ' It is the best possible line: the first principal component. One number now does the work of two.' : ' Turn it until the red lines are as short as possible.');
+    }
+    $('[data-best]').addEventListener('click', () => {
+      const from = v.a, t0 = performance.now(), go = (t) => { const q = calm ? 1 : Math.max(0, Math.min(1, (t - t0) / 900)), a = from + (best - from) * q * q * (3 - 2 * q); set('a', Math.round(a)); draw(a); if (q < 1) requestAnimationFrame(go); };
+      requestAnimationFrame(go);
+    });
+    draw();
+  });
+</script>

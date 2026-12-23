@@ -1,19 +1,21 @@
 ---
 import '@fontsource-variable/schibsted-grotesk';
 import '@fontsource-variable/literata';
+import '@fontsource-variable/literata/wght-italic.css';
 import 'katex/dist/katex.min.css';
 import '../styles/global.css';
-import { getEssays } from '../lib/content';
+import Branch from '../components/Branch.astro';
+import { getEssays, getTree } from '../lib/content';
 
-const { title, description = 'Interactive lessons on AI, control, energy and finance by Kaviyarasan Ravichandran.' } = Astro.props;
+const { title, description = 'Interactive lessons on maths, statistics, AI, control, energy and finance by Kaviyarasan Ravichandran.', trail = [], current } = Astro.props;
 const name = 'Kaviyarasan Ravichandran';
 const path = Astro.url.pathname;
-// Essays appears in the menu once the first essay is published.
+const tree = await getTree();
+const open = [...trail.map((t: any) => t.id), current];
 const links = [
-  ['Topics', '/topics/'],
-  ...((await getEssays()).length ? [['Essays', '/essays/']] : []),
   ['Revise', '/revise/'],
   ['Interview', '/interview/'],
+  ...((await getEssays()).length ? [['Essays', '/essays/']] : []),
   ['Search', '/search/'],
 ];
 const fullTitle = title ? `${title} | ${name}` : name;
@@ -31,24 +33,48 @@ const fullTitle = title ? `${title} | ${name}` : name;
     <meta property="og:type" content="website" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
-  <body>
+  <body data-subject={trail[0]?.id}>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="site-head">
-      <div class="wrap">
+    <header class="side">
+      <div class="side-top">
         <a class="site-name" href="/">{name}</a>
-        <nav aria-label="Main">
-          {links.map(([label, href]) => (
-            <a href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</a>
-          ))}
+        <button class="menu" type="button" aria-expanded="false" aria-controls="tree">Topics</button>
+      </div>
+      <div class="side-body" id="tree">
+        <nav class="tools" aria-label="Main">
+          {links.map(([label, href]) => <a href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</a>)}
         </nav>
+        <nav class="tree" aria-label="Topics">
+          {tree.map((n) => <Branch node={n} open={open} current={current} top />)}
+        </nav>
+        <p class="side-foot"><a href="https://github.com/kaviravipuvi">GitHub</a></p>
       </div>
     </header>
     <main id="main"><slot /></main>
-    <footer class="site-foot">
-      <div class="wrap small muted">
-        <span>{name}, Bangalore</span>
-        <a href="https://github.com/kaviravipuvi">GitHub</a>
-      </div>
-    </footer>
+    <script>
+      const menu = document.querySelector('.menu')!;
+      menu.addEventListener('click', () => {
+        const open = document.body.classList.toggle('menu-open');
+        menu.setAttribute('aria-expanded', String(open));
+        menu.textContent = open ? 'Close' : 'Topics';
+      });
+      // Keep the current lesson in view inside the sidebar.
+      const side = document.querySelector<HTMLElement>('.side')!;
+      const here = side.querySelector<HTMLElement>('.tree [aria-current]');
+      if (here && here.offsetTop > side.clientHeight - 120) side.scrollTop = here.offsetTop - side.clientHeight / 2;
+      // Tick the lessons you have marked as learned. Saved only in this browser.
+      let done: string[] = [];
+      try { done = JSON.parse(localStorage.getItem('learned') || '[]'); } catch {}
+      const paint = () => document.querySelectorAll<HTMLElement>('[data-lesson]').forEach((a) => a.classList.toggle('done', done.includes(a.dataset.lesson!)));
+      const mark = document.querySelector<HTMLButtonElement>('[data-mark]');
+      const label = () => { if (mark) { const on = done.includes(mark.dataset.mark!); mark.textContent = on ? 'Learned. Undo?' : 'Mark as learned'; mark.classList.toggle('plain', on); } };
+      mark?.addEventListener('click', () => {
+        const id = mark.dataset.mark!;
+        done = done.includes(id) ? done.filter((x) => x !== id) : [...done, id];
+        try { localStorage.setItem('learned', JSON.stringify(done)); } catch {}
+        paint(); label();
+      });
+      paint(); label();
+    </script>
   </body>
 </html>

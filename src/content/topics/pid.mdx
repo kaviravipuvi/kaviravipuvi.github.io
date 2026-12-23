@@ -1,14 +1,13 @@
 ---
-title: PID controllers
-summary: Fly a drone with three sliders. Each one fixes a problem the last one leaves behind.
-in: control
-order: 1
+title: "PID control"
+summary: "Three simple reactions that can hold a drone in the air."
 date: 2026-12-23
 remember:
-  - "P reacts to the error now, I to the error that has built up, D to how fast it changes."
-  - "P alone often stops short. I closes the gap. D calms the swinging."
-  - "Watch for windup when the actuator is already at its limit."
-example: "Driving to a stop line: brake harder when far too fast, ease off as you slow, press more on a slope."
+  - "P reacts to the error now, I to the error so far, D to how fast it changes."
+  - "P alone stops short. I closes the gap. D calms the bouncing."
+  - "Watch for windup when the motors are already at their limit."
+example: "With P = 4 the drone hovers 2.45 m too low, because P needs an error to produce the 9.8 of thrust that beats gravity."
+source: "PID control is covered in Åström and Murray, Feedback Systems (free online). The drone is a simple simulation made for this page."
 questions:
   - q: What do the P, I and D terms each do?
     a: P reacts to the error now. I adds up past error, so it removes a steady offset. D reacts to how fast the error is changing, so it damps the motion and reduces overshoot.
@@ -20,32 +19,41 @@ questions:
     a: It reacts to change, so it amplifies sensor noise. A low-pass filter keeps the damping without the jitter.
 ---
 
+A drone should hover at **6 metres**. The controller can only read the height and set the motors. Nobody tells it about gravity. It reacts to one number: the **error**, how far it is from the target.
+
 <Pid />
 
 ## Try this
 
-1. **P only.** The drone stops well below the line. To beat gravity it needs thrust, and P only gives thrust while there is an error.
-2. **P and D.** Smooth now, but still too low.
-3. **All three.** The I part keeps adding up the leftover error until the drone reaches the line.
-4. **Too much I.** It keeps swinging above and below.
-5. Press **Push it down** with each setting and see which one recovers best.
+1. **P only.** Push harder the further away you are. It bounces, then stops too low.
+2. **Add D.** Ease off when closing in fast. No more bouncing, but it is still too low.
+3. **Add I.** Remember the error that stays. It slowly adds thrust until the gap is gone. Then press **Push it down**.
 
-## Three ways of looking at one error
+## What is going on
 
-| Term | Looks at | Fixes | Too much of it |
+Why does P stop too low? To hover, the motors must fight gravity all the time. But P gives thrust only when there **is** an error. So it settles where a small error remains.
+
+| | Looks at | Fixes | Too much of it |
 |---|---|---|---|
-| **P** | Now | Most of the distance | Swinging |
-| **I** | The past | The last stubborn gap | Slow, large swings |
-| **D** | Where it is heading | Overshoot | Jitter from noisy sensors |
+| **P** | The error now | Most of the distance | Bouncing |
+| **I** | The error so far | The last gap | Slow, large swings |
+| **D** | How fast it changes | Overshoot | Jitter from noisy sensors |
+
+<Maths>
 
 $$
-u = K_p\, e + K_i \int e \, dt + K_d \frac{de}{dt}
+u(t) = K_p\,e(t) + K_i \int_0^t e(\tau)\,d\tau + K_d\,\frac{de}{dt}
 $$
 
-## Everyday example
+With P only, hovering needs $K_p e = 9.8$ per kilogram. For $K_p = 4$ the drone stops $9.8/4 = 2.45$ metres too low, which is what you see.
 
-Driving to a stop line, you brake harder when far too fast (P), ease off as the car slows (D), and press a little more if the road slopes and you keep rolling (I).
+In code, one step looks like this:
 
-## Where it struggles
+```python
+error = target - height
+integral += error * dt
+derivative = (error - last_error) / dt
+thrust = Kp * error + Ki * integral + Kd * derivative
+```
 
-PID only reacts. It cannot know that electricity gets expensive at 17:00. For that you need a controller that looks ahead, which is **MPC**.
+</Maths>

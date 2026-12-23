@@ -1,6 +1,8 @@
-// Shared helpers for interactive figures.
-export const C = { green: '#1b5f41', deep: '#134731', gold: '#b88c29', brown: '#6b4f0f', ink: '#161b1d', muted: '#5d665f', line: '#d9d8d0', red: '#a8452f', blue: '#2b6590', purple: '#6b4c8a' };
-export const SET = [C.green, C.gold, C.blue, C.red, C.purple];
+// Shared helpers for interactive figures. Figures sit on a dark panel.
+const bright = getComputedStyle(document.body).getPropertyValue('--bright').trim() || '#6fe3a8';
+// "main" is the bright colour of the subject the page belongs to.
+export const C = { main: bright, gold: '#f5bd4f', ink: '#eef3ef', muted: '#a9b8b1', line: '#3d4b4f', red: '#ff7566', blue: '#7db4ff', purple: '#c6a5ff', grey: '#7f8d88', panel: '#11191c' };
+export const SET = [C.main, C.gold, C.blue, C.red, C.purple];
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Run setup on every copy of a figure. */
@@ -54,4 +56,24 @@ export function draggable(svg, move) {
 
 export const path = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 export const text = (x, y, s, o = '') => `<text x="${x}" y="${y}" font-size="14" fill="${C.muted}" ${o}>${s}</text>`;
+export const dot = (x, y, r, fill, o = '') => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${fill}" ${o}/>`;
+export const seg = (x1, y1, x2, y2, col, w = 2, o = '') => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${w}" ${o}/>`;
+/** A round handle with a larger invisible area, so it is easy to grab on a phone. */
+export const grip = (id, x, y, col, r = 9) => `<g data-drag="${id}" class="grab"><circle cx="${x}" cy="${y}" r="24" fill="transparent"/><circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="${C.panel}" stroke-width="2"/></g>`;
 export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/** Axes with ticks and names. Returns x and y scales, and the drawing of the axes. */
+export function chart({ w = 600, h = 360, x, y, xl, yl, xt = [], yt = [], l = 58, b = 58, t = 38, r = 18, fx = String, fy = String }) {
+  const X = (v) => l + ((v - x[0]) / (x[1] - x[0])) * (w - l - r), Y = (v) => h - b - ((v - y[0]) / (y[1] - y[0])) * (h - b - t);
+  let base = yt.map((v) => seg(l, Y(v), w - r, Y(v), C.line, 1) + text(l - 9, Y(v) + 5, fy(v), 'text-anchor="end"')).join('');
+  base += xt.map((v) => text(X(v), h - b + 21, fx(v), `text-anchor="${v === x[1] && fx(v).length > 4 ? 'end' : 'middle'}"`)).join('') + seg(l, h - b, w - r, h - b, C.grey, 1.5);
+  base += text((l + w - r) / 2, h - 8, xl, 'text-anchor="middle" class="axis"') + text(4, 18, yl, 'class="axis"');
+  return { X, Y, base };
+}
+/** Fill the legend. items: [name, colour, 'dot' | 'line' | 'dash' | 'box' | 'ring'] */
+export function legend(el, items) {
+  el.querySelector('[data-legend]').innerHTML = items.map(([name, col, kind = 'dot']) => {
+    const m = { dot: dot(12, 8, 6, col), ring: dot(12, 8, 5, C.panel, `stroke="${col}" stroke-width="3"`), line: seg(0, 8, 24, 8, col, 4), dash: seg(0, 8, 24, 8, col, 3, 'stroke-dasharray="6 4"'), box: `<rect x="3" y="1" width="18" height="14" fill="${col}"/>` }[kind];
+    return `<li><svg viewBox="0 0 24 16" aria-hidden="true">${m}</svg>${name}</li>`;
+  }).join('');
+}

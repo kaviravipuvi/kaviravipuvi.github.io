@@ -1,0 +1,37 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dice" title="Roll some dice and write down the average. Repeat 1,000 times." alt="Histogram of dice averages forming a bell shape">
+  <Fragment slot="controls">
+    <Slide k="n" label="Dice in each roll" min={1} max={30} value={1} />
+    <button class="btn" type="button" data-go>Roll 1,000 times</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, chart, legend, path, C } from '../../lib/fig.js';
+  import { normal } from '../../lib/models.js';
+  figure('dice', (el, $) => {
+    let bins = {}, total = 0, todo = 0;
+    legend(el, [['How often each average came up', C.main, 'box'], ['The bell curve that theory predicts', C.gold, 'line']]);
+    const c = chart({ x: [0.6, 6.4], y: [0, 1], xl: 'Average of the dice', yl: 'How often', xt: [1, 2, 3, 4, 5, 6] });
+    const clear = () => { bins = {}; total = todo = 0; draw(); };
+    const [v] = controls(el, clear);
+    function draw() {
+      const w = Math.max(1 / v.n, 0.1), sd = Math.sqrt(35 / 12 / v.n), peak = Math.max(normal(0, 0, sd) * w * 1.25, 0.24);
+      let s = c.base;
+      for (const [k, q] of Object.entries(bins)) { const x = 3.5 + (k - 0.5) * w, y = q / total / peak; s += `<rect x="${c.X(x - w / 2) + 1}" y="${c.Y(Math.min(1, y))}" width="${c.X(w) - c.X(0) - 2}" height="${c.Y(0) - c.Y(Math.min(1, y))}" fill="${C.main}"/>`; }
+      if (v.n > 1) s += `<path d="${path(Array.from({ length: 141 }, (_, i) => 0.6 + i * (5.8 / 140)).map((x) => [c.X(x), c.Y((normal(x, 3.5, sd) * w) / peak)]))}" fill="none" stroke="${C.gold}" stroke-width="3.5"/>`;
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = !total ? `Ready to roll ${v.n} ${v.n === 1 ? 'die' : 'dice'} at a time.` : v.n === 1 ? `${total} rolls. One die gives a flat shape, because every number is equally likely.` : `${total} averages of ${v.n} dice. ${v.n < 4 ? 'A hump is forming.' : 'A bell shape.'} About 95% of averages fall between ${Math.max(1, 3.5 - 1.96 * sd).toFixed(1)} and ${Math.min(6, 3.5 + 1.96 * sd).toFixed(1)}.`;
+    }
+    $('[data-go]').addEventListener('click', () => { clear(); todo = 1000; });
+    whileVisible(el, () => {
+      if (!todo) return;
+      const w = Math.max(1 / v.n, 0.1);
+      for (let i = 0; i < 12 && todo; i++, todo--) { let t = 0; for (let j = 0; j < v.n; j++) t += 1 + Math.floor(Math.random() * 6); const k = Math.round((t / v.n - 3.5) / w + 0.5); bins[k] = (bins[k] || 0) + 1; total++; }
+      draw();
+    });
+    clear();
+  });
+</script>

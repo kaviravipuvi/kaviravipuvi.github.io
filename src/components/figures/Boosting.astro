@@ -1,44 +1,33 @@
 ---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
 ---
-<figure class="figure" data-fig="boosting">
-  <div class="controls">
+<Fig name="boosting" title="The same 45 readings, learned one small correction at a time" box="0 0 600 500" alt="Prediction after each round, with the remaining errors below">
+  <Fragment slot="controls">
     <button class="btn" type="button" data-play>Play the rounds</button>
-    <label>Rounds <input type="range" data-k="n" min="0" max="200" value="0" /> <output></output></label>
-    <label>Learning rate <input type="range" data-k="rate" data-dp="1" min="0.1" max="1" step="0.1" value="0.3" /> <output></output></label>
-  </div>
-  <svg viewBox="0 0 640 450" role="img" aria-label="Prediction after each boosting round, with the remaining errors below"></svg>
-  <p class="says" data-says aria-live="polite"></p>
-  <figcaption>Top: the prediction so far in green, the true pattern in dashed gold. Bottom: what is still wrong at each point. The next small tree is trained only on those errors.</figcaption>
-</figure>
+    <Slide k="n" label="Rounds" min={0} max={200} value={0} />
+  </Fragment>
+</Fig>
 <script>
-  import { figure, controls, whileVisible, path, text, C } from '../../lib/fig.js';
+  import { figure, controls, whileVisible, chart, legend, path, text, seg, dot, C } from '../../lib/fig.js';
   import { curveData, boost, errorOnTruth, truth, GRID } from '../../lib/models.js';
   figure('boosting', (el, $) => {
-    const X = (x) => 15 + x * 61, Y = (y) => 312 - y * 25;
-    const data = curveData(45, 4);
-    let steps, play = false;
-    const [v, set] = controls(el, (k) => { play = false; if (k === 'rate') steps = boost(data, 200, v.rate); draw(); });
-    steps = boost(data, 200, v.rate);
-    const curve = (ys) => path(ys.map((y, i) => [X(GRID[i]), Y(y)]));
+    const data = curveData(45, 3, 0.9), steps = boost(data, 200, 0.3), errs = steps.map((s) => errorOnTruth(s.curve) * 10), best = errs.indexOf(Math.min(...errs));
+    const c = chart({ h: 500, b: 200, x: [0, 24], y: [10, 95], xl: '', yl: 'Demand (GW)', yt: [20, 40, 60, 80] }), mid = 400;
+    legend(el, [['Noisy reading', C.ink], ['Prediction so far', C.main, 'line'], ['True demand (hidden)', C.gold, 'dash'], ['Error still left', C.red, 'box']]);
+    let play = false, t = 0;
+    const [v, set] = controls(el, () => { play = false; draw(); }), curve = (ys) => path(ys.map((y, i) => [c.X(GRID[i] * 2.4), c.Y(y * 10)]));
     function draw() {
       const now = steps[v.n];
-      let s = '';
-      data.forEach((p) => { s += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4.5" fill="${C.ink}" opacity=".55"/>`; });
-      s += `<path d="${curve(GRID.map(truth))}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-dasharray="8 6"/><path d="${curve(now.curve)}" fill="none" stroke="${C.green}" stroke-width="4.5"/>`;
-      s += `<line x1="15" x2="625" y1="390" y2="390" stroke="${C.ink}"/>` + text(15, 334, 'Still wrong by');
-      now.left.forEach((p) => { s += `<rect x="${X(p.x) - 3}" y="${390 - Math.max(0, p.y) * 13}" width="6" height="${Math.abs(p.y) * 13}" fill="${C.red}"/>`; });
-      $('svg').innerHTML = s;
-      const seen = Math.sqrt(now.left.reduce((q, p) => q + p.y * p.y, 0) / data.length), real = errorOnTruth(now.curve);
-      const errs = steps.map((x) => errorOnTruth(x.curve)), best = errs.indexOf(Math.min(...errs));
-      $('[data-says]').textContent = `Error on the training points: ${seen.toFixed(2)}. Distance from the true pattern: ${real.toFixed(2)}.` + (v.n > best + 15 ? ` It was closest at round ${best}. Since then it has mostly been learning noise.` : '');
+      let s = c.base + data.map((p) => dot(c.X(p.x * 2.4), c.Y(p.y * 10), 4.5, C.ink, 'opacity=".75"')).join('') + `<path d="${curve(GRID.map(truth))}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-dasharray="8 6"/><path d="${curve(now.curve)}" fill="none" stroke="${C.main}" stroke-width="4.5"/>`;
+      s += text(4, 334, 'Error still left (GW)', 'class="axis"') + seg(58, mid, 582, mid, C.grey, 1.5) + text(49, mid + 5, '0', 'text-anchor="end"') + text(49, mid - 35, '+20', 'text-anchor="end"') + text(49, mid + 45, '−20', 'text-anchor="end"');
+      s += now.left.map((p) => `<rect x="${c.X(p.x * 2.4) - 3}" y="${mid - Math.max(0, p.y) * 20}" width="6" height="${Math.abs(p.y) * 20}" fill="${C.red}"/>`).join('');
+      s += [0, 6, 12, 18, 24].map((h) => text(c.X(h), 470, h, 'text-anchor="middle"')).join('') + text(320, 494, 'Hour of the day', 'text-anchor="middle" class="axis"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = (v.n === 0 ? 'Start with a flat guess: the average.' : `After ${v.n} ${v.n === 1 ? 'round' : 'rounds'}.`) + ` Off from the true demand by ${errs[v.n].toFixed(1)} GW.` + (v.n > best + 15 ? ` It was best at round ${best}. Since then it has been learning noise.` : '');
     }
     $('[data-play]').addEventListener('click', () => { set('n', 0); play = true; draw(); });
-    let t = 0;
-    whileVisible(el, (dt) => {
-      if (!play || (t += dt) < (v.n < 12 ? 0.35 : 0.05)) return;
-      t = 0; set('n', v.n + 1); draw();
-      if (v.n >= 200) play = false;
-    });
+    whileVisible(el, (dt) => { if (!play || (t += dt) < (v.n < 12 ? 0.35 : 0.05)) return; t = 0; set('n', v.n + 1); draw(); if (v.n >= 200) play = false; });
     draw();
   });
 </script>

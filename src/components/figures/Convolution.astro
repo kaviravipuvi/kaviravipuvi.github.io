@@ -1,0 +1,47 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="conv" title="A 3 × 3 filter slides over a picture of a 7">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-kind="v" aria-pressed="true">Find vertical edges</button>
+    <button class="btn plain" type="button" data-kind="h" aria-pressed="false">Find horizontal edges</button>
+    <Slide k="i" label="Position" min={0} max={99} value={0} />
+    <button class="btn plain" type="button" data-play>Play</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 420 440" role="img" aria-label="A 12 by 12 picture of the digit 7 with the filter on top"></svg>
+    <svg class="half" data-b viewBox="0 0 420 440" role="img" aria-label="The result of the filter at every position"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, legend, text, C } from '../../lib/fig.js';
+  import { convolve } from '../../lib/models.js';
+  figure('conv', (el, $) => {
+    const art = ['............', '............', '..########..', '..########..', '........##..', '.......##...', '......##....', '......##....', '.....##.....', '.....##.....', '............', '............'];
+    const img = art.map((r) => [...r].map((q) => +(q === '#'))), K = { v: [[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]], h: [[-1, -1, -1], [0, 0, 0], [1, 1, 1]] };
+    legend(el, [['The filter', C.gold, 'ring'], ['Dark to bright: positive', C.main, 'box'], ['Bright to dark: negative', C.red, 'box']]);
+    let kind = 'v', play = false, t = 0;
+    const [v, set] = controls(el, () => { play = false; draw(); });
+    function draw() {
+      const out = convolve(img, K[kind]), px = v.i % 10, py = Math.floor(v.i / 10), S = 34;
+      let a = text(6, 18, 'Picture (12 × 12 pixels)', 'class="axis"');
+      img.forEach((r, y) => r.forEach((q, x) => { a += `<rect x="${6 + x * S}" y="${28 + y * S}" width="${S - 1.5}" height="${S - 1.5}" fill="${q ? C.ink : '#243236'}"/>`; }));
+      a += `<rect x="${6 + px * S - 1}" y="${28 + py * S - 1}" width="${3 * S}" height="${3 * S}" fill="${C.gold}" fill-opacity=".16" stroke="${C.gold}" stroke-width="4"/>`;
+      K[kind].forEach((r, j) => r.forEach((q, i) => { a += `<text x="${6 + (px + i + 0.5) * S}" y="${28 + (py + j + 0.5) * S + 6}" text-anchor="middle" font-size="17" font-weight="700" style="font-size:17px" fill="${img[py + j][px + i] ? '#7a4d00' : C.gold}">${q > 0 ? '+1' : q < 0 ? '−1' : '0'}</text>`; }));
+      $('[data-a]').innerHTML = a;
+      const B = 40;
+      let b = text(6, 18, 'Result (10 × 10 numbers)', 'class="axis"');
+      out.forEach((r, y) => r.forEach((q, x) => { const seen = y * 10 + x <= v.i; b += `<rect x="${6 + x * B}" y="${28 + y * B}" width="${B - 2}" height="${B - 2}" fill="${!seen ? '#1a2427' : q === 0 ? '#243236' : q > 0 ? C.main : C.red}" ${seen && q ? `opacity="${0.35 + Math.abs(q) * 0.21}"` : ''}/>` + (seen && q ? `<text x="${6 + (x + 0.5) * B}" y="${28 + (y + 0.5) * B + 5}" text-anchor="middle" font-size="15" style="font-size:15px" font-weight="700" fill="#0c1214">${q < 0 ? '−' : ''}${Math.abs(q)}</text>` : ''); }));
+      b += `<rect x="${5 + px * B}" y="${27 + py * B}" width="${B}" height="${B}" fill="none" stroke="${C.gold}" stroke-width="4"/>`;
+      $('[data-b]').innerHTML = b;
+      const z = out[py][px];
+      $('[data-says]').textContent = `Multiply each pixel by the number on top of it and add up the nine results: ${z < 0 ? '−' : ''}${Math.abs(z)}. ` + (z === 0 ? 'Zero means there is no such edge here.' : z > 0 ? `Positive: it gets brighter going ${kind === 'v' ? 'right' : 'down'}.` : `Negative: it gets darker going ${kind === 'v' ? 'right' : 'down'}.`);
+      $('[data-play]').textContent = play ? 'Pause' : 'Play';
+    }
+    el.querySelectorAll('[data-kind]').forEach((o) => o.addEventListener('click', () => { kind = o.dataset.kind; el.querySelectorAll('[data-kind]').forEach((q) => { q.classList.toggle('plain', q !== o); q.setAttribute('aria-pressed', String(q === o)); }); draw(); }));
+    $('[data-play]').addEventListener('click', () => { play = !play; if (play && v.i >= 99) set('i', 0); draw(); });
+    whileVisible(el, (dt) => { if (!play || (t += dt) < 0.11) return; t = 0; if (v.i >= 99) play = false; else set('i', v.i + 1); draw(); });
+    draw();
+  });
+</script>

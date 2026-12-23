@@ -42,7 +42,7 @@ export const recentre = (pts, labels, centres) =>
 export const spread = (pts, labels, centres) => pts.reduce((s, p, i) => s + d2(p, centres[labels[i]]), 0) / pts.length;
 
 /* ---------- Regression trees, bagging, boosting (one input) ---------- */
-export const truth = (x) => 5 + 2.6 * Math.sin(x * 0.95) + 0.25 * x;
+export const truth = (x) => 4.6 + 2.2 * Math.sin(1.337 * (x - 2.15)) + 0.15 * x; // a day of electricity demand, squeezed onto 0 to 10
 export function curveData(n, seed, noise = 1.1) {
   const r = rng(seed);
   return Array.from({ length: n }, () => {
@@ -216,25 +216,89 @@ export function fitPoly(pts, d) {
 }
 export const rmse = (f, pts) => Math.sqrt(pts.reduce((s, p) => s + (f(p.x) - p.y) ** 2, 0) / pts.length);
 
-/* ---------- Classification tree on two inputs ---------- */
-export function splitTree(data, depth, box = [-1, -1, 1, 1]) {
-  const ones = data.filter((d) => d.c).length, node = { box, n: data.length, share: data.length ? ones / data.length : 0.5 };
-  if (!depth || !ones || ones === data.length) return node;
-  const gini = (o, n) => (n ? 2 * o * (n - o) / n : 0);
-  let best = gini(ones, data.length) - 1e-9, cut = null;
-  for (const k of ['x', 'y']) {
-    const s = [...data].sort((a, b) => a[k] - b[k]);
-    let o = 0;
+/* ---------- Classification tree on two inputs, any number of classes. data: [[a, b, class], ...] ---------- */
+const counts = (d, n) => { const c = new Array(n).fill(0); for (const q of d) c[q[2]]++; return c; };
+const gini = (c) => { const n = c.reduce((a, b) => a + b, 0); return n ? n - c.reduce((s, k) => s + k * k, 0) / n : 0; };
+export function classTree(data, depth, box, classes = 3) {
+  const c = counts(data, classes), top = c.indexOf(Math.max(...c)), node = { box, n: data.length, top, right: c[top] };
+  if (!depth || c[top] === data.length) return node;
+  let best = gini(c) - 1e-9, cut = null;
+  for (const k of [0, 1]) {
+    const s = [...data].sort((a, b) => a[k] - b[k]), l = new Array(classes).fill(0);
     for (let i = 1; i < s.length; i++) {
-      o += s[i - 1].c;
-      const g = gini(o, i) + gini(ones - o, s.length - i);
+      l[s[i - 1][2]]++;
+      if (s[i][k] === s[i - 1][k]) continue;
+      const g = gini(l) + gini(c.map((v, j) => v - l[j]));
       if (g < best) { best = g; cut = { k, at: (s[i][k] + s[i - 1][k]) / 2 }; }
     }
   }
   if (!cut) return node;
-  const [x0, y0, x1, y1] = box, { k, at } = cut;
-  return { ...node, k, at,
-    l: splitTree(data.filter((d) => d[k] < at), depth - 1, k === 'x' ? [x0, y0, at, y1] : [x0, y0, x1, at]),
-    r: splitTree(data.filter((d) => d[k] >= at), depth - 1, k === 'x' ? [at, y0, x1, y1] : [x0, at, x1, y1]) };
+  const { k, at } = cut, L = [...box], R = [...box]; // box: [a0, b0, a1, b1]
+  L[k + 2] = at; R[k] = at;
+  return { ...node, k, at, l: classTree(data.filter((d) => d[k] < at), depth - 1, L, classes), r: classTree(data.filter((d) => d[k] >= at), depth - 1, R, classes) };
 }
-export const askSplit = (t, d) => { while (t.k) t = d[t.k] < t.at ? t.l : t.r; return t.share >= 0.5 ? 1 : 0; };
+/* ---------- Probability and statistics ---------- */
+const lnFact = (n) => { let s = 0; for (let i = 2; i <= n; i++) s += Math.log(i); return s; };
+export const binom = (k, n, p) => (p <= 0 ? +(k === 0) : p >= 1 ? +(k === n) : Math.exp(lnFact(n) - lnFact(k) - lnFact(n - k) + k * Math.log(p) + (n - k) * Math.log(1 - p)));
+export const poisson = (k, m) => Math.exp(k * Math.log(m) - m - lnFact(k));
+export const normal = (x, m = 0, s = 1) => Math.exp(-((x - m) ** 2) / (2 * s * s)) / (s * Math.sqrt(2 * Math.PI));
+/** Two-sided p-value for k heads in n flips of a fair coin. */
+export const coinP = (k, n) => { const d = Math.abs(k - n / 2); let s = 0; for (let i = 0; i <= n; i++) if (Math.abs(i - n / 2) >= d - 1e-9) s += binom(i, n, 0.5); return Math.min(1, s); };
+/** Of 1,000 people: who is ill, and who gets a positive test? */
+export function screening(ill, catches, falseAlarm, total = 1000) {
+  const sick = Math.round(total * ill), hit = Math.round(sick * catches), wrong = Math.round((total - sick) * falseAlarm);
+  return { sick, hit, missed: sick - hit, wrong, positive: hit + wrong, chance: hit + wrong ? hit / (hit + wrong) : 0 };
+}
+export const sources = {
+  dice: { mean: 3.5, sd: Math.sqrt(35 / 12), draw: (r) => 1 + Math.floor(r() * 6), range: [1, 6] },
+  skewed: { mean: 2, sd: 2, draw: (r) => -2 * Math.log(1 - r()), range: [0, 8] },
+  humps: { mean: 5, sd: Math.sqrt(9.25), draw: (r) => (r() < 0.5 ? 2 : 8) + 0.5 * gauss(r), range: [0, 10] },
+};
+/** z value for a two-sided confidence level, by bisection. */
+export function zFor(level) {
+  const cdf = (z) => { let s = 0; const n = 400; for (let i = 0; i < n; i++) s += normal(((i + 0.5) / n) * z) * (z / n); return 2 * s; };
+  let a = 0, b = 6; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (cdf(m) < level) a = m; else b = m; } return (a + b) / 2;
+}
+export function pearson(p) {
+  const n = p.length, mx = p.reduce((s, q) => s + q.x, 0) / n, my = p.reduce((s, q) => s + q.y, 0) / n;
+  let a = 0, b = 0, c = 0; for (const q of p) { a += (q.x - mx) * (q.y - my); b += (q.x - mx) ** 2; c += (q.y - my) ** 2; }
+  return a / Math.sqrt(b * c);
+}
+/** Share of the total spread kept when points are flattened onto a line at angle t. */
+export function kept(p, t) {
+  const n = p.length, mx = p.reduce((s, q) => s + q.x, 0) / n, my = p.reduce((s, q) => s + q.y, 0) / n;
+  let on = 0, all = 0; for (const q of p) { const x = q.x - mx, y = q.y - my; on += (x * Math.cos(t) + y * Math.sin(t)) ** 2; all += x * x + y * y; }
+  return on / all;
+}
+export function bestAngle(p) {
+  const n = p.length, mx = p.reduce((s, q) => s + q.x, 0) / n, my = p.reduce((s, q) => s + q.y, 0) / n;
+  let a = 0, b = 0, c = 0; for (const q of p) { const x = q.x - mx, y = q.y - my; a += x * x; b += x * y; c += y * y; }
+  return 0.5 * Math.atan2(2 * b, a - c);
+}
+
+/* ---------- Matrices ---------- */
+/** Real eigenvalues and directions of [[a, b], [c, d]]. */
+export function eigen(a, b, c, d) {
+  const t = a + d, D = a * d - b * c, q = (t * t) / 4 - D;
+  if (q < -1e-9) return [];
+  const s = Math.sqrt(Math.max(0, q));
+  return [t / 2 + s, t / 2 - s].map((l) => {
+    const v = Math.hypot(b, l - a) > 1e-6 ? [b, l - a] : Math.hypot(l - d, c) > 1e-6 ? [l - d, c] : null;
+    const n = v && Math.hypot(...v);
+    return { l, v: v && [v[0] / n, v[1] / n] };
+  });
+}
+
+/* ---------- Logistic regression (one input) ---------- */
+export const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+export const logLoss = (p, w, b) => -p.reduce((s, q) => { const h = Math.min(1 - 1e-9, Math.max(1e-9, sigmoid(w * (q.x - 5) + b))); return s + (q.c ? Math.log(h) : Math.log(1 - h)); }, 0) / p.length;
+export function logStep(p, w, b, rate = 0.3) {
+  let gw = 0, gb = 0; for (const q of p) { const e = sigmoid(w * (q.x - 5) + b) - q.c; gw += (e * (q.x - 5)) / p.length; gb += e / p.length; }
+  return [w - rate * gw, b - rate * gb];
+}
+
+/* ---------- Convolution ---------- */
+export const convolve = (img, k) => {
+  const n = img.length;
+  return Array.from({ length: n - 2 }, (_, y) => Array.from({ length: n - 2 }, (_, x) => { let s = 0; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) s += k[j][i] * img[y + j][x + i]; return s; }));
+};

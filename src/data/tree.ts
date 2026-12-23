@@ -1,81 +1,47 @@
-// The map of subjects. A group can hold other groups, as deep as you like.
-// Lessons are files in src/content/topics and say which group they belong to with `in:`.
-// `next` lists topics still to be learned. They show on the map as plain text.
-export interface Group { id: string; title: string; summary: string; next?: string[]; groups?: Group[] }
+// The curriculum, in learning order. This is what the sidebar shows.
+// An item is one of:
+//   'linear-regression'     a lesson: the file name in src/content/topics
+//   '~Naive Bayes'          a topic still to be written, shown in grey
+//   { id, title, ... }      a subtopic that opens to show its own items
+export interface Group { id: string; title: string; summary: string; items: (string | Group)[] }
 
 export const tree: Group[] = [
   {
-    id: 'ai',
-    title: 'Artificial intelligence',
-    summary: 'Machines that make decisions we would call smart.',
-    next: ['Search and planning', 'Knowledge graphs'],
-    groups: [
-      {
-        id: 'machine-learning',
-        title: 'Machine learning',
-        summary: 'Programs that find the rules from examples, instead of being told them.',
-        next: ['Cross-validation', 'Regularisation'],
-        groups: [
-          {
-            id: 'supervised-learning',
-            title: 'Supervised learning',
-            summary: 'Every example comes with the right answer.',
-            next: ['Logistic regression', 'Support vector machines'],
-            groups: [
-              {
-                id: 'ensembles',
-                title: 'Ensembles',
-                summary: 'Many weak models that are strong together.',
-                next: ['Random forests', 'XGBoost', 'Stacking'],
-              },
-            ],
-          },
-          {
-            id: 'unsupervised-learning',
-            title: 'Unsupervised learning',
-            summary: 'No answers given. Find the structure yourself.',
-            next: ['PCA', 'Hierarchical clustering', 'Anomaly detection'],
-          },
-          {
-            id: 'reinforcement-learning',
-            title: 'Reinforcement learning',
-            summary: 'Learn by acting and seeing what happens.',
-            next: ['Policy gradients', 'Actor-critic and SAC'],
-          },
-          {
-            id: 'deep-learning',
-            title: 'Deep learning',
-            summary: 'Layers of simple units that learn their own features.',
-            next: ['Backpropagation', 'Convolutional networks'],
-            groups: [
-              {
-                id: 'llms',
-                title: 'Large language models',
-                summary: 'Networks that predict the next piece of text, over and over.',
-                next: ['Embeddings', 'Fine-tuning', 'Retrieval (RAG)', 'Agents'],
-              },
-            ],
-          },
-        ],
-      },
+    id: 'maths', title: 'Maths foundations', summary: 'The few ideas that everything else is built on.',
+    items: [
+      { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['~Vectors', 'matrices', '~Eigenvectors', '~Singular value decomposition'] },
+      { id: 'calculus', title: 'Calculus', summary: 'How things change, and how change adds up.', items: ['derivatives', '~The chain rule', '~Gradients', '~Integrals'] },
+      { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', '~Second-order systems', '~Laplace transform', '~Partial differential equations'] },
     ],
   },
   {
-    id: 'control',
-    title: 'Control engineering',
-    summary: 'Keeping a real system where you want it, while the world pushes back.',
-    next: ['State space', 'Kalman filter', 'LQR'],
+    id: 'stats', title: 'Statistics and probability', summary: 'Reasoning when you cannot be sure.',
+    items: [
+      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['probability', 'bayes', 'distributions', '~Expected value and variance', '~Markov chains'] },
+      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['central-limit', 'confidence-intervals', 'p-values', 'correlation', '~A/B testing', '~ANOVA', '~Maximum likelihood'] },
+    ],
   },
   {
-    id: 'energy',
-    title: 'Energy markets',
-    summary: 'How electricity is priced, traded and balanced.',
-    next: ['Day-ahead and intraday trading', 'Balancing the grid'],
+    id: 'ai', title: 'Artificial intelligence', summary: 'Machines that make decisions we would call smart.',
+    items: [
+      {
+        id: 'machine-learning', title: 'Machine learning', summary: 'Programs that find the rules from examples, instead of being told them.',
+        items: [
+          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'precision-recall', 'leakage', '~Cross-validation', '~Regularisation', '~Feature engineering'] },
+          {
+            id: 'supervised-learning', title: 'Supervised learning', summary: 'Every example comes with the right answer.',
+            items: ['linear-regression', 'logistic-regression', 'decision-trees', '~k-nearest neighbours', '~Naive Bayes', '~Support vector machines',
+              { id: 'ensembles', title: 'Ensembles', summary: 'Many weak models that are strong together.', items: ['bagging', '~Random forests', 'boosting', '~XGBoost'] }],
+          },
+          { id: 'unsupervised-learning', title: 'Unsupervised learning', summary: 'No answers given. Find the structure yourself.', items: ['k-means', 'pca', '~Hierarchical clustering', '~DBSCAN', '~Anomaly detection'] },
+          { id: 'reinforcement-learning', title: 'Reinforcement learning', summary: 'Learn by acting and seeing what happens.', items: ['q-learning', '~Policy gradients', '~Actor-critic and SAC'] },
+        ],
+      },
+      { id: 'deep-learning', title: 'Deep learning', summary: 'Machine learning with many layers of simple units.', items: ['neural-networks', 'backpropagation', 'convolution', '~Recurrent networks', '~Transformers'] },
+      { id: 'llms', title: 'Large language models', summary: 'Deep networks that predict the next piece of text, over and over.', items: ['next-word', 'attention', 'rag', '~Embeddings', '~Fine-tuning', '~Agents'] },
+    ],
   },
-  {
-    id: 'finance',
-    title: 'Banking and finance',
-    summary: 'Money, risk and time.',
-    next: ['The yield curve', 'How banks create money', 'Bank runs'],
-  },
+  { id: 'control', title: 'Control engineering', summary: 'Keeping a real system where you want it, while the world pushes back.', items: ['pid', 'mpc', '~Transfer functions', '~State space', '~Kalman filter', '~LQR'] },
+  { id: 'energy', title: 'Energy markets', summary: 'How electricity is priced, traded and balanced.', items: ['merit-order', '~Day-ahead and intraday trading', '~Balancing the grid'] },
+  { id: 'finance', title: 'Banking and finance', summary: 'Money, risk and time.', items: ['bond-prices', '~The yield curve', '~How banks create money', '~Bank runs'] },
 ];

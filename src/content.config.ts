@@ -11,10 +11,10 @@ const common = {
   questions: z.array(z.object({ q: z.string(), a: z.string() })).default([]),
 };
 
+// Where a lesson sits is decided in src/data/tree.ts, not here.
 const topics = defineCollection({
   loader: glob({ pattern: '[!_]*.{md,mdx}', base: './src/content/topics' }),
-  // `in` is the id of a group in src/data/tree.ts
-  schema: z.object({ ...common, in: z.string(), order: z.number().default(99), remember: z.array(z.string()).default([]), example: z.string().optional() }),
+  schema: z.object({ ...common, remember: z.array(z.string()).default([]), example: z.string().optional(), source: z.string().optional() }),
 });
 
 const essays = defineCollection({

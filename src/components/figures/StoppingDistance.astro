@@ -1,0 +1,37 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="line" title="How far does a car travel before it stops?" alt="Fifty cars, their speed and stopping distance, and a line through them">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-go>Learn the line</button>
+    <button class="btn plain" type="button" data-reset>Start over</button>
+    <Slide k="s" label="Predict at" min={10} max={40} value={30} unit=" km/h" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, chart, legend, seg, dot, C } from '../../lib/fig.js';
+  import { descend, bestLine, mse } from '../../lib/models.js';
+  import data from '../../data/classics.json';
+  figure('line', (el, $) => {
+    const raw = data.cars, m = raw.reduce((s, p) => s + p[0], 0) / raw.length, sd = Math.sqrt(raw.reduce((s, p) => s + (p[0] - m) ** 2, 0) / raw.length);
+    const pts = raw.map(([x, y]) => ({ x: (x - m) / sd, y })), best = mse(pts, ...bestLine(pts)); // speed is rescaled so learning is fast
+    const c = chart({ x: [0, 42], y: [0, 40], xl: 'Speed (km/h)', yl: 'Stopping distance (metres)', xt: [0, 10, 20, 30, 40], yt: [0, 10, 20, 30, 40] });
+    legend(el, [['One real car', C.main], ['Our line', C.ink, 'line'], ['Error: how far off the line is', C.red, 'line'], ['Prediction', C.gold]]);
+    let w, b, run;
+    const [v] = controls(el, () => draw()), at = (s) => w * ((s - m) / sd) + b;
+    const reset = () => { w = 0; b = 2; run = false; draw(); };
+    function draw() {
+      const k = w / sd, x0 = at(0) < 0 ? Math.min(42, -at(0) / k) : 0;
+      $('[data-main]').innerHTML = c.base + raw.map(([x, y]) => seg(c.X(x), c.Y(y), c.X(x), c.Y(Math.max(0, at(x))), C.red, 1.5, 'opacity=".6"')).join('') + seg(c.X(x0), c.Y(Math.max(0, at(x0))), c.X(42), c.Y(Math.min(40, at(42))), C.ink, 4)
+        + raw.map(([x, y]) => dot(c.X(x), c.Y(y), 5, C.main)).join('') + seg(c.X(v.s), c.Y(0), c.X(v.s), c.Y(Math.max(0, at(v.s))), C.gold, 2, 'stroke-dasharray="5 5"') + dot(c.X(v.s), c.Y(Math.max(0, at(v.s))), 9, C.gold);
+      const e = mse(pts, w, b), done = e < best * 1.0000001, a = at(0);
+      $('[data-says]').textContent = `${done ? 'Learned rule' : 'Rule so far'}: distance = ${k.toFixed(2)} × speed ${a < 0 ? '−' : '+'} ${Math.abs(a).toFixed(1)}. At ${v.s} km/h it predicts ${Math.max(0, at(v.s)).toFixed(1)} metres. Typical error: ${Math.sqrt(e).toFixed(1)} metres.`;
+      if (done) run = false;
+    }
+    $('[data-go]').addEventListener('click', () => { run = true; });
+    $('[data-reset]').addEventListener('click', reset);
+    whileVisible(el, () => { if (run) { for (let i = 0; i < 2; i++) [w, b] = descend(pts, w, b, 0.018); draw(); } });
+    reset();
+  });
+</script>

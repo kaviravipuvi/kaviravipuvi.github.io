@@ -1,0 +1,36 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="coffee" title="A cup of coffee cools down in a room" alt="Coffee temperature over an hour, on a field of small arrows">
+  <Fragment slot="controls">
+    <Slide k="T0" label="Coffee starts at" min={0} max={95} step={5} value={90} unit=" °C" />
+    <Slide k="room" label="Room" min={5} max={35} value={22} unit=" °C" />
+    <button class="btn" type="button" data-go>Watch it cool</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, chart, legend, path, seg, dot, text, C } from '../../lib/fig.js';
+  figure('coffee', (el, $) => {
+    const K = 0.06, c = chart({ x: [0, 60], y: [0, 100], xl: 'Time (minutes)', yl: 'Temperature (°C)', xt: [0, 15, 30, 45, 60], yt: [0, 25, 50, 75, 100] });
+    legend(el, [['The coffee', C.main, 'line'], ['Room temperature', C.gold, 'dash'], ['Which way the temperature moves from here', C.grey, 'line']]);
+    let now = 60, run = false;
+    const [v] = controls(el, () => { now = 60; run = false; draw(); });
+    const T = (t) => v.room + (v.T0 - v.room) * Math.exp(-K * t);
+    function draw() {
+      let s = c.base;
+      for (let t = 2.5; t < 60; t += 5) for (let q = 5; q < 100; q += 10) {
+        const dx = 15, dy = (-(K * (v.room - q)) * 15 * (c.Y(0) - c.Y(1))) / (c.X(1) - c.X(0)), k = 8 / Math.hypot(dx, dy);
+        s += seg((c.X(t) - dx * k).toFixed(1), (c.Y(q) - dy * k).toFixed(1), (c.X(t) + dx * k).toFixed(1), (c.Y(q) + dy * k).toFixed(1), C.grey, 1.6, 'opacity=".75"');
+      }
+      s += seg(c.X(0), c.Y(v.room), c.X(60), c.Y(v.room), C.gold, 2.5, 'stroke-dasharray="8 6"');
+      s += `<path d="${path(Array.from({ length: Math.floor(now) + 1 }, (_, t) => [c.X(t), c.Y(T(t))]).concat([[c.X(now), c.Y(T(now))]]))}" fill="none" stroke="${C.main}" stroke-width="5"/>` + dot(c.X(now), c.Y(T(now)), 8, C.ink);
+      $('[data-main]').innerHTML = s;
+      const rate = K * (v.room - T(now));
+      $('[data-says]').textContent = `After ${Math.round(now)} ${Math.round(now) === 1 ? 'minute' : 'minutes'} the coffee is at ${T(now).toFixed(1)} °C and ${Math.abs(rate) < 0.05 ? 'has almost stopped changing.' : `${rate < 0 ? 'losing' : 'gaining'} ${Math.abs(rate).toFixed(1)} °C per minute.`}`;
+    }
+    $('[data-go]').addEventListener('click', () => { now = 0; run = true; });
+    whileVisible(el, (dt) => { if (!run) return; now = Math.min(60, now + dt * 11); if (now >= 60) run = false; draw(); });
+    draw();
+  });
+</script>

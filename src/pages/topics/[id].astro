@@ -2,7 +2,8 @@
 import { render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import Reading from '../../layouts/Reading.astro';
-import TopicBox from '../../components/TopicBox.astro';
+import Tiles from '../../components/Tiles.astro';
+import Maths from '../../components/Maths.astro';
 import { getTree, allGroups, allLessons } from '../../lib/content';
 
 export async function getStaticPaths() {
@@ -20,20 +21,29 @@ const link = (x: any) => x && { href: `/topics/${x.id}/`, title: x.data.title };
 // Every figure can be used in a lesson by name, with no import.
 const files = import.meta.glob('../../components/figures/*.astro', { eager: true });
 const figures = Object.fromEntries(Object.entries(files).map(([p, m]: any) => [p.split('/').pop()!.replace('.astro', ''), m.default]));
+const parts = node ? allGroups([node]) : [];
+const soon = (n: any) => n.items.flatMap((i: any) => (i.soon ? [i.soon] : []));
 ---
 {node ? (
-  <Base title={node.title} description={node.summary}>
+  <Base title={node.title} description={node.summary} trail={node.trail.length ? [...node.trail, node] : [node]}>
     <div class="wrap">
-      <nav class="trail small" aria-label="Breadcrumb">
-        <a href="/topics/">Topics</a>{node.trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>)}
+      <nav class="trail" aria-label="Breadcrumb">
+        {node.trail.length ? node.trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>) : <a href="/topics/">All topics</a>}
       </nav>
       <h1>{node.title}</h1>
       <p class="lede read">{node.summary}</p>
-      <TopicBox node={node} bare />
+      {parts.map((g) => (g.lessons.length > 0 || soon(g).length > 0) && (
+        <section class="part">
+          {g.id !== node.id && <h2><a href={`/topics/${g.id}/`}>{g.title}</a></h2>}
+          {g.id !== node.id && <p class="muted">{g.summary}</p>}
+          {g.lessons.length > 0 && <Tiles lessons={g.lessons} />}
+          {soon(g).length > 0 && <p class="small muted">Coming later: {soon(g).join(', ')}</p>}
+        </section>
+      ))}
     </div>
   </Base>
 ) : (
-  <Reading data={lesson.data} trail={trail} prev={link(prev)} next={link(next)}>
-    <Content components={figures} />
+  <Reading data={lesson.data} id={lesson.id} trail={trail} prev={link(prev)} next={link(next)}>
+    <Content components={{ ...figures, Maths }} />
   </Reading>
 )}

@@ -1,36 +1,29 @@
 ---
+import Fig from '../Fig.astro';
 ---
-<figure class="figure" data-fig="leak">
-  <div class="controls">
-    <span>Choose test points</span>
-    <button class="btn" type="button" data-mode="random" aria-pressed="true">At random</button>
-    <button class="btn plain" type="button" data-mode="time" aria-pressed="false">Only the latest days</button>
-  </div>
-  <svg viewBox="0 0 640 300" role="img" aria-label="A time series split into training and test points"></svg>
-  <p class="says" data-says aria-live="polite"></p>
-  <figcaption>Green points train the model. Gold points test it. The model is as simple as possible: it copies the nearest training point.</figcaption>
-</figure>
+<Fig name="leak" title="Test a price forecast in two ways" alt="A price over 120 days, split into training and test days">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-mode="random" aria-pressed="true">Test on random days</button>
+    <button class="btn plain" type="button" data-mode="time" aria-pressed="false">Test on the last days</button>
+  </Fragment>
+</Fig>
 <script>
-  import { figure, C, path } from '../../lib/fig.js';
+  import { figure, chart, legend, path, dot, C } from '../../lib/fig.js';
   import { rng, gauss } from '../../lib/models.js';
   figure('leak', (el, $) => {
     const r = rng(21), n = 120, ys = [];
-    let level = 0;
-    for (let i = 0; i < n; i++) { level += 0.42 * gauss(r); ys.push(level + 0.15 * gauss(r)); }
-    const lo = Math.min(...ys), hi = Math.max(...ys), Y = (y) => 280 - ((y - lo) / (hi - lo)) * 255, X = (i) => 14 + i * 5.15;
+    let level = 60;
+    for (let i = 0; i < n; i++) { level += 4.2 * gauss(r); ys.push(level + 1.5 * gauss(r)); }
+    const lo = Math.floor(Math.min(...ys) / 20) * 20, hi = Math.ceil(Math.max(...ys) / 20) * 20, c = chart({ x: [0, 120], y: [lo, hi], xl: 'Day', yl: 'Price (€)', xt: [0, 30, 60, 90, 120], yt: Array.from({ length: (hi - lo) / 20 + 1 }, (_, i) => lo + i * 20) });
+    legend(el, [['Days the model learns from', C.main], ['Days we test on', C.gold]]);
     const order = [...ys.keys()].map((i) => [r(), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
     const sets = { random: new Set(order.slice(0, 24)), time: new Set([...ys.keys()].slice(-24)) };
-    const score = (test) => {
-      const train = [...ys.keys()].filter((i) => !test.has(i));
-      return [...test].reduce((s, i) => s + Math.abs(ys[i] - ys[train.reduce((m, j) => (Math.abs(j - i) < Math.abs(m - i) ? j : m))]), 0) / test.size;
-    };
+    const score = (t) => { const train = [...ys.keys()].filter((i) => !t.has(i)); return [...t].reduce((s, i) => s + Math.abs(ys[i] - ys[train.reduce((m, j) => (Math.abs(j - i) < Math.abs(m - i) ? j : m))]), 0) / t.size; };
     const a = score(sets.random), b = score(sets.time);
     const draw = (mode) => {
       const t = sets[mode];
-      $('svg').innerHTML = `<path d="${path(ys.map((y, i) => [X(i), Y(y)]))}" fill="none" stroke="${C.line}" stroke-width="2"/>`
-        + ys.map((y, i) => `<circle cx="${X(i)}" cy="${Y(y)}" r="${t.has(i) ? 6.5 : 4}" fill="${t.has(i) ? C.gold : C.green}"/>`).join('');
-      $('[data-says]').textContent = mode === 'random' ? `Average error ${a.toFixed(2)}. Looks great, because almost every test point has a training point right beside it.`
-        : `Average error ${b.toFixed(2)}, ${(b / a).toFixed(1)} times worse. This is the honest number, because in real life tomorrow has no neighbours yet.`;
+      $('[data-main]').innerHTML = c.base + `<path d="${path(ys.map((y, i) => [c.X(i + 1), c.Y(y)]))}" fill="none" stroke="${C.line}" stroke-width="2"/>` + ys.map((y, i) => dot(c.X(i + 1), c.Y(y), t.has(i) ? 6.5 : 4, t.has(i) ? C.gold : C.main)).join('');
+      $('[data-says]').textContent = mode === 'random' ? `Average error: €${a.toFixed(1)}. Looks great, but almost every test day has a training day right beside it. The model just copies its neighbour.` : `Average error: €${b.toFixed(1)}. That is ${(b / a).toFixed(0)} times worse, and it is the honest number. When you forecast tomorrow, tomorrow has no neighbour yet.`;
       el.querySelectorAll('[data-mode]').forEach((o) => { const on = o.dataset.mode === mode; o.classList.toggle('plain', !on); o.setAttribute('aria-pressed', String(on)); });
     };
     el.querySelectorAll('[data-mode]').forEach((o) => o.addEventListener('click', () => draw(o.dataset.mode)));

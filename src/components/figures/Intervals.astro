@@ -1,0 +1,33 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="intervals" title="50 people each measure 25 men and estimate the average height" box="0 0 600 440" alt="Fifty horizontal bars, most of them crossing the true mean">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-go>New samples</button>
+    <Slide k="level" label="Confidence" min={50} max={99} value={95} unit="%" />
+    <Slide k="n" label="Men measured" min={5} max={100} step={5} value={25} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, C } from '../../lib/fig.js';
+  import { gauss, zFor } from '../../lib/models.js';
+  figure('intervals', (el, $) => {
+    legend(el, [['Interval that contains the true average', C.main, 'line'], ['Interval that misses it', C.red, 'line'], ['True average, 170 cm', C.gold, 'dash']]);
+    const c = chart({ h: 440, x: [162, 178], y: [0, 50], xl: 'Average height of men (cm)', yl: '50 separate studies, one line each', xt: [162, 166, 170, 174, 178], l: 18 });
+    let draws = [], seen = 0, hits = 0;
+    const fresh = () => { draws = Array.from({ length: 50 }, () => gauss(Math.random)); };
+    const [v] = controls(el, () => { seen = hits = 0; draw(true); });
+    function draw(count) {
+      const se = 7 / Math.sqrt(v.n), z = zFor(v.level / 100);
+      let s = c.base, ok = 0;
+      draws.forEach((d, i) => { const m = 170 + d * se, a = m - z * se, b = m + z * se, y = c.Y(i + 0.5), good = a <= 170 && b >= 170; ok += +good; s += seg(c.X(Math.max(162, a)), y, c.X(Math.min(178, b)), y, good ? C.main : C.red, 3) + dot(c.X(Math.max(162, Math.min(178, m))), y, 3, C.ink); });
+      s += seg(c.X(170), c.Y(0), c.X(170), c.Y(50), C.gold, 2.5, 'stroke-dasharray="7 5"');
+      $('[data-main]').innerHTML = s;
+      if (count) { seen += 50; hits += ok; }
+      $('[data-says]').textContent = `${ok} of these 50 intervals contain the true average. ` + (seen > 50 ? `Over ${seen} studies, ${((hits / seen) * 100).toFixed(1)}% did. The method promises ${v.level}%.` : `The method promises about ${v.level}% in the long run. Press "New samples" a few times.`);
+    }
+    $('[data-go]').addEventListener('click', () => { fresh(); draw(true); });
+    fresh(); draw(true);
+  });
+</script>

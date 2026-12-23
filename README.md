@@ -1,23 +1,22 @@
 # My learning site
 
-Interactive lessons, a quick-revision page and interview practice. Every push to `main` publishes the site.
+A crash course in one place: one example per topic, a figure you can play with, quick revision and interview practice. Every push to `main` publishes the site.
 
-## Add a topic
+## Add a lesson
 
-1. Copy `src/content/topics/_template.mdx` to a new file in the same folder, such as `kalman-filter.mdx`. The file name becomes the web address, so it must not match a group id.
-2. Set `in:` to the group it belongs to, such as `control`. The groups are listed in `src/data/tree.ts`.
-3. Put a figure first. Every file in `src/components/figures` can be used by name, for example `<KMeans />`.
-4. Fill in `remember` and `example`. They appear on the page and in quick revision.
-5. Add `questions`. They appear on the page, the home page and in interview practice.
-6. Delete `draft: true` and commit.
+1. Copy `src/content/topics/_template.mdx` to a new file in the same folder, such as `kalman-filter.mdx`. The file name becomes the web address.
+2. Add that name to `src/data/tree.ts`, where you want it in the sidebar. Names that start with `~` are topics still to come, so replace that line.
+3. Use **one** example for the whole lesson: tell it, show it in a figure, explain it, then put the formula inside `<Maths>`.
+4. Fill in `remember`, `example`, `source` and `questions`. They feed the Revise and Interview pages.
+5. Delete `draft: true` and commit.
 
-If a line contains a colon followed by a space, put it in quotes.
+Put text that contains a colon in quotes.
 
-## Change the map
+## Figures
 
-`src/data/tree.ts` holds the subjects and what sits inside what. A group appears on the map even before it has a lesson. `next` lists topics still to learn.
+Figures are in `src/components/figures` and can be used in a lesson by name, for example `<Coins />`. New ones should use `Fig` (title, controls, legend, explanation) and the helpers in `src/lib/fig.js`: `chart()` draws labelled axes and `legend()` fills in the legend. The maths behind them is in `src/lib/models.js`, and the classic datasets are in `src/data/classics.json`.
 
-A small picture for a new topic can be added in `src/components/Thumb.astro`. Without one it gets a plain line.
+A small picture for the lesson goes in `src/components/Thumb.astro`.
 
 ## Add an essay
 

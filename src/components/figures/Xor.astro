@@ -1,0 +1,44 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="xor" title="The XOR puzzle: opposite corners share a colour">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-go></button>
+    <Slide k="h" label="Hidden neurons" min={1} max={8} value={1} />
+  </Fragment>
+  <div class="panels">
+    <div class="plot"><canvas width="420" height="420" role="img" aria-label="What the network guesses for every pair of inputs"></canvas><p class="under">Input 1 runs left to right, input 2 runs bottom to top</p></div>
+    <svg class="half" viewBox="0 0 420 420" role="img" aria-label="The network, with thicker lines for stronger connections"></svg>
+  </div>
+</Fig>
+<style is:global>.figure .under { margin: 0.5rem 0 0; font-size: 0.95rem; color: #a9b8b1; }</style>
+<script>
+  import { figure, controls, whileVisible, legend, text, C, clamp } from '../../lib/fig.js';
+  import { Net, shapeData } from '../../lib/models.js';
+  figure('xor', (el, $) => {
+    const cv = $('canvas'), g = cv.getContext('2d'), N = 42, small = document.createElement('canvas'); small.width = small.height = N;
+    const sg = small.getContext('2d'), img = sg.createImageData(N, N), data = shapeData('checks');
+    legend(el, [['Should be A', C.main], ['Should be B', C.gold], ['Background: what the network guesses', '#2f5a49', 'box'], ['Weight pushing towards A', C.main, 'line'], ['Weight pushing towards B', C.gold, 'line']]);
+    let net, run = false, seed = 1;
+    const [v] = controls(el, () => reset()), reset = () => { net = new Net(v.h, seed++); run = false; draw(); };
+    function draw() {
+      const lo = [96, 72, 24], hi = [36, 104, 76];
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const p = net.out(((i + 0.5) / N) * 2 - 1, 1 - ((j + 0.5) / N) * 2), k = 4 * (j * N + i); for (let q = 0; q < 3; q++) img.data[k + q] = lo[q] + (hi[q] - lo[q]) * p; img.data[k + 3] = 255; }
+      sg.putImageData(img, 0, 0); g.drawImage(small, 0, 0, 420, 420);
+      for (const d of data) { g.beginPath(); g.arc((d.x + 1) * 210, (1 - d.y) * 210, 6, 0, 7); g.fillStyle = d.c ? C.main : C.gold; g.fill(); g.lineWidth = 1.5; g.strokeStyle = C.panel; g.stroke(); }
+      const hy = (i) => 200 + (i - (net.h - 1) / 2) * 44, wire = (a, b, x, y, w) => `<line x1="${a}" y1="${b}" x2="${x}" y2="${y}" stroke="${w > 0 ? C.main : C.gold}" stroke-width="${clamp(Math.abs(w) * 1.6, 0.4, 13)}" opacity=".8"/>`, ball = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${C.panel}" stroke="${C.ink}" stroke-width="2.5"/>`;
+      let s = '';
+      for (let i = 0; i < net.h; i++) s += wire(60, 130, 210, hy(i), net.p[4 * i]) + wire(60, 270, 210, hy(i), net.p[4 * i + 1]) + wire(210, hy(i), 360, 200, net.p[4 * i + 3]);
+      s += ball(60, 130, 17) + ball(60, 270, 17) + ball(360, 200, 17); for (let i = 0; i < net.h; i++) s += ball(210, hy(i), 14);
+      s += [[60, 100, 'Input 1'], [60, 310, 'Input 2'], [210, 412, 'Hidden neurons'], [360, 170, 'Answer']].map(([x, y, t]) => text(x, y, t, 'text-anchor="middle" class="axis"')).join('');
+      $('svg.half').innerHTML = s;
+      const sc = Math.round(net.score(data) * 100);
+      $('[data-go]').textContent = run ? 'Pause' : 'Train';
+      $('[data-says]').textContent = net.t === 0 ? 'Untrained. Press Train.' : `${sc}% of dots correct.` + (run ? ' Training…' : sc > 95 ? ' Solved. The neurons have combined their lines into a checkerboard.' : ' Stuck. It does not have enough neurons to draw this shape. Add some and train again.');
+    }
+    $('[data-go]').addEventListener('click', () => { if (net.t >= 1800) reset(); run = !run; draw(); });
+    whileVisible(el, () => { if (!run) return; for (let i = 0; i < 6; i++) net.learn(data); if (net.t >= 1800) run = false; draw(); });
+    reset();
+  });
+</script>

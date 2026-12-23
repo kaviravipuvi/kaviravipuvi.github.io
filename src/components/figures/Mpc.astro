@@ -1,50 +1,33 @@
 ---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
 ---
-<figure class="figure" data-fig="mpc">
-  <div class="controls">
+<Fig name="mpc" title="Plan the air conditioning a few hours ahead" alt="Room temperature so far, and the plan for the next hours">
+  <Fragment slot="controls">
     <button class="btn" type="button" data-play>Play the day</button>
     <button class="btn plain" type="button" data-step>One hour</button>
     <button class="btn plain" type="button" data-reset>Start over</button>
-  </div>
-  <div class="controls">
-    <label>Looks ahead <input type="range" data-k="H" data-unit=" h" min="1" max="12" value="3" /> <output></output></label>
+    <Slide k="H" label="Looks ahead" min={1} max={12} value={3} unit=" h" />
     <label><input type="checkbox" data-k="surprise" /> Surprise heat at 13:00</label>
-  </div>
-  <svg viewBox="0 0 640 330" role="img" aria-label="Room temperature so far, and the plan for the next hours"></svg>
-  <p class="says" data-says aria-live="polite"></p>
-  <figcaption>Solid green has happened. Dashed green is the current plan, and the pale green window is how far the controller can see. Electricity costs three times as much in the gold band. Blocks along the bottom are hours of cooling.</figcaption>
-</figure>
+  </Fragment>
+</Fig>
 <script>
-  import { figure, controls, whileVisible, path, text, C } from '../../lib/fig.js';
+  import { figure, controls, whileVisible, chart, legend, path, seg, dot, C } from '../../lib/fig.js';
   import { plan, reality } from '../../lib/models.js';
   figure('mpc', (el, $) => {
-    const X = (h) => 44 + h * 24.6, Y = (t) => 250 - (t - 20) * 22;
+    const c = chart({ b: 88, x: [0, 24], y: [18, 32], xl: 'Time of day', yl: 'Room temperature (°C)', xt: [0, 6, 12, 18, 24], yt: [18, 22, 26, 30], fx: (h) => String(h).padStart(2, '0') + ':00' });
     let h, temps, cools, cost, pain, play, clock = 0;
-    const reset = () => { h = 0; temps = [24]; cools = []; cost = pain = 0; play = false; draw(); };
+    const reset = () => { h = 0; temps = [24]; cools = []; cost = pain = 0; play = false; legend(el, [['What happened', C.main, 'line'], ['Current plan', C.main, 'dash'], ['How far it can see', 'rgb(255 255 255 / 0.2)', 'box'], ['Electricity costs 3 times more', 'rgb(245 189 79 / 0.35)', 'box'], ...(v.surprise ? [['Extra heat it does not know about', 'rgb(255 117 102 / 0.45)', 'box']] : []), ['Hour of cooling', C.main, 'box'], ['Comfort limits', C.ink, 'dash']]); draw(); };
     const [v] = controls(el, () => reset());
-    const step = () => {
-      if (h >= 24) return;
-      const a = plan(h, temps[h], v.H).actions[0], r = reality(h, temps[h], a, v.surprise);
-      cools.push(a); temps.push(r.next); cost += r.energy; pain += r.discomfort; h++;
-      draw();
-    };
+    const step = () => { if (h >= 24) return; const a = plan(h, temps[h], v.H).actions[0], r = reality(h, temps[h], a, v.surprise); cools.push(a); temps.push(r.next); cost += r.energy; pain += r.discomfort; h++; draw(); };
     function draw() {
-      const p = h < 24 ? plan(h, temps[h], v.H) : { temps: [], actions: [] }, end = h + p.temps.length;
-      let s = `<rect x="${X(17)}" y="14" width="${X(21) - X(17)}" height="252" fill="${C.gold}" opacity=".2"/>` + text(X(19), 30, '3× price', `text-anchor="middle"`);
-      if (v.surprise) s += `<rect x="${X(13)}" y="14" width="${X(16) - X(13)}" height="252" fill="${C.red}" opacity=".12"/>` + text(X(14.5), 30, 'extra heat', 'text-anchor="middle"');
-      if (h < 24) s += `<rect x="${X(h)}" y="40" width="${X(end) - X(h)}" height="226" fill="${C.green}" opacity=".12"/>`;
-      for (const t of [22, 26]) s += `<line x1="${X(0)}" x2="${X(24)}" y1="${Y(t)}" y2="${Y(t)}" stroke="${C.muted}" stroke-dasharray="2 5"/>` + text(38, Y(t) + 5, t + '°', 'text-anchor="end"');
-      s += `<path d="${path(temps.map((t, i) => [X(i), Y(t)]))}" fill="none" stroke="${C.green}" stroke-width="4.5" stroke-linejoin="round"/>`;
-      s += `<path d="${path([temps[h], ...p.temps].map((t, i) => [X(h + i), Y(t)]))}" fill="none" stroke="${C.green}" stroke-width="3" stroke-dasharray="5 5"/>`;
-      s += `<circle cx="${X(h)}" cy="${Y(temps[h])}" r="8" fill="${C.ink}"/>`;
-      cools.forEach((c, i) => { if (c) s += `<rect x="${X(i) + 1.5}" y="272" width="21.6" height="14" fill="${C.green}"/>`; });
-      p.actions.forEach((c, i) => { if (c) s += `<rect x="${X(h + i) + 2.5}" y="273" width="19.6" height="12" fill="none" stroke="${C.green}" stroke-width="2"/>`; });
-      for (const q of [0, 6, 12, 18, 24]) s += text(X(q), 312, String(q).padStart(2, '0') + ':00', `text-anchor="${q === 24 ? 'end' : 'middle'}"`);
-      $('svg').innerHTML = s;
+      const p = h < 24 ? plan(h, temps[h], v.H) : { temps: [], actions: [] }, end = h + p.temps.length, band = (a, b, f, o) => `<rect x="${c.X(a)}" y="38" width="${c.X(b) - c.X(a)}" height="${c.Y(18) - 38}" fill="${f}" opacity="${o}"/>`;
+      let s = band(17, 21, C.gold, 0.2) + (v.surprise ? band(13, 16, C.red, 0.28) : '') + (h < 24 ? band(h, end, '#fff', 0.13) : '') + c.base + [22, 26].map((t) => seg(c.X(0), c.Y(t), c.X(24), c.Y(t), C.ink, 1.5, 'stroke-dasharray="4 6"')).join('');
+      s += `<path d="${path(temps.map((t, i) => [c.X(i), c.Y(t)]))}" fill="none" stroke="${C.main}" stroke-width="4.5" stroke-linejoin="round"/><path d="${path([temps[h], ...p.temps].map((t, i) => [c.X(h + i), c.Y(t)]))}" fill="none" stroke="${C.main}" stroke-width="3" stroke-dasharray="6 5"/>` + dot(c.X(h), c.Y(temps[h]), 8, C.ink);
+      s += cools.map((k, i) => (k ? `<rect x="${c.X(i) + 1.5}" y="306" width="18.8" height="14" fill="${C.main}"/>` : '')).join('') + p.actions.map((k, i) => (k ? `<rect x="${c.X(h + i) + 2.5}" y="307" width="16.8" height="12" fill="none" stroke="${C.main}" stroke-width="2"/>` : '')).join('');
+      $('[data-main]').innerHTML = s;
       const total = cost + pain;
-      $('[data-says]').textContent = h < 24 ? `${String(h).padStart(2, '0')}:00. Energy cost so far ${cost}, discomfort ${pain}.`
-        : `Day over. Energy ${cost}, discomfort ${pain}, total ${total}.` + (v.surprise ? ' It never knew about the extra heat, but it measured the room every hour and planned again.'
-          : total === 20 ? ' That is the best score possible. It cooled the room before the price went up.' : ' It could not see the evening price coming in time. Try looking 6 hours ahead.');
+      $('[data-says]').textContent = h < 24 ? `It is ${String(h).padStart(2, '0')}:00. Cost so far: ${total}.` : `Cost for the day: ${total}. ` + (v.surprise ? 'It never knew about the extra heat, but it measured the room every hour and planned again.' : total === 20 ? 'That is the lowest possible. It saw the high price coming and cooled the room early.' : 'It could not see the high price early enough. Let it look 6 hours ahead.');
     }
     $('[data-play]').addEventListener('click', () => { if (h >= 24) reset(); play = true; });
     $('[data-step]').addEventListener('click', () => { play = false; step(); });

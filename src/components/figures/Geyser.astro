@@ -1,0 +1,50 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="geyser" title="272 eruptions of the Old Faithful geyser. Are there different kinds?" box="0 0 600 400" alt="Eruption length against waiting time, sorted into groups">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-step></button>
+    <button class="btn plain" type="button" data-play>Play to the end</button>
+    <button class="btn plain" type="button" data-new>New start</button>
+    <Slide k="k" label="Groups (k)" min={1} max={4} value={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, chart, legend, seg, dot, SET, C, calm } from '../../lib/fig.js';
+  import { assign, recentre } from '../../lib/models.js';
+  import data from '../../data/classics.json';
+  figure('geyser', (el, $) => {
+    const c = chart({ h: 400, x: [1.4, 5.4], y: [40, 100], xl: 'Length of the eruption (minutes)', yl: 'Wait until the next one (minutes)', xt: [2, 3, 4, 5], yt: [40, 60, 80, 100] });
+    const pts = data.faithful.map(([a, b]) => ({ x: c.X(a), y: c.Y(b) })), back = (p) => [1.4 + ((p.x - 58) / 524) * 4, 40 + ((c.Y(40) - p.y) / (c.Y(40) - c.Y(100))) * 60];
+    let shown, goal, labels, phase, moves, play, wait;
+    const [v] = controls(el, () => fresh());
+    const fresh = () => {
+      shown = Array.from({ length: v.k }, () => ({ x: 90 + Math.random() * 460, y: 60 + Math.random() * 250 })); goal = shown.map((q) => ({ ...q }));
+      labels = null; phase = 'assign'; moves = 0; play = false; wait = 0;
+      legend(el, [...shown.map((_, i) => [`Group ${i + 1}`, SET[i]]), ['Centre of a group', C.ink, 'ring']]); draw();
+    };
+    function draw() {
+      $('[data-main]').innerHTML = c.base + pts.map((p, i) => dot(p.x, p.y, 4.2, labels ? SET[labels[i]] : C.grey, 'opacity=".85"')).join('') + shown.map((q, i) => dot(q.x, q.y, 13, C.panel, `stroke="${SET[i]}" stroke-width="6"`) + dot(q.x, q.y, 3.5, C.ink)).join('');
+      const done = phase === 'done';
+      $('[data-step]').textContent = done ? 'Finished' : phase === 'assign' ? '1. Join the nearest centre' : '2. Move to the middle';
+      $('[data-step]').disabled = $('[data-play]').disabled = done;
+      $('[data-says]').textContent = done ? `Settled after ${moves} ${moves === 1 ? 'move' : 'moves'}. ` + goal.map((g, i) => { const [a, b] = back(g); return `Group ${i + 1}: ${a.toFixed(1)} min long, then a ${Math.round(b)} min wait.`; }).join(' ') : phase === 'assign' ? 'Next: every dot takes the colour of its nearest centre.' : 'Next: every centre moves to the middle of its own dots.';
+    }
+    const step = () => {
+      if (phase === 'assign') { const n = assign(pts, goal); phase = labels && n.every((l, i) => l === labels[i]) ? 'done' : 'move'; labels = n; }
+      else if (phase === 'move') { goal = recentre(pts, labels, goal); moves++; phase = 'assign'; if (calm) shown = goal.map((q) => ({ ...q })); }
+      if (phase === 'done') play = false;
+      draw();
+    };
+    $('[data-step]').addEventListener('click', step);
+    $('[data-play]').addEventListener('click', () => { play = true; });
+    $('[data-new]').addEventListener('click', fresh);
+    whileVisible(el, (dt) => {
+      let moving = false;
+      shown.forEach((q, i) => { const dx = goal[i].x - q.x, dy = goal[i].y - q.y; if (Math.abs(dx) + Math.abs(dy) > 0.4) { moving = true; const e = 1 - Math.exp(-dt * 8); q.x += dx * e; q.y += dy * e; } });
+      if (moving) draw(); else if (play && (wait += dt) > 0.45) { wait = 0; step(); }
+    });
+    fresh();
+  });
+</script>

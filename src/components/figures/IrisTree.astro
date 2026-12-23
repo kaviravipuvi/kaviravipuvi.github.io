@@ -1,0 +1,41 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="iristree" title="Which iris is it? Ask about its petals.">
+  <Fragment slot="controls">
+    <Slide k="d" label="Questions deep" min={0} max={3} value={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 420 380" role="img" aria-label="150 flowers by petal length and width, cut into regions"></svg>
+    <svg class="half" data-b viewBox="0 0 420 380" role="img" aria-label="The tree of yes or no questions"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, text, seg, dot, C } from '../../lib/fig.js';
+  import { classTree } from '../../lib/models.js';
+  import data from '../../data/classics.json';
+  figure('iristree', (el, $) => {
+    const names = ['Setosa', 'Versicolor', 'Virginica'], cols = [C.main, C.gold, C.purple], box = [0.5, 0, 7.2, 2.7];
+    const c = chart({ w: 420, h: 380, l: 40, x: [0.5, 7.2], y: [0, 2.7], xl: 'Petal length (cm)', yl: 'Petal width (cm)', xt: [1, 2, 3, 4, 5, 6, 7], yt: [0, 1, 2] });
+    legend(el, names.map((n, i) => [`Iris ${n.toLowerCase()}`, cols[i]]));
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const t = classTree(data.iris, v.d, box), leaves = [];
+      (function walk(n) { if (n.k === undefined) leaves.push(n); else { walk(n.l); walk(n.r); } })(t);
+      $('[data-a]').innerHTML = c.base + leaves.map((n) => `<rect x="${c.X(n.box[0])}" y="${c.Y(n.box[3])}" width="${c.X(n.box[2]) - c.X(n.box[0])}" height="${c.Y(n.box[1]) - c.Y(n.box[3])}" fill="${cols[n.top]}" fill-opacity=".2" stroke="${C.ink}" stroke-width="1.5"/>`).join('') + data.iris.map(([a, b, k]) => dot(c.X(a), c.Y(b), 4.5, cols[k])).join('');
+      const place = (n, lvl) => { n.y = 44 + lvl * 100; if (n.k === undefined) n.x = 210 + (leaves.indexOf(n) - (leaves.length - 1) / 2) * Math.min(140, 330 / Math.max(1, leaves.length - 1)); else { place(n.l, lvl + 1); place(n.r, lvl + 1); n.x = (n.l.x + n.r.x) / 2; } };
+      place(t, 0);
+      let s = '';
+      (function show(n) {
+        if (n.k === undefined) { s += dot(n.x, n.y, 11, cols[n.top]) + text(n.x, n.y + 30, names[n.top], 'text-anchor="middle" class="halo"') + text(n.x, n.y + 48, `${n.right} of ${n.n}`, 'text-anchor="middle" class="halo"'); return; }
+        for (const [q, l] of [[n.l, 'yes'], [n.r, 'no']]) { s += seg(n.x, n.y, q.x, q.y, C.grey, 2) + text((n.x + q.x) / 2 + (l === 'yes' ? -8 : 8), (n.y + q.y) / 2, l, `text-anchor="${l === 'yes' ? 'end' : 'start'}" class="halo"`); show(q); }
+        s += text(n.x, n.y - 8, `${n.k ? 'width' : 'length'} &lt; ${n.at.toFixed(2)} cm?`, 'text-anchor="middle" class="axis halo"') + dot(n.x, n.y + 3, 5, C.ink);
+      })(t);
+      $('[data-b]').innerHTML = s;
+      const ok = leaves.reduce((q, n) => q + n.right, 0);
+      $('[data-says]').textContent = [`No questions yet. Guess the same name every time and you get ${ok} of 150 right.`, `One question separates setosa perfectly. ${ok} of 150 right.`, `Two questions and ${ok} of 150 are right. This is a good place to stop.`, `Three questions deep: ${ok} of 150. The new cuts fix only one or two flowers. That is how overfitting starts.`][v.d];
+    }
+    draw();
+  });
+</script>
