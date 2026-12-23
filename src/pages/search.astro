@@ -1,0 +1,49 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Search" description="Search every guide, note and essay.">
+  <div class="wrap"><div class="read">
+    <h1>Search</h1>
+    <label class="small" for="q">Search every guide, note and essay</label>
+    <input id="q" type="search" autocomplete="off" />
+    <p class="muted small" id="status" aria-live="polite"></p>
+    <ul class="index" id="results" hidden></ul>
+  </div></div>
+</Base>
+
+<style is:global>
+  #q { display: block; width: 100%; font: 400 1.3rem/1.3 var(--sans); padding: 0.8rem; margin: 0.4rem 0 1rem; border: 1.5px solid var(--ink); border-radius: 4px; background: #fff; }
+  #results mark { background: #f1dfaa; color: inherit; }
+</style>
+
+<script is:inline type="module">
+  const input = document.querySelector('#q');
+  const status = document.querySelector('#status');
+  const results = document.querySelector('#results');
+  let pagefind;
+  try { pagefind = await import('/pagefind/pagefind.js'); }
+  catch { status.textContent = 'Search works on the published site, or after "npm run build" and "npm run preview".'; }
+
+  input.addEventListener('input', async () => {
+    if (!pagefind) return;
+    const term = input.value.trim();
+    if (!term) { status.textContent = ''; results.hidden = true; return; }
+    const found = await pagefind.debouncedSearch(term, {}, 150);
+    if (!found) return;
+    const pages = await Promise.all(found.results.slice(0, 12).map((r) => r.data()));
+    if (input.value.trim() !== term) return;
+    status.textContent = pages.length ? `${found.results.length} found` : `Nothing matches "${term}". Try a shorter word.`;
+    results.hidden = !pages.length;
+    results.replaceChildren(...pages.map((p) => {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = p.url;
+      a.textContent = p.meta.title;
+      const ex = document.createElement('p');
+      ex.className = 'muted';
+      ex.innerHTML = p.excerpt;
+      li.append(a, ex);
+      return li;
+    }));
+  });
+</script>

@@ -1,0 +1,122 @@
+---
+title: Learning from consequences
+summary: What makes reinforcement learning different, the few pieces every problem is built from, and an agent that learns to pre-cool a room in front of you.
+topic: Reinforcement Learning
+chapter: 1
+date: 2026-12-23
+questions:
+  - q: How is reinforcement learning different from supervised learning?
+    a: Supervised learning is given the right answer for each example. A reinforcement learning agent only gets a reward for what it did, the reward may come much later, and its own actions decide what data it sees next.
+  - q: What is the Markov property, and what do you do when it fails?
+    a: The current state holds everything from the past that matters for predicting what comes next. If it fails, add the missing information to the state, such as recent readings, the hour, or a forecast, or use a model with memory.
+  - q: What does the discount factor control?
+    a: How much future rewards count today. A reward k steps away is weighted by γ to the power k, so the agent looks roughly 1/(1−γ) steps ahead. Low γ gives a short-sighted agent. γ near 1 plans further but usually makes learning slower and noisier.
+  - q: What is the difference between V(s) and Q(s, a)?
+    a: V(s) is the expected return from state s when you follow the policy. Q(s, a) is the expected return if you take action a first and follow the policy afterwards. With Q you can pick the best action directly, without a model of the environment.
+  - q: Why is Q-learning called off-policy?
+    a: Its update assumes the best next action, whatever the agent actually does next. So it can learn about the greedy policy while behaving differently, for example while exploring at random.
+  - q: Why does an agent need to explore, and why is that hard in a real building?
+    a: Without exploring it never finds out whether an untried action is better. In a real building a bad experiment means uncomfortable people or stressed equipment, so agents are usually trained in simulation first and limited by safety rules when deployed.
+---
+
+import DiscountFigure from '../../../components/DiscountFigure.astro';
+import RoomFigure from '../../../components/RoomFigure.astro';
+
+Picture a room on a hot day. Electricity is cheap until 17:00, then costs three times as much until 21:00. A thermostat waits until the room is too warm and then cools it, even if that happens at the worst possible price.
+
+A person who knew the prices would cool the room *before* 17:00 and coast through the evening. Nobody needs to tell them the right action for each hour. They only need to see the bill and notice the consequences.
+
+Reinforcement learning is about building a machine that can do the same.
+
+## What makes it different
+
+In supervised learning, every example comes with the right answer. Here there is no answer key. The agent acts, the world changes, and a number called the **reward** says how good that step was. Three things make this hard:
+
+- **Rewards arrive late.** Cooling at 16:00 costs money now and pays off at 18:00.
+- **Actions change the data.** An agent that never pre-cools never sees what pre-cooling does.
+- **Nobody labels mistakes.** A high bill does not say which hour caused it.
+
+## The pieces
+
+Every reinforcement learning problem is described with the same few parts. Together they are called a **Markov decision process**.
+
+| Piece | Meaning | In our room |
+|---|---|---|
+| State $s$ | What the agent knows now | Hour and temperature |
+| Action $a$ | What it can do | Cool, or don't |
+| Transition | How the world responds | Next hour's temperature |
+| Reward $r$ | How good that step was | Minus energy cost, minus discomfort |
+| Policy $\pi$ | The agent's rule for acting | What to do at each hour and temperature |
+
+"Markov" is a promise about the state: it contains everything from the past that matters for what happens next. Temperature alone would break that promise here, because 25 °C at 16:00 and 25 °C at 22:00 call for different actions. Adding the hour fixes it.
+
+> When an agent behaves strangely, check the state first. It often cannot see something it needs.
+
+## Adding up the future
+
+The agent should not chase the next reward. It should maximise the **return**, the sum of all future rewards, with later ones counting a little less:
+
+$$
+G_t = r_{t+1} + \gamma\, r_{t+2} + \gamma^2 r_{t+3} + \cdots
+$$
+
+The number $\gamma$ is the **discount factor**, between 0 and 1. It decides how far ahead the agent can see.
+
+<DiscountFigure />
+
+A useful rule of thumb is that the agent looks about $1/(1-\gamma)$ steps ahead. If your steps are one hour long and the payoff is five hours away, $\gamma = 0.5$ is not going to find it.
+
+## Value: how good is it to be here?
+
+If we knew the return to expect from each situation, choosing would be easy. That expected return is called **value**, and it comes in two forms:
+
+- $V(s)$ is the expected return from state $s$.
+- $Q(s, a)$ is the expected return from taking action $a$ in state $s$, then carrying on as usual.
+
+The key idea is that values are connected. The value of now is the reward you get next plus the discounted value of where you land. For the best possible policy:
+
+$$
+Q^*(s,a) = \mathbb{E}\left[\, r + \gamma \max_{a'} Q^*(s', a') \,\right]
+$$
+
+This is the **Bellman optimality equation**. It turns a question about the whole future into a question about one step.
+
+## Q-learning
+
+Now treat that equation as an instruction. Start with a table of zeros, one entry for each state and action. After every step, move the entry a little towards what you just saw:
+
+$$
+Q(s,a) \leftarrow Q(s,a) + \alpha \Big[\underbrace{r + \gamma \max_{a'} Q(s',a')}_{\text{what I just saw}} - \underbrace{Q(s,a)}_{\text{what I expected}}\Big]
+$$
+
+The learning rate $\alpha$ sets how far to move. The part in brackets is the **temporal difference error**, which is simply surprise. When nothing surprises the agent any more, it has stopped learning.
+
+In code, the whole idea is one line:
+
+```python
+Q[s, a] += alpha * (r + gamma * Q[s_next].max() - Q[s, a])
+```
+
+The agent also has to try things it does not yet believe in. The simplest method is **ε-greedy**: usually take the best known action, and with a small probability take a random one.
+
+## Watch it learn
+
+This is a real Q-learning agent running in your browser, with $\alpha = 0.1$ and $\varepsilon = 0.2$. The room and prices are invented to keep things simple. Press train a few times.
+
+<RoomFigure />
+
+After a thousand days or so it finds the trick by itself: cool hard before 17:00, then leave the cooling off all evening. Its total cost is 20, against 40 for the thermostat, and 20 is the lowest cost possible in this room.
+
+Now set $\gamma$ to 0 and train again. The agent becomes short-sighted. It never pre-cools, because cooling early looks like pure cost, and it ends up *worse* than the thermostat. The algorithm did not change. It just stopped caring about the future.
+
+One detail to be suspicious of: the agent lets the room finish the day at 26 °C, because the simulation ends at midnight and tomorrow does not count. Agents make use of every gap in the way you describe the problem.
+
+## Where the table breaks
+
+Our room has 24 hours, 17 temperatures and 2 actions, so the table has 816 entries. A real building has many zones, weather, occupancy, and continuous valve positions. No table can hold that.
+
+The fix is to replace the table with a neural network that estimates $Q$, or that produces the action directly. That is deep reinforcement learning. The ideas in this chapter stay the same.
+
+## Further reading
+
+Richard Sutton and Andrew Barto, *Reinforcement Learning: An Introduction*, second edition. Chapters 3 and 6 cover this material in depth.
