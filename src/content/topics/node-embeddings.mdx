@@ -1,0 +1,140 @@
+---
+title: "Node embeddings"
+ask: "How do you turn a person into numbers?"
+summary: "Let a walker wander through the graph. People who are met on the same walks get similar numbers."
+date: 2026-12-23
+remember:
+  - "Nodes that appear on the same short walks get similar vectors."
+  - "node2vec's p and q choose between a close-up and a wide view."
+  - "Shallow embeddings cannot handle new nodes or use features."
+example: "A 60-step walk through the karate club meets 25 people. A walker who likes to stay close meets only 11."
+source: "DeepWalk (Perozzi and others, 2014) and node2vec (Grover and Leskovec, 2016). Section follows Stanford CS224W, lecture 2."
+questions:
+  - q: "What is the difference between DeepWalk and node2vec?"
+    a: "DeepWalk uses plain random walks. node2vec biases them with two parameters: p controls going back, q controls moving outwards."
+  - q: "Why use negative sampling?"
+    a: "The softmax needs a sum over all nodes for every pair. Negative sampling replaces it with a few random nodes and a logistic loss."
+tough:
+  - kind: Case
+    q: "A payments company has embeddings from random walks on its transfer graph. They work well in tests. In production, **new accounts**, which are the riskiest, get no useful score.\n\nExplain why, and give a fix for today and one for next quarter."
+    hints:
+      - "Where does the vector of a node come from in a shallow method?"
+      - "It is a row in a lookup table. A new account has no row."
+      - "Today: can you build a vector from the accounts it touches? Later: which model computes a vector instead of looking it up?"
+    a: "A shallow embedding is a **lookup table**. A new account has no row, and retraining takes hours, while fraud with new accounts is over in minutes. Your test set hid this because it was split at random, so every test account had been seen in training.\n\n- **Today:** give a new account the average vector of the accounts it has touched, plus simple features: age, device, first amounts. Fall back to rules when there are no links yet.\n- **Next quarter:** an *inductive* model such as GraphSAGE. It learns a **function** of features and neighbours, so it can score a node it has never seen.\n- **Fix the test:** split by time, and report new accounts separately.\n\n**What a strong candidate adds:** after each retraining the whole space may be rotated. Vectors from Monday and Tuesday cannot be compared, so anything downstream must be retrained, or the spaces aligned."
+---
+
+<Story fig="graphs/walk">
+
+<Step do={{"mood": "no preference", "n": 12}}>
+
+### Let a walker loose
+
+At each person, pick one of their friends at random and go there. Write down the names, like words in a sentence.
+
+</Step>
+
+<Step do={{"mood": "no preference", "n": 60, "ms": 2500}}>
+
+### A longer sentence
+
+Do this many times from everywhere. People from the same circle keep turning up **near each other** in these sentences.
+
+</Step>
+
+<Step do={{"mood": "staying close", "n": 60, "ms": 1500}}>
+
+### Stay close
+
+A walker who keeps coming back paints a detailed picture of one corner.
+
+</Step>
+
+<Step do={{"mood": "moving away", "n": 60, "ms": 1500}}>
+
+### Move away
+
+A walker who avoids going back shows the wider community. **node2vec** lets you choose.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Same graph, different walkers, different idea of "similar".
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+This is **word2vec with people instead of words**. "You know a word by the company it keeps" works just as well for a customer, a protein or a shop. Whenever you have sequences of any kind, you can get embeddings.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+Learn a vector $z_u$ for every node, so that nodes seen together score high:
+
+$$
+\max_z \sum_{u} \sum_{v \in N_R(u)} \log \frac{\exp(z_u^\top z_v)}{\sum_{n} \exp(z_u^\top z_n)}
+$$
+
+- The bottom sums over all nodes, which is slow. Use **negative sampling**: compare with a few random nodes.
+- **node2vec:** $p$ large means do not go straight back. $q$ small means move outwards.
+- It is the same as factorising a matrix built from walks. So it is SVD in disguise.
+
+**Three weak points:** a new node has no vector, the node's own features are ignored, and the number of parameters grows with the graph. Graph neural networks fix all three.
+
+</Tools>
+
+<Terms>
+
+<Note term="Embedding">A list of numbers that stands for a thing.</Note>
+<Note term="Shallow encoder">Just a lookup table: one learned vector per node.</Note>
+<Note term="Transductive">Only works for nodes seen in training.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start several random walks from every node", "Slide a window over each walk and collect pairs that occur close together", "For each pair, also draw a few random nodes as negatives", "Pull the pair together, push the negatives apart", "?Has the loss stopped falling? | No: go back to step 1", "Use the vectors in any model"]}>
+
+```python
+import numpy as np, networkx as nx
+
+rng = np.random.default_rng(0)
+G = nx.karate_club_graph()
+n, dim = len(G), 8
+Z = rng.normal(0, 0.1, (n, dim))
+sigmoid = lambda x: 1 / (1 + np.exp(-x))
+
+for epoch in range(60):
+    for start in range(n):
+        walk = [start]
+        for _ in range(10):
+            walk.append(rng.choice(list(G[walk[-1]])))
+        for i, u in enumerate(walk):
+            for v in walk[i + 1:i + 4]:                      # close on the walk
+                pairs = [(v, 1)] + [(k, 0) for k in rng.integers(0, n, 3)]
+                for w, target in pairs:
+                    g = 0.03 * (target - sigmoid(Z[u] @ Z[w]))
+                    Z[u], Z[w] = Z[u] + g * Z[w], Z[w] + g * Z[u]
+
+club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(n)])
+unit = Z / np.linalg.norm(Z, axis=1, keepdims=True)
+near = (unit @ unit.T - 9 * np.eye(n)).argmax(1)
+print(f"nearest neighbour is in the same group: {(club == club[near]).mean():.0%}")
+```
+
+```text
+nearest neighbour is in the same group: 97%
+```
+
+</Recipe>

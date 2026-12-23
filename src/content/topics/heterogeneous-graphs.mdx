@@ -1,0 +1,140 @@
+---
+title: "Heterogeneous graphs"
+ask: "Is \"bought\" the same as \"is friends with\"?"
+summary: "Real graphs mix people, products and brands. Each kind of link deserves its own rules."
+date: 2026-12-23
+remember:
+  - "Different relations get different weights."
+  - "Share parameters between relations, or rare ones will overfit."
+  - "Every relation also needs its reverse, so messages flow both ways."
+example: "A small shop with 3 customers, 4 products, 2 brands and 2 categories, joined by 4 kinds of links."
+source: "R-GCN (Schlichtkrull and others, 2018), HGT (Hu and others, 2020). Section follows Stanford CS224W, lecture 9."
+questions:
+  - q: "Why does R-GCN use basis decomposition?"
+    a: "With hundreds of relations, one full matrix each has too many parameters, and rare relations overfit. Building each matrix from a few shared ones fixes both."
+  - q: "When is a heterogeneous graph not worth it?"
+    a: "When the types behave alike for the task, or when the type can simply be given as a feature. It costs more parameters, more code and more compute."
+tough:
+  - kind: Case
+    q: "A hospital graph has patients, drugs, diagnoses and doctors. Your R-GCN predicts side effects well on common drugs and **badly on rare ones**.\n\nYou have 300 relation types. What do you change in the model, the training and the test?"
+    hints:
+      - "How many parameters does each relation have, and how many examples?"
+      - "Share something: matrices, or information about the drugs themselves."
+      - "Does your average score even show the problem?"
+    a: "**Model:** 300 full matrices cannot be learned from a handful of examples. Use basis decomposition, so rare relations borrow from common ones. Give drugs **features** (chemical structure, target proteins), so a rare drug is not just an ID.\n\n**Training:** sample relations evenly instead of in proportion to their size, or weight the loss. Add dropout on whole relations.\n\n**Test:** report the score per relation and average over relations (macro). A single average is dominated by the common drugs and hides the failure. Split by **patient** and by time.\n\n**What a strong candidate adds:** missing links are not negatives here. A rare drug has few recorded side effects partly because few people were watched. Treat it as positive-and-unlabelled data, and have a clinician check the top predictions before anyone acts on them."
+---
+
+<Story fig="graphs/shop">
+
+<Step do={{"r": "all of them"}}>
+
+### Everything mixed
+
+Averaging all neighbours of a phone would mix a customer's age with a brand's country. That is meaningless.
+
+</Step>
+
+<Step do={{"r": "bought"}}>
+
+### One link at a time
+
+Take only "bought". For this relation, the model learns **its own matrix**.
+
+</Step>
+
+<Step do={{"r": "made by"}}>
+
+### Another relation, another matrix
+
+"Made by" gets a different one. Then add up what each relation says.
+
+</Step>
+
+<Step do={{"r": "is friends with"}}>
+
+### People to people
+
+Links between the same kind of node are simply one more relation.
+
+</Step>
+
+<Step do={{"r": "all of them", "free": 1}}>
+
+### Your turn
+
+Name each link as "from, relation, to". That triple is the unit of a heterogeneous graph.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Most company data **is** a heterogeneous graph, hidden in tables. Before you design a model, list the triples: customer buys product, employee manages account. If two of them behave differently for your question, separate them. If not, merge them, because every extra relation costs data.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Relational GCN:**
+
+$$
+h_v \leftarrow \sigma\!\left( \sum_{r \in R} \sum_{u \in N_r(v)} \frac{1}{|N_r(v)|}\,W_r\,h_u + W_0\,h_v \right)
+$$
+
+- One matrix per relation is a lot of parameters. Two ways out:
+- **Basis learning:** $W_r = \sum_b a_{rb} V_b$. The relations share a few matrices $V_b$.
+- **Block-diagonal** matrices: mostly zeros.
+- **HGT:** attention whose matrices depend on the node type and the relation.
+- **Split by relation** when you test: rare relations must appear in every part.
+
+</Tools>
+
+<Terms>
+
+<Note term="Node type">What kind of thing it is.</Note>
+<Note term="Relation type">The triple of source type, link and target type.</Note>
+<Note term="Metapath">A path of types, such as customer to product to customer.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["List the node types and the relations as triples", "Project each node type into a common size", "For each relation: average its neighbours, multiply by its own matrix", "Add the results over all relations, plus the node itself", "?Is a relation very rare? | Yes: share weights through a basis", "Repeat for each layer, then predict"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+dim, relations, bases = 32, 200, 8
+
+plain = relations * dim * dim
+shared = bases * dim * dim + relations * bases
+print(f"one matrix each: {plain:,} numbers. With {bases} bases: {shared:,}")
+
+V = rng.normal(size=(bases, dim, dim))
+a = rng.normal(size=(relations, bases))
+
+def layer(h, edges, W0):
+    out = h @ W0
+    for r, pairs in edges.items():
+        W = np.tensordot(a[r], V, 1)             # build this relation's matrix
+        for v in set(p[1] for p in pairs):
+            nb = [u for u, w in pairs if w == v]
+            out[v] += h[nb].mean(0) @ W
+    return np.maximum(out, 0)
+
+h = layer(rng.normal(size=(5, dim)), {0: [(0, 1), (2, 1)], 7: [(3, 4)]}, np.eye(dim))
+print(h.shape)
+```
+
+```text
+one matrix each: 204,800 numbers. With 8 bases: 9,792
+(5, 32)
+```
+
+</Recipe>

@@ -1,0 +1,128 @@
+---
+title: "Positions in a graph"
+ask: "How does a node know where it is?"
+summary: "Pluck the graph like a string. Its vibrations give every node an address."
+date: 2026-12-23
+remember:
+  - "Nodes with equal surroundings need extra information to be told apart."
+  - "Laplacian eigenvectors are the sine waves of a graph."
+  - "Their sign is arbitrary, so the model must not depend on it."
+example: "The slowest vibration of the karate club nearly separates the two groups, with no training at all."
+source: "Position-aware GNNs: You and others (2019). Section follows Stanford CS224W, lecture 7."
+questions:
+  - q: "What does the Fiedler vector tell you?"
+    a: "It is the slowest non-constant vibration. Its signs split the graph into two parts with few links between them, which is the basis of spectral clustering."
+  - q: "What is the difference between positional and structural encodings?"
+    a: "Positional ones say where a node is, so near nodes get similar values. Structural ones say what its surroundings look like, so two distant nodes with the same role get similar values."
+tough:
+  - kind: Maths
+    q: "Prove that the Laplacian never has a negative eigenvalue. Then show that a graph in **3 separate pieces** has exactly three zero eigenvalues."
+    hints:
+      - "Use $x^\\top L x = \\sum (x_u - x_v)^2$."
+      - "If $Lx = \\lambda x$, what is $x^\\top L x$?"
+      - "When is a sum of squares zero? What does that say about nodes that are linked?"
+    a: "If $Lx = \\lambda x$ with $\\lVert x\\rVert = 1$, then $\\lambda = x^\\top L x = \\sum_{(u,v)}(x_u - x_v)^2 \\ge 0$. A sum of squares is never negative.\n\n$\\lambda = 0$ needs $x_u = x_v$ on **every edge**, so $x$ is constant on each connected piece. With 3 pieces you can choose 3 constants freely. That is a 3-dimensional space, so there are exactly three zero eigenvalues.\n\n**What a strong candidate adds:** an eigenvalue just **above** zero means the graph is almost in two pieces: a bottleneck. That second eigenvalue also sets how fast information spreads, so it warns you about over-squashing in a GNN."
+---
+
+<Story fig="graphs/waves">
+
+<Step do={{"k": 1}}>
+
+### Two corners of the same street
+
+Two nodes can have exactly the same surroundings and still be in **different places**. An ordinary GNN gives both the same numbers.
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### The slowest vibration
+
+Imagine the links are springs. In the slowest vibration, one half of the club goes up while the other goes down. **It finds the two groups.**
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### A bit faster
+
+The next one splits it differently. Together, the two numbers are like latitude and longitude.
+
+</Step>
+
+<Step do={{"k": 8}}>
+
+### Fast and fine
+
+Fast vibrations change sign between close friends. They show details.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+More red lines means a higher eigenvalue. They count the same thing: how often friends disagree.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Sine waves of increasing speed give each word its position in a transformer. The eigenvectors of the Laplacian are **the sine waves of a graph**. On a simple line of nodes they really are sines. So this is the same idea, on any shape.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Graph Laplacian:** $L = D - A$, where $D$ holds the degrees. For any numbers $x$ on the nodes:
+
+$$
+x^\top L x = \sum_{(u,v) \in E} (x_u - x_v)^2
+$$
+
+- Small eigenvalue: smooth, the big picture. Large: jumpy, details.
+- The number of zero eigenvalues is the number of **separate pieces** of the graph.
+- Trouble: if $v$ is an eigenvector, so is $-v$. The sign is random. Use sign flips in training or a sign-invariant network.
+
+**Other clues to add:** cycle counts, random-walk return chances (the diagonal of $A^k$ after normalising), or the distance to a few random **anchor** nodes (P-GNN).
+
+</Tools>
+
+<Terms>
+
+<Note term="Positional encoding">Extra numbers that say where a node is.</Note>
+<Note term="Structural encoding">Extra numbers that say what its surroundings look like.</Note>
+<Note term="Fiedler vector">The eigenvector of the second-smallest eigenvalue. It splits the graph.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Build the degree matrix D and L = D − A", "Find the eigenvectors with the smallest eigenvalues", "Skip the first one. It is constant.", "Give each node its entry in the next k vectors", "Flip the signs at random in each training step", "Add them to the node features and train as usual"]}>
+
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+L = nx.laplacian_matrix(G, weight=None).toarray().astype(float)
+values, vectors = np.linalg.eigh(L)
+print("eigenvalues:", values[:4].round(2))
+
+slow = vectors[:, 1]
+club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(34)])
+agree = ((slow > 0) == club).mean()
+print(f"sign matches the real split for {max(agree, 1 - agree):.0%} of people")
+```
+
+```text
+eigenvalues: [-0.    0.47  0.91  1.13]
+sign matches the real split for 94% of people
+```
+
+</Recipe>

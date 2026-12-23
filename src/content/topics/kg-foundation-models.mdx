@@ -1,0 +1,129 @@
+---
+title: "Foundation models for knowledge graphs"
+ask: "What if even the relations are new?"
+summary: "Forget the names. Look at how relations touch each other. That pattern is the same everywhere."
+date: 2026-12-23
+remember:
+  - "Lookup tables cannot move to a new graph."
+  - "A graph of relations describes each relation by how it touches the others."
+  - "Such a model can work on unseen things and unseen relations."
+example: "\"Directed\" and \"acted in\" share people in the same way as \"prescribed\" and \"treated\"."
+source: "InGram (Lee and others, 2023) and ULTRA (Galkin and others, 2024). Section follows Stanford CS224W, lecture 15."
+questions:
+  - q: "Why can R-GCN not transfer to another knowledge graph?"
+    a: "It has one learned matrix per relation. A new graph has different relations, so there is no matrix for them."
+  - q: "What makes two relations neighbours in the relation graph?"
+    a: "They share things: the same nodes appear as heads or tails of both."
+tough:
+  - kind: Maths
+    q: "A model represents each relation only by its **number of facts**, and each thing only by its **degree**. Show a pair of relations it must confuse, although swapping them would be a terrible mistake.\n\nWhat is the smallest extra information that separates them?"
+    hints:
+      - "Think of a relation and its opposite."
+      - "\"Parent of\" and \"child of\" have the same number of facts, on the same people."
+      - "Is a thing counted as a head or as a tail?"
+    a: "Take **\"parent of\"** and **\"child of\"**. Every fact in one is a fact in the other, reversed. They have the same number of facts, and each person has the same degree in total. The model cannot tell them apart, and would call your daughter your mother.\n\nThe missing piece is **direction**: whether a thing is a head or a tail. Count separately, for each pair of relations, how often they share a head with a head, a head with a tail, and so on. For \"parent of\" and \"child of\" the head-to-tail count is full, which marks one as the reverse of the other.\n\n**What a strong candidate adds:** one honest ambiguity stays. In a graph with only these two relations, the picture is symmetric: swap both and nothing changes. No model that ignores names can say which is which. You need one labelled fact, or the words themselves, so practical systems add text embeddings of the relation names."
+---
+
+<Story fig="graphs/relgraph">
+
+<Step do={{"g": "Films", "k": "no"}}>
+
+### A film graph
+
+Each circle is a **relation**, not a thing. A thick line means two relations often share the same people or films.
+
+</Step>
+
+<Step do={{"g": "Hospital", "k": "no"}}>
+
+### A hospital graph
+
+Completely different words. Now look at the lines.
+
+</Step>
+
+<Step do={{"g": "Hospital", "k": "yes"}}>
+
+### Hide the names
+
+The same picture. A model that sees only this picture **can move from films to hospitals**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Switch graphs with the names hidden. Can you tell which one it is?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+TransE learns "Paris". A GNN learns "a node with these neighbours". This goes one step further and learns "**a relation that behaves like this**". Each step throws away names and keeps structure. The less it depends on names, the further it travels.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Method | New things? | New relations? |
+|---|---|---|
+| TransE, RotatE | no | no |
+| R-GCN, heterogeneous GNNs | yes | no |
+| InGram, ULTRA | yes | **yes** |
+
+**How InGram works:**
+
+1. Build the **relation graph**: relations are nodes, and the link is stronger the more heads and tails two relations share.
+2. Pass messages between relations. Each gets a vector from its **place** in that graph.
+3. Pass messages between things, using those relation vectors.
+4. Score a triple (h, r, t) as usual.
+
+**ULTRA** uses four fixed links: head-to-head, head-to-tail, tail-to-head, tail-to-tail. Since these are the same four in every graph, one pretrained model can be used on any of them.
+
+</Tools>
+
+<Terms>
+
+<Note term="Relation graph">A graph whose nodes are the relations.</Note>
+<Note term="Double equivariance">Renaming things or relations changes nothing.</Note>
+<Note term="Foundation model">One pretrained model used for many tasks and datasets.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take any knowledge graph", "For each pair of relations, count the things they share", "Build a graph of relations with those counts as weights", "Run a GNN on it: every relation gets a vector", "Run a second GNN on the things, using these vectors", "Score the missing facts and rank them"]}>
+
+```python
+import numpy as np
+
+films = [("nolan", "directed", "dunkirk"), ("gerwig", "directed", "barbie"),
+         ("gerwig", "acted in", "greenberg"), ("murphy", "acted in", "dunkirk")]
+hospital = [("rao", "treated", "p1"), ("iyer", "treated", "p2"),
+            ("iyer", "examined", "p3"), ("das", "examined", "p1")]
+
+def relation_graph(facts):
+    rel = sorted({r for _, r, _ in facts}, key=[r for _, r, _ in facts].index)
+    heads = {r: {h for h, q, _ in facts if q == r} for r in rel}
+    tails = {r: {t for _, q, t in facts if q == r} for r in rel}
+    share = lambda A, B: np.array([[len(A[a] & B[b]) for b in rel] for a in rel])
+    return rel, share(heads, heads), share(tails, tails)
+
+for facts in (films, hospital):
+    rel, hh, tt = relation_graph(facts)
+    print(rel, "heads", hh.tolist(), "tails", tt.tolist())
+```
+
+```text
+['directed', 'acted in'] heads [[2, 1], [1, 2]] tails [[2, 1], [1, 2]]
+['treated', 'examined'] heads [[2, 1], [1, 2]] tails [[2, 1], [1, 2]]
+```
+
+</Recipe>

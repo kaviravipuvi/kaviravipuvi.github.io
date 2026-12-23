@@ -1,0 +1,141 @@
+---
+title: "GraphRAG"
+ask: "In which city did Marie Curie's husband teach?"
+summary: "No page says it. Three separate facts do. A graph can walk from one to the next."
+date: 2026-12-23
+remember:
+  - "GraphRAG retrieves connected facts, not similar text."
+  - "It helps with multi-step questions and with questions about the whole collection."
+  - "Quality depends on extraction: one wrong or duplicate name breaks the path."
+example: "Marie Curie, married to Pierre Curie, who taught at the Sorbonne, which is in Paris."
+source: "GraphRAG (Edge and others, 2024) and GNN-RAG (Mavromatis and Karypis, 2024). Section follows Stanford CS224W, lecture 17."
+questions:
+  - q: "When is GraphRAG better than ordinary RAG?"
+    a: "When the answer joins several facts from different documents, or needs an overview of the whole collection. For single facts, vector search is simpler and cheaper."
+  - q: "What usually goes wrong in GraphRAG?"
+    a: "Building the graph: missed facts, wrong facts, and the same thing stored under several names, so paths are broken."
+tough:
+  - kind: Case
+    q: "A company has **200,000 maintenance reports**. The team built GraphRAG with a language model. It cost a lot, takes a week to update, and is wrong as often as the old text search.\n\nHow do you find out what is broken, and when would you give up on the graph?"
+    hints:
+      - "Split the pipeline: extraction, linking, retrieval, answer. Which can you test alone?"
+      - "Sort the real questions by type. How many need more than one step?"
+      - "How often is one pump stored under different names?"
+    a: "**Find the fault, stage by stage,** with 100 real questions and hand-checked answers:\n1. *Extraction:* read 50 reports. What share of the facts is in the graph? What share is wrong?\n2. *Names:* is \"pump P-101\", \"P101\" and \"main pump\" one node? This is the usual culprit: broken names break paths.\n3. *Retrieval:* is the right path among the ones retrieved?\n4. *Answer:* with the right path given by hand, does the model answer correctly?\n\n**Give up on the graph if** fewer than, say, one question in five needs several steps. Then a good hybrid text search with a re-ranker is cheaper and updates in minutes.\n\n**A middle way:** do not extract what you **already have**. The equipment register and the parts list are clean tables: use them as the graph. Let the language model only link each report to an equipment number.\n\n**What a strong candidate adds:** update only the changed reports, store the source sentence with every fact so that engineers can check it, and send each question to the cheapest method that can answer it."
+---
+
+<Story fig="graphs/askgraph">
+
+<Step do={{"k": 0}}>
+
+### Find a starting point
+
+Look for names from the question in the graph: *Marie Curie*. This is **entity linking**.
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### First step
+
+The question says "husband", so follow *married*. Ordinary search looks for text that resembles the question, and would mostly return pages about her radium.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### Second step
+
+"Teach": follow *taught at*.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### Third step
+
+"City": follow *is in*. Paris. Only this **path** goes to the language model, a few words instead of ten pages.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Everything grey was left out. In a real graph that is millions of facts.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Ordinary RAG finds text that **sounds like the question**. That fails when the answer needs a fact that sounds nothing like it, such as "Pierre Curie taught at the Sorbonne". A graph follows links, not sound. So use it when questions need **several steps**, or a view of the whole collection. For simple lookups, plain RAG is cheaper and just as good.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Build:** a language model reads the documents and writes down triples. Merge names that mean the same thing.
+
+**Retrieve,** in one of these ways:
+
+| Way | Good for |
+|---|---|
+| Follow links from the named things | Questions with several steps |
+| A GNN scores which nodes answer it (GNN-RAG) | The same, on a fixed graph with training data |
+| An agent with graph tools (BYOKG-RAG) | A graph it has never seen |
+| Summaries of communities (Microsoft GraphRAG) | "What are the main themes?" |
+
+**Answer:** give the model the paths as text, and ask it to name the facts it used.
+
+</Tools>
+
+<Terms>
+
+<Note term="Entity linking">Matching a name in the text to a node.</Note>
+<Note term="Multi-hop question">Needs several facts in a row.</Note>
+<Note term="Entity resolution">Noticing that "M. Curie" and "Marie Curie" are one person.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Let a language model pull out triples from the documents", "Merge names that mean the same thing", "Find the names from the question in the graph", "Collect paths of a few steps around them, and score them against the question", "?Do the paths contain an answer? | No: go one step further, or fall back to text search", "Give the best paths to the model and ask for an answer with its facts"]}>
+
+```python
+from collections import deque
+
+facts = [("Marie Curie", "married", "Pierre Curie"), ("Marie Curie", "discovered", "Radium"),
+         ("Marie Curie", "born in", "Warsaw"), ("Pierre Curie", "taught at", "Sorbonne"),
+         ("Sorbonne", "is in", "Paris"), ("Warsaw", "is in", "Poland")]
+meaning = {"married": {"husband", "wife"}, "taught at": {"teach", "taught"},
+           "is in": {"city", "country", "where"}, "born in": {"born"}, "discovered": {"discover"}}
+
+def retrieve(question, max_steps=3):
+    words = set(question.lower().replace("?", "").replace("'s", "").split())
+    start = [h for h, _, _ in facts if h.lower() in question.lower()][0]
+    best, queue = (0, []), deque([(start, [])])
+    while queue:
+        node, path = queue.popleft()
+        score = len({r for _, r, _ in path if words & meaning[r]})
+        if score > best[0]: best = (score, path)
+        if len(path) < max_steps:
+            queue += [(t, path + [(h, r, t)]) for h, r, t in facts if h == node]
+    return best[1]
+
+for h, r, t in retrieve("In which city did Marie Curie's husband teach?"):
+    print(h, "->", r, "->", t)
+```
+
+```text
+Marie Curie -> married -> Pierre Curie
+Pierre Curie -> taught at -> Sorbonne
+Sorbonne -> is in -> Paris
+```
+
+</Recipe>

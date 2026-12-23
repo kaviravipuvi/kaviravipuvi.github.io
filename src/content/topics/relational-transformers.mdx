@@ -1,0 +1,143 @@
+---
+title: "Advanced relational architectures"
+ask: "Why does an order need its own opinion?"
+summary: "Many tables exist only to join two others. Ordinary message passing wastes its effort there."
+date: 2026-12-23
+remember:
+  - "Junction tables cause echoes and waste layers."
+  - "Atomic routes jump over them in one step."
+  - "A relational token has features, type, hops, time and position."
+example: "Customer to order to product. An ordinary GNN needs two layers and hears its own echo. A direct route needs one."
+source: "RelGNN and the Relational Graph Transformer, as taught in Stanford CS224W, lecture 13."
+questions:
+  - q: "What problem do atomic routes solve?"
+    a: "In a junction table, messages from one side travel back to where they came from, and two layers are needed for one real step. A route combines both and sends the result directly."
+  - q: "Why not use Laplacian encodings on a database graph?"
+    a: "The graph is huge and changes with time, so eigenvectors are too expensive and go out of date. Small, local, learned encodings are used instead."
+tough:
+  - kind: Why
+    q: "You sample **300 past rows** per customer. One customer placed 40,000 orders. Another placed two.\n\nWhat goes wrong for each of them, and how would you choose the 300?"
+    hints:
+      - "For the big one: what do you keep if you take the newest 300? What if you take random ones?"
+      - "For the small one: what can fill the rest of the budget?"
+      - "Could you give the model a summary of what it did not see?"
+    a: "**The big customer:** the newest 300 may cover only the last two days, so slow changes are invisible. Random ones miss what just happened. Mix them: half the most recent, half spread over time (for example, spaced on a log scale). Add plain totals such as count and sum over 7, 30 and 365 days, so the unseen rows still count.\n\n**The small customer:** two orders say little. Spend the budget **further out**: other customers who bought the same products, and what happened to them.\n\nAlways keep the parents of a sampled row, as they are few and give it meaning.\n\n**What a strong candidate adds:** sampling makes the score **random**. The same customer may get 0.48 today and 0.55 tomorrow with no new data. Fix the seed, or average several samples, before you put a threshold on it. And check the calibration for big and small customers separately."
+---
+
+<Story fig="graphs/route">
+
+<Step do={{"v": "ordinary", "k": 0}}>
+
+### A table in the middle
+
+An order row is mostly two foreign keys: who, and what. It is a **bridge**.
+
+</Step>
+
+<Step do={{"v": "ordinary", "k": 1}}>
+
+### Layer 1
+
+The order hears from the product, **and** from Asha herself. It mixes both.
+
+</Step>
+
+<Step do={{"v": "ordinary", "k": 2}}>
+
+### Layer 2
+
+Now Asha hears from the order. But part of the message is her own voice coming back. And it took two layers to look one real step away.
+
+</Step>
+
+<Step do={{"v": "direct route", "k": 1}}>
+
+### Cut out the middle
+
+Combine the product with the order **on the way**, and send the result straight to Asha. One layer, no echo.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Count the layers needed to reach another customer who bought the same thing.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Databases have a shape that social networks do not have: hubs, bridges and time. Methods that ignore it work, but waste layers. A general lesson: before you add depth, **look at which nodes are only plumbing**, and shorten the pipes.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Atomic routes** (RelGNN): follow the foreign keys. If a row has two or more foreign keys, connect its neighbours **through** it in a single step, with attention.
+
+**Relational Graph Transformer:** sample a small past neighbourhood and make each row a token with **five parts**:
+
+| Part | Tells the model |
+|---|---|
+| Features | What is in the row |
+| Table type | What kind of row it is |
+| Hops | How far from the entity |
+| Time | How long before the prediction |
+| Position | Local structure, from a small GNN |
+
+- All tokens attend to each other **locally**. Then they attend to a few **global** centres that summarise the whole database.
+- A fixed number of tokens per example keeps the cost under control.
+
+</Tools>
+
+<Terms>
+
+<Note term="Bridge node">A row with exactly two foreign keys.</Note>
+<Note term="Hub node">A row with three or more foreign keys.</Note>
+<Note term="Token budget">The fixed number of rows an example may use.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take one entity and a time", "Sample past rows around it, up to a fixed number", "Give each row five codes: features, table, hops, time, position", "Let all tokens attend to each other", "Let them attend to a few global centres", "Read the entity's token and predict"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+dim, tables, max_hops = 16, 4, 3
+table_code = rng.normal(size=(tables, dim))
+hop_code = rng.normal(size=(max_hops, dim))
+feature_map = {t: rng.normal(size=(f, dim)) for t, f in enumerate([5, 3, 7, 2])}
+
+def time_code(days):                              # like positions in a sentence
+    freq = 1 / 1000 ** (np.arange(dim // 2) / (dim // 2))
+    return np.r_[np.sin(days * freq), np.cos(days * freq)]
+
+def token(table, features, hops, days_ago):
+    return (features @ feature_map[table] + table_code[table]
+            + hop_code[hops] + time_code(days_ago))
+
+context = np.array([
+    token(0, rng.normal(size=5), 0, 0),           # the customer
+    token(1, rng.normal(size=3), 1, 4),           # an order, 4 days ago
+    token(2, rng.normal(size=7), 2, 4),           # the product in it
+])
+scores = context @ context.T / np.sqrt(dim)
+a = np.exp(scores - scores.max(1, keepdims=True)); a /= a.sum(1, keepdims=True)
+print("context:", context.shape, "| customer's new vector:", (a @ context)[0].shape)
+```
+
+```text
+context: (3, 16) | customer's new vector: (16,)
+```
+
+</Recipe>

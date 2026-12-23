@@ -1,0 +1,127 @@
+---
+title: "Relational deep learning"
+ask: "Do you really need six months of feature engineering?"
+summary: "Your database is already a graph. Point the model at it and let it find the features."
+date: 2026-12-23
+remember:
+  - "Rows are nodes and foreign keys are links."
+  - "Learned aggregation replaces hand-made features."
+  - "Only use rows from before the prediction time."
+example: "Two customers, five orders and three products in three tables become one graph with 10 nodes and 10 links."
+source: "Fey and others, Relational Deep Learning (2023), and the RelBench benchmark. Section follows Stanford CS224W, lecture 12."
+questions:
+  - q: "How does a relational database become a graph?"
+    a: "Each row is a node, typed by its table and with its columns as features. Each foreign key value is an edge to the row it points to."
+  - q: "When is gradient boosting on hand-made features still the better choice?"
+    a: "With few tables, small data, or when strong features are already known and must be explained. It is also the baseline that any graph model has to beat."
+tough:
+  - kind: Case
+    q: "Your churn model has an AUC of **0.93** offline and **0.71** live. The database has a table `support_tickets` with the columns `opened_at`, `status` and `resolution`.\n\nFind the likely leak and design a check that would have caught it."
+    hints:
+      - "Which columns of a ticket change **after** it was opened?"
+      - "Your sampling filters by `opened_at`. What value does `status` have in today's copy of the table?"
+      - "Compare the row as stored today with the row as it was on the prediction day."
+    a: "You filtered rows by `opened_at`, but the row is **updated later**. A ticket opened on 1 March may now say `status = closed` and `resolution = account cancelled`. That was written on 20 March, after the prediction, and it contains the answer.\n\nA row's time is not enough. You need the time of **each value**.\n\n**Checks:**\n- Rebuild the tables as of the prediction day, from change logs or snapshots.\n- For 10 examples, list every value used with the time it was written.\n- Train on single tables. If one table alone gives 0.9, be suspicious.\n- Log the live features and compare them with the offline ones for the same customer and day.\n\n**What a strong candidate adds:** deletions leak as well. If cancelled customers are removed from the table, the mere *existence* of a row says they stayed. And labels may arrive late, so leave a gap between training and test."
+---
+
+<Story fig="graphs/shopdb">
+
+<Step do={{"t": 30}}>
+
+### Three tables
+
+Customers, orders, products. Every **row becomes a node**. Every **foreign key becomes a link**. You did not design anything: the database already had it.
+
+</Step>
+
+<Step do={{"t": 15}}>
+
+### What was known on day 15?
+
+To predict on day 15, orders after that day do not exist yet. They must be **invisible**.
+
+</Step>
+
+<Step do={{"t": 5}}>
+
+### On day 5
+
+The graph looks different on every day. So each training example has its **own** past.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Drag the day. Each position gives one more training example from the same database.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The usual way: someone writes `orders_last_30_days` and `avg_basket_90_days`, a hundred times. Each is a **guess** about which sum matters. A GNN over the tables learns the sums itself, and can use a chain such as "customers who bought what this customer bought, and then left", which nobody would have written.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+1. **Training table:** entity, time, label. For example: customer 17, 1 March, "bought nothing in the next 30 days".
+2. **Graph:** rows are nodes, primary-foreign key pairs are links.
+3. **Encode each row** by column type: numbers, categories, text, dates.
+4. **Pass messages** over the links, only from rows with a time **before** the prediction.
+5. **Predict** from the entity's vector.
+
+- Node task: churn. Link task: next product. Both use the same graph.
+- **Time leakage** is the main danger. Check it by hand for ten examples.
+
+</Tools>
+
+<Terms>
+
+<Note term="Primary key">The unique name of a row.</Note>
+<Note term="Foreign key">A column that points to a row in another table.</Note>
+<Note term="Temporal sampling">Taking only neighbours from the past.</Note>
+<Note term="Training table">The list of who, when, and what happened next.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down who, when, and what you predict", "Turn every row into a node and every foreign key into a link", "For an example at time t: start at its entity, collect linked rows from before t", "?Is any row later than t? | Yes: leakage. Remove it.", "Encode the rows, pass messages towards the entity", "Predict and train end to end"]}>
+
+```python
+import pandas as pd
+
+orders = pd.DataFrame({
+    "order": [1, 2, 3, 4, 5], "customer": ["asha", "asha", "ravi", "ravi", "asha"],
+    "product": ["tent", "rope", "rope", "lamp", "lamp"], "day": [3, 8, 12, 19, 25]})
+
+def neighbourhood(entity, t, hops=2):
+    """Rows that may be used to predict something about entity on day t."""
+    past = orders[orders.day < t]
+    nodes, links = {entity}, []
+    for _ in range(hops):
+        for row in past.itertuples():
+            for a, b in ((row.customer, f"order {row.order}"), (f"order {row.order}", row.product)):
+                if (a in nodes) != (b in nodes) and (a, b) not in links:
+                    links.append((a, b))
+        nodes |= {x for l in links for x in l}
+    return sorted(nodes)
+
+print("day 10:", neighbourhood("asha", 10))
+print("day 26:", neighbourhood("asha", 26))
+```
+
+```text
+day 10: ['asha', 'order 1', 'order 2', 'rope', 'tent']
+day 26: ['asha', 'lamp', 'order 1', 'order 2', 'order 5', 'rope', 'tent']
+```
+
+</Recipe>

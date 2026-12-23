@@ -1,0 +1,123 @@
+---
+title: "In-context learning on graphs"
+ask: "Can a graph model learn a new task without training?"
+summary: "Language models learn from examples in the prompt. Here is the same trick for graphs."
+date: 2026-12-23
+remember:
+  - "Examples and labels can form a small task graph."
+  - "Pretraining on many artificial tasks teaches the model how to use examples."
+  - "No gradient step is taken for the new task."
+example: "With one example per class the averages are off by 1.67. With twelve, by 0.24. No weight ever changes."
+source: "PRODIGY (Huang and others, 2023) and the Relational Transformer, as taught in Stanford CS224W, lecture 14."
+questions:
+  - q: "How is in-context learning different from fine-tuning?"
+    a: "Fine-tuning changes the weights with gradient steps for each task. In-context learning leaves them alone and gives the examples as input."
+  - q: "Why does the task graph link examples to all labels?"
+    a: "So that each label's vector is built from its positive and negative examples, and the question can be compared with every label at once."
+tough:
+  - kind: Why
+    q: "An in-context graph model reaches 75% with 3 examples per class. Fine-tuning on **all** labels reaches 92%.\n\nWhen is the 75% model the better product? And what must you check before trusting it on a new graph?"
+    hints:
+      - "What does each new task cost you with either approach?"
+      - "How often do your tasks change? How many labels are there on day one?"
+      - "Did the new graph's features mean the same thing as in pretraining?"
+    a: "It wins when tasks are **many, new, or short-lived**: a new fraud pattern that appeared this morning, one classifier per customer, or a category invented yesterday. Three examples exist now. Thousands may never exist. There is also no training job to run, check and deploy for each task.\n\nIt is also a good **bridge**: start in context, collect labels, fine-tune when you have enough.\n\n**Check on a new graph:**\n- Do the features live in the **same space**? \"Column 7\" may mean something else. Text descriptions of the features help.\n- How much does the result change with a **different three examples**? Report the spread, not the average.\n- Does it beat a simple baseline: the nearest class average on raw features?\n\n**What a strong candidate adds:** check that the pretraining data did not already contain the benchmark. Public graphs are reused everywhere, and then \"zero-shot\" is only memory."
+---
+
+<Story fig="graphs/shots">
+
+<Step do={{"n": 1, "x": 4.2}}>
+
+### A new task, two examples
+
+The red question belongs to A or B. You only have **one example** of each. The model compares distances, and is barely sure.
+
+</Step>
+
+<Step do={{"n": 5, "x": 4.2}}>
+
+### A few more
+
+The average of each class is now a better anchor.
+
+</Step>
+
+<Step do={{"n": 12, "x": 4.2}}>
+
+### Twelve
+
+Clearly A. Nothing was trained. The **examples are the program**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Move the question to the middle. More examples do not help there: it is a hard question.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The learning happened **before**, in pretraining, on thousands of made-up tasks. There the model learned how to use examples. So at test time it only has to read. That is the real difference from fine-tuning: the knowledge of *how to learn* is in the weights.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**PRODIGY: a prompt drawn as a graph**
+
+- **Data graph:** each example with the neighbourhood around it.
+- **Task graph:** every example is linked to every label ("is" or "is not"). The question is linked too, without an answer.
+- A GNN passes messages over both. The score of a label is its cosine similarity to the question.
+- **Pretraining task:** *neighbour matching*. Pick a few nodes, and guess which of them a new node lives close to.
+
+**Relational Transformer:** each **cell** of a database is a token (value, column name, table name). Hide some cells and predict them. A new task is just another hidden cell, so it can work with no examples at all.
+
+</Tools>
+
+<Terms>
+
+<Note term="In-context learning">Solving a new task from examples in the input, with no training.</Note>
+<Note term="Few-shot">Only a handful of examples per class.</Note>
+<Note term="Zero-shot">None at all.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take a few labelled examples and one question", "Cut out the neighbourhood of each and encode it with a GNN", "Build the task graph: link examples to labels, with yes or no", "Pass messages, so every label learns what it means", "Compare the question with each label", "Answer with the most similar one"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+def episode(shots, classes=5, dim=20, noise=1.6):
+    """One brand new task: new classes, a few examples, one question."""
+    centres = rng.normal(size=(classes, dim))
+    examples = centres[:, None] + noise * rng.normal(size=(classes, shots, dim))
+    truth = rng.integers(classes)
+    question = centres[truth] + noise * rng.normal(size=dim)
+    labels = examples.mean(1)                       # message passing: examples to label
+    cos = labels @ question / np.linalg.norm(labels, axis=1)
+    return cos.argmax() == truth
+
+for shots in (1, 3, 10):
+    print(shots, "examples per class:", f"{np.mean([episode(shots) for _ in range(4000)]):.0%}")
+```
+
+```text
+1 examples per class: 58%
+3 examples per class: 73%
+10 examples per class: 84%
+```
+
+</Recipe>

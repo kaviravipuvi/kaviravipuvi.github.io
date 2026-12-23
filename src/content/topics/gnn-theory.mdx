@@ -1,0 +1,142 @@
+---
+title: "How powerful are GNNs?"
+ask: "Can a GNN tell a ring from two triangles?"
+summary: "No. And that one failure explains a whole branch of research."
+date: 2026-12-23
+remember:
+  - "Ordinary GNNs can never beat the Weisfeiler-Leman test."
+  - "Sum keeps more information than mean or maximum."
+  - "GIN, sum plus an MLP, reaches the limit."
+example: "A ring of 6 nodes and two separate triangles. Every node has 2 neighbours, so an ordinary GNN sees no difference."
+source: "Weisfeiler and Leman (1968). GIN: Xu and others (2019). Section follows Stanford CS224W, lecture 6."
+questions:
+  - q: "Why is sum more expressive than mean?"
+    a: "Mean only sees the proportions of neighbours, not how many there are. Sum with a suitable network can represent the whole multiset."
+  - q: "Name something an ordinary GNN cannot do."
+    a: "Count triangles or other cycles, tell a 6-ring from two 3-rings, or separate two nodes with the same local surroundings but different places in the graph."
+tough:
+  - kind: Why
+    q: "You predict the solubility of molecules. GIN uses **sum** and is the most powerful. Yet a colleague gets better results with **mean** on a different task, classifying papers by topic.\n\nHow can the weaker aggregation win?"
+    hints:
+      - "What does a mean forget? Is that information or noise here?"
+      - "For a molecule, does the number of atoms matter? For a paper's topic, does the number of citations matter?"
+      - "Think about what happens to a sum at a node with 10,000 neighbours."
+    a: "\"More powerful\" means it **can** tell more things apart. It does not mean it should.\n\n- **Molecules:** two OH groups or three OH groups is a real chemical difference. The count matters. Sum wins.\n- **Papers:** the topic depends on the **mix** of the cited papers, not on how many there are. Mean throws away a nuisance, so it generalises better.\n\nThere is also a practical reason. A sum over 10,000 neighbours is huge and destabilises training. A mean stays in range.\n\n**What a strong candidate adds:** choose by asking whether the target changes when you duplicate every neighbour. Or let the model decide: PNA uses mean, max, min and standard deviation together. The WL ranking only covers graphs with a few discrete features. With rich continuous features nearly all nodes differ already, and expressiveness is rarely the bottleneck."
+---
+
+<Story fig="graphs/wl">
+
+<Step do={{"pair": "a path or a star", "k": 0, "cyc": "no"}}>
+
+### A 1968 colouring game
+
+Give every node the same colour. In each round, a node's new colour depends on its own colour and the **set of colours around it**.
+
+</Step>
+
+<Step do={{"pair": "a path or a star", "k": 1, "cyc": "no"}}>
+
+### One round
+
+Ends, middles and the hub get different colours. The colour counts differ, so the graphs differ.
+
+</Step>
+
+<Step do={{"pair": "one ring or two triangles", "k": 0, "cyc": "no"}}>
+
+### Now the hard pair
+
+A ring of six, or two triangles. Everybody has exactly two neighbours.
+
+</Step>
+
+<Step do={{"pair": "one ring or two triangles", "k": 3, "cyc": "no"}}>
+
+### Stuck for ever
+
+Every node keeps the same colour, however many rounds. A GNN plays this same game, so **no GNN of this kind can win it**.
+
+</Step>
+
+<Step do={{"pair": "one ring or two triangles", "k": 1, "cyc": "yes"}}>
+
+### One extra clue
+
+Tell each node how many triangles it is in, and it is solved at once.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try the easy pair with triangle counts. They do not help there, and are not needed.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The limit is not training and not data. It is **what one node can see**: only the tree of messages that arrives, never whether two branches of it are the same person. So when a GNN fails, first ask: "could it possibly know?"
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- A GNN is at most as powerful as the **WL test**.
+- It reaches that limit only if the aggregation is **injective**: different sets of neighbours must give different results.
+
+| Neighbours | Mean | Max | Sum |
+|---|---|---|---|
+| {1, 1} and {1, 1, 1} | same | same | **2 and 3** |
+| {1, 2} and {1, 1, 2, 2} | same | same | **3 and 6** |
+
+- So **sum** is the strongest of the three. With a small network it gives **GIN**:
+
+$$
+h_v \leftarrow \mathrm{MLP}\!\left((1 + \epsilon)\,h_v + \sum_{u \in N(v)} h_u\right)
+$$
+
+</Tools>
+
+<Terms>
+
+<Note term="Injective">Different inputs always give different outputs.</Note>
+<Note term="Multiset">A set where the same value may occur several times.</Note>
+<Note term="Isomorphic">The same graph with the names changed.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Give every node the same colour", "New label = own colour + sorted list of neighbour colours", "Give every different label a new colour", "?Did the number of colours grow? | Yes: go back to step 2", "Count the colours in both graphs", "?Are the counts equal? | No: the graphs differ. Yes: maybe the same, the test cannot say."]}>
+
+```python
+import networkx as nx
+from collections import Counter
+
+def colours(G, rounds=3, start=None):
+    c = start or {v: 0 for v in G}
+    for _ in range(rounds):
+        c = {v: hash((c[v], tuple(sorted(c[u] for u in G[v])))) for v in G}
+    return Counter(c.values())
+
+ring = nx.cycle_graph(6)
+two = nx.disjoint_union(nx.cycle_graph(3), nx.cycle_graph(3))
+
+print("told apart:", colours(ring) != colours(two))
+print("with triangle counts:",
+      colours(ring, start=nx.triangles(ring)) != colours(two, start=nx.triangles(two)))
+```
+
+```text
+told apart: False
+with triangle counts: True
+```
+
+</Recipe>

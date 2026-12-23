@@ -39,6 +39,10 @@ export const tree: Group[] = [
         ],
       },
       { id: 'deep-learning', title: 'Deep learning', summary: 'Machine learning with many layers of simple units.', items: ['neural-networks', 'backpropagation', 'convolution', '~Recurrent networks', '~Transformers'] },
+      {
+        id: 'graph-learning', title: 'Machine learning with graphs', summary: 'When the links between things matter as much as the things.',
+        items: ['graphs', 'node-embeddings', 'graph-neural-networks', 'gnn-design', 'gnn-training', 'gnn-theory', 'graph-positions', 'graph-transformers', 'heterogeneous-graphs', 'knowledge-graphs', 'graph-recommenders', 'relational-deep-learning', 'relational-transformers', 'graph-in-context', 'kg-foundation-models', 'synthetic-graph-data', 'graph-rag', 'graph-generation'],
+      },
       { id: 'llms', title: 'Large language models', summary: 'Deep networks that predict the next piece of text, over and over.', items: ['next-word', 'attention', 'rag', '~Embeddings', '~Fine-tuning', '~Agents'] },
     ],
   },

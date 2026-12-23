@@ -1,0 +1,136 @@
+---
+title: "Frontiers: synthetic databases"
+ask: "What if all the good data is locked away?"
+summary: "Language models had the whole web. Nobody publishes their customer database. So we invent databases."
+date: 2026-12-23
+remember:
+  - "Real relational databases are private, so training data is scarce."
+  - "PluRel builds schema, then links, then values with causes."
+  - "Variety matters more than realism, and real data at the end helps most."
+example: "Four tables, their links and their columns, all drawn from random rules in three stages."
+source: "PluRel (Kothapalli and others, ICML 2026). Section follows Stanford CS224W, lecture 16."
+questions:
+  - q: "Why can synthetic data help on real data at all?"
+    a: "The model learns the general skill of finding patterns in linked tables. With enough variety, a real database is just another case."
+  - q: "What is a scaling law?"
+    a: "An empirical rule that the loss falls as a power of data, model size or compute. It lets you plan how much you need before you spend it."
+tough:
+  - kind: Case
+    q: "Your bank wants a model that works on **every team's database**. Legal says no customer data may leave its team. You can generate synthetic databases without limit.\n\nPlan the training, and say how you would know that it works."
+    hints:
+      - "What can be shared without sharing data?"
+      - "What should be varied in the synthetic data, and what should come from the bank?"
+      - "What is a fair test on a team that never took part?"
+    a: "**Train:**\n1. Pretrain on a very wide range of synthetic databases. Vary the schema, sizes, missing values, dates, and how rows link.\n2. Ask teams for **descriptions, not data**: number of tables, column types, row counts, share of missing values. Use them to widen the generator.\n3. Continue training inside each team on its own data. The data stays, only model updates may leave, with legal's agreement and noise added (differential privacy).\n\n**Test:**\n- Leave **one whole team out**, and measure there. Then the next.\n- Compare with gradient boosting on hand-made features, **and** with the trivial guess: this customer's own average.\n- Plot the score against the number of labels. The gain should be largest where labels are few.\n\n**What a strong candidate adds:** model updates can leak data too, so test it with a membership attack. And watch for a silent failure: if synthetic data never contains, say, reversed transactions with negative amounts, the model is confidently wrong there. Keep a list of the odd things in the real data, and add each one to the generator."
+---
+
+<Story fig="graphs/makedb">
+
+<Step do={{"n": 4, "seed": 1, "stage": "tables"}}>
+
+### Stage 1: which tables?
+
+Draw a random **schema**: which table points to which. Arrows never form a loop.
+
+</Step>
+
+<Step do={{"n": 4, "seed": 1, "stage": "rows and links"}}>
+
+### Stage 2: which rows?
+
+Fill in rows and connect them. Some rows get many links, like a favourite customer. Most get few.
+
+</Step>
+
+<Step do={{"n": 6, "seed": 4, "stage": "values"}}>
+
+### Stage 3: which values?
+
+Give the columns values with real **causes**: a column can depend on another one, even in the parent table.
+
+</Step>
+
+<Step do={{"n": 8, "seed": 9, "stage": "values"}}>
+
+### Another world
+
+Press a button and there is a new company. A million of them, if you like.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Change the number to get another database. None of them exists, but a model that can handle all of them has learned something general.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The aim is not that the fake data looks **real**. The aim is that it is **varied**. A model that has seen a million odd worlds treats yours as one more. The same idea made TabPFN work on single tables, and trains robots in simulation.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**What the paper reports:**
+
+- The pretraining loss falls as a **power law**, both with the number of synthetic databases and with the amount of tokens.
+- More synthetic databases lead to better results on **real** ones.
+- Best of all: pretrain on synthetic data, then **continue on real** data.
+
+**Power law:** $L(N) = a\,N^{-b} + c$. On a log-log plot, $L - c$ is a straight line with slope $-b$. The floor $c$ is what more data cannot fix.
+
+**Causal values:** each column is a function of its parent columns plus noise, for example $x_j = f_j(\text{parents}) + \epsilon_j$.
+
+</Tools>
+
+<Terms>
+
+<Note term="Schema">Which tables exist and how they point to each other.</Note>
+<Note term="Structural causal model">Each value computed from its causes, plus noise.</Note>
+<Note term="Scaling law">How the error falls as data or model size grows.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Draw a random schema without loops", "Draw how many rows each table has", "Connect child rows to parent rows. Let some be popular.", "Compute each column from its causes, plus noise", "Hide some cells and train the model to fill them", "?Enough databases? | No: go back to step 1", "Continue training on the real data you have"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(7)
+
+def make_database(tables=4):
+    db = []
+    for i in range(tables):
+        rows = int(10 ** rng.uniform(1.5, 3))
+        parents = list(rng.choice(i, size=min(i, rng.integers(1, 3)), replace=False)) if i else []
+        values, keys = rng.normal(size=rows), {}
+        for p in parents:
+            popularity = rng.pareto(1.5, size=len(db[p]["values"])) + 0.1   # a few stars
+            keys[int(p)] = rng.choice(len(popularity), rows, p=popularity / popularity.sum())
+            values = values + rng.normal() * np.tanh(db[p]["values"][keys[int(p)]])   # a cause
+        db.append({"keys": keys, "values": values})
+    return db
+
+for i, t in enumerate(make_database()):
+    print(f"table {i}: {len(t['values'])} rows, points to {list(t['keys'])}")
+```
+
+```text
+table 0: 273 rows, points to []
+table 1: 462 rows, points to [0]
+table 2: 453 rows, points to [1, 0]
+table 3: 350 rows, points to [2]
+```
+
+</Recipe>

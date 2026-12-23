@@ -1,0 +1,139 @@
+---
+title: "Graph neural networks"
+ask: "How can a node learn from its neighbours?"
+summary: "Everyone tells their neighbours what they know. Then everyone updates. Repeat."
+date: 2026-12-23
+remember:
+  - "One layer: average the neighbours, mix with yourself, apply a small network."
+  - "K layers reach K steps away."
+  - "The weights are shared by all nodes, so it works on new graphs."
+example: "In the karate club, person 17 hears from 3 people after one layer, 6 after two, and all 34 after five."
+source: "Kipf and Welling, graph convolutional networks (2017). Section follows Stanford CS224W, lecture 3."
+questions:
+  - q: "Why must the aggregation be permutation invariant?"
+    a: "Neighbours have no order. The result must be the same whichever way you list them, so we use a sum, mean or maximum."
+  - q: "How is a GNN different from a CNN?"
+    a: "A CNN has neighbours at fixed positions, so it can give each position its own weight. In a graph the number of neighbours varies and they have no order, so all share one weight."
+tough:
+  - kind: Why
+    q: "On your graph, a GNN is **worse** than a plain network that ignores all the links. Nobody made a coding error.\n\nHow can extra information hurt? What do you measure, and what do you change?"
+    hints:
+      - "What does averaging your neighbours assume about them?"
+      - "On a dating network or in a fraud network, are linked nodes alike?"
+      - "Measure the share of edges that join the same class. Compare with chance."
+    a: "A GNN **averages neighbours**, so it assumes linked nodes are alike (*homophily*). If opposites link, averaging washes out the signal. Fraudsters link to victims, not to each other. After one layer, both look like the same mixture.\n\n**Measure** the share of edges that join equal labels, and compare it with what you would get by chance.\n\n**Change:**\n- Keep the node's own vector **separate**: concatenate it with the neighbour average instead of mixing them.\n- Use 2-hop neighbours. A fraudster's victims' other contacts may be fraudsters.\n- Let messages be negative, or use a different weight for each type of edge.\n\n**What a strong candidate adds:** low homophily is not always bad. If \"linked to opposites\" is a **consistent** pattern, a GNN with separate self-weights can learn it perfectly. What really hurts is links that carry no pattern at all."
+---
+
+<Story fig="graphs/reach">
+
+<Step do={{"k": 0}}>
+
+### On your own
+
+Person 17 knows only their own features. With no graph, this is all a normal model ever sees.
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### One layer: ask your friends
+
+Each friend sends a **message**: their numbers. Average them, mix in your own, and pass the result through a small network.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### Two layers: friends of friends
+
+Your friends have already listened to **their** friends. So now you hear from two steps away.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### Three
+
+Eighteen of 34 people. The circle grows very fast.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+With five layers everybody hears everybody. More layers mean **further**, not "more clever".
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A convolution on a photo is a special case: a graph where every pixel has 8 neighbours in fixed places. A GNN is what is left when you **remove the grid**. The same small network is used at every node, so it works on graphs of any size, and on nodes it has never seen.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+h_v^{(l+1)} = \sigma\!\left( W_l \sum_{u \in N(v)} \frac{h_u^{(l)}}{|N(v)|} + B_l\, h_v^{(l)} \right)
+$$
+
+- $h_v^{(0)}$ are the input features. $W_l$ and $B_l$ are shared by all nodes.
+- In matrix form (GCN): $H^{(l+1)} = \sigma\!\left(\tilde D^{-1/2}\tilde A\,\tilde D^{-1/2} H^{(l)} W_l\right)$ with $\tilde A = A + I$.
+- **Node task:** a classifier on $h_v$. **Edge task:** a score from $h_u$ and $h_v$. **Graph task:** add up all $h_v$ first.
+- The order of the neighbours must not matter, so use a sum, a mean or a maximum.
+
+</Tools>
+
+<Terms>
+
+<Note term="Message passing">Collect from the neighbours, then update.</Note>
+<Note term="Computation graph">The tree of nodes that feeds one prediction.</Note>
+<Note term="Inductive">Works on nodes and graphs not seen in training.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Give every node its features", "Every node collects the vectors of its neighbours", "Average them, multiply by W. Multiply its own by B. Add.", "Apply a nonlinearity", "?Done K layers? | No: go back to step 2", "Predict, compare with the known labels, and backpropagate"]}>
+
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+n = len(G)
+y = np.array([G.nodes[i]["club"] == "Officer" for i in range(n)], int)
+known = [0, 33]                                  # only the two leaders
+
+A = nx.to_numpy_array(G, weight=None) + np.eye(n)
+d = A.sum(1) ** -0.5
+A = d[:, None] * A * d                           # D^-1/2 A D^-1/2
+
+rng = np.random.default_rng(1)
+X = np.eye(n)                                    # no features: just an ID
+W1, W2 = rng.normal(0, 0.3, (n, 8)), rng.normal(0, 0.3, (8, 2))
+
+for step in range(300):
+    H = np.tanh(A @ X @ W1)                      # layer 1
+    S = A @ H @ W2                               # layer 2
+    p = np.exp(S) / np.exp(S).sum(1, keepdims=True)
+    g = np.zeros_like(p)
+    g[known] = p[known] - np.eye(2)[y[known]]
+    back = A @ g @ W2.T * (1 - H**2)
+    W2 -= 0.3 * (A @ H).T @ g
+    W1 -= 0.3 * (A @ X).T @ back
+
+print(f"2 labels given, {(p.argmax(1) == y).mean():.0%} of all 34 correct")
+```
+
+```text
+2 labels given, 97% of all 34 correct
+```
+
+</Recipe>

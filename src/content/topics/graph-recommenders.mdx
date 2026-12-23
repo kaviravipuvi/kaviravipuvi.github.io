@@ -1,0 +1,141 @@
+---
+title: "Recommender systems with GNNs"
+ask: "How does it know what you want to watch next?"
+summary: "You share a film with someone. They loved another one. Three steps through a graph."
+date: 2026-12-23
+remember:
+  - "Recommendation is link prediction between users and items."
+  - "LightGCN is averaging over the graph, with no extra weights."
+  - "Good negatives matter more than a clever architecture."
+example: "Asha saw Alien and Dune. Ravi saw Dune and Arrival. So Arrival is three steps from Asha."
+source: "Neural graph collaborative filtering (Wang and others, 2019), LightGCN (He and others, 2020), PinSage (Ying and others, 2018). Section follows Stanford CS224W, lecture 11."
+questions:
+  - q: "Why does LightGCN drop the nonlinearity?"
+    a: "The users and items only have learned ID vectors, no rich features. There is nothing to transform, so the matrices only made training harder. The gain comes from spreading over the graph."
+  - q: "Why use a pairwise loss like BPR?"
+    a: "What counts is the order for each user, not the exact score. BPR compares a liked item with one that was not seen, which is close to what Recall@K measures."
+tough:
+  - kind: Case
+    q: "Your new GNN recommender raises Recall@20 by **8% offline**. In the live test, watch time goes up 1% but the **variety** of what people watch falls by 15%.\n\nDo you ship it? What is going on?"
+    hints:
+      - "Which items sit in the middle of a user-item graph?"
+      - "Averaging over neighbours pulls everything towards well-connected items. What does that do to the data you train on next month?"
+      - "What would you measure for longer than two weeks?"
+    a: "**What is going on:** spreading over the graph favours items with many links. Popular films get shown more, so they get more links, so they are shown more. It is a **feedback loop**. The offline test rewards this, because its data came from the old system, which already favoured popular items.\n\n**Do not ship it as it is.** Short-term watch time is up slightly, but less variety usually costs you later: bored users, and small creators who leave.\n\n**Do:**\n- Correct for popularity in the negatives and the loss.\n- Add a step after ranking that spreads the list over topics.\n- Reserve a few places for exploration, and log the chance with which each was shown.\n\n**What a strong candidate adds:** agree on guardrails *before* the test, such as variety and the share of small creators. Keep a small group of users on the old system for months, because loops do not show up in two weeks."
+---
+
+<Story fig="graphs/taste">
+
+<Step do={{"k": 0}}>
+
+### Two kinds of nodes
+
+People on the left, films on the right. A line means "watched and liked".
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### One step
+
+Asha's own films. We already know these.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### Two steps: people like her
+
+Ravi also watched Dune. Two steps away means **similar taste**.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### Three steps: a suggestion
+
+Ravi liked Arrival. Asha has not seen it. **That is the recommendation**, and it is just a walk of length 3.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Go to five steps. The idea still works, but gets weaker with each round trip.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Classic matrix factorisation only looks at **one step**: it pulls a person towards films they watched. It never says "people two steps away should be close". A GNN adds that directly. This is why it helps most for people with **few ratings**.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Score:** $\hat y_{ui} = z_u^\top z_i$
+- **BPR loss:** a liked film should score above one not seen: $-\log\sigma(\hat y_{ui} - \hat y_{uj})$
+- **LightGCN** removes the matrices and the nonlinearities. What stays is averaging:
+
+$$
+z_u^{(k+1)} = \sum_{i \in N(u)} \frac{z_i^{(k)}}{\sqrt{|N(u)|\,|N(i)|}}, \qquad z_u = \frac{1}{K+1}\sum_{k=0}^{K} z_u^{(k)}
+$$
+
+- **PinSage** (Pinterest, billions of pins): random walks to choose neighbours, shared negatives in a batch, and **hard negatives** that get harder with time.
+- **Measure:** Recall@K, the share of what you really liked that made it into the top K.
+
+</Tools>
+
+<Terms>
+
+<Note term="Collaborative filtering">Use what similar people liked.</Note>
+<Note term="Hard negative">An item that is nearly right but was not chosen.</Note>
+<Note term="Cold start">A new user or item with no links yet.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Build the graph: users, items, and a link for each like", "Give each user and item a random vector", "Spread the vectors over the links K times and average the layers", "For each like, draw an item the user has not seen", "Raise the liked one above the other (BPR) and repeat from step 3", "?Is Recall@K on validation still rising? | Yes: keep training", "Find the nearest items for each user with a vector index"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+U, I, groups = 200, 150, 5                      # users and films in 5 tastes
+gu, gi = rng.integers(0, groups, U), rng.integers(0, groups, I)
+like = rng.random((U, I)) < np.where(gu[:, None] == gi, 0.20, 0.01)
+test = like & (rng.random((U, I)) < 0.3)        # hide 30% of the likes
+R = (like & ~test).astype(float)
+
+# LightGCN's step: average over links, scaled by both degrees
+N = R / np.sqrt(np.maximum(R.sum(1), 1)[:, None] * np.maximum(R.sum(0), 1))
+
+def recall(score, k=20):
+    s = np.where(R > 0, -9, score)              # never suggest what was seen
+    top = np.argsort(-s, 1)[:, :k]
+    hit = np.take_along_axis(test, top, 1).sum(1)
+    ok = test.sum(1) > 0
+    return round((hit[ok] / test.sum(1)[ok]).mean(), 2)
+
+print("random list:        ", recall(rng.random((U, I))))
+print("most popular films: ", recall(np.tile(R.sum(0), (U, 1))))
+print("3 steps on the graph:", recall(N @ N.T @ N))
+print("5 steps on the graph:", recall(N @ N.T @ N @ N.T @ N))
+```
+
+```text
+random list:         0.16
+most popular films:  0.13
+3 steps on the graph: 0.51
+5 steps on the graph: 0.59
+```
+
+</Recipe>

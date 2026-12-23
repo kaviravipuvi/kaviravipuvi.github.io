@@ -1,0 +1,134 @@
+---
+title: "Knowledge graphs"
+ask: "Can a machine fill in facts nobody wrote down?"
+summary: "Store each fact as an arrow. If one arrow works for France, it should work for Japan."
+date: 2026-12-23
+remember:
+  - "A knowledge graph stores facts as head, relation, tail."
+  - "TransE treats a relation as a step: h + r is close to t."
+  - "Choose the model by the patterns in your relations."
+example: "One single step, \"has capital\", takes India to Delhi, Japan to Tokyo, France to Paris and Kenya to Nairobi."
+source: "TransE (Bordes and others, 2013), RotatE (Sun and others, 2019). Section follows Stanford CS224W, lecture 10."
+questions:
+  - q: "Why can TransE not model symmetric relations?"
+    a: "Symmetry needs h + r = t and t + r = h at the same time. That forces r = 0 and h = t, so the two things would have to be the same point."
+  - q: "How is training done without false facts?"
+    a: "Real triples are corrupted by swapping the head or tail for a random one. The model must score the real one higher by a margin."
+tough:
+  - kind: Why
+    q: "In your graph, \"**is a sibling of**\" is symmetric, \"**is the parent of**\" is one-to-many, and \"**grandparent**\" is parent of a parent.\n\nCan TransE handle each one? Which model would you choose?"
+    hints:
+      - "For siblings: put $h + r = t$ and $t + r = h$ together."
+      - "For a parent with two children: $h + r = t_1$ and $h + r = t_2$."
+      - "For grandparents: what is $r_1 + r_1$?"
+    a: "**Sibling, symmetric:** both equations force $r = 0$ and the siblings onto one point. **Fails.**\n\n**Parent, one-to-many:** $t_1 = h + r = t_2$, so all children become the same person. **Fails.**\n\n**Grandparent, combined:** $r_{\\text{grand}} = 2\\,r_{\\text{parent}}$. **Works**, and elegantly.\n\n**RotatE** turns instead of stepping. A half turn is its own reverse, so symmetry works, and two turns make another turn, so combining works. It still struggles with one-to-many. **ComplEx** handles one-to-many but not combining.\n\n**What a strong candidate adds:** there is no perfect row in the table. Count which patterns your data really has and which ones the *question* needs. With good features on the nodes, a GNN encoder with a simple DistMult decoder often beats the clever geometry."
+---
+
+<Story fig="graphs/transe">
+
+<Step do={{"a": 45, "m": 0.6}}>
+
+### Facts are triples
+
+India, *has capital*, Delhi. Head, relation, tail. Place each thing at a point. Make the relation a **step**. This step is wrong: it lands nowhere.
+
+</Step>
+
+<Step do={{"a": 0, "m": 0.6}}>
+
+### Turn it
+
+The right direction, but too short.
+
+</Step>
+
+<Step do={{"a": 0, "m": 1}}>
+
+### Now it fits
+
+The **same step** lands on the right city from every country. It has learned what "has capital" means.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Every wrong step gives wrong facts. Training moves the points and the step until true facts fit.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Now add a fifth country with no known capital, take the step, and see which city is nearest. That is **knowledge completion**: guessing a fact from the shape of the others. It is also why the choice of geometry matters: a step can never represent "is married to", because it would have to be its own reverse.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Model | Score of (h, r, t) | Symmetric | Reverse | Combined | One to many |
+|---|---|---|---|---|---|
+| TransE | $-\lVert h + r - t \rVert$ | no | yes | yes | no |
+| DistMult | $\sum h_i r_i t_i$ | **only** this | no | no | yes |
+| ComplEx | $\mathrm{Re}\sum h_i r_i \bar t_i$ | yes | yes | no | yes |
+| RotatE | $-\lVert h \circ r - t \rVert$ | yes | yes | yes | no |
+
+- **Symmetric:** married to. **Reverse:** teacher of, student of. **Combined:** mother's husband is father.
+- **Questions with several steps** (Query2Box): a question becomes a **box**, and answers lie inside. "And" means the overlap of two boxes.
+- **Measures:** Hits@10 and mean reciprocal rank.
+
+</Tools>
+
+<Terms>
+
+<Note term="Triple">One fact: head, relation, tail.</Note>
+<Note term="Link prediction">Guessing the missing part of a triple.</Note>
+<Note term="Negative triple">A corrupted fact, with the head or tail swapped at random.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Give every thing and every relation a random vector", "Take a true triple. Make a false one by swapping its tail", "Score both: distance from h + r to t", "?Is the true one better by the margin? | Yes: nothing to learn here", "Move the vectors to widen the gap", "To answer a question: take h + r and list the nearest things"]}>
+
+```python
+import numpy as np
+
+capital = [("India", "Delhi"), ("Japan", "Tokyo"), ("France", "Paris"),
+           ("Kenya", "Nairobi"), ("Peru", "Lima"), ("Egypt", "Cairo")]
+countries, cities = zip(*capital)
+names = countries + cities
+ID = {n: i for i, n in enumerate(names)}
+
+facts = [(ID[a], 0, ID[b]) for a, b in capital]              # has capital
+facts += [(ID[c], 1, ID[d]) for group in (countries, cities)  # is further north than
+          for c, d in [(group[2], group[1]), (group[1], group[5]),
+                       (group[5], group[0]), (group[0], group[3]), (group[3], group[4])]]
+hidden = facts.pop(3)                                        # Kenya, has capital, ?
+
+rng = np.random.default_rng(1)
+E, R = rng.normal(size=(len(names), 3)), rng.normal(size=(2, 3))
+for step in range(20000):
+    h, r, t = facts[rng.integers(len(facts))]
+    bad = rng.integers(len(names))
+    d, db = E[h] + R[r] - E[t], E[h] + R[r] - E[bad]
+    E[h] -= 0.02 * d; R[r] -= 0.02 * d; E[t] += 0.02 * d     # pull the true fact together
+    if bad != t and db @ db < 1:                             # push a false one away
+        E[bad] -= 0.02 * db; E[h] += 0.02 * db; R[r] += 0.02 * db
+
+h, r, t = hidden
+order = np.argsort(((E[h] + R[r] - E) ** 2).sum(1))
+print("Kenya, has capital, ? ->", [names[i] for i in order if i != h][:3])
+```
+
+```text
+Kenya, has capital, ? -> ['Nairobi', 'Lima', 'Delhi']
+```
+
+</Recipe>

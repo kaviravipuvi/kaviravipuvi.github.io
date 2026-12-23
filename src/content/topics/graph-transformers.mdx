@@ -1,0 +1,131 @@
+---
+title: "Graph transformers"
+ask: "Why only listen to your neighbours?"
+summary: "Let everybody listen to everybody. But tell them how far away each one is."
+date: 2026-12-23
+remember:
+  - "A transformer is message passing on a fully connected graph."
+  - "Without positional information it cannot see the graph at all."
+  - "It avoids over-squashing but costs n squared."
+example: "With no preference, 6% of attention goes to direct friends. With a strong preference, 86%."
+source: "Graphormer (Ying and others, 2021). Section follows Stanford CS224W, lecture 8."
+questions:
+  - q: "When would you choose a graph transformer over a GNN?"
+    a: "For small to medium graphs where distant nodes matter, such as molecules. On very large graphs, or where the answer is local, a GNN with sampling is cheaper and often as good."
+  - q: "How does a graph transformer know the graph?"
+    a: "Through the positional and structural encodings added to the nodes, and through biases for distance or edge type in the attention scores."
+tough:
+  - kind: Case
+    q: "You must flag suspicious accounts in a graph with **50 million accounts and 2 billion transfers**. A colleague wants a graph transformer, because \"attention beats GNNs on every benchmark\".\n\nWhat do you answer? What would you build?"
+    hints:
+      - "How many pairs is $50\\text{ million}^2$?"
+      - "Which benchmarks? How large are the graphs there?"
+      - "How far away is the evidence of fraud, usually? Can you give one account a small context of its own?"
+    a: "Full attention needs $(5\\times10^7)^2 = 2.5\\times 10^{15}$ pairs per layer. **Impossible.** The benchmarks he means are mostly molecules with 20 to 50 atoms.\n\nAnd it is not needed. Evidence of fraud usually sits **2 to 3 steps away**: shared devices, a chain of quick transfers.\n\n**Build:**\n1. A strong baseline first: gradient boosting on hand-made features, such as counts, amounts, and age of the counterparties.\n2. A GNN with **neighbour sampling** and edge features (amount, time), using only past transfers.\n3. If attention still appeals: sample a small neighbourhood, say 300 nodes, for each account, and run a transformer **inside it**. The cost then grows with the number of accounts, not its square.\n\n**What a strong candidate adds:** decide by precision at the number of alerts the team can handle, not by AUC. And plan for time: a transfer must be scored in milliseconds, so precompute the neighbourhoods."
+---
+
+<Story fig="graphs/bias">
+
+<Step do={{"b": 0}}>
+
+### Everyone at once
+
+In a transformer every node hears every other node **in one layer**. But the friendships are ignored. It sees a bag of 34 people.
+
+</Step>
+
+<Step do={{"b": 1}}>
+
+### Prefer the close ones
+
+Subtract something for each step of distance. Now the graph is back, but distant people can still get through.
+
+</Step>
+
+<Step do={{"b": 2.5}}>
+
+### Close to a GNN
+
+With a strong preference, it is nearly an ordinary graph network. So one model covers both extremes, and **training** picks the point between them.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Where would you set it for a road map? And for a molecule where far-apart atoms interact?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A transformer **is** a graph network, on a graph where everyone is linked to everyone. Words in a sentence, patches of a photo, atoms in a molecule: the only thing that changes is how you tell it the structure. That is why graph ideas and language ideas keep merging.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+Three choices define a graph transformer:
+
+| Part | In text | In a graph |
+|---|---|---|
+| Tokens | Words | Nodes, sometimes edges or whole patches |
+| Position | 1st, 2nd, 3rd | Laplacian eigenvectors, random walks, degree |
+| Attention | Plain | Add a bias for distance and edge type |
+
+$$
+\alpha_{ij} = \mathrm{softmax}_j\!\left(\frac{q_i^\top k_j}{\sqrt d} + b_{\text{dist}(i,j)}\right)
+$$
+
+- **Cost:** $n^2$. Fine for molecules, hopeless for a million users.
+- **GraphGPS:** a GNN layer and an attention layer side by side.
+- **PEARL:** gives nodes random IDs, runs a GNN several times and averages, so it needs no eigenvectors.
+
+</Tools>
+
+<Terms>
+
+<Note term="Attention bias">A number added to the score before the softmax.</Note>
+<Note term="Long-range dependency">The answer depends on nodes that are far apart.</Note>
+<Note term="Virtual node">A cheap version: one extra node, linked to all.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Turn every node into a token", "Add its position: Laplacian vectors, random walks or degree", "Work out scores between all pairs of tokens", "Add a learned bias for the distance between the two", "Softmax, take the weighted average, then a small network", "?Done all layers? | No: go back to step 3", "Predict"]}>
+
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+steps = dict(nx.all_pairs_shortest_path_length(G))
+D = np.array([[steps[i][j] for j in range(34)] for i in range(34)])
+rng = np.random.default_rng(0)
+X = rng.normal(size=(34, 16))
+Q, K = rng.normal(size=(16, 16)) / 4, rng.normal(size=(16, 16)) / 4
+
+def attention(bias):
+    scores = (X @ Q) @ (X @ K).T / 4 - bias * D   # farther means lower
+    e = np.exp(scores - scores.max(1, keepdims=True))
+    return e / e.sum(1, keepdims=True)
+
+for bias in (0, 1, 2.5):
+    a = attention(bias)
+    print("bias", bias, "| attention on self and friends:", f"{a[D <= 1].sum() / 34:.0%}")
+```
+
+```text
+bias 0 | attention on self and friends: 15%
+bias 1 | attention on self and friends: 43%
+bias 2.5 | attention on self and friends: 88%
+```
+
+</Recipe>

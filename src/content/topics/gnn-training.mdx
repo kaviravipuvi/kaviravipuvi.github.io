@@ -1,0 +1,138 @@
+---
+title: "Training a GNN"
+ask: "How do you test a model that can see the answers?"
+summary: "In a graph the examples are connected. Hide the wrong ones and your score is a lie."
+date: 2026-12-23
+remember:
+  - "For links, separate message edges from supervision edges."
+  - "Fix the graph first: features, virtual nodes, neighbour sampling."
+  - "The split must match how the model will be used."
+example: "78 friendships: 47 for training, 15 for validation, 16 for the test. Some training links carry messages, others must be guessed."
+source: "Section follows Stanford CS224W, lecture 5."
+questions:
+  - q: "Why do we need both message edges and supervision edges?"
+    a: "If a link carries messages while it is also the target, the model can read the answer. So the edges to be guessed are removed from message passing."
+  - q: "What does neighbour sampling do?"
+    a: "It uses a random handful of neighbours per layer instead of all. That limits memory and time for well-connected nodes, and in expectation the result is similar."
+tough:
+  - kind: Case
+    q: "Your friend-suggestion model has an AUC of **0.97** offline. In the live app, people click on almost nothing.\n\nList the likely reasons, most likely first, and say how you would check each."
+    hints:
+      - "How were the \"no\" examples chosen? How hard are they?"
+      - "What does the live app rank: random pairs, or 500 candidates who are all friends of friends?"
+      - "Could any hidden link have carried messages?"
+    a: "1. **Easy negatives.** Two random people out of millions share nothing, so telling them apart from friends is trivial. The live app must rank **friends of friends**, where everyone looks plausible. Check: measure Hits@10 among 2-hop candidates.\n2. **Leakage.** Hidden links carried messages, or the split was random instead of by time, so future links helped. Check: rebuild the graph as it was on the prediction day.\n3. **Wrong goal.** It suggests people you already know and chose not to add, such as an ex or an old boss. Offline they count as wrong \"no\" answers.\n4. **Popularity.** The dot product favours people with thousands of links.\n\n**What a strong candidate adds:** offline you only see links formed **with the old system**. Run a small experiment online, and count accepted requests that lead to real conversations, not clicks."
+---
+
+<Story fig="graphs/links">
+
+<Step do={{"v": "the whole graph"}}>
+
+### The trap
+
+You want to predict missing friendships. If the model can see a link while it guesses that very link, the test is worthless.
+
+</Step>
+
+<Step do={{"v": "training"}}>
+
+### Two jobs for a link
+
+Green links **carry messages**. Gold links are taken out and must be **guessed**. Red pairs are not friends: the model must learn to say no.
+
+</Step>
+
+<Step do={{"v": "validation"}}>
+
+### Validation
+
+Now all training links may carry messages. Some new links are guessed.
+
+</Step>
+
+<Step do={{"v": "test"}}>
+
+### Test, once
+
+In real life you would know the older links too. So they may be used here.
+
+</Step>
+
+<Step do={{"v": "training", "free": 1}}>
+
+### Your turn
+
+Go through the stages. Ask of every line: does the model see it, or guess it?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Most surprising GNN results are **leaks**. With ordinary data a random split is usually fine. In a graph, a training node and a test node may be neighbours and hear each other. If time exists in your data, split by time. If you need new graphs, hold out whole graphs.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Change the graph the model sees (augmentation):**
+
+| Problem | Fix |
+|---|---|
+| No node features | Constant, ID, degree, cycle counts |
+| Graph too sparse | Add 2-hop edges, or a **virtual node** joined to all |
+| A node with a million neighbours | **Sample** a few at random each time |
+| Graph too large for the GPU | Neighbour sampling, or train on clusters |
+
+- **Whole-graph prediction:** global sum, mean or max. Or cluster the graph step by step (DiffPool).
+- **Link score:** $\hat y_{uv} = z_u^\top z_v$, trained with real links and random non-links.
+- **Measures:** ROC AUC, Hits@K, mean reciprocal rank.
+
+</Tools>
+
+<Terms>
+
+<Note term="Transductive split">One graph. The model sees all nodes but not all labels.</Note>
+<Note term="Inductive split">Test nodes or graphs are completely unseen.</Note>
+<Note term="Negative sampling">Picking pairs without a link as "no" examples.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Sort the links by time, or shuffle if time does not matter", "Split them: training, validation, test", "Split the training links again: some carry messages, some are guessed", "Draw equally many pairs without a link", "Train. Choose settings on validation.", "?Is a link used for messages also a target? | Yes: you have a leak. Remove it."]}>
+
+```python
+import numpy as np, networkx as nx
+from sklearn.metrics import roc_auc_score
+
+G = nx.karate_club_graph()
+rng = np.random.default_rng(3)
+edges = rng.permutation(np.array(G.edges()))
+seen, hidden = edges[:62], edges[62:]
+fake = np.array([e for e in nx.non_edges(G)])
+fake = fake[rng.choice(len(fake), 200, replace=False)]
+
+def score(message_edges):
+    A = np.eye(34)
+    A[message_edges[:, 0], message_edges[:, 1]] = A[message_edges[:, 1], message_edges[:, 0]] = 1
+    A /= A.sum(1, keepdims=True)
+    Z = A @ A                                    # two layers, no weights
+    s = lambda e: (Z[e[:, 0]] * Z[e[:, 1]]).sum(1)
+    return roc_auc_score([1] * len(hidden) + [0] * 200, np.r_[s(hidden), s(fake)])
+
+print("leaky AUC: ", round(score(edges), 2))     # hidden links carry messages
+print("honest AUC:", round(score(seen), 2))
+```
+
+```text
+leaky AUC:  0.93
+honest AUC: 0.76
+```
+
+</Recipe>

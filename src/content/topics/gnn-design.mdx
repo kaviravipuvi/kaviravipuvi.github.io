@@ -1,0 +1,136 @@
+---
+title: "Designing a GNN"
+ask: "Why do deep graph networks go blind?"
+summary: "Average your neighbours thirty times and everybody becomes the same person."
+date: 2026-12-23
+remember:
+  - "A layer is a message plus an aggregation."
+  - "GAT learns how much each neighbour counts."
+  - "Depth sets the distance. Too much depth makes all nodes the same."
+example: "Only the two leaders start with an opinion. After 3 layers, 33 of 34 people lean the right way. After 30, all are nearly identical."
+source: "GraphSAGE (Hamilton and others, 2017) and GAT (Veličković and others, 2018). Section follows Stanford CS224W, lecture 4."
+questions:
+  - q: "What is over-smoothing?"
+    a: "With many layers the receptive fields of all nodes overlap almost completely, so their embeddings become nearly equal and no longer separate the classes."
+  - q: "How does GAT differ from GCN?"
+    a: "GCN weighs neighbours by a fixed number that depends on degree. GAT learns the weight from the features of both nodes with attention."
+tough:
+  - kind: Maths
+    q: "A GNN layer replaces each node by the **average of its neighbours and itself**. The graph is connected.\n\nWhat do all values become after infinitely many layers? Does the start of a node with 17 friends count more than one with 1 friend?"
+    hints:
+      - "The averaging matrix has rows that add up to 1. What is that in probability?"
+      - "It is the transition matrix of a random walk. Repeating it leads to its stationary distribution."
+      - "For a walk with self-loops the stationary chance of node $i$ is proportional to $d_i + 1$."
+    a: "The averaging matrix is the transition matrix of a **random walk** with self-loops. Its powers converge to the same row everywhere, so every node ends at the same value:\n\n$$x_\\infty = \\sum_i \\pi_i\\,x_i(0), \\qquad \\pi_i = \\frac{d_i + 1}{\\sum_j (d_j + 1)}$$\n\nSo yes: 18 against 2, the popular node counts **9 times** more. In the karate club the sum is $2 \\times 78 + 34 = 190$, so the final value is $\\frac{17 - 18}{190} = -0.005$ for everybody.\n\n**What a strong candidate adds:** the speed is set by the second-largest eigenvalue. Tight communities mix slowly inside one another, so over-smoothing first merges people **within** a group, which is exactly the useful part. Stop there."
+---
+
+<Story fig="graphs/smooth">
+
+<Step do={{"k": 0, "skip": 0}}>
+
+### Two people have an opinion
+
+The teacher says +1, the president says −1. Everybody else has no idea.
+
+</Step>
+
+<Step do={{"k": 3, "skip": 0}}>
+
+### A few layers work wonders
+
+After three rounds of averaging, 33 of 34 people lean towards the group they really joined. **Nobody trained anything.**
+
+</Step>
+
+<Step do={{"k": 30, "skip": 0, "ms": 3000}}>
+
+### Too many
+
+After 30 rounds everybody has almost the same number. This is **over-smoothing**.
+
+</Step>
+
+<Step do={{"k": 30, "skip": 0.2}}>
+
+### Remember where you came from
+
+Let every layer keep part of the **starting** value. Now even 30 layers stay sharp.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Look for the layer count where the groups are clearest without a skip.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+In images, deep is good because each layer builds new features. In a graph, each layer mainly looks **further away**. So first ask how far the answer lies. If two steps are enough, use two layers, and make each layer stronger inside instead of adding more.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Every GNN layer = message + aggregation.** The famous ones differ only here:
+
+| Layer | Message | Aggregation |
+|---|---|---|
+| GCN | $W h_u$ divided by degree | Sum |
+| GraphSAGE | $h_u$ | Mean, max or LSTM, then **concatenate** with $h_v$ |
+| GAT | $\alpha_{vu} W h_u$ | Sum with learned weights |
+
+Attention in GAT: $\;e_{vu} = a(Wh_v, Wh_u)$, and $\alpha_{vu} = \mathrm{softmax}_u(e_{vu})$
+
+**Making it work:** batch norm, dropout, PReLU, skip connections, and small networks (MLPs) before and after the graph layers.
+
+</Tools>
+
+<Terms>
+
+<Note term="Receptive field">All nodes that can influence one prediction.</Note>
+<Note term="Over-smoothing">Too many layers make all nodes look alike.</Note>
+<Note term="Over-squashing">Too much distant information forced through one small vector.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Measure how far apart related nodes are", "Set the number of layers to a little more than that distance", "Choose a layer: GCN to start, GAT if neighbours differ in importance", "?Is the score too low? | Yes: add MLPs before and after, not more layers", "?Do you need many layers? | Yes: add skip connections"]}>
+
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+A = nx.to_numpy_array(G, weight=None) + np.eye(34)
+A /= A.sum(1, keepdims=True)                     # average of me and my friends
+start = np.zeros(34); start[0], start[33] = 1, -1
+truth = np.array([1 if G.nodes[i]["club"] == "Mr. Hi" else -1 for i in range(34)])
+
+def spread(layers, keep):
+    x = start
+    for _ in range(layers):
+        x = (1 - keep) * A @ x + keep * start
+    return x
+
+for layers, keep in [(3, 0), (30, 0), (30, 0.2)]:
+    x = spread(layers, keep)
+    print(layers, "layers, keep", keep, "| gap", (x.max() - x.min()).round(3),
+          "| correct", (np.sign(x) == truth).sum())
+```
+
+```text
+3 layers, keep 0 | gap 0.413 | correct 33
+30 layers, keep 0 | gap 0.021 | correct 23
+30 layers, keep 0.2 | gap 0.544 | correct 33
+```
+
+</Recipe>
