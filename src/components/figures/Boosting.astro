@@ -1,0 +1,44 @@
+---
+---
+<figure class="figure" data-fig="boosting">
+  <div class="controls">
+    <button class="btn" type="button" data-play>Play the rounds</button>
+    <label>Rounds <input type="range" data-k="n" min="0" max="200" value="0" /> <output></output></label>
+    <label>Learning rate <input type="range" data-k="rate" data-dp="1" min="0.1" max="1" step="0.1" value="0.3" /> <output></output></label>
+  </div>
+  <svg viewBox="0 0 640 450" role="img" aria-label="Prediction after each boosting round, with the remaining errors below"></svg>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>Top: the prediction so far in green, the true pattern in dashed gold. Bottom: what is still wrong at each point. The next small tree is trained only on those errors.</figcaption>
+</figure>
+<script>
+  import { figure, controls, whileVisible, path, text, C } from '../../lib/fig.js';
+  import { curveData, boost, errorOnTruth, truth, GRID } from '../../lib/models.js';
+  figure('boosting', (el, $) => {
+    const X = (x) => 15 + x * 61, Y = (y) => 312 - y * 25;
+    const data = curveData(45, 4);
+    let steps, play = false;
+    const [v, set] = controls(el, (k) => { play = false; if (k === 'rate') steps = boost(data, 200, v.rate); draw(); });
+    steps = boost(data, 200, v.rate);
+    const curve = (ys) => path(ys.map((y, i) => [X(GRID[i]), Y(y)]));
+    function draw() {
+      const now = steps[v.n];
+      let s = '';
+      data.forEach((p) => { s += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4.5" fill="${C.ink}" opacity=".55"/>`; });
+      s += `<path d="${curve(GRID.map(truth))}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-dasharray="8 6"/><path d="${curve(now.curve)}" fill="none" stroke="${C.green}" stroke-width="4.5"/>`;
+      s += `<line x1="15" x2="625" y1="390" y2="390" stroke="${C.ink}"/>` + text(15, 334, 'Still wrong by');
+      now.left.forEach((p) => { s += `<rect x="${X(p.x) - 3}" y="${390 - Math.max(0, p.y) * 13}" width="6" height="${Math.abs(p.y) * 13}" fill="${C.red}"/>`; });
+      $('svg').innerHTML = s;
+      const seen = Math.sqrt(now.left.reduce((q, p) => q + p.y * p.y, 0) / data.length), real = errorOnTruth(now.curve);
+      const errs = steps.map((x) => errorOnTruth(x.curve)), best = errs.indexOf(Math.min(...errs));
+      $('[data-says]').textContent = `Error on the training points: ${seen.toFixed(2)}. Distance from the true pattern: ${real.toFixed(2)}.` + (v.n > best + 15 ? ` It was closest at round ${best}. Since then it has mostly been learning noise.` : '');
+    }
+    $('[data-play]').addEventListener('click', () => { set('n', 0); play = true; draw(); });
+    let t = 0;
+    whileVisible(el, (dt) => {
+      if (!play || (t += dt) < (v.n < 12 ? 0.35 : 0.05)) return;
+      t = 0; set('n', v.n + 1); draw();
+      if (v.n >= 200) play = false;
+    });
+    draw();
+  });
+</script>

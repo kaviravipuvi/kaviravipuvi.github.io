@@ -1,0 +1,38 @@
+---
+---
+<figure class="figure" data-fig="overfit">
+  <div class="controls">
+    <label>Flexibility <input type="range" data-k="d" min="1" max="12" value="1" /> <output></output></label>
+    <label><input type="checkbox" data-k="show" checked /> Show new points</label>
+  </div>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 420 320" role="img" aria-label="A curve fitted to 15 points"></svg>
+    <svg class="half" data-b viewBox="0 0 420 320" role="img" aria-label="Error on training points and new points for each level of flexibility"></svg>
+  </div>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>Green points were used to fit the curve. Gold points are new, and the curve never saw them. Flexibility is the degree of the polynomial.</figcaption>
+</figure>
+<script>
+  import { figure, controls, path, text, clamp, C } from '../../lib/fig.js';
+  import { curveData, fitPoly, rmse, GRID } from '../../lib/models.js';
+  figure('overfit', (el, $) => {
+    const seen = curveData(15, 2, 0.8), fresh = curveData(60, 102, 0.8), X = (x) => 15 + x * 39, Y = (y) => 300 - y * 26;
+    const all = Array.from({ length: 12 }, (_, i) => { const f = fitPoly(seen, i + 1); return { f, a: rmse(f, seen), b: rmse(f, fresh) }; });
+    const best = all.reduce((m, r, i) => (r.b < all[m].b ? i : m), 0) + 1;
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const now = all[v.d - 1];
+      let s = v.show ? fresh.map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4" fill="${C.gold}" opacity=".6"/>`).join('') : '';
+      s += `<path d="${path(GRID.map((x) => [X(x), Y(clamp(now.f(x), -0.7, 12.3))]))}" fill="none" stroke="${C.ink}" stroke-width="3.5"/>`;
+      s += seen.map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="7" fill="${C.green}"/>`).join('');
+      $('[data-a]').innerHTML = s;
+      const x = (i) => 45 + i * 31, y = (e) => 280 - Math.min(e, 3.2) * 76;
+      $('[data-b]').innerHTML = `<rect x="${x(v.d - 1) - 14}" y="24" width="28" height="256" fill="${C.ink}" opacity=".08"/><path d="M28 24V280H405" fill="none" stroke="${C.ink}"/>`
+        + `<path d="${path(all.map((r, i) => [x(i), y(r.a)]))}" fill="none" stroke="${C.green}" stroke-width="4"/><path d="${path(all.map((r, i) => [x(i), y(r.b)]))}" fill="none" stroke="${C.gold}" stroke-width="4"/>`
+        + text(34, 18, 'Error') + text(250, 266, 'training points') + text(130, 150, 'new points') + text(30, 304, 'simple') + text(402, 304, 'flexible', 'text-anchor="end"');
+      $('[data-says]').textContent = (v.d < 4 ? 'Too simple. It misses the pattern everywhere. This is underfitting.' : v.d <= best + 1 ? 'About right. It follows the pattern and ignores the noise.' : 'Too flexible. It chases single points and fails on new ones. This is overfitting.')
+        + ` Error on training points ${now.a.toFixed(2)}, on new points ${now.b.toFixed(2)}.`;
+    }
+    draw();
+  });
+</script>

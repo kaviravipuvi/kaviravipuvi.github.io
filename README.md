@@ -1,22 +1,23 @@
 # My learning site
 
-Guides, notes and interview questions. Every push to `main` publishes the site.
+Interactive lessons, a quick-revision page and interview practice. Every push to `main` publishes the site.
 
-## Add a note
+## Add a topic
 
-1. Copy `src/content/notes/_template.md` to a new file in the same folder, such as `kalman-filter.md`. The file name becomes the web address.
-2. Fill it in and delete the `draft: true` line when it is ready.
-3. Commit to `main`. The site updates itself.
+1. Copy `src/content/topics/_template.mdx` to a new file in the same folder, such as `kalman-filter.mdx`. The file name becomes the web address, so it must not match a group id.
+2. Set `in:` to the group it belongs to, such as `control`. The groups are listed in `src/data/tree.ts`.
+3. Put a figure first. Every file in `src/components/figures` can be used by name, for example `<KMeans />`.
+4. Fill in `remember` and `example`. They appear on the page and in quick revision.
+5. Add `questions`. They appear on the page, the home page and in interview practice.
+6. Delete `draft: true` and commit.
 
-You can do all of this in the browser on github.com, or in VS Code.
+If a line contains a colon followed by a space, put it in quotes.
 
-Questions at the top of the file appear at the end of the note, on the home page and in interview mode. If a question or answer contains a colon followed by a space, put it in quotes.
+## Change the map
 
-## Add a guide chapter
+`src/data/tree.ts` holds the subjects and what sits inside what. A group appears on the map even before it has a lesson. `next` lists topics still to learn.
 
-Add a file to a folder in `src/content/guides/`, with a `chapter:` number. For a new guide, make a new folder with a `_guide.md` file (copy the one in `reinforcement-learning`). A guide appears once it has a published chapter.
-
-Use `.mdx` instead of `.md` when you want an interactive figure.
+A small picture for a new topic can be added in `src/components/Thumb.astro`. Without one it gets a plain line.
 
 ## Add an essay
 

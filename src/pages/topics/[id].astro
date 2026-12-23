@@ -1,0 +1,39 @@
+---
+import { render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import Reading from '../../layouts/Reading.astro';
+import TopicBox from '../../components/TopicBox.astro';
+import { getTree, allGroups, allLessons } from '../../lib/content';
+
+export async function getStaticPaths() {
+  const tree = await getTree();
+  const lessons = allLessons(tree);
+  return [
+    ...allGroups(tree).map((node) => ({ params: { id: node.id }, props: { node } })),
+    ...lessons.map((x, i) => ({ params: { id: x.lesson.id }, props: { ...x, prev: lessons[i - 1]?.lesson, next: lessons[i + 1]?.lesson } })),
+  ];
+}
+const { node, lesson, trail, prev, next } = Astro.props as any;
+const Content = lesson && (await render(lesson)).Content;
+const link = (x: any) => x && { href: `/topics/${x.id}/`, title: x.data.title };
+
+// Every figure can be used in a lesson by name, with no import.
+const files = import.meta.glob('../../components/figures/*.astro', { eager: true });
+const figures = Object.fromEntries(Object.entries(files).map(([p, m]: any) => [p.split('/').pop()!.replace('.astro', ''), m.default]));
+---
+{node ? (
+  <Base title={node.title} description={node.summary}>
+    <div class="wrap">
+      <nav class="trail small" aria-label="Breadcrumb">
+        <a href="/topics/">Topics</a>{node.trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>)}
+      </nav>
+      <h1>{node.title}</h1>
+      <p class="lede read">{node.summary}</p>
+      <TopicBox node={node} bare />
+    </div>
+  </Base>
+) : (
+  <Reading data={lesson.data} trail={trail} prev={link(prev)} next={link(next)}>
+    <Content components={figures} />
+  </Reading>
+)}

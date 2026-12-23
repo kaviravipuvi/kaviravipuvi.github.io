@@ -1,0 +1,38 @@
+---
+---
+<figure class="figure" data-fig="merit">
+  <div class="controls">
+    <label>Wind and solar <input type="range" data-k="ren" data-unit=" GW" min="5" max="90" value="30" /> <output></output></label>
+    <label>Demand <input type="range" data-k="dem" data-unit=" GW" min="30" max="90" value="60" /> <output></output></label>
+  </div>
+  <svg viewBox="0 0 640 340" role="img" aria-label="Power plants lined up by cost, with a line where demand is met"></svg>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>Width is how much power each source offers. Height is its cost per unit. The black line is demand, and wherever it lands sets the price for everyone.</figcaption>
+</figure>
+<script>
+  import { figure, controls, text, C } from '../../lib/fig.js';
+  figure('merit', (el, $) => {
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const plants = [['Wind, solar', v.ren, 0, C.green], ['Coal', 20, 70, C.ink], ['Gas', 25, 100, C.gold], ['Peaker', 15, 180, C.red]];
+      const k = 580 / 150, Y = (c) => 290 - c * 1.3;
+      let x = 45, sum = 0, price = null, setter = '', s = '';
+      for (const [name, gw, cost, col] of plants) {
+        const used = Math.max(0, Math.min(gw, v.dem - sum)), H = Math.max(9, 290 - Y(cost)), w = gw * k;
+        s += `<rect x="${x}" y="${290 - H}" width="${w}" height="${H}" fill="${col}" opacity=".22"/><rect x="${x}" y="${290 - H}" width="${used * k}" height="${H}" fill="${col}"/>`;
+        s += text(x + w / 2, 290 - H - 8, w > 50 || name !== 'Wind, solar' ? name : '', 'class="halo" text-anchor="middle"');
+        if (used > 0) { price = cost; setter = name; }
+        sum += gw; x += w;
+      }
+      const dx = 45 + v.dem * k, short = v.dem > sum;
+      s += `<line x1="45" x2="625" y1="290" y2="290" stroke="${C.ink}"/><line x1="${dx}" x2="${dx}" y1="16" y2="290" stroke="${C.ink}" stroke-width="3"/>` + text(dx + 7, 26, 'demand');
+      if (price && !short) s += `<line x1="45" x2="${dx}" y1="${Y(price)}" y2="${Y(price)}" stroke="${C.ink}" stroke-dasharray="6 5" stroke-width="2"/>` + text(48, Y(price) - 8, `€${price} for everyone`);
+      for (const g of [0, 50, 100, 150]) s += text(45 + g * k, 312, g + (g === 150 ? ' GW' : ''), `text-anchor="${g === 150 ? 'end' : 'middle'}"`);
+      $('svg').innerHTML = s;
+      $('[data-says]').textContent = short ? 'There is not enough power. Prices would hit the market limit and some demand would have to be cut.'
+        : price === 0 ? 'Wind and solar cover everything, so the price falls to €0. If plants would rather pay than switch off, it goes below zero.'
+        : `The last plant needed is ${setter === 'Peaker' ? 'a peaker' : setter.toLowerCase()}, so the price is €${price}. Even the wind farms are paid €${price}.`;
+    }
+    draw();
+  });
+</script>

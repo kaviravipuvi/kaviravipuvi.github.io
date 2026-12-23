@@ -1,0 +1,36 @@
+---
+---
+<figure class="figure" data-fig="word">
+  <div class="controls">
+    <button class="btn" type="button" data-one>Pick the next word</button>
+    <button class="btn plain" type="button" data-many>Pick 100 times</button>
+    <label>Temperature <input type="range" data-k="t" data-dp="1" min="0.1" max="3" step="0.1" value="1" /> <output></output></label>
+  </div>
+  <p class="sentence">The room was too hot, so she opened the <strong data-word>…</strong></p>
+  <svg viewBox="0 0 640 300" role="img" aria-label="Chance of each possible next word"></svg>
+  <figcaption>Green bars are the model's chances. Gold marks show how often each word was really picked. The scores are invented for this example. A real model scores tens of thousands of possible pieces of text at every step.</figcaption>
+</figure>
+<script>
+  import { figure, controls, text, C } from '../../lib/fig.js';
+  figure('word', (el, $) => {
+    const words = [['window', 4], ['door', 3.2], ['fridge', 1.8], ['curtains', 1.2], ['umbrella', -0.5], ['meeting', -1.2]];
+    let tally = words.map(() => 0), last = -1;
+    const [v] = controls(el, () => { tally = words.map(() => 0); last = -1; draw(); });
+    const chances = () => { const e = words.map(([, s]) => Math.exp((s - 4) / v.t)), z = e.reduce((a, b) => a + b); return e.map((x) => x / z); };
+    const pick = () => { let r = Math.random(); const p = chances(); last = p.findIndex((x) => (r -= x) < 0); if (last < 0) last = 0; tally[last]++; };
+    function draw() {
+      const p = chances(), n = tally.reduce((a, b) => a + b);
+      $('svg').innerHTML = words.map(([w], i) => {
+        const y = 10 + i * 48, W = 400;
+        return text(120, y + 23, w, `text-anchor="end" style="font-weight:${i === last ? 700 : 400}"`)
+          + `<rect x="135" y="${y}" width="${Math.max(1.5, p[i] * W)}" height="32" fill="${C.green}"/>`
+          + (n ? `<rect x="${133 + (tally[i] / n) * W}" y="${y - 4}" width="5" height="40" fill="${C.gold}"/>` : '')
+          + text(148 + Math.max(p[i], n ? tally[i] / n : 0) * W, y + 23, p[i] < 0.01 ? 'under 1%' : `${Math.round(p[i] * 100)}%`);
+      }).join('');
+      $('[data-word]').textContent = last < 0 ? '…' : words[last][0] + '.';
+    }
+    $('[data-one]').addEventListener('click', () => { pick(); draw(); });
+    $('[data-many]').addEventListener('click', () => { for (let i = 0; i < 100; i++) pick(); draw(); });
+    draw();
+  });
+</script>

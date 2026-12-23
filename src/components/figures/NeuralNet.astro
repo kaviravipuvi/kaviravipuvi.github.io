@@ -1,0 +1,65 @@
+---
+---
+<figure class="figure" data-fig="net">
+  <div class="controls">
+    <button class="btn" type="button" data-go></button>
+    <button class="btn plain" type="button" data-reset>Start over</button>
+    <label>Pattern <select data-k="shape"><option value="line">Straight split</option><option value="ring" selected>Ring</option><option value="checks">Checkerboard</option></select></label>
+    <label>Hidden neurons <input type="range" data-k="h" min="1" max="8" value="2" /> <output></output></label>
+  </div>
+  <div class="panels">
+    <canvas class="half" width="420" height="420" role="img" aria-label="What the network believes about each part of the square"></canvas>
+    <svg class="half" viewBox="0 0 420 420" role="img" aria-label="The network, with thicker lines for stronger connections"></svg>
+  </div>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>Left: the background is the network's guess for every spot, and dots are the real answers. Right: the network itself. Thick lines are strong weights. Green pushes the answer up, gold pushes it down.</figcaption>
+</figure>
+<script>
+  import { figure, controls, whileVisible, text, C, clamp } from '../../lib/fig.js';
+  import { Net, shapeData } from '../../lib/models.js';
+  figure('net', (el, $) => {
+    const cv = $('canvas'), g = cv.getContext('2d'), N = 42;
+    const small = document.createElement('canvas'); small.width = small.height = N;
+    const sg = small.getContext('2d'), img = sg.createImageData(N, N);
+    let net, data, run = false, seed = 1;
+    const [v] = controls(el, () => reset());
+    const reset = () => { data = shapeData(v.shape); net = new Net(v.h, seed++); run = false; draw(); };
+    function draw() {
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const p = net.out(((i + 0.5) / N) * 2 - 1, 1 - ((j + 0.5) / N) * 2), k = 4 * (j * N + i);
+        const a = [226, 196, 128], b = [126, 178, 152];
+        for (let c = 0; c < 3; c++) img.data[k + c] = a[c] + (b[c] - a[c]) * p;
+        img.data[k + 3] = 255;
+      }
+      sg.putImageData(img, 0, 0);
+      g.imageSmoothingEnabled = true; g.drawImage(small, 0, 0, 420, 420);
+      for (const d of data) {
+        g.beginPath(); g.arc((d.x + 1) * 210, (1 - d.y) * 210, 6, 0, 7);
+        g.fillStyle = d.c ? C.green : C.brown; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#fff'; g.stroke();
+      }
+      let s = '';
+      const hy = (i) => 210 + (i - (net.h - 1) / 2) * 46, wire = (x1, y1, x2, y2, w) =>
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${w > 0 ? C.green : C.gold}" stroke-width="${clamp(Math.abs(w) * 1.6, 0.4, 13)}" opacity=".75"/>`;
+      for (let i = 0; i < net.h; i++) {
+        s += wire(50, 140, 210, hy(i), net.p[4 * i]) + wire(50, 280, 210, hy(i), net.p[4 * i + 1]) + wire(210, hy(i), 360, 210, net.p[4 * i + 3]);
+      }
+      const dot = (x, y, r = 18) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fcfbf8" stroke="${C.ink}" stroke-width="2.5"/>`;
+      s += dot(50, 140) + dot(50, 280) + dot(360, 210);
+      for (let i = 0; i < net.h; i++) s += dot(210, hy(i), 15);
+      s += text(50, 145, 'x', 'text-anchor="middle"') + text(50, 285, 'y', 'text-anchor="middle"') + text(210, 412, 'hidden', 'text-anchor="middle"') + text(360, 250, 'answer', 'text-anchor="middle"');
+      $('svg').innerHTML = s;
+      const sc = Math.round(net.score(data) * 100);
+      $('[data-go]').textContent = run ? 'Pause' : 'Train';
+      $('[data-says]').textContent = `${sc}% of dots correct after ${net.t} passes over the data.` + (net.t > 1200 && sc < 95 ? ' It looks stuck. Give it more hidden neurons, or start over.' : '');
+    }
+    $('[data-go]').addEventListener('click', () => { run = !run; if (net.t >= 2000) { reset(); run = true; } draw(); });
+    $('[data-reset]').addEventListener('click', reset);
+    whileVisible(el, () => {
+      if (!run) return;
+      for (let i = 0; i < 6; i++) net.learn(data);
+      if (net.t >= 2000) run = false;
+      draw();
+    });
+    reset();
+  });
+</script>

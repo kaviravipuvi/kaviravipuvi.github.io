@@ -1,0 +1,44 @@
+---
+---
+<figure class="figure" data-fig="threshold">
+  <div class="controls">
+    <label>Raise the alarm above <input type="range" data-k="t" data-unit="%" min="2" max="98" value="50" /> <output></output></label>
+  </div>
+  <svg viewBox="0 0 640 260" role="img" aria-label="100 machines placed by their fault score, with an alarm line"></svg>
+  <div class="scores">
+    <p><b data-p></b> <span>Precision: of the alarms, how many were real?</span></p>
+    <p><b data-r></b> <span>Recall: of the real faults, how many did we catch?</span></p>
+    <p><b data-a></b> <span>Accuracy: of all machines, how many did we get right?</span></p>
+  </div>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>100 machines, 15 of them faulty (red). A model gives each a fault score. Everything to the right of the line sets off an alarm. You can drag the line.</figcaption>
+</figure>
+<style is:global>
+  .scores { display: grid; gap: 0.6rem 1.6rem; margin-top: 1rem; }
+  .figure .scores p { margin: 0; line-height: 1.35; }
+  .scores b { display: block; font-size: 1.9rem; line-height: 1.15; color: var(--green); }
+  @media (min-width: 40rem) { .scores { grid-template-columns: repeat(3, 1fr); } }
+</style>
+<script>
+  import { figure, controls, draggable, text, clamp, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('threshold', (el, $) => {
+    const r = rng(8), X = (s) => 20 + s * 6;
+    const all = Array.from({ length: 100 }, (_, i) => ({ bad: i < 15, s: clamp((i < 15 ? 66 : 32) + 15 * gauss(r), 1, 99) })).sort((a, b) => a.s - b.s);
+    const stack = {};
+    all.forEach((m) => { const k = Math.round(m.s / 2.6); stack[k] = (stack[k] || 0) + 1; m.x = X(k * 2.6); m.y = 232 - stack[k] * 15; });
+    const [v, set] = controls(el, () => draw());
+    function draw() {
+      const x = X(v.t), alarm = all.filter((m) => m.s > v.t), hit = alarm.filter((m) => m.bad).length, missed = 15 - hit, wrong = alarm.length - hit;
+      $('svg').innerHTML = `<rect x="${x}" y="12" width="${626 - x}" height="222" fill="${C.gold}" opacity=".16"/>`
+        + all.map((m) => `<circle cx="${m.x}" cy="${m.y}" r="6.5" fill="${m.bad ? C.red : '#9aa39c'}"/>`).join('')
+        + `<line x1="14" x2="626" y1="234" y2="234" stroke="${C.ink}"/>` + text(20, 254, 'looks healthy') + text(620, 254, 'looks faulty', 'text-anchor="end"')
+        + `<g data-drag="t" class="grab"><rect x="${x - 18}" y="8" width="36" height="230" fill="transparent"/><line x1="${x}" x2="${x}" y1="8" y2="234" stroke="${C.ink}" stroke-width="4"/></g>`;
+      const pc = (a, b) => (b ? Math.round((a / b) * 100) + '%' : 'none');
+      $('[data-p]').textContent = pc(hit, alarm.length); $('[data-r]').textContent = pc(hit, 15); $('[data-a]').textContent = pc(100 - missed - wrong, 100);
+      $('[data-says]').textContent = `${alarm.length} ${alarm.length === 1 ? 'alarm' : 'alarms'}: ${hit} real, ${wrong} false. ${missed} ${missed === 1 ? 'fault' : 'faults'} missed.` + (alarm.length === 0 ? ' It finds nothing, and is still 85% accurate. That is why accuracy alone can fool you.' : '');
+    }
+    draggable($('svg'), (_, x) => { set('t', clamp(Math.round((x - 20) / 6), 2, 98)); draw(); });
+    draw();
+  });
+</script>

@@ -1,0 +1,39 @@
+---
+---
+<figure class="figure" data-fig="leak">
+  <div class="controls">
+    <span>Choose test points</span>
+    <button class="btn" type="button" data-mode="random" aria-pressed="true">At random</button>
+    <button class="btn plain" type="button" data-mode="time" aria-pressed="false">Only the latest days</button>
+  </div>
+  <svg viewBox="0 0 640 300" role="img" aria-label="A time series split into training and test points"></svg>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>Green points train the model. Gold points test it. The model is as simple as possible: it copies the nearest training point.</figcaption>
+</figure>
+<script>
+  import { figure, C, path } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('leak', (el, $) => {
+    const r = rng(21), n = 120, ys = [];
+    let level = 0;
+    for (let i = 0; i < n; i++) { level += 0.42 * gauss(r); ys.push(level + 0.15 * gauss(r)); }
+    const lo = Math.min(...ys), hi = Math.max(...ys), Y = (y) => 280 - ((y - lo) / (hi - lo)) * 255, X = (i) => 14 + i * 5.15;
+    const order = [...ys.keys()].map((i) => [r(), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    const sets = { random: new Set(order.slice(0, 24)), time: new Set([...ys.keys()].slice(-24)) };
+    const score = (test) => {
+      const train = [...ys.keys()].filter((i) => !test.has(i));
+      return [...test].reduce((s, i) => s + Math.abs(ys[i] - ys[train.reduce((m, j) => (Math.abs(j - i) < Math.abs(m - i) ? j : m))]), 0) / test.size;
+    };
+    const a = score(sets.random), b = score(sets.time);
+    const draw = (mode) => {
+      const t = sets[mode];
+      $('svg').innerHTML = `<path d="${path(ys.map((y, i) => [X(i), Y(y)]))}" fill="none" stroke="${C.line}" stroke-width="2"/>`
+        + ys.map((y, i) => `<circle cx="${X(i)}" cy="${Y(y)}" r="${t.has(i) ? 6.5 : 4}" fill="${t.has(i) ? C.gold : C.green}"/>`).join('');
+      $('[data-says]').textContent = mode === 'random' ? `Average error ${a.toFixed(2)}. Looks great, because almost every test point has a training point right beside it.`
+        : `Average error ${b.toFixed(2)}, ${(b / a).toFixed(1)} times worse. This is the honest number, because in real life tomorrow has no neighbours yet.`;
+      el.querySelectorAll('[data-mode]').forEach((o) => { const on = o.dataset.mode === mode; o.classList.toggle('plain', !on); o.setAttribute('aria-pressed', String(on)); });
+    };
+    el.querySelectorAll('[data-mode]').forEach((o) => o.addEventListener('click', () => draw(o.dataset.mode)));
+    draw('random');
+  });
+</script>

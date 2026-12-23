@@ -1,0 +1,36 @@
+---
+---
+<figure class="figure" data-fig="bond">
+  <div class="controls">
+    <label>Market yield <input type="range" data-k="y" data-dp="1" data-unit="%" min="1" max="15" step="0.5" value="7" /> <output></output></label>
+    <label>Years left <input type="range" data-k="n" min="1" max="30" value="10" /> <output></output></label>
+  </div>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 420 320" role="img" aria-label="Each yearly payment and what it is worth today"></svg>
+    <svg class="half" data-b viewBox="0 0 420 320" role="img" aria-label="Bond price against market yield"></svg>
+  </div>
+  <p class="says" data-says aria-live="polite"></p>
+  <figcaption>A bond that repays ₹1,000 and pays ₹70 a year. Left: pale bars are the payments, solid bars are what they are worth today. Right: the price for every yield. Steeper means riskier.</figcaption>
+</figure>
+<script>
+  import { figure, controls, path, text, C } from '../../lib/fig.js';
+  import { bond } from '../../lib/models.js';
+  figure('bond', (el, $) => {
+    const [v] = controls(el, () => draw());
+    const money = (x) => '₹' + Math.round(x).toLocaleString('en-IN');
+    function draw() {
+      const b = bond(v.y / 100, v.n), W = 380 / v.n, H = (x) => (x / 1070) * 250;
+      $('[data-a]').innerHTML = b.flows.map((f, i) => {
+        const x = 20 + i * W, w = Math.max(3, W * 0.72);
+        return `<rect x="${x}" y="${285 - H(f.pay)}" width="${w}" height="${H(f.pay)}" fill="${C.green}" opacity=".2"/><rect x="${x}" y="${285 - H(f.now)}" width="${w}" height="${H(f.now)}" fill="${C.green}"/>`;
+      }).join('') + `<line x1="15" x2="405" y1="285" y2="285" stroke="${C.ink}"/>` + text(20, 308, 'year 1') + text(400, 308, `year ${v.n}`, 'text-anchor="end"');
+      const X = (y) => 40 + ((y - 1) / 14) * 360, top = Math.max(1600, bond(0.01, v.n).price * 1.05), Y = (p) => 285 - (p / top) * 255;
+      const ys = Array.from({ length: 57 }, (_, i) => 1 + i / 4);
+      $('[data-b]').innerHTML = `<path d="M40 20V285H405" fill="none" stroke="${C.ink}"/><line x1="40" x2="400" y1="${Y(1000)}" y2="${Y(1000)}" stroke="${C.muted}" stroke-dasharray="2 5"/>`
+        + text(396, Y(1000) - 8, '₹1,000', 'text-anchor="end"') + `<path d="${path(ys.map((y) => [X(y), Y(bond(y / 100, v.n).price)]))}" fill="none" stroke="${C.gold}" stroke-width="4"/>`
+        + `<circle cx="${X(v.y)}" cy="${Y(b.price)}" r="9" fill="${C.ink}"/>` + text(40, 308, '1% yield') + text(400, 308, '15%', 'text-anchor="end"');
+      $('[data-says]').textContent = `Worth ${money(b.price)} today. If the yield rises by one point, the price falls to ${money(bond((v.y + 1) / 100, v.n).price)}. Modified duration: ${b.duration.toFixed(1)}.`;
+    }
+    draw();
+  });
+</script>

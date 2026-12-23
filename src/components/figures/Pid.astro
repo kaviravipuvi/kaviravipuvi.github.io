@@ -1,0 +1,65 @@
+---
+---
+<figure class="figure" data-fig="pid">
+  <div class="controls">
+    <button class="btn" type="button" data-gust>Push it down</button>
+    <button class="btn plain" type="button" data-drop>Drop to the ground</button>
+    <button class="btn plain" type="button" data-pause></button>
+  </div>
+  <div class="controls">
+    <label>P <input type="range" data-k="p" data-dp="1" min="0" max="16" step="0.5" value="4" /> <output></output></label>
+    <label>I <input type="range" data-k="i" data-dp="1" min="0" max="10" step="0.5" value="0" /> <output></output></label>
+    <label>D <input type="range" data-k="d" data-dp="1" min="0" max="10" step="0.5" value="0" /> <output></output></label>
+    <label>Target height <input type="range" data-k="target" data-dp="1" data-unit=" m" min="1" max="9" step="0.5" value="6" /> <output></output></label>
+  </div>
+  <svg viewBox="0 0 640 360" role="img" aria-label="A drone trying to hold a target height, with a chart of its height over time"></svg>
+  <p class="says" data-says></p>
+  <div class="btn-row presets">
+    <button class="btn plain" type="button" data-set="4,0,0">P only</button>
+    <button class="btn plain" type="button" data-set="8,0,4">P and D</button>
+    <button class="btn plain" type="button" data-set="8,4,4">All three</button>
+    <button class="btn plain" type="button" data-set="8,9,0">Too much I</button>
+  </div>
+  <figcaption>The controller only knows the drone's height and speed. It is never told about gravity. Drag the gold target line, too.</figcaption>
+</figure>
+<script>
+  import { figure, controls, whileVisible, draggable, path, text, clamp, calm, C } from '../../lib/fig.js';
+  import { newDrone, fly } from '../../lib/models.js';
+  figure('pid', (el, $) => {
+    const Y = (m) => 330 - m * 29;
+    let s = newDrone(), log = [], on = !calm, spin = 0, acc = 0;
+    const [v, set] = controls(el, () => draw());
+    function draw() {
+      const y = Y(s.y), blade = 20 * Math.abs(Math.cos(spin)) + 4;
+      let o = `<line x1="0" x2="640" y1="${Y(0) + 14}" y2="${Y(0) + 14}" stroke="${C.ink}" stroke-width="2"/>`;
+      // Drone and its thrust
+      o += `<path d="M66 ${y + 10}L76 ${y + 10 + s.u * 2.2}L86 ${y + 10}ZM124 ${y + 10}L134 ${y + 10 + s.u * 2.2}L144 ${y + 10}Z" fill="${C.gold}" opacity=".45"/>`;
+      o += `<rect x="70" y="${y - 3}" width="70" height="7" fill="${C.green}"/><rect x="90" y="${y - 8}" width="30" height="20" rx="5" fill="${C.green}"/>`;
+      for (const x of [76, 134]) o += `<line x1="${x}" x2="${x}" y1="${y - 12}" y2="${y}" stroke="${C.green}" stroke-width="4"/><line x1="${x - blade}" x2="${x + blade}" y1="${y - 13}" y2="${y - 13}" stroke="${C.ink}" stroke-width="3"/>`;
+      // Target and history
+      o += `<g data-drag="t" class="grab"><rect x="0" y="${Y(v.target) - 16}" width="640" height="32" fill="transparent"/><line x1="0" x2="640" y1="${Y(v.target)}" y2="${Y(v.target)}" stroke="${C.gold}" stroke-width="3" stroke-dasharray="9 6"/></g>`;
+      o += text(632, Y(v.target) - 9, 'target', 'text-anchor="end"');
+      if (log.length > 1) o += `<path d="${path(log.map((h, i) => [220 + i * 1.4, Y(h)]))}" fill="none" stroke="${C.green}" stroke-width="4" stroke-linejoin="round"/>`;
+      $('svg').innerHTML = o;
+      const miss = v.target - s.y;
+      $('[data-says]').innerHTML = `<b>P</b> ${s.P.toFixed(1)} + <b>I</b> ${s.I.toFixed(1)} + <b>D</b> ${s.D.toFixed(1)}, so thrust is <b>${s.u.toFixed(1)}</b>. Hovering takes 9.8. ${Math.abs(miss) < 0.05 && Math.abs(s.v) < 0.05 ? 'On target.' : `Off by ${Math.abs(miss).toFixed(2)} m.`}`;
+      $('[data-pause]').textContent = on ? 'Pause' : 'Play';
+    }
+    $('[data-gust]').addEventListener('click', () => { s.v -= 7; });
+    $('[data-drop]').addEventListener('click', () => { s = newDrone(); log = []; draw(); });
+    $('[data-pause]').addEventListener('click', () => { on = !on; draw(); });
+    el.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
+      b.dataset.set.split(',').forEach((n, i) => set('pid'[i], n));
+      s = newDrone(); log = []; draw();
+    }));
+    draggable($('svg'), (_, x, y) => { set('target', clamp(Math.round((330 - y) / 14.5) / 2, 1, 9)); draw(); });
+    whileVisible(el, (dt) => {
+      if (!on) return;
+      for (acc += dt; acc >= 0.01; acc -= 0.01) fly(s, v.target, v);
+      spin += dt * 40;
+      log.push(s.y); if (log.length > 295) log.shift();
+      draw();
+    });
+    draw();
+  });
+</script>
