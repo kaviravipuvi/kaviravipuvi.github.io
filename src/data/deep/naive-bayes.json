@@ -1,0 +1,111 @@
+{
+"problem": "Is this mail spam: \"free money for you now\"? Look up how many mails with exactly these five words were spam. **There has never been one.** With 10,000 words there are more five-word mails than atoms on Earth, so counting whole mails is hopeless.\n\nBut single words you can count: \"free\" appears in 30% of spam and 1% of good mail. Can we get from single words to the whole mail? Only if we pretend something that is plainly wrong. The astonishing part: it works anyway.",
+"hand": {
+"title": "40% of mails are spam. \"free\": 30% of spam, 2% of good mail. \"meeting\": 1% of spam, 20% of good mail.",
+"rows": [
+[
+"A mail with \"free\". Spam side.",
+"$0.4 \\times 0.30 = 0.12$",
+"Chance beforehand × how well it fits."
+],
+[
+"Good side.",
+"$0.6 \\times 0.02 = 0.012$",
+""
+],
+[
+"Chance of spam.",
+"$0.12/0.132 = 91\\%$",
+""
+],
+[
+"A mail with \"free\" and \"meeting\".",
+"Spam $0.12 \\times 0.01 = 0.0012$. Good $0.012 \\times 0.20 = 0.0024$",
+"Just multiply on."
+],
+[
+"Chance of spam.",
+"$0.0012/0.0036 = 33\\%$",
+"\"meeting\" turned it round."
+],
+[
+"A word never seen in spam: $P = 0$.",
+"Everything becomes 0",
+"One word would decide it all. So add 1 to every count (Laplace)."
+]
+]
+},
+"derive": {
+"title": "From Bayes to one simple sum.",
+"rows": [
+[
+"$$P(S \\mid w_1 \\dots w_n) \\propto P(S)\\,P(w_1 \\dots w_n \\mid S)$$",
+"Bayes. The right part cannot be counted."
+],
+[
+"$$P(w_1 \\dots w_n \\mid S) \\approx \\prod_i P(w_i \\mid S)$$",
+"The *naive* step: pretend that words occur independently within spam."
+],
+[
+"$$\\ln\\frac{P(S \\mid w)}{P(G \\mid w)} = \\ln\\frac{P(S)}{P(G)} + \\sum_i \\ln\\frac{P(w_i \\mid S)}{P(w_i \\mid G)}$$",
+"Take logs: each word adds or removes points."
+],
+[
+"$$= b + \\sum_i \\theta_i$$",
+"A linear classifier, like logistic regression. Only that the weights come from counting, in a single pass."
+],
+[
+"$$\\text{right side of 0 is enough}$$",
+"Dependent words are counted twice, so the chance is exaggerated. But the *sign* is usually still right."
+]
+]
+},
+"breaks": [
+[
+"Words that always come together (\"New York\")",
+"Counted twice, says 99.99%",
+"Do not trust the chance, only the order"
+],
+[
+"A word never seen",
+"Chance 0",
+"Add 1 to all counts"
+],
+[
+"Meaning depends on the combination (\"not good\")",
+"Misses it",
+"Pairs of words, or another model"
+]
+],
+"beliefs": [
+[
+"The assumption is wrong, so the model is useless.",
+"The chances are bad, the decisions are often good. With little data its rigidity is even an advantage."
+],
+[
+"It needs the words to be independent.",
+"Only *within* each class. That is weaker, though still false."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom collections import Counter\nspam = [\"free money now\", \"win free prize\", \"free offer win money\", \"cheap money offer\"]; good = [\"meeting at noon\", \"lunch at noon\", \"project meeting notes\", \"send the project offer\"]\nwords = set(\" \".join(spam + good).split()); count = [Counter(\" \".join(m).split()) for m in (spam, good)]\ndef points(w): return np.log((count[0][w] + 1) / (sum(count[0].values()) + len(words)) / ((count[1][w] + 1) / (sum(count[1].values()) + len(words))))\nfor m in (\"free lunch meeting\", \"win an offer\", \"money for the project\"):\n    s = {w: round(float(points(w)), 1) for w in m.split() if w in words}; t = sum(s.values())\n    print(f\"{m!r}: {s} -> {'spam' if t > 0 else 'good'}, says {1 / (1 + np.exp(-t)):.0%} spam\")",
+"out": "'free lunch meeting': {'free': 1.4, 'lunch': -0.7, 'meeting': -1.1} -> good, says 40% spam\n'win an offer': {'win': 1.1, 'offer': 0.4} -> spam, says 82% spam\n'money for the project': {'money': 1.4, 'the': -0.7, 'project': -1.1} -> good, says 40% spam"
+},
+"say": {
+"text": "Naive Bayes applies Bayes' rule and pretends that the features are independent within each class. Then the likelihood of a whole text is the product of the likelihoods of its words, and each of these can be counted. Training is one pass over the data. In logs it is a linear classifier.\n\nThe assumption is wrong, so the probabilities are too extreme, but the ranking is often good. I use it as a quick baseline for text and when there is little data, always with Laplace smoothing.",
+"more": [
+[
+"Naive Bayes or logistic regression?",
+"Naive Bayes reaches its best quality with fewer data, logistic regression ends higher with many, because it does not double-count dependent features."
+],
+[
+"What do you do with numeric features?",
+"Assume a normal distribution in each class, or cut them into bins."
+],
+[
+"Why work with logs?",
+"A product of hundreds of small numbers underflows to zero."
+]
+]
+}
+}

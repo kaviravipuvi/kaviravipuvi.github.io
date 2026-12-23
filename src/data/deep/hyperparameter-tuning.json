@@ -1,0 +1,107 @@
+{
+"problem": "A boosting model has eight knobs. Try five values for each on a grid: $5^8 = 390{,}625$ trainings. And the strange thing: usually **only two of the eight knobs matter**, but nobody knows which. On a grid, for each of these two you have tested just five different values, in 390,625 runs.\n\nWhat if you simply throw darts?",
+"hand": {
+"title": "Two knobs, only one matters. You can afford 9 trainings. The good region is 10% wide.",
+"rows": [
+[
+"A grid of $3 \\times 3$: how many different values of the important knob?",
+"$3$",
+"The other 6 runs only repeat them."
+],
+[
+"Random: how many?",
+"$9$",
+"Each run is a new value."
+],
+[
+"Chance that at least one random value hits the good 10%.",
+"$1 - 0.9^9 = 61\\%$",
+""
+],
+[
+"How many runs for 95%?",
+"$\\ln 0.05/\\ln 0.9 = 28.4 \\to 29$",
+""
+],
+[
+"And for a region of 5%?",
+"$\\ln 0.05/\\ln 0.95 = 58.4 \\to 59$",
+"The famous \"60 random tries\". It does not depend on the number of knobs."
+]
+]
+},
+"derive": {
+"title": "How does Bayesian optimisation choose the next try?",
+"rows": [
+[
+"$$f(x) \\sim N(\\mu(x), \\sigma^2(x))$$",
+"From the runs so far, estimate for every setting: how good, and how unsure (a Gaussian process)."
+],
+[
+"$$I(x) = \\max(f(x) - f_{best}, 0)$$",
+"Only an improvement is worth anything."
+],
+[
+"$$\\mathrm{EI}(x) = (\\mu - f_{best})\\Phi(z) + \\sigma\\varphi(z), \\quad z = \\frac{\\mu - f_{best}}{\\sigma}$$",
+"Its average. Large if μ is good **or** σ is large."
+],
+[
+"$$x_{next} = \\arg\\max \\mathrm{EI}(x)$$",
+"So it tries what is promising, or what is unknown. The balance comes by itself."
+]
+]
+},
+"breaks": [
+[
+"Learning rate tried from 0.1 to 1 in equal steps",
+"All good values lie below",
+"Search on a log scale"
+],
+[
+"1,000 tries on a small validation set",
+"You tune to its noise",
+"Fewer tries, more folds, a fresh test"
+],
+[
+"The best value lies at the edge",
+"The real optimum is outside",
+"Widen the range"
+],
+[
+"Every try runs to the end",
+"90% of the time goes into losers",
+"Stop poor ones early (Hyperband)"
+]
+],
+"beliefs": [
+[
+"Tuning is where the quality comes from.",
+"Usually it brings one or two percent. Better data and features bring more. Tune last."
+],
+[
+"A grid is more thorough than random.",
+"It *looks* tidier. For the same number of runs it tests far fewer values of each knob."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.stats import loguniform, randint\nfrom sklearn.datasets import load_diabetes\nfrom sklearn.ensemble import GradientBoostingRegressor\nfrom sklearn.model_selection import RandomizedSearchCV, cross_val_score\nX, y = load_diabetes(return_X_y=True); err = \"neg_root_mean_squared_error\"\nbase = -cross_val_score(GradientBoostingRegressor(random_state=0), X, y, cv=5, scoring=err).mean()\ns = RandomizedSearchCV(GradientBoostingRegressor(random_state=0), {\"learning_rate\": loguniform(.005, .3), \"n_estimators\": randint(50, 500), \"max_depth\": randint(1, 6), \"subsample\": [.5, .7, 1], \"min_samples_leaf\": randint(1, 40)}, n_iter=60, cv=5, scoring=err, random_state=0, n_jobs=2).fit(X, y)\nprint(f\"default {base:.1f} -> tuned {-s.best_score_:.1f}\")\nprint({k: round(v, 3) for k, v in s.best_params_.items()})",
+"out": "default 58.5 -> tuned 55.4\n{'learning_rate': np.float64(0.019), 'max_depth': 1, 'min_samples_leaf': 18, 'n_estimators': 385, 'subsample': 0.5}"
+},
+"say": {
+"text": "I first fix the split and a simple baseline, then tune the few settings that matter, for boosting the learning rate, the number of trees and the depth. Random search on sensible log scales beats a grid, because usually only a few knobs matter and random tries test more distinct values of each. About 60 tries give a 95% chance of landing in the best 5%.\n\nIf each training is expensive I use Bayesian optimisation or stop poor runs early. The final number comes from data that the search has never seen.",
+"more": [
+[
+"Which settings matter most for boosting?",
+"Learning rate together with the number of trees, then depth, then minimum leaf size and sampling."
+],
+[
+"What is Hyperband?",
+"Start many settings with a small budget, keep the best third, give them three times more, and repeat."
+],
+[
+"How do you avoid overfitting the validation set?",
+"Fewer tries, cross-validation, prefer simple settings within one standard error, and a final untouched test."
+]
+]
+}
+}

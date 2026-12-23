@@ -1,0 +1,107 @@
+{
+"problem": "Average 500 trees, and the nervousness should be gone. You try it, and gain less than hoped. You look at the trees: **nearly all begin with the same question.** One column is a bit stronger than the rest, and so everyone takes it first. 500 experts who all studied under the same professor.\n\nHow do you make them different, without making them stupid? Forbid the strongest column? Then you lose it. Forbid it *sometimes*.",
+"hand": {
+"title": "9 columns, one is strong. Each split may look at 3 random ones.",
+"rows": [
+[
+"Chance that the strong column is among them.",
+"$3/9 = 33\\%$",
+"So two thirds of the trees must start otherwise."
+],
+[
+"Ordinary bagging: correlation 0.6, spread of a tree 1. With 500 trees.",
+"Variance $0.6 + 0.4/500 = 0.601$",
+""
+],
+[
+"Forest: correlation 0.2, trees a bit worse: variance 1.2.",
+"$0.24 + 0.96/500 = 0.242$",
+"Less than half."
+],
+[
+"Error (root).",
+"$0.775$ against $0.492$",
+""
+],
+[
+"One column only per split: correlation 0.1, variance 2.8.",
+"$0.28 + \\dots = 0.285$",
+"Too much of a good thing."
+]
+]
+},
+"derive": {
+"title": "How does the forest measure importance fairly?",
+"rows": [
+[
+"$$I_j = \\text{Err}(X_j \\text{ shuffled}) - \\text{Err}(X)$$",
+"Destroy one column by shuffling it, keep everything else."
+],
+[
+"$$\\text{on data the tree has not seen}$$",
+"On the training data a memorised column would look important too."
+],
+[
+"$$X_1 \\approx X_2 \\Rightarrow I_1 \\approx I_2 \\approx 0$$",
+"The trap: if you shuffle one twin, the other steps in."
+],
+[
+"$$I_{\\{1,2\\}} = \\text{shuffle both together}$$",
+"So shuffle related columns as a group."
+]
+]
+},
+"breaks": [
+[
+"Trend beyond the data",
+"Flat line",
+"Model the trend separately"
+],
+[
+"1,000 columns, 5 useful",
+"Most splits see only junk",
+"More columns per split, or select first"
+],
+[
+"Must answer in 1 millisecond",
+"500 deep trees are slow and large",
+"Fewer trees, boosting, distil"
+],
+[
+"Probabilities needed",
+"Pulled towards the middle",
+"Calibrate"
+]
+],
+"beliefs": [
+[
+"Random forests cannot overfit.",
+"More *trees* do not hurt. But fully grown trees on very noisy data still can: raise the minimum leaf size."
+],
+[
+"Random choice of columns makes it worse on average.",
+"Each tree gets worse, the forest gets better."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.datasets import load_diabetes\nfrom sklearn.ensemble import RandomForestRegressor\nfrom sklearn.inspection import permutation_importance\nfrom sklearn.model_selection import train_test_split\nX, y = load_diabetes(return_X_y=True, as_frame=True)\nfor m in (10, 3, 1):\n    f = RandomForestRegressor(500, max_features=m, min_samples_leaf=5, oob_score=True, random_state=0, n_jobs=2).fit(X, y)\n    print(f\"{m:>2} columns per split: error on unseen rows {np.sqrt(np.mean((y - f.oob_prediction_)**2)):.1f}\")\na, b, c, d = train_test_split(X, y, random_state=0); f = RandomForestRegressor(500, max_features=3, min_samples_leaf=5, random_state=0, n_jobs=2).fit(a, c)\nr = permutation_importance(f, b, d, n_repeats=20, random_state=0); o = r.importances_mean.argsort()[::-1][:3]\nprint(\"shuffling hurts most for:\", [(X.columns[i], round(float(r.importances_mean[i]), 2)) for i in o])",
+"out": "10 columns per split: error on unseen rows 57.3\n 3 columns per split: error on unseen rows 56.4\n 1 columns per split: error on unseen rows 58.2\nshuffling hurts most for: [('bmi', 0.11), ('s5', 0.09), ('bp', 0.04)]"
+},
+"say": {
+"text": "A random forest averages many deep trees. Each is grown on a bootstrap sample, and at every split only a random subset of the columns may be used. That second trick makes the trees different, and averaging helps only as far as their mistakes differ. It works well with almost no tuning and gives a free test through the out-of-bag rows.\n\nIt cannot extrapolate, and well-tuned boosting is usually a little better on tables. I use the forest as a strong, robust baseline.",
+"more": [
+[
+"What do you tune?",
+"Columns per split and leaf size. The number of trees only until the error is stable."
+],
+[
+"Impurity or permutation importance?",
+"Permutation, on data not used for training. Impurity favours columns with many values."
+],
+[
+"How do you get an uncertainty?",
+"Keep the training values in each leaf and read off quantiles (quantile regression forest)."
+]
+]
+}
+}

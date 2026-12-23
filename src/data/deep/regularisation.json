@@ -1,0 +1,112 @@
+{
+"problem": "Predict house prices with 200 columns and 150 houses. Ordinary regression reaches zero error, with weights like +84,000 for \"balcony\" and −83,500 for \"terrace\". Each house with a balcony also has a terrace, so the two giants **cancel each other**. In the first house with only a balcony you get nonsense.\n\nLarge opposite weights are a sign of memorising. So make weights cost something: the model may use a large one, but only if it is worth it.",
+"hand": {
+"title": "One column, $x = (1, 2)$, $y = (2, 5)$, no intercept.",
+"rows": [
+[
+"Without penalty: $w = \\dfrac{\\sum xy}{\\sum x^2}$.",
+"$\\dfrac{2 + 10}{1 + 4} = 2.4$",
+""
+],
+[
+"Ridge with $\\lambda = 1$: add λ at the bottom.",
+"$\\dfrac{12}{5 + 1} = 2.0$",
+"Pulled towards 0, by a factor."
+],
+[
+"Ridge with $\\lambda = 5$.",
+"$\\dfrac{12}{10} = 1.2$",
+"Never exactly 0."
+],
+[
+"Lasso (error/2 + λ|w|) with $\\lambda = 5$: subtract λ at the top.",
+"$\\dfrac{12 - 5}{5} = 1.4$",
+"Pulled by a fixed amount."
+],
+[
+"Lasso with $\\lambda = 12$ or more.",
+"$0$",
+"The column is **out**."
+]
+]
+},
+"derive": {
+"title": "Why does lasso set weights to zero and ridge does not?",
+"rows": [
+[
+"$$\\tfrac12 a(w - \\hat w)^2 + \\tfrac12\\lambda w^2$$",
+"Ridge near zero: the slope of the penalty is $\\lambda w$. It fades as w gets small. The last bit is never pushed."
+],
+[
+"$$w = \\frac{a}{a + \\lambda}\\,\\hat w$$",
+"So: multiply by a factor."
+],
+[
+"$$\\tfrac12 a(w - \\hat w)^2 + \\lambda\\lvert w\\rvert$$",
+"Lasso: the slope is $\\pm\\lambda$, constant right down to zero."
+],
+[
+"$$w = \\text{sign}(\\hat w)\\max\\left(\\lvert\\hat w\\rvert - \\tfrac\\lambda a, 0\\right)$$",
+"If the data pull less strongly than λ, the weight stays at 0."
+],
+[
+"$$\\text{ridge} = \\text{bell-shaped prior}, \\quad \\text{lasso} = \\text{pointed prior}$$",
+"Bayes' view: before seeing data I believe that weights are small."
+]
+]
+},
+"plot": "Weights of 10 columns, only 3 of which are real, as the penalty grows. Ridge shrinks all together. Lasso throws out one after another.",
+"breaks": [
+[
+"Columns in different units",
+"The one in millimetres hardly gets punished",
+"Scale first"
+],
+[
+"Twins among the columns",
+"Lasso picks one at random",
+"Elastic net"
+],
+[
+"Intercept is punished too",
+"All predictions pulled to 0",
+"Leave it out"
+],
+[
+"You read the weights as effects",
+"They are too small on purpose",
+"Refit without a penalty, or report as prediction only"
+]
+],
+"beliefs": [
+[
+"Lasso finds the true causes.",
+"It finds columns that are *enough to predict*. Among correlated ones the choice may change with every sample."
+],
+[
+"Regularisation always costs accuracy.",
+"On the training data, yes. On new data a little bias often buys a large drop in variance."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.datasets import load_diabetes\nfrom sklearn.linear_model import LassoCV, LinearRegression, RidgeCV\nfrom sklearn.model_selection import cross_val_score\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import PolynomialFeatures, StandardScaler\n\nX, y = load_diabetes(return_X_y=True)\nfor name, m in ((\"no penalty\", LinearRegression()), (\"ridge\", RidgeCV(np.logspace(0, 5, 30))), (\"lasso\", LassoCV(max_iter=20000))):\n    p = make_pipeline(PolynomialFeatures(2, include_bias=False), StandardScaler(), m)               # 65 columns, 442 patients\n    e = -cross_val_score(p, X, y, cv=10, scoring=\"neg_root_mean_squared_error\").mean()\n    print(f\"{name:10}: error {e:.1f}, columns used {(p.fit(X, y)[-1].coef_ != 0).sum()} of 65\")",
+"out": "no penalty: error 58.5, columns used 65 of 65\nridge     : error 55.5, columns used 65 of 65\nlasso     : error 54.7, columns used 16 of 65"
+},
+"say": {
+"text": "scale the columns first, leave the intercept free, and choose the strength by cross-validation. With groups of correlated columns I take elastic net, a mixture of both.",
+"more": [
+[
+"Why does lasso give zeros?",
+"The pull of the penalty is constant down to zero, while that of ridge fades away."
+],
+[
+"What is the Bayesian view?",
+"Ridge is a normal prior on the weights, lasso a Laplace prior."
+],
+[
+"What is weight decay?",
+"Ridge for neural networks: at each step the weights are multiplied by a number slightly below 1. In AdamW it is kept separate from the gradient."
+]
+]
+}
+}

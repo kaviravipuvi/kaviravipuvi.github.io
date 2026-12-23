@@ -1,0 +1,1077 @@
+@@ linear-regression
+W 50 cars, their speeds and stopping distances. A new car comes at 30 km/h: how far does it need? You could look for the car with the closest speed. But two cars at the same speed stopped after 5 and after 16 metres. Which one do you believe?
+
+Believe all of them a little. Draw **one line** through the cloud and read off the average. But through a cloud you can draw a thousand lines. What makes one of them the best, and can you find it without trying them all?
+H Three points: $(1, 1), (2, 3), (3, 2)$. Find the line.
+- Averages. || $\bar x = 2,\; \bar y = 2$ || The best line always goes through this point.
+- Distances from the average. || $x: -1, 0, 1$; $\;y: -1, 1, 0$ ||
+- Products, added up. || $(-1)(-1) + 0 \cdot 1 + 1 \cdot 0 = 1$ || Do they move together?
+- Squares of the x distances. || $1 + 0 + 1 = 2$ ||
+- Slope and height. || $w = 1/2 = 0.5$, $\;b = 2 - 0.5 \times 2 = 1$ || $\hat y = 1 + 0.5x$
+- Left over. || $-0.5,\; 1,\; -0.5$ || They add to 0. Always.
+- $R^2$. || $1 - \dfrac{0.25 + 1 + 0.25}{1 + 1 + 0} = 0.25$ || The line explains a quarter of the spread.
+D Two roads to the same formula.
+- $$L(w) = \lVert y - Xw\rVert^2$$ || Punish the squared misses. Smooth, and it has exactly one lowest point.
+- $$\nabla L = -2X^\top(y - Xw) = 0$$ || At the bottom the slope is zero.
+- $$X^\top X w = X^\top y$$ || The *normal equations*. A small system: as many equations as columns, however many rows.
+- $$X^\top(y - X\hat w) = 0$$ || Geometry: the leftover stands at a right angle to every column. The prediction is the **shadow** of y on the plane of all possible predictions.
+- $$P(y \mid x) = N(wx, \sigma^2) \Rightarrow \max P = \min \sum(y - wx)^2$$ || Statistics: with bell-shaped noise the likeliest line is the one with the least squares. The square was no accident.
+V Four data sets with the same line, the same R². Only one deserves a line. Always look at what is left over.
+```
+f, ax = plt.subplots(1, 4, figsize=(8.6, 2.3), constrained_layout=True, sharey=True); x = np.linspace(0, 10, 60)
+def show(a, y, t, xx=x):
+    w = np.polyfit(xx, y, 1); r = y - np.polyval(w, xx); a.scatter(xx, r / r.std(), s=9, color=G); a.axhline(0, color=O, lw=1.5); a.set_title(t); a.set_xticks([])
+show(ax[0], 2 * x + rng.normal(0, 2, 60), "fine"); show(ax[1], .4 * (x - 3)**2 + rng.normal(0, 1, 60), "curve missed"); show(ax[2], 2 * x + rng.normal(0, 1, 60) * x * .6, "spread grows")
+y = 2 * x + rng.normal(0, .6, 60); y[-1] += 22; show(ax[3], y, "one point rules"); ax[0].set_ylabel("left over")
+```
+X
+- The relation is curved || Leftovers form a smile || Add $x^2$, logs, or a tree
+- Spread grows with x || Wrong uncertainty || Weights, log of y, robust errors
+- One far-off point || It drags the whole line || Look at it, Huber loss
+- Two columns nearly equal || Weights jump around || Drop one, ridge
+- Outside the data || Nonsense, stated with confidence || Do not extrapolate
+N
+- Linear means straight. || Linear in the *weights*. $y = w_1x + w_2x^2$ is linear regression too, and draws a curve.
+- The weight of a column is its effect. || It is its effect *with the other columns held fixed*, and only if nothing important is missing.
+- The inputs must be bell-shaped. || No. Only the leftovers matter, and for large samples not even those much.
+P
+```
+import numpy as np, statsmodels.api as sm
+from statsmodels.stats.outliers_influence import variance_inflation_factor as vif
+d = sm.datasets.statecrime.load_pandas().data                       # US states, 2009
+X = sm.add_constant(d[["urban", "poverty", "hs_grad", "single"]]); y = d["murder"]
+m = sm.OLS(y, X).fit(cov_type="HC3")                                  # errors that survive uneven spread
+print(m.summary2().tables[1].iloc[:, :4].round(3)); print("R² =", round(m.rsquared, 2), "| twins (VIF):", [round(float(vif(X.values, i)), 1) for i in range(1, 5)])
+i = m.get_influence().cooks_distance[0].argmax(); print("most influential:", d.index[i])
+print("without it, weight of single:", round(sm.OLS(y.drop(d.index[i]), X.drop(d.index[i])).fit().params["single"], 2), "instead of", round(m.params["single"], 2))
+```
+I Linear regression predicts a number as a weighted sum of the inputs. The weights minimise the squared error, and there is a direct solution, the normal equations. Geometrically the prediction is the projection of the target onto the space of the columns, and with normal noise it is also the maximum likelihood solution.
+
+I would use it as a first baseline because it is fast and readable. I always check the residuals for curves, growing spread and influential points, and the columns for collinearity. Interpreting a weight as an effect needs more: no missing confounders.
+- What happens with collinear columns? || $X^\top X$ is nearly singular, so single weights have huge variance and flip signs. The prediction stays fine. Ridge helps.
+- Why squared and not absolute errors? || Squares are smooth, have one solution, and give the mean. Absolute errors give the median and are more robust to outliers.
+- You have more columns than rows. Now what? || Infinitely many perfect solutions. You need a penalty, or fewer columns.
+C
+```
+w = np.polyfit([1, 2, 3], [1, 3, 2], 1); near(w[0], .5); near(w[1], 1); near(np.corrcoef([1, 2, 3], [1, 3, 2])[0, 1]**2, .25)
+```
+@@ logistic-regression
+W Will the seal hold, yes or no? Write yes = 1, no = 0, and draw a line. At 25 degrees it predicts −0.2, at 5 degrees 1.4. **A chance of 140%?** And if you add one harmless flight at 35 degrees, the whole line tilts and suddenly judges the others differently, although nothing about them has changed.
+
+A line runs to infinity, a chance does not. We need something that turns any number into something between 0 and 1, and that is calm where the case is clear.
+H Weights $w = 0.8$, $b = -4$. A student studies $x$ hours: does he pass?
+- 3 hours: score. || $0.8 \times 3 - 4 = -1.6$ ||
+- Chance. || $\dfrac{1}{1 + e^{1.6}} = 0.168$ ||
+- 5 hours. || Score $0 \to 0.5$ || The border lies at $-b/w = 5$ hours.
+- 7 hours. || Score $1.6 \to 0.832$ || Mirror image of 3 hours.
+- What does one more hour do? || Odds times $e^{0.8} = 2.23$ || Always, wherever you start.
+- He studied 3 hours and passed. Loss. || $-\ln 0.168 = 1.78$ ||
+- Push on w: (chance − truth) × x. || $(0.168 - 1) \times 3 = -2.50$ || So w goes up.
+D Where does the S-curve come from? Not from thin air.
+- $$p \in (0, 1), \quad w^\top x \in (-\infty, \infty)$$ || We need a bridge between the two.
+- $$\frac{p}{1 - p} \in (0, \infty)$$ || First step: odds. No upper end any more.
+- $$\ln\frac{p}{1 - p} = w^\top x + b$$ || Second step: the log takes away the lower end. **Now it fits.** That is the only assumption of the model.
+- $$p = \frac{1}{1 + e^{-(w^\top x + b)}}$$ || Solve for p: here is the S-curve.
+- $$L = -\sum y\ln p + (1 - y)\ln(1 - p)$$ || Maximum likelihood gives the log loss, not the squared error.
+- $$\nabla_w L = \sum (p - y)\,x$$ || All the ugly parts cancel. The same form as in linear regression.
+X
+- One column separates perfectly || Weights run to infinity || A penalty (always leave it on)
+- The border is a circle || No better than guessing || Add squares, or a tree
+- Few cases per column || Weights too large || At least 10 to 20 events per column, or a penalty
+- Threshold 0.5 with rare events || Never raises an alarm || Threshold from costs
+N
+- It is a regression, so it predicts numbers. || It predicts a chance. With a threshold it becomes a classifier.
+- A weight of 0.8 means 0.8 more chance. || It adds 0.8 to the *log-odds*: odds times 2.23. How much chance that is depends on where you stand: most in the middle, hardly any at the ends.
+P
+```
+import numpy as np, statsmodels.api as sm
+d = sm.datasets.fair.load_pandas().data                                 # a survey of 6,366 married women, 1974
+y = (d["affairs"] > 0).astype(int); X = sm.add_constant(d[["rate_marriage", "age", "yrs_married", "religious"]])
+m = sm.Logit(y, X).fit(disp=0); lo, hi = np.exp(m.conf_int()[0]), np.exp(m.conf_int()[1])
+for k in X.columns[1:]: print(f"{k:14} one step up: odds × {np.exp(m.params[k]):.2f}  ({lo[k]:.2f} to {hi[k]:.2f})")
+p = m.predict(X); print("log loss", round(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)), 3), "| always the average:", round(-(y.mean() * np.log(y.mean()) + (1 - y.mean()) * np.log(1 - y.mean())), 3))
+```
+I Logistic regression models the log-odds of an event as a linear function of the inputs. The sigmoid turns that into a probability. It is trained by maximum likelihood, which is the log loss. The loss is convex, so there is one best solution, but no direct formula, and one iterates.
+
+I like it because it gives usable probabilities and readable effects: a weight means that the odds are multiplied by e to that weight. It draws a straight border, so for curved relations I add features or take another model. Perfect separation makes the weights explode, so I keep a penalty.
+- Why not use squared error? || With the sigmoid it is no longer convex, and for confident wrong answers the slope vanishes, so it hardly learns from its worst mistakes.
+- How do you extend it to several classes? || Softmax: one score per class, turned into chances that add to 1.
+- Is it a neural network? || One neuron with a sigmoid. A network for yes/no is logistic regression on learned features.
+C
+```
+s = lambda z: 1/(1 + exp(-z)); near(s(-1.6), .168); near(s(1.6), .832); near(exp(.8), 2.23); near(-log(s(-1.6)), 1.78); near((s(-1.6) - 1)*3, -2.5)
+```
+@@ linear-discriminant-analysis
+W Two kinds of flowers, two measurements. You may show them on **one** line only. Which direction do you choose? PCA takes the widest one. But the widest one may be exactly the one along which both kinds look alike, like two parallel cigars: along the length they overlap completely, across they are cleanly apart.
+
+PCA never asks who belongs to which group. If we know the groups, we should use that.
+H Two groups. A: $(0, 0), (4, 2)$. B: $(0, 2), (4, 4)$.
+- Centres. || A $(2, 1)$, B $(2, 3)$ ||
+- Spread inside: from the centre. || $(-2, -1), (2, 1)$ in both groups ||
+- Scatter matrix, both groups added. || $S = 2\begin{pmatrix} 8 & 4 \\ 4 & 2 \end{pmatrix} = \begin{pmatrix} 16 & 8 \\ 8 & 4 \end{pmatrix}$ || Determinant 0: they lie exactly on lines. Add 0.1 on the diagonal.
+- Direction $w = S^{-1}(m_B - m_A)$, with $m_B - m_A = (0, 2)$. || $\propto (-8,\; 16.1)$, about $(-1, 2)$ ||
+- Project A. || $(0,0) \to 0$, $\;(4,2) \to 0$ || All of A falls onto one point.
+- Project B. || $(0,2) \to 4$, $\;(4,4) \to 4$ || Perfectly apart.
+- PCA direction $(2, 1)$ for comparison. || A: $0, 10$; B: $2, 12$ || Mixed up.
+D Fisher's idea as a formula.
+- $$\text{gap} = w^\top(m_B - m_A)$$ || Along w the centres should be far apart.
+- $$\text{spread} = w^\top S_W w$$ || And each group should be narrow.
+- $$J(w) = \frac{(w^\top(m_B - m_A))^2}{w^\top S_W w}$$ || So maximise the ratio. The length of w cancels.
+- $$\nabla J = 0 \Rightarrow S_W w \propto m_B - m_A$$ || Set the derivative to zero.
+- $$w = S_W^{-1}(m_B - m_A)$$ || Go from centre to centre, but turn away from directions in which the groups are wide.
+V The same two groups. PCA looks for width and mixes them. LDA looks for separation.
+```
+f, (a, b, c) = plt.subplots(1, 3, figsize=(8.6, 2.6), constrained_layout=True); L = np.array([[2, 0], [1.4, .35]]); A, D = rng.normal(size=(150, 2)) @ L.T + [0, -.9], rng.normal(size=(150, 2)) @ L.T + [0, .9]
+for Z, k in ((A, G), (D, O)): a.scatter(*Z.T, s=7, color=k)
+X = np.vstack([A, D]); p = np.linalg.svd(X - X.mean(0))[2][0]; w = np.linalg.solve(np.cov(A.T) + np.cov(D.T), D.mean(0) - A.mean(0)); w /= np.linalg.norm(w)
+a.axline((0, 0), p, color=R, lw=1.6); a.axline((0, 0), w, color=B, lw=1.6); a.set_title("red: PCA, blue: LDA"); a.set_aspect("equal", "datalim")
+for ax, v, t in ((b, p, "on the PCA line"), (c, w, "on the LDA line")): ax.hist(A @ v, 25, color=G, alpha=.75); ax.hist(D @ v, 25, color=O, alpha=.75); ax.set_title(t); ax.set_yticks([])
+```
+X
+- Groups have different shapes || Straight border is wrong || QDA: one matrix per group
+- More columns than rows || Matrix cannot be inverted || Shrinkage
+- Groups differ in spread, not in centre || Finds nothing || QDA, trees
+N
+- LDA is PCA with labels. || They ask different questions: "where is the most movement?" and "where are the groups furthest apart, measured in their own width?".
+- LDA always needs bell curves. || Fisher's direction needs no distribution at all. Only the chances that LDA gives rely on bell curves with equal shape.
+I LDA looks for the direction in which the groups are furthest apart compared with their inner spread. The solution is the inverse of the within-group covariance times the difference of the means. Used as a classifier it assumes that each class is normal with the same covariance, and then the border is a straight line. If each class has its own covariance, one gets QDA with curved borders.
+
+Compared with PCA it uses the labels, and with k classes it gives at most k − 1 directions.
+- LDA or logistic regression? || Same kind of border. LDA uses more assumptions and is better with little data if they hold. Logistic regression is more robust.
+- Why at most k − 1 directions? || k centres span a space of only k − 1 dimensions.
+- What does shrinkage do? || It mixes the covariance with a simple one, so that it can be inverted with few rows.
+C
+```
+S = np.array([[16.1, 8], [8, 4.1]]); w = np.linalg.solve(S, [0, 2]); near(w[1]/w[0], -16.1/8)
+```
+@@ k-nearest-neighbours
+W You want to guess what a flat costs. You have 10,000 sales. Formula? No idea. But you do know what people do: they look at **the most similar flats** and take the average. No training, no formula, no assumption about the shape.
+
+It sounds almost too easy. So what can go wrong? One word in that sentence does all the work: *similar*.
+H Who is nearest? New flat: 60 m², 2 km from the centre. A: 62 m², 9 km. B: 75 m², 2 km.
+- Plain distance to A. || $\sqrt{2^2 + 7^2} = 7.3$ ||
+- To B. || $\sqrt{15^2 + 0} = 15$ || So A is "closer". Really? A is far out of town.
+- Give the area in cm² instead. || A: 20,000. B: 150,000 || The distance to the centre no longer counts at all.
+- Scale: typical spread 25 m² and 3 km. || A: $\sqrt{0.08^2 + 2.33^2} = 2.33$ ||
+- B. || $\sqrt{0.6^2 + 0} = 0.6$ || Now B is the neighbour.
+- Prices: B ₹90 lakh at 0.6, C ₹60 lakh at 1.2. Weight by 1/distance. || $\dfrac{90/0.6 + 60/1.2}{1/0.6 + 1/1.2} = 80$ || The nearer one counts double.
+D Why does it fail with many columns?
+- $$\text{share of the data} = s^d$$ || Take a small cube with side s around the point, in d dimensions.
+- $$s = 0.01^{1/d}$$ || How large must it be to contain 1% of the data?
+- $$d = 1: 0.01, \quad d = 2: 0.1, \quad d = 10: 0.63, \quad d = 100: 0.95$$ || With 100 columns the "neighbourhood" covers 95% of the range of *every* column.
+- $$\frac{d_{max} - d_{min}}{d_{min}} \to 0$$ || All points are about equally far away. "Nearest" loses its meaning.
+- $$\text{real data: few true dimensions}$$ || The rescue: the data usually lie on a thin sheet inside. So reduce first, or learn an embedding.
+V Left: k = 1 believes every single point. Right: with many dimensions the nearest and the farthest point are nearly equally far away.
+```
+from sklearn.neighbors import KNeighborsClassifier as KN; from sklearn.datasets import make_moons
+f, (a, b, c) = plt.subplots(1, 3, figsize=(8.6, 2.6), constrained_layout=True); X, y = make_moons(160, noise=.32, random_state=1); u, v = np.meshgrid(np.linspace(-2, 3, 160), np.linspace(-1.6, 2, 120))
+for ax, k in ((a, 1), (b, 25)):
+    Z = KN(k).fit(X, y).predict(np.c_[u.ravel(), v.ravel()]).reshape(u.shape); ax.contourf(u, v, Z, levels=[-.5, .5, 1.5], colors=["#cfe0d6", "#f3e3bd"]); ax.scatter(*X[y == 0].T, s=8, color=G); ax.scatter(*X[y == 1].T, s=8, color=O); ax.set_title(f"k = {k}"); ax.set_xticks([]); ax.set_yticks([])
+ds = [1, 2, 5, 10, 30, 100, 300]; r = []
+for d in ds: P_ = rng.random((800, d)); q = np.linalg.norm(P_ - rng.random(d), axis=1); r.append(q.min() / q.max())
+c.semilogx(ds, r, color=R, marker="o", ms=4); c.set_title("nearest ÷ farthest"); c.set_xlabel("dimensions"); c.set_ylim(0, 1)
+```
+X
+- Columns in different units || One column decides everything || Scale
+- Many useless columns || Neighbours by accident || Select columns, or embeddings
+- Millions of rows || Each question is slow || HNSW, KD-tree in few dimensions
+- Outside the data || Repeats the edge || Another model
+N
+- kNN learns nothing, so it cannot overfit. || With k = 1 it has zero training error and follows every outlier. Small k means much variance.
+- A larger k is safer. || Too large, and everybody gets the average of the whole city.
+I k-nearest neighbours predicts from the k most similar examples: a vote for classes, an average for numbers. There is no training, all work happens at prediction time. k controls the balance: small means flexible and noisy, large means smooth and biased.
+
+Everything depends on the distance. Columns have to be scaled, and with many irrelevant dimensions distances lose their meaning. That is why today it is mostly used on learned embeddings, with an approximate index: that is what vector search is.
+- How do you choose k? || By cross-validation, odd for two classes. A first guess is the square root of the number of rows.
+- How do you speed it up? || KD-trees or ball trees in few dimensions, HNSW or IVF in many.
+- What is the 1-NN error with endless data? || At most twice the best possible error (Cover and Hart, 1967).
+C
+```
+near(sqrt(4 + 49), 7.28); near(sqrt(.08**2 + (7/3)**2), 2.33); near((90/.6 + 60/1.2)/(1/.6 + 1/1.2), 80); near(.01**.1, .63); near(.01**.01, .955)
+```
+@@ naive-bayes
+W Is this mail spam: "free money for you now"? Look up how many mails with exactly these five words were spam. **There has never been one.** With 10,000 words there are more five-word mails than atoms on Earth, so counting whole mails is hopeless.
+
+But single words you can count: "free" appears in 30% of spam and 1% of good mail. Can we get from single words to the whole mail? Only if we pretend something that is plainly wrong. The astonishing part: it works anyway.
+H 40% of mails are spam. "free": 30% of spam, 2% of good mail. "meeting": 1% of spam, 20% of good mail.
+- A mail with "free". Spam side. || $0.4 \times 0.30 = 0.12$ || Chance beforehand × how well it fits.
+- Good side. || $0.6 \times 0.02 = 0.012$ ||
+- Chance of spam. || $0.12/0.132 = 91\%$ ||
+- A mail with "free" and "meeting". || Spam $0.12 \times 0.01 = 0.0012$. Good $0.012 \times 0.20 = 0.0024$ || Just multiply on.
+- Chance of spam. || $0.0012/0.0036 = 33\%$ || "meeting" turned it round.
+- A word never seen in spam: $P = 0$. || Everything becomes 0 || One word would decide it all. So add 1 to every count (Laplace).
+D From Bayes to one simple sum.
+- $$P(S \mid w_1 \dots w_n) \propto P(S)\,P(w_1 \dots w_n \mid S)$$ || Bayes. The right part cannot be counted.
+- $$P(w_1 \dots w_n \mid S) \approx \prod_i P(w_i \mid S)$$ || The *naive* step: pretend that words occur independently within spam.
+- $$\ln\frac{P(S \mid w)}{P(G \mid w)} = \ln\frac{P(S)}{P(G)} + \sum_i \ln\frac{P(w_i \mid S)}{P(w_i \mid G)}$$ || Take logs: each word adds or removes points.
+- $$= b + \sum_i \theta_i$$ || A linear classifier, like logistic regression. Only that the weights come from counting, in a single pass.
+- $$\text{right side of 0 is enough}$$ || Dependent words are counted twice, so the chance is exaggerated. But the *sign* is usually still right.
+X
+- Words that always come together ("New York") || Counted twice, says 99.99% || Do not trust the chance, only the order
+- A word never seen || Chance 0 || Add 1 to all counts
+- Meaning depends on the combination ("not good") || Misses it || Pairs of words, or another model
+N
+- The assumption is wrong, so the model is useless. || The chances are bad, the decisions are often good. With little data its rigidity is even an advantage.
+- It needs the words to be independent. || Only *within* each class. That is weaker, though still false.
+P
+```
+import numpy as np
+from collections import Counter
+spam = ["free money now", "win free prize", "free offer win money", "cheap money offer"]; good = ["meeting at noon", "lunch at noon", "project meeting notes", "send the project offer"]
+words = set(" ".join(spam + good).split()); count = [Counter(" ".join(m).split()) for m in (spam, good)]
+def points(w): return np.log((count[0][w] + 1) / (sum(count[0].values()) + len(words)) / ((count[1][w] + 1) / (sum(count[1].values()) + len(words))))
+for m in ("free lunch meeting", "win an offer", "money for the project"):
+    s = {w: round(float(points(w)), 1) for w in m.split() if w in words}; t = sum(s.values())
+    print(f"{m!r}: {s} -> {'spam' if t > 0 else 'good'}, says {1 / (1 + np.exp(-t)):.0%} spam")
+```
+I Naive Bayes applies Bayes' rule and pretends that the features are independent within each class. Then the likelihood of a whole text is the product of the likelihoods of its words, and each of these can be counted. Training is one pass over the data. In logs it is a linear classifier.
+
+The assumption is wrong, so the probabilities are too extreme, but the ranking is often good. I use it as a quick baseline for text and when there is little data, always with Laplace smoothing.
+- Naive Bayes or logistic regression? || Naive Bayes reaches its best quality with fewer data, logistic regression ends higher with many, because it does not double-count dependent features.
+- What do you do with numeric features? || Assume a normal distribution in each class, or cut them into bins.
+- Why work with logs? || A product of hundreds of small numbers underflows to zero.
+C
+```
+near(.12/.132, .909); near(.0012/.0036, .333)
+```
+@@ support-vector-machines
+W Two clouds of points with a clear gap. Infinitely many lines separate them without a mistake. Logistic regression picks one that depends on **all** points, even those far away that nobody doubts. Which line would *you* draw? In the middle of the gap, as far from both sides as possible, because tomorrow's points will fall a little differently.
+
+So we look for the widest road between the clouds. And then something surprising: only the points at the edge of the road matter.
+H Points: $-$ at $(1, 1)$ and $(0, 1)$, $+$ at $(3, 3)$ and $(4, 3)$. Find the widest road.
+- The closest pair of the two sides. || $(1, 1)$ and $(3, 3)$, distance $\sqrt 8 = 2.83$ ||
+- The road runs across their connection. || Direction $w \propto (1, 1)$ ||
+- Scale so that the edges give ±1. || $w = (0.5, 0.5)$, $b = -2$ || $(1,1) \to -1$, $(3,3) \to +1$.
+- Width of the road. || $2/\lVert w\rVert = 2/0.707 = 2.83$ ||
+- The other points. || $(0, 1) \to -1.5$, $(4, 3) \to 1.5$ || Beyond the edge. Move them, and nothing changes.
+- A new point $(2.5, 2)$. || $0.25$ || Plus, but inside the road: not sure.
+D From "widest road" to the kernel.
+- $$\max \frac{2}{\lVert w\rVert} \quad \text{with } y_i(w^\top x_i + b) \ge 1$$ || All points on the right side, outside the road.
+- $$\min \tfrac12\lVert w\rVert^2$$ || The same, but easier: a bowl with one lowest point.
+- $$w = \sum_i \alpha_i y_i x_i, \quad \alpha_i > 0 \text{ only at the edge}$$ || Lagrange: the solution is built from the edge points, the *support vectors*.
+- $$f(x) = \sum_i \alpha_i y_i\,(x_i^\top x) + b$$ || Put it in: the data appear only in dot products!
+- $$x_i^\top x \to K(x_i, x) = e^{-\gamma\lVert x_i - x\rVert^2}$$ || So replace the dot product by a similarity. That is a straight border in a space with infinitely many dimensions, without ever going there.
+V The same points, three values of gamma. Too small: nearly a line. Too large: an island around each point.
+```
+from sklearn.svm import SVC; from sklearn.datasets import make_moons
+f, ax = plt.subplots(1, 3, figsize=(8.6, 2.6), constrained_layout=True); X, y = make_moons(140, noise=.25, random_state=2); u, v = np.meshgrid(np.linspace(-1.8, 2.8, 160), np.linspace(-1.3, 1.8, 120))
+for a, g in zip(ax, (.05, 1, 60)):
+    m = SVC(gamma=g, C=5).fit(X, y); Z = m.decision_function(np.c_[u.ravel(), v.ravel()]).reshape(u.shape); a.contourf(u, v, Z, levels=[-99, 0, 99], colors=["#cfe0d6", "#f3e3bd"]); a.contour(u, v, Z, levels=[-1, 0, 1], colors=[M, K, M], linewidths=[.8, 1.6, .8], linestyles=["--", "-", "--"])
+    a.scatter(*X[y == 0].T, s=9, color=G); a.scatter(*X[y == 1].T, s=9, color=O); a.set_title(f"gamma {g}: {len(m.support_)} edge points"); a.set_xticks([]); a.set_yticks([])
+```
+X
+- Columns not scaled || Works badly without any error message || Scale, always
+- 100,000 rows or more || Training takes days || Linear SVM, or boosting
+- You need a chance || It only gives distances || Platt scaling
+- C and gamma at default values || Can be poor || Search both on log scales
+N
+- The kernel moves the data into another space. || It never does. It only computes the *dot product* that would result there.
+- More support vectors mean a stronger model. || The opposite. If half of all points are support vectors, the model is memorising or the classes overlap a lot.
+I A support vector machine looks for the border with the widest margin between two classes. Only the points on or inside the margin determine it, the support vectors. A parameter C sets how much violations cost. Because the solution uses the data only through dot products, one can replace them by a kernel and get curved borders at no extra cost in dimensions.
+
+It is strong on small and medium data with many columns, such as text or genes. It needs scaling, does not give probabilities by itself, and kernels become slow beyond some ten thousand rows.
+- What do C and gamma do? || High C: few violations, narrow road. High gamma: each point acts only nearby. Both high means overfitting.
+- What is the hinge loss? || $\max(0, 1 - y f(x))$. Zero for points safely on the right side, which is why most points do not matter.
+- Why is the margin good for new data? || A wide margin leaves little room for choice, so few different borders are possible: less variance.
+C
+```
+from sklearn.svm import SVC
+m = SVC(kernel="linear", C=1e6).fit([[1, 1], [0, 1], [3, 3], [4, 3]], [-1, -1, 1, 1]); near(m.coef_[0][0], .5, .01); near(m.intercept_[0], -2, .01); near(m.decision_function([[2.5, 2]])[0], .25, .02)
+```
+@@ gaussian-processes
+W Each experiment costs a week. You have five results. Where should the sixth go? A network gives you a curve through the five points and sounds equally sure **everywhere**, also in the big gap where it has never seen anything.
+
+You do not need a better curve. You need a curve that knows what it does not know. Idea: do not choose *one* curve. Keep **all** smooth curves in mind that go through the points, and see how much they disagree.
+H One measurement: at $x = 0$ the value is $2$. Similarity $k(a, b) = e^{-(a-b)^2/2}$. Before any data: mean 0, spread 1. Noise 0.
+- Predict at $x = 1$. Similarity to the known point. || $e^{-0.5} = 0.607$ ||
+- Best guess. || $0.607 \times 2 = 1.21$ || Pulled towards the measurement.
+- Uncertainty. || $\sqrt{1 - 0.607^2} = 0.795$ || Less than 1, since we know something.
+- At $x = 0$ itself. || $2,\; \text{spread } 0$ || Measured, so certain.
+- At $x = 3$. || Similarity $0.011 \to 0.02$, spread $1.00$ || Far away it forgets the measurement and says honestly: no idea.
+D Why is there an exact formula?
+- $$\begin{pmatrix} y \\ y_* \end{pmatrix} \sim N\left(0, \begin{pmatrix} K & k_* \\ k_*^\top & k_{**} \end{pmatrix}\right)$$ || The one assumption: all values together form one big bell curve. Near points are strongly correlated.
+- $$y_* \mid y \sim N(\mu, \sigma^2)$$ || If you fix some of them, the rest stay a bell curve. That is a property of the normal distribution.
+- $$\mu = k_*^\top K^{-1} y$$ || A weighted sum of what was measured, the weights from similarity.
+- $$\sigma^2 = k_{**} - k_*^\top K^{-1}k_*$$ || The doubt *before*, minus what the measurements explain. Notice: y does not appear. The doubt depends only on **where** you measured.
+- $$K \to K + \sigma_n^2 I$$ || Noise on the measurements: just add it on the diagonal.
+X
+- More than about 10,000 points || $n^3$: hours, and memory runs out || Sparse versions, or boosting
+- Wrong length scale || Too wavy or too flat, and far too sure || Fit it by likelihood, look at it
+- Jumps in the truth || Swings at the edge || Another kernel, or trees
+- 50 dimensions || Everything is far away || Fewer inputs
+N
+- The band is the error of the measurements. || It is the doubt about the *curve*. It is narrow near data and wide in gaps, even with perfect measurements.
+- It makes no assumptions. || The kernel is a strong one: it says how smooth and how repetitive the truth is.
+P
+```
+import numpy as np
+from scipy.stats import norm
+from sklearn.gaussian_process import GaussianProcessRegressor as GP
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern
+yield_ = lambda x: 60 + 25 * np.exp(-(x - 7.2)**2 / 1.5) + 12 * np.exp(-(x - 2)**2 / 3)      # unknown in real life
+X = np.array([[1.], [5.], [9.5]]); y = yield_(X[:, 0]); grid = np.linspace(0, 10, 501)[:, None]
+for week in range(1, 7):
+    gp = GP(ConstantKernel(200, (10, 1e4)) * Matern(1.5, (.5, 4), nu=2.5), normalize_y=True, alpha=1e-6).fit(X, y)
+    m, s = gp.predict(grid, return_std=True); z = (m - y.max()) / (s + 1e-9)
+    gain = (m - y.max()) * norm.cdf(z) + s * norm.pdf(z); x = grid[gain.argmax()]
+    X, y = np.vstack([X, x]), np.append(y, yield_(x[0])); print(f"week {week}: try {x[0]:.2f}, yield {y[-1]:.1f}, best so far {y.max():.1f}")
+print("the true best is", round(yield_(grid[:, 0]).max(), 1))
+```
+I A Gaussian process is a distribution over functions. A kernel says how similar two inputs are, and so how much their outputs move together. After conditioning on the data I get, for every point, a mean and an uncertainty, both from a closed formula. Near data it is sure, in gaps it is not.
+
+That makes it ideal when each measurement is expensive: Bayesian optimisation, calibration of simulators, tuning. The price is cubic cost in the number of points, so it is a tool for small data.
+- How do you choose the kernel? || By what you know: smooth, periodic, trend. Kernels can be added and multiplied. The parameters come from maximising the likelihood.
+- How is it related to ridge regression? || The mean is exactly kernel ridge regression. The process adds the uncertainty.
+- How does Bayesian optimisation use it? || It chooses the next point where the expected improvement is largest, which balances good means against high uncertainty.
+C
+```
+near(exp(-.5), .607); near(2*exp(-.5), 1.213); near(sqrt(1 - exp(-1)), .795); near(exp(-4.5), .011, .001)
+```
+@@ decision-trees
+W A doctor in the emergency room does not multiply 30 numbers. She asks: "Blood pressure below 90?" Then: "Older than 62?" After three questions she decides. Anyone can check it, anyone can repeat it.
+
+Can a computer find such questions by itself, from old cases? There are thousands of possible first questions. What makes a question **good**? That after the answer you know more than before. So we need a measure for "not knowing".
+H 10 patients, 5 ill. Question A splits 4 ill + 1 healthy | 1 ill + 4 healthy. Question B: 2 ill + 0 healthy | 3 ill + 5 healthy.
+- Disorder before. || $1 - 0.5^2 - 0.5^2 = 0.5$ || Gini: the chance that two random patients differ.
+- After A, each side. || $1 - 0.8^2 - 0.2^2 = 0.32$ ||
+- Gain of A. || $0.5 - 0.32 = 0.18$ ||
+- After B, left and right. || $0$ and $1 - (3/8)^2 - (5/8)^2 = 0.469$ ||
+- Weighted. || $0.2 \times 0 + 0.8 \times 0.469 = 0.375$ ||
+- Gain of B. || $0.125$ || A is the better question, though B has one perfectly pure side.
+D Why Gini, and not simply the share of mistakes?
+- $$\text{before}: 400 : 400$$ || Two possible questions, both leave 200 mistakes of 800.
+- $$A: (300, 100), (100, 300) \quad B: (200, 400), (200, 0)$$ || By mistakes alone: equally good.
+- $$G_A = 0.375, \quad G_B = \tfrac{6}{8} \times 0.444 + 0 = 0.333$$ || Gini prefers B, because one side is completely settled.
+- $$G(p) \text{ is curved}, \; \text{mistakes}(p) \text{ is made of straight lines}$$ || Curved measures reward every step towards purity, also those that do not yet change the majority.
+- $$H = -\sum p\log_2 p$$ || Entropy: how many yes/no questions are still needed on average. Also curved, and it gives almost the same trees.
+V The same data with a few rows changed gives quite a different tree. The average of many is steady.
+```
+from sklearn.tree import DecisionTreeClassifier as T; from sklearn.ensemble import RandomForestClassifier as F; from sklearn.datasets import make_moons
+f, ax = plt.subplots(1, 3, figsize=(8.6, 2.6), constrained_layout=True); X, y = make_moons(200, noise=.3, random_state=3); u, v = np.meshgrid(np.linspace(-2, 3, 200), np.linspace(-1.5, 2, 140))
+for a, m, t in zip(ax, (T(random_state=0), T(random_state=0), F(300, random_state=0, min_samples_leaf=3)), ("tree", "tree, 20 rows removed", "300 trees")):
+    k = np.ones(200, bool); k[rng.choice(200, 20, False)] = "removed" not in t; Z = m.fit(X[k], y[k]).predict_proba(np.c_[u.ravel(), v.ravel()])[:, 1].reshape(u.shape)
+    a.contourf(u, v, Z, levels=[0, .5, 1], colors=["#cfe0d6", "#f3e3bd"]); a.scatter(*X[y == 0].T, s=6, color=G); a.scatter(*X[y == 1].T, s=6, color=O); a.set_title(t); a.set_xticks([]); a.set_yticks([])
+```
+X
+- Grown to the end || Zero training error, poor on new data || Limit depth and leaf size, or prune
+- A slanted border || A staircase with many steps || Build a ratio or difference as a column
+- Values beyond the data || Constant prediction || Linear model for the trend
+- A column with many values (ID) || Chosen falsely || Drop it, minimum leaf size
+N
+- A tree shows what matters most. || Two similar columns compete, and the winner takes all. With slightly different data the other one is at the top.
+- Trees need balanced classes. || They need sensible leaves. The threshold belongs to the costs.
+I A decision tree asks a sequence of yes/no questions. At each node it tries all columns and cuts, and takes the one that reduces impurity most, measured by Gini or entropy, or by squared error for numbers. It stops at a depth or leaf size and predicts the majority or the average of the leaf.
+
+It is readable, needs no scaling and finds interactions. But it is greedy and unstable: a few changed rows can give a different tree. So single trees are for explaining, and ensembles of trees for predicting.
+- How do you prevent overfitting? || Maximum depth, minimum leaf size, or growing fully and pruning by cost complexity with cross-validation.
+- How do trees handle missing values? || Modern libraries learn at each cut which side missing values should go to.
+- What is the cost of training? || About columns × rows × log rows per level, because of sorting. Histograms make it faster.
+C
+```
+g = lambda *c: 1 - sum((x/sum(c))**2 for x in c); near(g(5, 5) - g(4, 1), .18); near(.5 - .8*g(3, 5), .125); near(g(300, 100), .375); near(.75*g(200, 400), .333)
+```
+@@ bagging
+W A deep tree gets everything right on its own data, and changes completely when you swap ten rows. **It is not wrong on average. It is nervous.** If you had 100 independent data sets, you would grow 100 trees and average them, and the nervousness would cancel.
+
+But you only have *one* data set. Can you make 100 out of one, without inventing data?
+H Data: 2, 4, 9. Draw with replacement and average.
+- One draw. || $(4, 4, 9)$, mean $5.67$ || 2 is missing, 4 is there twice.
+- Another. || $(2, 9, 2)$, mean $4.33$ ||
+- Chance that a certain row is missing among n draws. || $(1 - 1/n)^n$ ||
+- $n = 3$. || $0.296$ ||
+- $n = 1000$. || $0.368$ || $1/e$. So each tree misses 37% of the rows, a free test set.
+- 25 trees, each with spread 4, correlation 0.25. || $\sqrt{0.25 \times 16 + 0.75 \times 16/25} = 2.12$ || Independent it would be 0.8.
+D How much does averaging help?
+- $$\mathrm{Var}\left(\frac1B\sum T_b\right) = \frac{1}{B^2}\sum_{a,b}\mathrm{Cov}(T_a, T_b)$$ || Write out the variance of a mean.
+- $$= \frac{1}{B^2}\bigl(B\sigma^2 + B(B-1)\rho\sigma^2\bigr)$$ || B times itself with itself, B(B − 1) pairs.
+- $$= \rho\sigma^2 + \frac{1 - \rho}{B}\sigma^2$$ || The second part disappears with more trees. The first does not.
+- $$\mathbb{E}\left[\frac1B\sum T_b\right] = \mathbb{E}\,T_b$$ || And the bias stays exactly the same. So take models with little bias and much variance: deep trees.
+X
+- The base model is steady (linear regression) || Nothing gained || Only for nervous models
+- All trees make the same mistake || Averaging keeps it || Better columns, boosting
+- Very uneven classes || Some draws contain no positive || Draw within each class
+N
+- Drawing with replacement creates new information. || It creates none. It only simulates how much the result *would* change with other data.
+- 1,000 trees overfit more than 100. || More trees only calm it down. They cost time, nothing else.
+I Bagging trains many models on bootstrap samples, drawn with replacement, and averages them. Averaging reduces variance and leaves bias unchanged, so it helps nervous models such as deep trees and does nothing for steady ones like linear regression.
+
+The gain is limited by the correlation between the models: variance goes to rho times sigma squared, however many you take. Random forests lower this correlation by also choosing columns at random. Each model misses about 37% of the rows, which gives a free out-of-bag test.
+- Why 37%? || $(1 - 1/n)^n \to 1/e$.
+- Bagging or boosting? || Bagging: independent, deep trees, against variance. Boosting: one after the other, shallow trees, against bias.
+- Can it run in parallel? || Yes, completely. Boosting cannot, except inside each tree.
+C
+```
+near((2/3)**3, .296); near(.999**1000, .368); near(sqrt(4 + .75*16/25), 2.117)
+```
+@@ random-forests
+W Average 500 trees, and the nervousness should be gone. You try it, and gain less than hoped. You look at the trees: **nearly all begin with the same question.** One column is a bit stronger than the rest, and so everyone takes it first. 500 experts who all studied under the same professor.
+
+How do you make them different, without making them stupid? Forbid the strongest column? Then you lose it. Forbid it *sometimes*.
+H 9 columns, one is strong. Each split may look at 3 random ones.
+- Chance that the strong column is among them. || $3/9 = 33\%$ || So two thirds of the trees must start otherwise.
+- Ordinary bagging: correlation 0.6, spread of a tree 1. With 500 trees. || Variance $0.6 + 0.4/500 = 0.601$ ||
+- Forest: correlation 0.2, trees a bit worse: variance 1.2. || $0.24 + 0.96/500 = 0.242$ || Less than half.
+- Error (root). || $0.775$ against $0.492$ ||
+- One column only per split: correlation 0.1, variance 2.8. || $0.28 + \dots = 0.285$ || Too much of a good thing.
+D How does the forest measure importance fairly?
+- $$I_j = \text{Err}(X_j \text{ shuffled}) - \text{Err}(X)$$ || Destroy one column by shuffling it, keep everything else.
+- $$\text{on data the tree has not seen}$$ || On the training data a memorised column would look important too.
+- $$X_1 \approx X_2 \Rightarrow I_1 \approx I_2 \approx 0$$ || The trap: if you shuffle one twin, the other steps in.
+- $$I_{\{1,2\}} = \text{shuffle both together}$$ || So shuffle related columns as a group.
+X
+- Trend beyond the data || Flat line || Model the trend separately
+- 1,000 columns, 5 useful || Most splits see only junk || More columns per split, or select first
+- Must answer in 1 millisecond || 500 deep trees are slow and large || Fewer trees, boosting, distil
+- Probabilities needed || Pulled towards the middle || Calibrate
+N
+- Random forests cannot overfit. || More *trees* do not hurt. But fully grown trees on very noisy data still can: raise the minimum leaf size.
+- Random choice of columns makes it worse on average. || Each tree gets worse, the forest gets better.
+P
+```
+import numpy as np
+from sklearn.datasets import load_diabetes
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.inspection import permutation_importance
+from sklearn.model_selection import train_test_split
+X, y = load_diabetes(return_X_y=True, as_frame=True)
+for m in (10, 3, 1):
+    f = RandomForestRegressor(500, max_features=m, min_samples_leaf=5, oob_score=True, random_state=0, n_jobs=2).fit(X, y)
+    print(f"{m:>2} columns per split: error on unseen rows {np.sqrt(np.mean((y - f.oob_prediction_)**2)):.1f}")
+a, b, c, d = train_test_split(X, y, random_state=0); f = RandomForestRegressor(500, max_features=3, min_samples_leaf=5, random_state=0, n_jobs=2).fit(a, c)
+r = permutation_importance(f, b, d, n_repeats=20, random_state=0); o = r.importances_mean.argsort()[::-1][:3]
+print("shuffling hurts most for:", [(X.columns[i], round(float(r.importances_mean[i]), 2)) for i in o])
+```
+I A random forest averages many deep trees. Each is grown on a bootstrap sample, and at every split only a random subset of the columns may be used. That second trick makes the trees different, and averaging helps only as far as their mistakes differ. It works well with almost no tuning and gives a free test through the out-of-bag rows.
+
+It cannot extrapolate, and well-tuned boosting is usually a little better on tables. I use the forest as a strong, robust baseline.
+- What do you tune? || Columns per split and leaf size. The number of trees only until the error is stable.
+- Impurity or permutation importance? || Permutation, on data not used for training. Impurity favours columns with many values.
+- How do you get an uncertainty? || Keep the training values in each leaf and read off quantiles (quantile regression forest).
+C
+```
+near(.6 + .4/500, .601); near(.24 + .96/500, .242); near(sqrt(.601), .775); near(.28 + 2.52/500, .285)
+```
+@@ boosting
+W You have a very weak helper: a tree with only one question. Alone it is hardly better than guessing. Average 500 such helpers? They all say about the same, so the average is as weak as one. **Averaging cannot make a simple model clever.**
+
+But what if the second helper does not repeat the task, and looks only at what the first got wrong? And the third at what is still wrong after that?
+H House prices 100, 200, 300, 400 for 1, 2, 3, 4 rooms. Learning rate 0.5.
+- Start: the average. || $250$ for all ||
+- What is still wrong? || $-150, -50, 50, 150$ ||
+- Tree 1: cut at 2.5 rooms. || Left $-100$, right $+100$ ||
+- Add half of it. || $200, 200, 300, 300$ ||
+- Still wrong. || $-100, 0, 0, 100$ || Smaller already.
+- Tree 2: the best cut is now at 1.5 rooms (or 3.5). || Left $-100$, right $33.3$ ||
+- Add half. || $150, 216.7, 316.7, 316.7$ || Two tiny trees, and three levels appear.
+- Squared error: before, after 1, after 2. || $12{,}500 \to 5{,}000 \to 2{,}500$ ||
+D Why is "fit what is left" the same as gradient descent?
+- $$L = \sum_i \tfrac12(y_i - F(x_i))^2$$ || Regard the *predictions* $F(x_i)$ as the numbers to be improved.
+- $$-\frac{\partial L}{\partial F(x_i)} = y_i - F(x_i)$$ || The downhill direction is exactly the leftover.
+- $$h_m \approx -\nabla L$$ || A tree is fitted to this direction, so that it works for new x too.
+- $$F_m = F_{m-1} + \eta\,h_m$$ || One step downhill, in the space of functions.
+- $$\text{any loss}: \; -\nabla L = y - p \text{ (log loss)}, \; \text{sign}(y - F) \text{ (absolute)}$$ || That is the great gain: the same machine for yes/no, counts, ranks, quantiles.
+V The more trees, the finer the curve. After some point it learns the noise.
+```
+from sklearn.ensemble import GradientBoostingRegressor as GB
+f, ax = plt.subplots(1, 4, figsize=(8.6, 2.4), constrained_layout=True); t = lambda x: np.sin(x) + .3 * x; x = np.sort(rng.uniform(0, 8, 120)); y = t(x) + rng.normal(0, .4, 120); g = np.linspace(0, 8, 500); X2 = rng.uniform(0, 8, 2000); Y2 = t(X2) + rng.normal(0, .4, 2000)
+m = GB(n_estimators=1500, learning_rate=.1, max_depth=3, random_state=0).fit(x[:, None], y); P_ = list(m.staged_predict(g[:, None]))
+for a, n in zip(ax, (3, 40, 1500)): a.scatter(x, y, s=5, color=M); a.plot(g, P_[n - 1], color=G if n == 40 else R, lw=1.6); a.set_title(f"{n} trees"); a.set_xticks([]); a.set_yticks([])
+ax[3].semilogx(range(1, 1501), [np.sqrt(np.mean((p - Y2)**2)) for p in m.staged_predict(X2[:, None])], color=G); ax[3].set_title("error on new data"); ax[3].set_xlabel("trees")
+```
+X
+- Wrong labels in the data || It chases these errors harder and harder || Clean them, robust loss, stop early
+- Learning rate 1 || Fits fast and badly || 0.02 to 0.1 with early stopping
+- New values beyond the data || Constant || Add a linear part
+- Images, sound, text || Weak || Neural networks
+N
+- Boosting and bagging are nearly the same. || Opposites. Bagging: strong, nervous models side by side, against variance. Boosting: weak ones in a row, against bias.
+- Deeper trees make it better. || Depth sets how many columns may interact. 3 to 8 is enough. The rest comes from the number.
+I Boosting builds a strong model from many weak ones, one after the other. Each new tree is fitted to what the current model still gets wrong, more precisely to the negative gradient of the loss, and a small part of it is added. So it is gradient descent in the space of functions, and any differentiable loss will do.
+
+It reduces bias, and it can overfit, so I use a small learning rate with early stopping, shallow trees and sampling. For tables it is usually my first choice after a linear baseline.
+- What is the difference to AdaBoost? || AdaBoost raises the weights of wrong examples. That turns out to be gradient boosting with the exponential loss.
+- Why a small learning rate? || Each tree is noisy. Small steps average this noise over many trees.
+- How do you choose the number of trees? || Early stopping on a validation set. Then a smaller rate needs more trees.
+C
+```
+y = np.array([100, 200, 300, 400.]); F = np.full(4, 250.); near(((y-F)**2).mean(), 12500)
+F += .5*np.array([-100, -100, 100, 100]); near(((y-F)**2).mean(), 5000); F += .5*np.array([-100, 33.333, 33.333, 33.333]); near(F[1], 216.67); near(((y-F)**2).mean(), 2500, .01)
+```
+@@ xgboost
+W Ordinary boosting has two weak spots. It chooses the leaf values by feeling, "half of the average error", and it never asks whether a new cut is **worth it at all**. On 10 million rows it is also very slow: for each cut it sorts everything.
+
+In 2014 a student in Seattle, Tianqi Chen, asked: if I write down the loss together with a price for each leaf, can I *calculate* the best leaf value and the exact gain of each cut? It took half a page. The result has won more data competitions than anything else.
+H Four rows, log loss, current prediction $p = 0.5$ for all. Truth: 1, 1, 0, 0. $\lambda = 1$, $\gamma = 0.1$.
+- First derivative $g = p - y$. || $-0.5, -0.5, 0.5, 0.5$ ||
+- Second derivative $h = p(1 - p)$. || $0.25$ each ||
+- Cut between row 2 and 3. Left: $G = -1$, $H = 0.5$. || Leaf $= -\dfrac{G}{H + \lambda} = \dfrac{1}{1.5} = 0.667$ || Right: $-0.667$.
+- Score of the parts. || $\dfrac{G^2}{H + \lambda} = \dfrac{1}{1.5} = 0.667$ each || Together, $G = 0$, the score is 0.
+- Gain. || $\tfrac12(0.667 + 0.667 - 0) - 0.1 = 0.567$ || Above 0: cut.
+- New chance on the left (rate 1). || $\sigma(0.667) = 0.661$ ||
+- With $\lambda = 10$. || Leaf $0.095$ || Careful: few rows, little trust.
+D The half page.
+- $$L = \sum_i \ell(y_i, F_i + f(x_i)) + \gamma T + \tfrac12\lambda\sum_j w_j^2$$ || Loss, plus a price per leaf, plus a price for large values.
+- $$\approx \sum_i \left[g_i f(x_i) + \tfrac12 h_i f(x_i)^2\right] + \dots$$ || Taylor to the second order. Any loss becomes a parabola.
+- $$= \sum_j \left[G_j w_j + \tfrac12(H_j + \lambda)w_j^2\right] + \gamma T$$ || All rows in one leaf get the same value, so sort by leaves.
+- $$w_j^* = -\frac{G_j}{H_j + \lambda}$$ || The bottom of a parabola. No more guessing.
+- $$\text{Gain} = \tfrac12\left[\frac{G_L^2}{H_L + \lambda} + \frac{G_R^2}{H_R + \lambda} - \frac{G^2}{H + \lambda}\right] - \gamma$$ || Put it back in: the exact worth of each cut. Below 0? Do not cut.
+X
+- Default settings on 500 rows || Overfits || Depth 2 to 3, larger λ, smallest leaf
+- Categories as numbers 1, 2, 3 || Invents an order || Native categories, CatBoost
+- Early stopping on the test set || Score too good || A separate validation part
+- Predicts tomorrow from trends || Cannot leave the range || Predict differences
+N
+- XGBoost, LightGBM and CatBoost are quite different. || The same idea. LightGBM grows leaf by leaf and is fastest, CatBoost is best with categories, XGBoost is the all-rounder. Tuned, they are usually within a percent.
+- Neural networks have overtaken it on tables. || On small and medium tables tree boosting is still hard to beat. New pretrained models for tables are strong on small data.
+I XGBoost is gradient boosting with a regularised objective and good engineering. It uses first and second derivatives of the loss, so the best value of each leaf has a closed form, minus G over H plus lambda, and each split has an exact gain, from which a price per leaf is subtracted. It adds shrinkage, row and column sampling, learned directions for missing values, and histograms for speed.
+
+I tune learning rate with early stopping first, then depth and minimum child weight, then sampling and lambda.
+- What does min_child_weight mean? || The least sum of second derivatives in a leaf. For squared error that is the number of rows, for log loss the number of *undecided* rows.
+- How does it treat missing values? || At each cut it tries both sides for them and keeps the better one.
+- Why histograms? || Values are put into about 256 bins, so a cut needs only a pass over the bins instead of sorting all rows.
+C
+```
+near(1/1.5, .667); near(.5*(2/1.5) - .1, .567); near(1/(1 + exp(-2/3)), .661); near(1/10.5, .095)
+```
+@@ stacking
+W You have three models: a linear one, a forest, a network. The best has an error of 10.0. Take that one, and throw away the other two? But the linear model is best in summer, the forest on holidays. Each knows something.
+
+Take the average? Then the poor one counts as much as the good one. Weights would be better, but which ones? You could *learn* them. Careful: if you learn them from predictions on the training data, the one that **memorised best** wins.
+H Two models with errors of spread 10 and 12, correlation 0.5. Best mixture?
+- Variances and covariance. || $100,\; 144,\; 0.5 \times 10 \times 12 = 60$ ||
+- Simple average. || $\sqrt{\frac{100 + 144 + 120}{4}} = 9.54$ || Already better than the best one.
+- Best weight for model 1. || $\dfrac{144 - 60}{100 + 144 - 120} = 0.677$ ||
+- Error of the mixture. || $\sqrt{0.677^2 \cdot 100 + 0.323^2 \cdot 144 + 2 \cdot 0.677 \cdot 0.323 \cdot 60} = 9.33$ ||
+- With correlation 0.9 instead. || Weight $\dfrac{144 - 108}{244 - 216} = 1.29$ || Above 1! The second would get a *negative* weight. Hardly any gain.
+D When does a second model help at all?
+- $$V(w) = w^2\sigma_1^2 + (1 - w)^2\sigma_2^2 + 2w(1 - w)\rho\sigma_1\sigma_2$$ || Variance of the mixture.
+- $$V'(1) = 2\sigma_1^2 - 2\rho\sigma_1\sigma_2$$ || Start with only model 1 and give a little to model 2. Does the error fall?
+- $$V'(1) > 0 \iff \rho < \frac{\sigma_1}{\sigma_2}$$ || Yes, exactly if the correlation is below the ratio of the errors.
+- $$\frac{10}{12} = 0.83$$ || So a clearly worse model helps, as long as its mistakes correlate by less than 0.83. **Different beats good.**
+X
+- Weights learned on training predictions || The biggest memoriser gets everything || Out-of-fold predictions
+- Five variants of XGBoost || Correlation 0.98, no gain || Different *kinds* of models
+- A complicated judge on top || Overfits || Linear, weights ≥ 0
+- In production || Three models to run and watch || Is 1% worth it?
+N
+- More models are always better. || After three to five different ones there is hardly any gain, but each costs time and can break.
+- Only good models belong in an ensemble. || A weaker one with *different* mistakes helps more than a copy of the best.
+I Stacking combines several models by training a small model on their predictions. The important detail is that these predictions must be out-of-fold: each row is predicted by models that have not seen it. Otherwise the combiner trusts whichever model memorised most.
+
+A second model helps if its errors correlate with the first by less than the ratio of their error sizes. So diversity counts more than single quality. As the combiner I use a simple linear model with non-negative weights. In production I first ask whether the gain is worth running several models.
+- Difference to blending? || Blending uses one held-out part for the combiner instead of folds. Simpler, but it wastes data.
+- How do you make models diverse? || Other algorithms, other features, other loss functions or time windows.
+- How do you keep the speed? || Distil the ensemble into one model that imitates its predictions.
+C
+```
+near(sqrt(364/4), 9.54); near(84/124, .677); near(sqrt(.677**2*100 + .323**2*144 + 2*.677*.323*60), 9.33); near(36/28, 1.29)
+```
+@@ k-means
+W 272 eruptions of a geyser, no labels. "Find the groups." What *is* a group? Points that are close together. To each other? To a middle? If you knew the middles, sorting the points would be easy: each goes to the nearest. If you knew the sorting, finding the middles would be easy: take averages.
+
+You know neither. A hen-and-egg problem. The solution is cheeky: **guess one, compute the other, and go round in circles.**
+H Points 1, 2, 9, 10, 11. Starting centres 1 and 2.
+- Who is nearer to 1? || $\{1\}$, the rest $\{2, 9, 10, 11\}$ ||
+- New centres. || $1$ and $32/4 = 8$ ||
+- Sort again. 2 is 1 away from 1 and 6 from 8. || $\{1, 2\}, \{9, 10, 11\}$ ||
+- New centres. || $1.5$ and $10$ ||
+- Sort again. || Nothing changes || Done.
+- Total squared distance. || $0.25 + 0.25 + 1 + 0 + 1 = 2.5$ || At the start it was $0 + 0 + 49 + 64 + 81 = 194$.
+D Why does it always come to an end?
+- $$J = \sum_i \lVert x_i - \mu_{c_i}\rVert^2$$ || What we want to make small.
+- $$c_i = \arg\min_k \lVert x_i - \mu_k\rVert^2$$ || Move 1 with fixed centres: each term gets smaller or stays.
+- $$\mu_k = \arg\min_m \sum_{c_i = k}\lVert x_i - m\rVert^2 = \text{mean}$$ || Move 2 with fixed groups: set the derivative to zero, and you get the average.
+- $$J_0 \ge J_1 \ge J_2 \ge \dots \ge 0$$ || It never rises.
+- $$\text{finitely many ways to sort}$$ || So it must stop. But perhaps in a *local* valley.
+V k-means wants round groups of equal size. Where that is false, it still gives an answer, without any warning.
+```
+from sklearn.cluster import KMeans, DBSCAN; from sklearn.datasets import make_moons
+f, ax = plt.subplots(1, 4, figsize=(8.6, 2.3), constrained_layout=True); c = np.array([G, O, B, R])
+S = {"rings": (np.array([[r * np.cos(a), r * np.sin(a)] for r in (1, 3) for a in rng.uniform(0, 6.28, 150)]) + rng.normal(0, .15, (300, 2)), 2), "moons": (make_moons(300, noise=.06, random_state=0)[0], 2),
+     "long shapes": (np.vstack([rng.normal(size=(100, 2)) @ [[3, 0], [0, .3]] + [0, d] for d in (0, 2, 4)]), 3), "pure noise": (rng.random((300, 2)), 4)}
+for a, (t, (X, k)) in zip(ax, S.items()): a.scatter(*X.T, s=5, color=c[KMeans(k, n_init=10, random_state=0).fit_predict(X)]); a.set_title(t); a.set_xticks([]); a.set_yticks([])
+```
+X
+- Rings, moons, long shapes || Cut right through || DBSCAN, Gaussian mixtures
+- Large and small groups || The large one is cut in two || Gaussian mixtures
+- One extreme point || Gets a centre of its own || Remove it, k-medoids
+- No groups at all || Finds k anyway || Compare with shuffled data, check stability
+N
+- The elbow shows the true number of groups. || There is often no elbow, and pure noise makes a nice curve as well. Ask what the groups are *for*.
+- It always finds the best solution. || Only a local one. That is why it is started ten times.
+P
+```
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import load_wine
+from sklearn.metrics import adjusted_rand_score, silhouette_score
+from sklearn.preprocessing import StandardScaler
+X, y = load_wine(return_X_y=True)                                    # 178 wines from 3 growers. The grower is hidden from k-means
+print(f"not scaled: agrees with the growers {adjusted_rand_score(y, KMeans(3, n_init=10, random_state=0).fit_predict(X)):.2f}")
+Z = StandardScaler().fit_transform(X); rng = np.random.default_rng(0)
+print(f"scaled:     {adjusted_rand_score(y, KMeans(3, n_init=10, random_state=0).fit_predict(Z)):.2f}")
+for k in (2, 3, 4, 5):
+    g = KMeans(k, n_init=10, random_state=0).fit(Z); same = []
+    for _ in range(20): i = rng.choice(178, 142, False); same.append(adjusted_rand_score(g.labels_[i], KMeans(k, n_init=5, random_state=0).fit_predict(Z[i])))
+    print(f"k = {k}: silhouette {silhouette_score(Z, g.labels_):.2f}, stable under 80% samples {np.mean(same):.2f}")
+```
+I k-means groups points by alternating two steps: assign each point to its nearest centre, then move each centre to the mean of its points. Both steps lower the total squared distance, so it converges, but only to a local minimum. So I use k-means++ starts and several runs.
+
+It assumes round groups of similar size and spread, and scaled columns. It always returns k groups, even in noise. So I choose k by use and by stability under resampling, not only by an elbow, and I use mixtures or DBSCAN when shapes are different.
+- What does k-means++ do? || It picks starting centres far apart, each with a chance proportional to the squared distance from those already chosen.
+- How is it related to Gaussian mixtures? || It is the limit with equal round bells whose width goes to zero, so that each point belongs fully to one group.
+- What is the cost? || Points × groups × columns per round. For millions of points use mini-batches.
+C
+```
+x = np.array([1, 2, 9, 10, 11]); near(sum((x - np.array([1, 2, 2, 2, 2]))**2), 194); near(sum((x - np.array([1.5, 1.5, 10, 10, 10]))**2), 2.5)
+```
+@@ hierarchical-clustering
+W "How many groups are there?" asks k-means, before it does anything. You look at 9 towns and say: three regions. Or two countries. Or five valleys. **All are right**, at different distances.
+
+Why decide beforehand? Join the two closest, then the next, and write down at which distance it happened. At the end you have not one answer but all of them, as a tree.
+H Four points on a line: 1, 2, 5, 9. Join by the *closest* pair (single linkage).
+- Smallest distance. || $1$ and $2$: distance $1$ || First join, height 1.
+- Now $\{1, 2\}$ to 5. || $5 - 2 = 3$; $\;5$ to $9$: $4$ || Join at height 3.
+- $\{1, 2, 5\}$ to 9. || $4$ || Last join, height 4.
+- With the *farthest* pair (complete linkage). || $\{1,2\}$ to 5: $4$; 5 to 9: $4$ || A tie. The other rule already sees things differently.
+- Ward: extra spread when joining $\{1,2\}$ with 5. || $\dfrac{2 \times 1}{3}(5 - 1.5)^2 = 8.17$ ||
+- Joining 5 with 9. || $\dfrac{1 \times 1}{2}\,4^2 = 8$ || Ward joins 5 and 9 first: it likes groups of equal size.
+D What does Ward's rule measure?
+- $$S(A) = \sum_{x \in A}\lVert x - m_A\rVert^2$$ || Disorder of a group, as in k-means.
+- $$\Delta = S(A \cup B) - S(A) - S(B)$$ || How much disorder does joining add?
+- $$= \frac{\lvert A\rvert\,\lvert B\rvert}{\lvert A\rvert + \lvert B\rvert}\lVert m_A - m_B\rVert^2$$ || Work it out with the shift rule: only the centres and sizes remain.
+- $$\text{join the pair with the smallest } \Delta$$ || So it is a greedy k-means from below, for all k at once.
+X
+- Single linkage with noise || One long chain through everything || Ward or average
+- 100,000 points || Distance table with 10 billion entries || First k-means to 1,000, then the tree
+- One wrong early join || Never undone || Check with another linkage
+- Different units || One column decides || Scale
+N
+- The tree proves that there is a hierarchy. || Every data set gives a tree, even noise. Long vertical lines hint at real gaps.
+- Neighbours at the bottom of the picture are similar. || Only the *height* at which they join counts. Left and right may be swapped at each fork.
+I Hierarchical clustering starts with every point alone and keeps joining the two closest groups until one is left. The result is a tree, a dendrogram, and cutting it at a height gives any number of groups. So I need not choose k beforehand.
+
+The linkage rule decides what "close" means. Single linkage follows chains, complete linkage makes compact groups, and Ward adds the least extra variance, which is close to k-means. The cost grows with the square of the number of points, so it is for up to some ten thousand.
+- Where do you cut? || Where the next join would be much higher than the last, or at a distance that means something in the problem.
+- When is single linkage good? || For long, thin shapes that are clearly separated. Noise between them destroys it.
+- How do you use it with correlations? || Take $1 - r$ as the distance. That is common for genes and for shares.
+C
+```
+near(2/3 * 3.5**2, 8.17); near(.5*16, 8)
+from scipy.cluster.hierarchy import linkage; Z = linkage([[1], [2], [5], [9]], "single"); assert list(Z[:, 2]) == [1, 3, 4]
+```
+@@ dbscan
+W Taxi stops on a city map: dense along winding streets, with single points scattered in between. k-means cuts the streets into round pieces and gives every scattered point to some group. **It cannot say "this belongs to nobody".**
+
+How do you see a street? You go from point to point, as long as the next one is near. And where it gets lonely, the street ends. So a group is not "around a middle". It is "you can walk through it".
+H Points on a line: 1, 1.5, 2, 2.4, 5, 8, 8.3, 8.7. Radius 0.6, at least 3 points (counting itself).
+- Neighbours of 1.5. || $1, 1.5, 2 \to 3$ || Core.
+- Neighbours of 1. || $1, 1.5 \to 2$ || Not core, but next to one: border.
+- 2 and 2.4. || $2: \{1.5, 2, 2.4\}$ core. $2.4: \{2, 2.4\}$ border ||
+- Group 1. || $\{1, 1.5, 2, 2.4\}$ || Walk from core to core, take the borders along.
+- 5. || Alone → **noise** ||
+- 8.3. || $\{8, 8.3, 8.7\}$ core || Group 2: $\{8, 8.3, 8.7\}$.
+- Radius 0.45 instead. || 1.5 has only itself → group 1 falls apart || One number decides everything.
+D How do you find the radius?
+- $$d_k(x) = \text{distance to the } k\text{-th neighbour}$$ || Inside a group small, for loners large.
+- $$\text{sort all } d_k$$ || Draw them in order: long flat, then a sharp bend upwards.
+- $$\varepsilon = \text{height of the bend}$$ || To the left members of groups, to the right noise.
+- $$k = \text{minPts} \approx 2 \times \text{columns}$$ || Rule of thumb. Larger with much noise.
+- $$\text{two densities} \Rightarrow \text{two bends}$$ || Then no single radius fits. HDBSCAN tries all of them and keeps groups that live long.
+X
+- Groups with different density || Either the loose one is noise, or the dense ones merge || HDBSCAN
+- Many columns || All distances alike || Reduce first (PCA, UMAP)
+- Radius chosen by feeling || One big group, or only noise || Look for the bend
+- Geographic coordinates || Degrees are not metres || Haversine distance
+N
+- DBSCAN needs no settings, since it finds the number of groups. || It needs the radius, and that decides the number.
+- Noise points are errors in the data. || They are only points without company. In fraud detection they are what you are looking for.
+I DBSCAN defines a group as a region where points are dense. A point with enough neighbours within a radius is a core point. Core points that are near each other belong together, points at the edge join, and everything else is noise. So it finds any shape, needs no number of groups, and labels outliers.
+
+The critical setting is the radius, which I read from the sorted distances to the k-th neighbour. It fails when groups have different densities. HDBSCAN solves that by looking at all radii at once.
+- What is the cost? || About $n\log n$ with a spatial index in few dimensions, $n^2$ otherwise.
+- How do you assign new points? || There is no built-in rule. Give them the group of the nearest core point within the radius.
+- How is it evaluated? || Silhouette favours round groups, so better by stability or by a purpose outside the clustering.
+C
+```
+from sklearn.cluster import DBSCAN; x = np.array([1, 1.5, 2, 2.4, 5, 8, 8.3, 8.7])[:, None]
+assert list(DBSCAN(eps=.6, min_samples=3).fit_predict(x)) == [0, 0, 0, 0, -1, 1, 1, 1]
+```
+@@ gaussian-mixtures
+W Heights of 1,000 adults. The curve is oddly wide, with a flat top. Two bells on top of each other: women and men. But nobody wrote down who is who. Someone is 172 cm tall. Woman or man? k-means says: "nearer to the men, so a man. Done." **But at 172 it is almost an even chance.**
+
+We want a method that is allowed to say "60 to 40", and that lets this person count 60% for one bell and 40% for the other.
+H Two bells with spread 1, equally common. Centres now 0 and 4. Points: 0, 1, 2, 5. One round.
+- Point 2: how well does it fit each? || $e^{-2^2/2} = 0.135$, $\;e^{-2^2/2} = 0.135$ || Exactly between: 50 : 50.
+- Point 1. || $e^{-0.5} = 0.607$, $\;e^{-4.5} = 0.011$ → $98.2\% : 1.8\%$ ||
+- Points 0 and 5. || $99.97\%$ first, $\;100\%$ second ||
+- Number of members of bell 1. || $1.00 + 0.98 + 0.50 + 0.00 = 2.48$ || People in parts.
+- New centre 1. || $(0 \times 1.00 + 1 \times 0.98 + 2 \times 0.50)/2.48 = 0.80$ ||
+- New centre 2. || $(1 \times 0.018 + 2 \times 0.5 + 5 \times 1)/1.52 = 3.96$ || The next round starts with these.
+D Why does guessing and averaging raise the likelihood every time?
+- $$\ln P(x) = \ln \sum_k \pi_k N(x \mid \mu_k)$$ || A log of a sum. It cannot be solved directly.
+- $$= \ln \sum_k r_k\,\frac{\pi_k N(x \mid \mu_k)}{r_k}$$ || Insert any shares $r_k$ that add up to 1.
+- $$\ge \sum_k r_k \ln\frac{\pi_k N(x \mid \mu_k)}{r_k}$$ || The log of an average is at least the average of the logs (Jensen). Now the log is inside, and it can be solved.
+- $$\text{E-step}: r_k = P(k \mid x) \Rightarrow \text{equality}$$ || With the true shares the lower bound touches the curve.
+- $$\text{M-step}: \text{maximise the bound}$$ || Pushes the bound up, and the likelihood sits on top of it. So it can never fall.
+X
+- One bell sits on a single point || Likelihood goes to infinity || Set a smallest width
+- Bad start || Two bells share one group || Start with k-means, several times
+- Groups are not bells || Uses three bells for one banana || That is fine for density, but not as "groups"
+- Many columns || Covariances have thousands of numbers || Diagonal or shared covariances
+N
+- Each bell is a real group. || A skewed single group is often best described by two bells. The BIC counts bells, not groups.
+- EM finds the best solution. || Only a local one, like k-means.
+I A Gaussian mixture describes the data as a sum of several normal distributions, each with its own centre, shape and share. It is fitted by EM: first compute for each point the probability that it belongs to each component, then re-estimate the components with these probabilities as weights. The likelihood rises with each round.
+
+Compared with k-means it allows ovals, different sizes and soft membership, and it gives a density, so it can be used to find outliers. I choose the number of components by BIC and start several times.
+- How is k-means a special case? || Equal, round bells with a width going to zero: the shares become 0 or 1.
+- Why BIC? || Likelihood always rises with more bells. BIC subtracts a price per parameter.
+- What else uses EM? || Hidden Markov models, missing data, topic models. Always when something important was not observed.
+C
+```
+g = lambda x, m: exp(-(x-m)**2/2); r = [g(x, 0)/(g(x, 0) + g(x, 4)) for x in (0, 1, 2, 5)]; near(r[1], .982); near(sum(r), 2.48); near(sum(a*b for a, b in zip(r, (0, 1, 2, 5)))/sum(r), .80); q = [1-a for a in r]; near(sum(a*b for a, b in zip(q, (0, 1, 2, 5)))/sum(q), 3.96)
+```
+@@ pca
+W 200 measurements per car. You want to *see* the cars, on a sheet of paper. So you may keep only 2 of 200 numbers. Which ones? Length and weight? But then all the rest is lost.
+
+Nobody says that you have to take the columns as they are. You may **mix** new ones: "a bit of length, a bit of weight, a bit of width" = size. Which mixtures lose the least? Imagine a shadow play: turn the object until its shadow shows as much as possible.
+H Points $(2, 1), (4, 3), (6, 5), (8, 7)$, plus a bit of thinking.
+- Centre: subtract the means $(5, 4)$. || $(-3, -3), (-1, -1), (1, 1), (3, 3)$ ||
+- Covariance, divided by $n - 1 = 3$. || $\begin{pmatrix} 6.67 & 6.67 \\ 6.67 & 6.67 \end{pmatrix}$ || $(9 + 1 + 1 + 9)/3$.
+- Eigenvalues: sum 13.33, product 0. || $13.33$ and $0$ || All spread in one direction.
+- Direction. || $(1, 1)/\sqrt 2 = (0.707, 0.707)$ ||
+- New coordinate of $(8, 7)$. || $3 \times 0.707 + 3 \times 0.707 = 4.24$ ||
+- And back. || $(5, 4) + 4.24 \times (0.707, 0.707) = (8, 7)$ || One number instead of two, nothing lost.
+D Two wishes, one answer.
+- $$\max_{\lVert v\rVert = 1} \mathrm{Var}(Xv) = v^\top C v$$ || Wish 1: the shadow should be as wide as possible.
+- $$\nabla\bigl(v^\top C v - \lambda v^\top v\bigr) = 0 \Rightarrow Cv = \lambda v$$ || With Lagrange: v must be an eigenvector of the covariance.
+- $$v^\top C v = \lambda$$ || And its spread is the eigenvalue. So take the largest.
+- $$\lVert x\rVert^2 = (x^\top v)^2 + \lVert x - (x^\top v)v\rVert^2$$ || Pythagoras: total = kept + lost.
+- $$\max \text{ kept} = \min \text{ lost}$$ || Wish 2, "lose the least", is the same as wish 1. That is why PCA is both a view and a compression.
+V Left: PCA flattens a rolled-up sheet and lays far things on top of each other. Right: without scaling, the column with the largest unit wins.
+```
+f, (a, b, c) = plt.subplots(1, 3, figsize=(8.6, 2.6), constrained_layout=True); t = 1.5 * np.pi * (1 + 2 * rng.random(700)); X = np.c_[t * np.cos(t), 21 * rng.random(700) * .3, t * np.sin(t)]; X -= X.mean(0); V = np.linalg.svd(X, full_matrices=False)[2]
+a.scatter(X[:, 0], X[:, 2], c=t, s=6, cmap="viridis"); a.set_title("a rolled sheet, from the side"); b.scatter(*(X @ V[:2].T).T, c=t, s=6, cmap="viridis"); b.set_title("PCA: layers stay mixed")
+from sklearn.datasets import load_wine; W = load_wine().data; e = lambda Z: (lambda s: s**2 / (s**2).sum())(np.linalg.svd(Z - Z.mean(0), compute_uv=False)); c.bar(np.arange(1, 8) - .2, e(W)[:7], .4, color=R, label="not scaled"); c.bar(np.arange(1, 8) + .2, e(W / W.std(0))[:7], .4, color=G, label="scaled"); c.legend(); c.set_title("share of the spread, 178 wines")
+for q in (a, b): q.set_xticks([]); q.set_yticks([])
+```
+X
+- Different units || First component = the column with the large numbers || Scale
+- Curved data || Far points land on top of each other || UMAP, autoencoder
+- What matters is small || Thrown away with the "noise" || Use the target: PLS, LDA
+- Outliers || One of them is the first component || Remove, robust PCA
+N
+- The first component is the most important for my target. || PCA has never seen your target. The decisive direction may be the last one.
+- 95% of the spread kept means 95% of the information. || The spread is counted, not the meaning. A fraud signal may sit in the last 0.1%.
+P
+```
+import numpy as np
+from sklearn.datasets import load_digits
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+X, y = load_digits(return_X_y=True)                                  # 1,797 handwritten digits, 64 pixels each
+for k in (2, 5, 10, 20, 40):
+    p = PCA(k).fit(X); s = cross_val_score(make_pipeline(PCA(k), LogisticRegression(max_iter=3000)), X, y, cv=5).mean()
+    print(f"{k:>2} numbers instead of 64: {p.explained_variance_ratio_.sum():.0%} of the spread, {s:.0%} of digits recognised")
+```
+I PCA finds new axes, ordered by how much the data spread along them. They are the eigenvectors of the covariance matrix, and the eigenvalues are the variances. Keeping the first few gives the best linear compression in the sense of squared error, because maximising the kept variance is the same as minimising the reconstruction error.
+
+I centre the data, scale it if units differ, and compute it by SVD. Its limits: it is linear, it is sensitive to outliers, and it does not know the target, so a small direction that matters can get lost.
+- Why SVD and not the covariance matrix? || Forming $X^\top X$ squares the condition number and loses digits. SVD works on X directly.
+- How many components? || By purpose: two for looking, enough for the downstream score to stop rising, or 95% as a first guess.
+- What is whitening? || Dividing each component by its spread, so that all directions count equally.
+C
+```
+X = np.array([[2, 1], [4, 3], [6, 5], [8, 7.]]); C = np.cov(X.T); near(C[0, 1], 6.67); near(np.linalg.eigvalsh(C)[1], 13.33); near(6/sqrt(2), 4.243)
+```
+@@ tsne-and-umap
+W 70,000 handwritten digits, each with 784 pixels. PCA to two dimensions: a grey cloud with all digits on top of each other. The digits do form clean groups, but they are rolled up in 784 dimensions, and a flat shadow squashes them.
+
+You cannot keep all distances. A globe does not fit on paper either. So decide **what may be wrong**. Far distances may lie. But whoever were neighbours should stay neighbours.
+H Point A has neighbours at distance 1, 2 and 5. How do distances become chances? Width $\sigma = 1$.
+- $e^{-d^2/2}$. || $0.607,\; 0.135,\; 0.0000037$ || The far one practically does not exist.
+- Divide by the sum. || $81.8\%,\; 18.2\%,\; 0.0\%$ || "Whom would A choose as a neighbour?"
+- On paper: heavier tails, $1/(1 + d^2)$. Distances 1, 3, 10. || $0.5,\; 0.1,\; 0.0099$ ||
+- Divide. || $82.0\%,\; 16.4\%,\; 1.6\%$ || Nearly the same chances ...
+- What happened to the distances? || $1, 2, 5 \to 1, 3, 10$ || ... with much more room for the far ones. That is why the groups stand so clearly apart.
+D Why the heavy tail on paper?
+- $$\text{number of points at distance } r \sim r^{d-1}$$ || In 10 dimensions there is an enormous amount of room at medium distance.
+- $$\text{in 2 dimensions}: \sim r$$ || On paper there is little. All the medium-far points would crowd into the middle (*crowding*).
+- $$p_{ij} \propto e^{-d_{ij}^2/2\sigma^2}, \quad q_{ij} \propto \frac{1}{1 + d_{ij}^2}$$ || Trick: use a curve on paper that falls more slowly. To give the same small chance, the point has to move much farther out.
+- $$C = \sum p_{ij}\ln\frac{p_{ij}}{q_{ij}}$$ || Move the points until both fit. True neighbours torn apart cost a lot, false neighbours little.
+- $$\text{UMAP}: + \sum (1 - p_{ij})\ln\frac{1 - p_{ij}}{1 - q_{ij}}$$ || UMAP also punishes false neighbours, so a little more of the large picture survives.
+V The same three groups (small and dense, wide, far away). Every picture tells a different story about sizes and gaps.
+```
+from sklearn.manifold import TSNE
+f, ax = plt.subplots(1, 4, figsize=(8.6, 2.4), constrained_layout=True); Z = np.vstack([rng.normal(0, .3, (80, 10)), rng.normal(0, 1.5, (80, 10)) + np.eye(10)[0] * 7, rng.normal(0, .8, (80, 10)) + np.eye(10)[1] * 40]); c = np.repeat([G, O, B], 80)
+p = (Z - Z.mean(0)) @ np.linalg.svd(Z - Z.mean(0), full_matrices=False)[2][:2].T; ax[0].scatter(*p.T, s=6, c=c); ax[0].set_title("PCA: true gaps")
+for a, q in zip(ax[1:], (3, 30, 75)): a.scatter(*TSNE(perplexity=q, random_state=0, init="pca").fit_transform(Z).T, s=6, c=c); a.set_title(f"t-SNE, perplexity {q}")
+for a in ax: a.set_xticks([]); a.set_yticks([])
+```
+X
+- Reading gaps between groups as distances || False conclusions || PCA, or distances in the original space
+- Perplexity 3 || Groups appear in pure noise || Several settings and starts
+- Clustering on the picture || Cuts what the method made up || Cluster in the original or in 10 dimensions
+- New points || t-SNE cannot place them || UMAP, parametric versions
+N
+- A large blob is a varied group. || Both methods even out densities. The size on paper means nothing.
+- Groups that lie far apart are very different. || Beyond the neighbourhood the arrangement is almost arbitrary.
+I t-SNE and UMAP draw high-dimensional data in two dimensions so that neighbours stay neighbours. t-SNE turns distances into neighbour probabilities, uses a heavy-tailed curve on the plane so that groups have room, and moves the points until both sets of probabilities agree. UMAP does something similar on a neighbour graph, is faster and keeps a bit more global structure.
+
+I use them for looking, not for proving: cluster sizes and the distances between clusters have no meaning. I try several settings, and I check every group in the original data.
+- What is perplexity? || Roughly how many neighbours each point pays attention to, usually 5 to 50.
+- Why run PCA first? || It removes noise and makes the neighbour search faster, for example down to 50 dimensions.
+- Can you use the output as features? || UMAP perhaps, with care. t-SNE no, because it has no fixed mapping for new points.
+C
+```
+e = np.exp(-np.array([1, 4, 25])/2); e /= e.sum(); near(e[0], .818); t = 1/(1 + np.array([1, 9, 100])); t /= t.sum(); near(t[0], .82); near(t[1], .164); near(t[2], .016, .001)
+```
+@@ anomaly-detection
+W A million card payments, and somewhere in there a few frauds of a kind that **has never been seen before**. Training a classifier? On what? There are no examples. You can describe the normal, but not the unknown.
+
+"Everything more than three standard deviations away"? The fraudsters pay ₹2,000 at 3 a.m. in a town where the customer never was. Each number alone is normal. Only the combination is strange. How do you find something you cannot describe? Ask how *easily it can be singled out*.
+H Data 1, 2, 2, 3, 3, 4, 100. Is 100 an outlier? And why does the usual rule fail?
+- Mean and spread. || $16.4,\; 36.9$ || The outlier has blown up both.
+- z-score of 100. || $(100 - 16.4)/36.9 = 2.27$ || Below 3: "normal"! It hides itself.
+- Robust: median and median distance. || $3$ and $1$ || Distances from 3: 2, 1, 1, 0, 0, 1, 97.
+- Robust z. || $(100 - 3)/(1.4826 \times 1) = 65$ || No doubt.
+- Isolation: random cut between 1 and 100. Chance to separate 100 in *one* cut. || $96/99 = 97\%$ ||
+- And for the value 2? || At least two cuts, usually more || Easily singled out = suspicious.
+D How does an isolation forest turn "easy to single out" into a score?
+- $$h(x) = \text{number of random cuts until } x \text{ is alone}$$ || Average over 100 random trees.
+- $$c(n) \approx 2\ln(n - 1) + 1.154 - \frac{2(n - 1)}{n}$$ || The average depth for a normal point among n.
+- $$s(x) = 2^{-h(x)/c(n)}$$ || Makes it comparable.
+- $$h = c \Rightarrow s = 0.5, \quad h \to 0 \Rightarrow s \to 1$$ || 0.5 is ordinary, close to 1 suspicious.
+- $$n = 256 \text{ is enough}$$ || Small samples are even better: outliers do not hide each other. That is why it is so fast.
+X
+- Outliers in a tight group || Look like a normal cluster || Smaller samples, compare with neighbours at larger k
+- 30 degrees in December || Normal in summer || First model the season, then look at the leftovers
+- 1% alarms on a million rows || 10,000 a day, nobody looks || Rank, show the top 50 with reasons
+- Everything drifts || Everything becomes an alarm || Retrain, relative limits
+N
+- An anomaly is an error or a fraud. || It is only rare. Most are harmless oddities, and clever fraud looks ordinary.
+- If there are no labels, you cannot evaluate. || Let experts judge the top 100, insert artificial cases, and collect their verdicts. After half a year you have labels, and a classifier is better.
+I With no examples of what I am looking for, I model what is normal and flag what does not fit. For single numbers I use robust statistics, the median and the MAD, because mean and standard deviation are inflated by the outliers themselves. For tables an isolation forest: random cuts isolate unusual points quickly, so a short path means an anomaly. For images or signals the reconstruction error of an autoencoder.
+
+In time series I first remove trend and season. And I treat the output as a ranking for people with limited time, collect their feedback, and move to a supervised model when there are enough labels.
+- What is the local outlier factor? || It compares the density around a point with that around its neighbours. So it finds a loner next to a dense group, even if it is not far away in absolute terms.
+- How do you choose the threshold? || By capacity: how many alarms can people check? Then measure how many of them are useful.
+- Why is z-score bad here? || One extreme value inflates the standard deviation so much that it masks itself and others.
+C
+```
+x = np.array([1, 2, 2, 3, 3, 4, 100]); near(x.mean(), 16.43); near(x.std(ddof=1), 36.87); near((100 - x.mean())/x.std(ddof=1), 2.27); near(97/1.4826, 65.4)
+```
+@@ bandits
+W Four adverts, unknown click rates. Show each 1,000 times, then use the best? In these 4,000 views you give three quarters to losers. Show each 10 times and take the best? Then **luck** decides, and you may stick with a loser for ever.
+
+Every view does two things: it earns, and it teaches. Whoever only earns never learns that something better exists. Whoever only learns never earns. How much should curiosity cost?
+H Two adverts. A: 100 views, 10 clicks. B: 10 views, 1 click. Both 10%. Which one next?
+- Greedy. || No preference || It ignores that we know much more about A.
+- UCB bonus: $\sqrt{2\ln t/n}$, with $t = 110$. || A: $\sqrt{9.40/100} = 0.307$ ||
+- B. || $\sqrt{9.40/10} = 0.970$ || Little known, much hope.
+- Sum. || A $0.407$, B $1.070$ || Show B.
+- After 100 views of B with 5 clicks ($t = 200$). || A: $0.10 + 0.326 = 0.426$, B: $0.05 + 0.326 = 0.376$ || Now A. The doubt has been cleared up.
+D How large must the bonus be?
+- $$P(\hat\mu < \mu - \epsilon) \le e^{-2n\epsilon^2}$$ || Hoeffding: how likely is it that we *underrate* an advert by ε after n views?
+- $$e^{-2n\epsilon^2} = t^{-4}$$ || We want this to become ever less likely as time goes on.
+- $$\epsilon = \sqrt{\frac{2\ln t}{n}}$$ || Solve for ε: that is the bonus.
+- $$\mu \le \hat\mu + \epsilon$$ || So with high certainty the truth lies below this bound. Choose the largest *bound*: "optimism in the face of doubt".
+- $$\text{regret} \approx \sum_i \frac{8\ln T}{\Delta_i}$$ || What you lose grows only with the logarithm of time. No method can do fundamentally better.
+X
+- Clicks change with the time of day || Clings to yesterday's winner || Forget old data (window, discount)
+- The result comes after 7 days || Decides on nothing || Thompson sampling with batches
+- Best advert depends on the person || One winner for all || Contextual bandit
+- You need a clean measurement || Uneven groups, biased averages || An ordinary A/B test
+N
+- A bandit is a better A/B test. || It *earns* more during the test and measures less precisely. For a decision with long consequences take the A/B test.
+- Exploring 10% at random is good enough. || Then you lose 10% for ever, even when everything has long been clear. UCB and Thompson stop by themselves.
+I A bandit problem is the simplest form of learning by trying: several options with unknown rewards, and each choice both earns and teaches. Greedy choice can get stuck on a poor option, and constant random exploration wastes a fixed share for ever.
+
+UCB adds a bonus for uncertainty and picks the highest upper bound. Thompson sampling draws a plausible value for each option from its posterior and picks the best draw. Both explore less as they learn, and the loss grows only logarithmically. In practice I like Thompson sampling because it copes with delays and batches.
+- How does Thompson sampling work with clicks? || Keep a Beta(1 + clicks, 1 + misses) for each advert, draw one value from each, and show the largest.
+- When would you prefer an A/B test? || When I need an unbiased estimate of the effect, or side effects must be checked.
+- What is a contextual bandit? || The expected reward depends on features of the user, for example through a linear model. Recommendations often work like this.
+C
+```
+near(sqrt(2*log(110)/100), .307); near(sqrt(2*log(110)/10), .970); near(sqrt(2*log(200)/100), .326)
+```
+@@ markov-decision-processes
+W A robot in a corridor. To the right in three steps there is a prize of 10, to the left in one step a prize of 2. "Take the largest reward now" goes left. Clever? And what if the floor on the way is slippery?
+
+The value of a place is not what you get there. It is what you can still get **from there on**. But that depends on the next place, which depends on the next. An endless chain? No: *an equation*.
+H Corridor: L(prize 2) – A – B – C – R(prize 10). $\gamma = 0.8$. Each move costs nothing. What is each place worth?
+- Next to the prize: C. || $\max(10,\; 0.8\,V_B) = 10$ || Going right gives 10 at once.
+- B. || $\max(0.8 \times 10,\; 0.8\,V_A) = 8$ || One step more: 20% less.
+- A: right or left? || Right $0.8 \times 8 = 6.4$, left $2$ || Go right! Patience pays.
+- With $\gamma = 0.4$: C, B. || $10,\; 4$ ||
+- A. || Right $0.4 \times 4 = 1.6$, left $2$ || Impatient: now left is better.
+- At which $\gamma$ does it change? || $10\gamma^2 = 2 \Rightarrow \gamma = 0.447$ ||
+D Why is there exactly one right set of values, and why does repeating find it?
+- $$V(s) = \max_a \Bigl[r(s, a) + \gamma\sum_{s'}P(s' \mid s, a)V(s')\Bigr]$$ || Bellman: worth now = best reward + discounted worth afterwards.
+- $$V_{k+1} = T(V_k)$$ || Start with any numbers and put them in again and again.
+- $$\lvert TV - TU\rvert \le \gamma\,\max_s\lvert V(s) - U(s)\rvert$$ || Two different guesses get closer with every round, by the factor γ, since max and averages never make differences larger.
+- $$\text{one fixed point}$$ || So all starting guesses end in the same place (Banach).
+- $$\gamma^k \le 0.01: \; k = \frac{\ln 0.01}{\ln\gamma}$$ || With γ = 0.9 after 44 rounds, with 0.99 after 458.
+X
+- The state lacks something || The best action seems to change by itself || Put the history or a memory into the state
+- γ near 1 || Converges very slowly || Policy iteration, shorter horizon
+- A reward that can be tricked || The robot turns in circles and collects points || Reward the goal, not the way
+- $10^{10}$ states || No table is large enough || A network instead of the table
+N
+- γ is a technical trick. || It says how far ahead it looks: about $1/(1 - \gamma)$ steps. Another γ can mean another best strategy.
+- The state is what the sensors show. || It must contain everything that matters for the future. If the speed is missing, it is not a state.
+I A Markov decision process describes decisions over time: states, actions, transition probabilities, rewards, and a discount factor. The Markov property says that the present state contains all that matters for the future. The value of a state satisfies the Bellman equation: the best immediate reward plus the discounted value of what follows.
+
+If the model is known, value iteration or policy iteration solves it exactly, because the Bellman operator is a contraction. If it is unknown, one has to learn from experience, and that is reinforcement learning.
+- Value iteration or policy iteration? || Value iteration has cheap rounds and needs many. Policy iteration evaluates a policy fully, then improves it, and needs very few rounds.
+- What if the state is only partly visible? || A POMDP. One keeps a belief about the state, for example with a filter, or gives the network a memory.
+- How is LQR related? || An MDP with linear dynamics and quadratic cost. There the value function has a closed form.
+C
+```
+near(sqrt(.2), .447); near(log(.01)/log(.9), 43.7); near(log(.01)/log(.99), 458.2)
+```
+@@ q-learning
+W The robot does not know the map any more. No transition table, nobody explains the rules. It pushes buttons and sometimes gets a reward, often **long after** the button that mattered. At chess the mistake was move 12, and the punishment came at move 40. How do you praise or blame the right move?
+
+Wait until the end of the game and share the result among all moves? That works, and is terribly slow. Better: learn already on the way, from your own *surprise*.
+H Corridor A – B – prize (10). All values start at 0, $\alpha = 0.5$, $\gamma = 0.9$, always going right.
+- Game 1, step from A to B. || $0 + 0.5(0 + 0.9 \times 0 - 0) = 0$ || A learns nothing yet.
+- Step from B to the prize. || $0 + 0.5(10 - 0) = 5$ || Surprise!
+- Game 2, from A. || $0 + 0.5(0 + 0.9 \times 5 - 0) = 2.25$ || Now A hears that B is good.
+- From B. || $5 + 0.5(10 - 5) = 7.5$ ||
+- Game 3. || A: $2.25 + 0.5(6.75 - 2.25) = 4.5$, B: $8.75$ ||
+- In the end. || A $= 9$, B $= 10$ || The news travels backwards, one step per game.
+D From Bellman to a rule that needs no map.
+- $$Q^*(s, a) = \mathbb{E}\bigl[r + \gamma\max_{a'}Q^*(s', a')\bigr]$$ || The Bellman equation, written for actions.
+- $$\mathbb{E}[\,\cdot\,] \text{ unknown}$$ || We do not know the chances. But we *experience* examples of them.
+- $$m \leftarrow m + \alpha(x - m)$$ || The running average: move a little towards each new example. In the end it is the mean.
+- $$Q \leftarrow Q + \alpha\bigl[r + \gamma\max Q(s', a') - Q\bigr]$$ || Do exactly that, with the right side as the example.
+- $$\max_{a'}, \text{ not what I did next}$$ || Therefore it learns the *best* strategy, even while it is trying out odd things.
+X
+- Tried too little || Sticks to the first thing that worked || More ε at the start, optimistic starting values
+- Reward only at the end of 1,000 steps || Learns nothing for ages || Rewards on the way, n-step methods
+- Continuous actions || max over infinitely many || Actor-critic
+- Trying is dangerous || Broken machine || Simulator, offline data, safety limits
+N
+- The agent needs to see the best strategy at least once. || It needs to have tried each *step* often enough. It puts the best strategy together from pieces of different games.
+- A higher learning rate learns faster. || With random rewards the values then jump about for ever. Let it fall.
+I Q-learning learns, for each state and action, how much reward can still be expected. After every step it moves its estimate towards the reward plus the discounted best value of the next state. So it learns from its own next guess, which is called bootstrapping, and it needs no model of the world.
+
+It is off-policy: because of the maximum it learns the best strategy even while exploring. With a table it converges if every pair is tried often enough and the learning rate falls. For large state spaces a network replaces the table, with extra tricks for stability.
+- Q-learning or SARSA? || SARSA uses the action really taken next, so it learns the value of its actual, exploring behaviour and is more careful near danger.
+- What is the TD error? || Reward plus discounted next value minus current value: the surprise. Dopamine neurons seem to signal something similar.
+- What is maximisation bias? || The maximum of noisy estimates is too high on average. Double Q-learning repairs it.
+C
+```
+A = B = 0
+for g in range(3): A += .5*(.9*B - A); B += .5*(10 - B)
+near(A, 4.5); near(B, 8.75)
+```
+@@ deep-q-networks
+W A table for Atari would need a row for each possible screen: more than there are atoms. So take a network that gets the picture and returns the values. You take Q-learning, put in a network, and **it explodes**. Values rise to a million, or it learns something and forgets it again an hour later.
+
+Why does what works with a table fail with a network? In a table a change concerns one row. In a network *every* change moves *all* values, including the target you are aiming at.
+H The target moves along. One weight: $Q(s) = w$, next state $Q(s') = 2w$, reward 0, $\gamma = 0.9$. The truth is 0. Start $w = 1$, $\alpha = 0.1$.
+- Target. || $0 + 0.9 \times 2w = 1.8$ || Larger than $w$ itself.
+- Step. || $w = 1 + 0.1(1.8 - 1) = 1.08$ || In the wrong direction.
+- Again. || $1.08 + 0.1(1.944 - 1.08) = 1.166$ || Factor 1.08 each time.
+- After 100 steps. || $1.08^{100} = 2{,}200$ || Exploded, though the reward is always 0.
+- With a frozen target (from $w = 1$): where does it go? || To $1.8$, then stops || No runaway between copies.
+- Reused data: how often may one step be used with a memory of 1 million and batches of 32, one update every 4 steps? || About $32/4 = 8$ times || And mixed, so that neighbours in time do not dominate.
+D Three repairs, each for one disease.
+- $$L = \bigl(r + \gamma\max Q_\theta(s') - Q_\theta(s)\bigr)^2$$ || The naive version: the target depends on the same θ. A dog chasing its own tail.
+- $$L = \bigl(r + \gamma\max Q_{\theta^-}(s') - Q_\theta(s)\bigr)^2$$ || **Frozen copy** $\theta^-$, renewed every 10,000 steps. For a while it is ordinary regression.
+- $$(s, a, r, s') \sim \text{memory}$$ || **Replay:** successive screens are nearly alike. Draw randomly from the past, as gradient descent expects.
+- $$r + \gamma Q_{\theta^-}\bigl(s', \arg\max_{a}Q_\theta(s', a)\bigr)$$ || **Double DQN:** one network chooses, the other judges. No more reward for lucky errors.
+X
+- Reward scale differs between games || One learning rate fits none || Clip or normalise rewards
+- Steering angles, forces || max is not possible || DDPG, SAC
+- Changing world || The memory is full of old truths || Smaller memory
+- Few samples possible || 10 million steps needed || Model-based methods
+N
+- DQN plays like a human. || It needed about 38 days of game time per game, a human two hours. It has no idea what a "ball" is.
+- The network learns the game. || It learns the values of what it has *seen*. Move the paddle up by a few pixels, and it often fails.
+I A deep Q-network replaces the Q-table by a neural network that takes the state and returns a value for each action. Done naively this is unstable, for three reasons: successive data are correlated, the target moves with the network, and the maximum overestimates. The answers are experience replay, a target network that is updated rarely, and double Q-learning.
+
+It works for discrete actions and cheap simulations. For continuous actions I would take SAC, and with an expensive environment something model-based or offline.
+- What is the deadly triad? || Function approximation, bootstrapping and off-policy data. Any two are fine, all three together can diverge.
+- What does prioritised replay do? || It draws steps with a large surprise more often, and corrects the bias with weights.
+- What is a dueling network? || It estimates separately how good the state is and how much better each action is than the average.
+C
+```
+w = 1
+for _ in range(2): w += .1*(1.8*w - w)
+near(w, 1.1664); near(1.08**100, 2200, .01)
+```
+@@ policy-gradients
+W Throwing a ball at a target 7 metres away. Q-learning would ask: how good is an angle of 31.0 degrees? 31.1? 31.2? There are **infinitely many actions**, and no maximum you could look up.
+
+What do you do when you learn to throw? You do not compute values. You throw with a bit of variation. If one went well, you do *more like that*. Can one turn "more like that" into a formula, without knowing why the throw went well?
+H Aim $\mu = 2$, variation $\sigma = 1$. Two throws: 3 (reward −4) and 1 (reward −6). The mean reward is −5.
+- Direction for throw 3: $(a - \mu)/\sigma^2$. || $+1$ || "More like that" means: aim farther.
+- For throw 1. || $-1$ || "More like that" means: aim shorter.
+- Without a baseline: reward × direction. || $-4 \times 1 = -4$, $\;-6 \times (-1) = +6$ || Mean $+1$.
+- With the baseline −5. || $(+1)(1) = 1$, $\;(-1)(-1) = 1$ || Mean $+1$ again.
+- What is different? || Before: $-4, +6$. Now: $1, 1$ || The same mean, much less noise.
+- New aim with step 0.5. || $2 + 0.5 = 2.5$ || Closer to the target.
+D The most surprising formula in reinforcement learning.
+- $$J(\theta) = \sum_a \pi_\theta(a)\,R(a)$$ || Average reward. We want its slope in θ, but R is a black box.
+- $$\nabla J = \sum_a \nabla\pi_\theta(a)\,R(a)$$ || Only π depends on θ. R need not be differentiable!
+- $$\nabla\pi = \pi\,\nabla\ln\pi$$ || The trick: $(\ln f)' = f'/f$.
+- $$\nabla J = \mathbb{E}\bigl[R(a)\,\nabla\ln\pi_\theta(a)\bigr]$$ || It is an average again. So estimate it by trying.
+- $$\mathbb{E}[\nabla\ln\pi] = \nabla\sum\pi = \nabla 1 = 0$$ || So one may subtract any constant from R: the baseline costs nothing and removes noise.
+X
+- No baseline || Wild steps, slow learning || Subtract the average, or a critic
+- A step too large || The policy collapses, and so do the data that would save it || PPO, small steps
+- The variation shrinks to 0 || Stops discovering || Reward for entropy
+- Old data || The formula holds only for the current policy || Reweight, or throw away
+N
+- You need a differentiable reward. || No, and that is the point. "Won or lost" or "test passed" is enough.
+- Good actions get rewarded. || Actions get praised for the *result*, including luck. Only over many tries does the luck average out.
+I Policy gradient methods improve the policy directly. The policy gives probabilities for actions, and I shift them so that actions followed by high reward become more likely. The key is the log-derivative trick: the gradient of the expected reward is the expectation of the reward times the gradient of the log-probability, so it can be estimated from samples without knowing the environment.
+
+The estimate is unbiased but very noisy. A baseline reduces the noise without bias, and a learned baseline leads to actor-critic methods. It handles continuous and random strategies, and it is also how language models are trained with human feedback.
+- Why does the baseline add no bias? || The expected gradient of the log-probability is zero, so a constant times it averages out.
+- Why is it on-policy? || The expectation is over the current policy. Old samples come from another distribution and would need importance weights.
+- When prefer it to Q-learning? || Continuous actions, when the best strategy must be random, or when the policy is simpler than the values.
+C
+```
+near((-4*1 + -6*-1)/2, 1); near((1*1 + -1*-1)/2, 1)
+```
+@@ actor-critic
+W Policy gradient with the final result of a 1,000-step game: the reward was 37. Was step 412 good? **You cannot tell**, since 999 other steps and much luck are in that number. You would have to play thousands of games to hear the contribution of a single step through the noise.
+
+A coach does not wait for the final score. After each move he says: "better than I expected", or "worse". What if the learner had a coach, one who learns along?
+H The critic says: this state is worth 5, the next one 7. Reward 1, $\gamma = 0.9$.
+- What did it turn out to be? || $1 + 0.9 \times 7 = 7.3$ ||
+- Advantage. || $7.3 - 5 = +2.3$ || Better than expected: do it more often.
+- Critic learns with rate 0.1. || $5 + 0.23 = 5.23$ || Next time it expects more.
+- PPO: the old chance was 0.20, the new one 0.30. || Ratio $1.5$ ||
+- Limit 0.2: allowed at most. || $1.2$ ||
+- What counts: $\min(1.5 \times 2.3,\; 1.2 \times 2.3)$. || $\min(3.45, 2.76) = 2.76$ || Beyond 1.2 there is nothing more to gain, so it stops there.
+D Between one step and the whole game: how far should the coach look?
+- $$\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$$ || One step: little noise, but it believes a critic who is still learning (bias).
+- $$A_t = \sum_{k \ge 0}\gamma^k r_{t+k} - V(s_t)$$ || To the end: no bias, all the noise.
+- $$A_t = \sum_{k \ge 0}(\gamma\lambda)^k\,\delta_{t+k}$$ || GAE: a mixture with one knob. λ = 0 is the first, λ = 1 the second. Usual: 0.95.
+- $$\frac{\pi_{new}(a)}{\pi_{old}(a)} \in [1 - \epsilon, 1 + \epsilon]$$ || PPO: and never move far from the policy that collected the data, since beyond that the advantages are no longer true.
+X
+- The critic is wrong || It praises the wrong things || Let it learn faster, λ closer to 1
+- Steps too large || Sudden collapse || PPO limit, watch the KL
+- Reward 1,000 or 0.001 || Critic does not learn || Normalise rewards
+- Implementation details || Factor of ten in results || Take a tested library (Stable-Baselines3, CleanRL)
+N
+- PPO is a clever new theory. || It is a rough safety belt, and robust because it is simple. A good part of its success is careful engineering.
+- The critic decides. || It only comments during training. In use only the actor acts.
+I Actor-critic methods combine two networks. The actor chooses actions, the critic estimates how good a state is. The critic's estimate turns the noisy total reward into an advantage: was this action better or worse than expected? That reduces the variance greatly, so learning needs fewer samples.
+
+PPO, the most common version, also limits how much the policy may change in one update by clipping the probability ratio. SAC adds a reward for entropy and reuses old data, so it is preferred for robots and other continuous control.
+- What does GAE do? || It mixes one-step and longer advantages with a factor lambda, trading bias against variance.
+- PPO or SAC? || PPO is simple and good with a cheap, parallel simulator. SAC needs far fewer samples because it is off-policy.
+- Where is it used outside games? || Robot control, data centre cooling, chip placement, and the fine-tuning of language models.
+C
+```
+near(1 + .9*7 - 5, 2.3); near(1.2*2.3, 2.76); near(1.5*2.3, 3.45)
+```

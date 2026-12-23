@@ -1,0 +1,122 @@
+{
+"problem": "A photo with 1,000 × 1,000 pixels in colour: 3 million numbers. A dense first layer with 1,000 neurons has **3 billion weights**. And after all that it still does not know that a cat at the top left is the same as a cat at the bottom right. It would have to learn cats again for each place.\n\nTwo things you know about pictures without having seen one: what belongs together lies **side by side**, and a thing stays the same **wherever it is**. Build both in, and the 3 billion shrink to a few hundred.",
+"hand": {
+"title": "Filter $\\begin{pmatrix} 1 & 0 \\\\ 0 & -1 \\end{pmatrix}$ on $\\begin{pmatrix} 1 & 2 & 0 \\\\ 3 & 1 & 1 \\\\ 0 & 2 & 4 \\end{pmatrix}$.",
+"rows": [
+[
+"Top left.",
+"$1 \\cdot 1 + 2 \\cdot 0 + 3 \\cdot 0 + 1 \\cdot (-1) = 0$",
+"Lay on, multiply, add."
+],
+[
+"Top right.",
+"$2 - 1 = 1$",
+""
+],
+[
+"Bottom left.",
+"$3 - 2 = 1$",
+""
+],
+[
+"Bottom right.",
+"$1 - 4 = -3$",
+"Output $\\begin{pmatrix} 0 & 1 \\\\ 1 & -3 \\end{pmatrix}$."
+],
+[
+"Size of the output.",
+"$(3 - 2)/1 + 1 = 2$",
+""
+],
+[
+"64 filters of $3 \\times 3$ on 3 colours: weights.",
+"$64(3 \\cdot 3 \\cdot 3 + 1) = 1{,}792$",
+"Whatever the size of the photo."
+],
+[
+"Multiplications on $224 \\times 224$.",
+"$224^2 \\times 64 \\times 27 = 86.7$ million",
+"Few weights, much work."
+]
+]
+},
+"derive": {
+"title": "Why exactly convolution? It is forced.",
+"rows": [
+[
+"$$y = Wx$$",
+"Any linear layer."
+],
+[
+"$$W\\,S = S\\,W$$",
+"Our wish: first shift, then compute = first compute, then shift (S = shift by one pixel)."
+],
+[
+"$$W_{i+1, j+1} = W_{i, j}$$",
+"Compare the entries on both sides: every diagonal must be constant."
+],
+[
+"$$y_i = \\sum_k w_k\\,x_{i+k}$$",
+"A matrix with constant diagonals *is* a convolution. There is no other choice."
+],
+[
+"$$w_k = 0 \\text{ for } \\lvert k\\rvert > K$$",
+"Second wish: only near neighbours. That gives small filters."
+]
+]
+},
+"plot": "A photo-like pattern and what three filters see in it.",
+"breaks": [
+[
+"Object rotated or much larger",
+"Not recognised",
+"Augmentation, several scales"
+],
+[
+"Place matters (left lung, right lung)",
+"It cannot say where",
+"Add coordinates"
+],
+[
+"Relations across the whole picture",
+"Many layers needed",
+"Larger stride, attention"
+],
+[
+"Learns the background",
+"\"Cow\" only on grass",
+"Varied data, crop"
+]
+],
+"beliefs": [
+[
+"Convolutional networks do not care about shifts.",
+"The filter map shifts along (*equivariant*). With strides and pooling even this is only roughly true: one pixel can change the answer."
+],
+[
+"Convolution flips the filter.",
+"In mathematics yes, in deep learning no. As the filter is learned, it makes no difference."
+]
+],
+"work": {
+"code": "import torch, torch.nn as nn\nfrom sklearn.datasets import load_digits\ntorch.manual_seed(0); X, y = load_digits(return_X_y=True); X, y = torch.tensor(X / 16).float().view(-1, 1, 8, 8), torch.tensor(y)\ni = torch.randperm(len(X)); tr, te = i[:1200], i[1200:]\ncnn = nn.Sequential(nn.Conv2d(1, 16, 3, padding=1), nn.ReLU(), nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.AdaptiveMaxPool2d(1), nn.Flatten(), nn.Linear(32, 10))\nmlp = nn.Sequential(nn.Flatten(), nn.Linear(64, 64), nn.ReLU(), nn.Linear(64, 10))\nfor name, m in ((\"dense\", mlp), (\"convolution\", cnn)):\n    o = torch.optim.Adam(m.parameters(), 3e-3)\n    for _ in range(60):\n        for b in tr[torch.randperm(1200)].split(64): l = nn.functional.cross_entropy(m(X[b]), y[b]); o.zero_grad(); l.backward(); o.step()\n    big = torch.zeros(len(te), 1, 8, 8); big[:, :, :, 1:] = X[te][:, :, :, :-1]                   # shift by one pixel\n    acc = lambda x: (m(x).argmax(1) == y[te]).float().mean().item()\n    print(f\"{name:11}: {sum(p.numel() for p in m.parameters()):,} weights, right {acc(X[te]):.0%}, shifted by one pixel {acc(big):.0%}\")",
+"out": "dense      : 4,810 weights, right 97%, shifted by one pixel 50%\nconvolution: 5,130 weights, right 98%, shifted by one pixel 96%"
+},
+"say": {
+"text": "A convolutional layer slides small learned filters over the image and computes a weighted sum at each place. Two assumptions are built in: nearby pixels belong together, and a pattern means the same everywhere. So the number of weights does not depend on the image size and is thousands of times smaller than in a dense layer.\n\nEarly layers find edges, later ones textures, parts and objects, while strides or pooling enlarge the field of view. With little or medium data they are still an excellent choice. With huge data, vision transformers, which assume less, catch up or win.",
+"more": [
+[
+"What does a 1×1 convolution do?",
+"It mixes channels at each pixel, for example to shrink their number before an expensive layer."
+],
+[
+"How do you compute the output size?",
+"$\\lfloor(n + 2p - k)/s\\rfloor + 1$."
+],
+[
+"Why is a depthwise separable convolution cheap?",
+"It splits \"where\" and \"which channel\" into two steps, about 8 to 9 times fewer multiplications with 3×3 filters."
+]
+]
+}
+}

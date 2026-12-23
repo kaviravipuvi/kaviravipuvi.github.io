@@ -1,0 +1,111 @@
+{
+"problem": "Each experiment costs a week. You have five results. Where should the sixth go? A network gives you a curve through the five points and sounds equally sure **everywhere**, also in the big gap where it has never seen anything.\n\nYou do not need a better curve. You need a curve that knows what it does not know. Idea: do not choose *one* curve. Keep **all** smooth curves in mind that go through the points, and see how much they disagree.",
+"hand": {
+"title": "One measurement: at $x = 0$ the value is $2$. Similarity $k(a, b) = e^{-(a-b)^2/2}$. Before any data: mean 0, spread 1. Noise 0.",
+"rows": [
+[
+"Predict at $x = 1$. Similarity to the known point.",
+"$e^{-0.5} = 0.607$",
+""
+],
+[
+"Best guess.",
+"$0.607 \\times 2 = 1.21$",
+"Pulled towards the measurement."
+],
+[
+"Uncertainty.",
+"$\\sqrt{1 - 0.607^2} = 0.795$",
+"Less than 1, since we know something."
+],
+[
+"At $x = 0$ itself.",
+"$2,\\; \\text{spread } 0$",
+"Measured, so certain."
+],
+[
+"At $x = 3$.",
+"Similarity $0.011 \\to 0.02$, spread $1.00$",
+"Far away it forgets the measurement and says honestly: no idea."
+]
+]
+},
+"derive": {
+"title": "Why is there an exact formula?",
+"rows": [
+[
+"$$\\begin{pmatrix} y \\\\ y_* \\end{pmatrix} \\sim N\\left(0, \\begin{pmatrix} K & k_* \\\\ k_*^\\top & k_{**} \\end{pmatrix}\\right)$$",
+"The one assumption: all values together form one big bell curve. Near points are strongly correlated."
+],
+[
+"$$y_* \\mid y \\sim N(\\mu, \\sigma^2)$$",
+"If you fix some of them, the rest stay a bell curve. That is a property of the normal distribution."
+],
+[
+"$$\\mu = k_*^\\top K^{-1} y$$",
+"A weighted sum of what was measured, the weights from similarity."
+],
+[
+"$$\\sigma^2 = k_{**} - k_*^\\top K^{-1}k_*$$",
+"The doubt *before*, minus what the measurements explain. Notice: y does not appear. The doubt depends only on **where** you measured."
+],
+[
+"$$K \\to K + \\sigma_n^2 I$$",
+"Noise on the measurements: just add it on the diagonal."
+]
+]
+},
+"breaks": [
+[
+"More than about 10,000 points",
+"$n^3$: hours, and memory runs out",
+"Sparse versions, or boosting"
+],
+[
+"Wrong length scale",
+"Too wavy or too flat, and far too sure",
+"Fit it by likelihood, look at it"
+],
+[
+"Jumps in the truth",
+"Swings at the edge",
+"Another kernel, or trees"
+],
+[
+"50 dimensions",
+"Everything is far away",
+"Fewer inputs"
+]
+],
+"beliefs": [
+[
+"The band is the error of the measurements.",
+"It is the doubt about the *curve*. It is narrow near data and wide in gaps, even with perfect measurements."
+],
+[
+"It makes no assumptions.",
+"The kernel is a strong one: it says how smooth and how repetitive the truth is."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.stats import norm\nfrom sklearn.gaussian_process import GaussianProcessRegressor as GP\nfrom sklearn.gaussian_process.kernels import ConstantKernel, Matern\nyield_ = lambda x: 60 + 25 * np.exp(-(x - 7.2)**2 / 1.5) + 12 * np.exp(-(x - 2)**2 / 3)      # unknown in real life\nX = np.array([[1.], [5.], [9.5]]); y = yield_(X[:, 0]); grid = np.linspace(0, 10, 501)[:, None]\nfor week in range(1, 7):\n    gp = GP(ConstantKernel(200, (10, 1e4)) * Matern(1.5, (.5, 4), nu=2.5), normalize_y=True, alpha=1e-6).fit(X, y)\n    m, s = gp.predict(grid, return_std=True); z = (m - y.max()) / (s + 1e-9)\n    gain = (m - y.max()) * norm.cdf(z) + s * norm.pdf(z); x = grid[gain.argmax()]\n    X, y = np.vstack([X, x]), np.append(y, yield_(x[0])); print(f\"week {week}: try {x[0]:.2f}, yield {y[-1]:.1f}, best so far {y.max():.1f}\")\nprint(\"the true best is\", round(yield_(grid[:, 0]).max(), 1))",
+"out": "week 1: try 0.00, yield 63.2, best so far 68.6\nweek 2: try 2.26, yield 71.7, best so far 71.7\nweek 3: try 2.72, yield 70.1, best so far 71.7\nweek 4: try 2.00, yield 72.0, best so far 72.0\nweek 5: try 7.44, yield 84.1, best so far 84.1\nweek 6: try 7.10, yield 84.8, best so far 84.8\nthe true best is 85.0"
+},
+"say": {
+"text": "A Gaussian process is a distribution over functions. A kernel says how similar two inputs are, and so how much their outputs move together. After conditioning on the data I get, for every point, a mean and an uncertainty, both from a closed formula. Near data it is sure, in gaps it is not.\n\nThat makes it ideal when each measurement is expensive: Bayesian optimisation, calibration of simulators, tuning. The price is cubic cost in the number of points, so it is a tool for small data.",
+"more": [
+[
+"How do you choose the kernel?",
+"By what you know: smooth, periodic, trend. Kernels can be added and multiplied. The parameters come from maximising the likelihood."
+],
+[
+"How is it related to ridge regression?",
+"The mean is exactly kernel ridge regression. The process adds the uncertainty."
+],
+[
+"How does Bayesian optimisation use it?",
+"It chooses the next point where the expected improvement is largest, which balances good means against high uncertainty."
+]
+]
+}
+}

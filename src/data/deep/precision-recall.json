@@ -1,0 +1,107 @@
+{
+"problem": "You want to catch spam. Catch **all** of it? Easy: throw everything away. Never throw away a real mail? Also easy: throw away nothing. Each wish alone is trivial. The trouble starts when you want both.\n\nThe model does not say yes or no. It gives a score, and **you** draw the line. Move it, and one kind of error turns into the other. So the question is not \"how good is the model?\", but \"what does each error cost me?\".",
+"hand": {
+"title": "Five mails with scores: spam 0.9, spam 0.8, real 0.7, spam 0.4, real 0.2.",
+"rows": [
+[
+"Line at 0.75.",
+"Alarms: 2, both spam. Precision $100\\%$, recall $2/3 = 67\\%$",
+""
+],
+[
+"Line at 0.5.",
+"3 alarms, 2 spam. $67\\%,\\; 67\\%$",
+"A real mail is gone and no more spam caught: worse than before."
+],
+[
+"Line at 0.3.",
+"4 alarms, 3 spam. $75\\%,\\; 100\\%$",
+"Precision went *up* again. It jumps, recall never falls."
+],
+[
+"Average precision: precision at each hit.",
+"$(1 + 1 + 0.75)/3 = 0.917$",
+"The area under the curve."
+],
+[
+"Costs: a lost real mail 10, a spam in the inbox 1.",
+"Line 0.75: $1$. Line 0.3: $10$",
+"With these costs the \"better\" recall is ten times more expensive."
+]
+]
+},
+"derive": {
+"title": "From which chance on should you raise the alarm?",
+"rows": [
+[
+"$$\\text{cost(alarm)} = (1 - p)\\,c_{FP}$$",
+"If it is harmless after all."
+],
+[
+"$$\\text{cost(silence)} = p\\,c_{FN}$$",
+"If it was real after all."
+],
+[
+"$$(1 - p)\\,c_{FP} < p\\,c_{FN}$$",
+"Raise the alarm if that is cheaper."
+],
+[
+"$$p > \\frac{c_{FP}}{c_{FP} + c_{FN}}$$",
+"The best line depends only on costs. Not on the model, and certainly not on 0.5."
+],
+[
+"$$c_{FP} = 10,\\; c_{FN} = 1: \\; p > 0.91$$",
+"For spam. For cancer, with 1 against 1,000: alarm from 0.1% on."
+]
+]
+},
+"plot": "The same model twice. When spam gets rarer, the ROC curve stays the same, but precision collapses.",
+"breaks": [
+[
+"Positives are rarer than in the test",
+"Precision far lower than promised",
+"Test with the real mixture"
+],
+[
+"The score is not a real chance",
+"The cost formula gives a wrong line",
+"Calibrate first"
+],
+[
+"Limited staff: 50 checks a day",
+"The best line gives 300 alarms",
+"Measure precision among the top 50"
+]
+],
+"beliefs": [
+[
+"0.5 is the natural threshold.",
+"It is right only if both errors cost the same *and* the scores are true chances."
+],
+[
+"A model with higher recall is better.",
+"At which precision? Any model reaches 100% recall by flagging everything."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import cross_val_predict\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\n\nX, y = load_breast_cancer(return_X_y=True); ill = y == 0                # 569 real tumours, 212 malignant\np = cross_val_predict(make_pipeline(StandardScaler(), LogisticRegression()), X, ill, cv=10, method=\"predict_proba\")[:, 1]\nfor line in (0.5, 0.1, 1 / 51):\n    a = p > line; hit, false, miss = (a & ill).sum(), (a & ~ill).sum(), (~a & ill).sum()\n    print(f\"line {line:.2f}: finds {hit} of 212, misses {miss}, false alarms {false}, cost {50 * miss + false}\")",
+"out": "line 0.50: finds 204 of 212, misses 8, false alarms 3, cost 403\nline 0.10: finds 208 of 212, misses 4, false alarms 39, cost 239\nline 0.02: finds 211 of 212, misses 1, false alarms 80, cost 130"
+},
+"say": {
+"text": "Precision is the share of my alarms that are real. Recall is the share of real cases that I find. They pull against each other: a lower threshold finds more, but raises more false alarms. So I choose the threshold from the costs: alarm when the probability exceeds the cost of a false alarm divided by the sum of both costs.\n\nWith rare positives I look at the precision-recall curve and not at ROC, because ROC hides how many false alarms there are for each real case.",
+"more": [
+[
+"Why can precision rise when the threshold falls?",
+"Because the next cases added may be mostly real. Recall is monotone, precision is not."
+],
+[
+"How would you handle a fixed capacity?",
+"Rank by score and measure precision and recall among the top k that can be handled."
+],
+[
+"Precision fell in production, recall did not. What happened?",
+"Most likely the share of positives fell. Check the base rate first."
+]
+]
+}
+}

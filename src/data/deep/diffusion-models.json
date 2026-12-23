@@ -1,0 +1,112 @@
+{
+"problem": "GANs must turn noise into a face in **one jump**, and break their neck over it. Nobody can do such a jump. But a tiny step? If you have a face with a little bit of noise on it, wiping off this little bit is easy.\n\nAnd the training data for that cost nothing: take any picture, add noise yourself, and you know the right answer exactly. If you can remove a little noise, do it a hundred times, starting from pure noise.",
+"hand": {
+"title": "A pixel $x_0 = 2$. Noise schedule: at time t the share $\\bar\\alpha = 0.64$ of the picture's power is left. Noise $\\epsilon = -0.5$.",
+"rows": [
+[
+"Noisy pixel.",
+"$\\sqrt{0.64} \\times 2 + \\sqrt{0.36} \\times (-0.5) = 1.6 - 0.3 = 1.3$",
+"Straight to time t, without any steps in between."
+],
+[
+"The network sees 1.3 and guesses the noise: $-0.4$. Loss.",
+"$(-0.5 + 0.4)^2 = 0.01$",
+"An ordinary regression!"
+],
+[
+"What would the clean pixel be, according to it?",
+"$\\dfrac{1.3 - 0.6 \\times (-0.4)}{0.8} = 1.925$",
+"Close to 2."
+],
+[
+"Go to the less noisy level $\\bar\\alpha = 0.81$ (DDIM).",
+"$0.9 \\times 1.925 + 0.436 \\times (-0.4) = 1.558$",
+"Not directly to 1.925, since the guess is still rough."
+],
+[
+"Guidance with weight 5: guess without text $-0.1$, with text $-0.4$.",
+"$-0.1 + 5 \\times (-0.3) = -1.6$",
+"Overshoots on purpose, in the direction of the text."
+]
+]
+},
+"derive": {
+"title": "Why is guessing noise enough to create pictures?",
+"rows": [
+[
+"$$x_t = \\sqrt{\\bar\\alpha_t}\\,x_0 + \\sqrt{1 - \\bar\\alpha_t}\\,\\epsilon$$",
+"Adding noise in one step, since sums of bell curves are bell curves."
+],
+[
+"$$\\min \\mathbb{E}\\lVert\\epsilon - \\epsilon_\\theta(x_t)\\rVert^2 \\Rightarrow \\epsilon_\\theta = \\mathbb{E}[\\epsilon \\mid x_t]$$",
+"The best guess under squared error is the average of all noises that could have led here."
+],
+[
+"$$\\nabla\\ln p_t(x_t) = -\\frac{\\mathbb{E}[\\epsilon \\mid x_t]}{\\sqrt{1 - \\bar\\alpha_t}}$$",
+"And this average points where real pictures get denser: the *score*."
+],
+[
+"$$x \\leftarrow x + \\text{small step} \\cdot \\nabla\\ln p_t(x)$$",
+"So going against the noise means climbing towards likely pictures."
+],
+[
+"$$t: 1 \\to 0$$",
+"First coarse, where the landscape is smooth, then finer and finer."
+]
+]
+},
+"plot": "2,000 random points on their way to the pattern. The arrows show where the network would push a point.",
+"breaks": [
+[
+"50 passes for one picture",
+"Slow",
+"Better solvers, distillation to 1 to 4 steps, latent space"
+],
+[
+"Guidance too strong",
+"Garish colours, all alike",
+"Weight 3 to 8"
+],
+[
+"Hands, letters",
+"Wrong number of fingers",
+"Larger models, transformers, better text encoder"
+],
+[
+"Little own data",
+"Copies the training pictures",
+"LoRA, stop early"
+]
+],
+"beliefs": [
+[
+"It removes noise until the hidden picture appears.",
+"There is no hidden picture in the noise. It *makes up* one, step by step, that would fit."
+],
+[
+"The network learns a thousand different networks, one for each step.",
+"One network that is also told how much noise there is."
+]
+],
+"work": {
+"code": "import torch, torch.nn as nn\ntorch.manual_seed(0); T = 100; a = torch.cumprod(1 - torch.linspace(1e-4, .12, T), 0)\ndef data(n): t = torch.rand(n) * 6.283; return torch.stack([torch.cos(t), torch.sin(t)], 1) * 1.5 + .05 * torch.randn(n, 2)      # a ring\nnet = nn.Sequential(nn.Linear(3, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU(), nn.Linear(128, 2)); o = torch.optim.Adam(net.parameters(), 2e-3)\nguess = lambda x, t: net(torch.cat([x, t[:, None].float() / T], 1))\nfor _ in range(3000):\n    x, t, e = data(256), torch.randint(T, (256,)), torch.randn(256, 2); s = a[t][:, None]\n    l = ((e - guess(s.sqrt() * x + (1 - s).sqrt() * e, t))**2).mean(); o.zero_grad(); l.backward(); o.step()\ndef draw(steps):\n    x = torch.randn(1000, 2); ts = torch.linspace(T - 1, 0, steps).long()\n    with torch.no_grad():\n        for i, t in enumerate(ts):\n            e = guess(x, t.repeat(1000)); x0 = (x - (1 - a[t]).sqrt() * e) / a[t].sqrt(); b = a[ts[i + 1]] if i + 1 < steps else torch.tensor(1.); x = b.sqrt() * x0 + (1 - b).sqrt() * e\n    return x.norm(dim=1)\nfor n in (3, 10, 50): r = draw(n); print(f\"{n:>2} steps: distance from the middle {r.mean():.2f} ± {r.std():.2f} (true 1.50 ± 0.05)\")",
+"out": " 3 steps: distance from the middle 0.81 ± 0.28 (true 1.50 ± 0.05)\n10 steps: distance from the middle 1.45 ± 0.14 (true 1.50 ± 0.05)\n50 steps: distance from the middle 1.52 ± 0.13 (true 1.50 ± 0.05)"
+},
+"say": {
+"text": "A diffusion model learns to undo noise. In training I take a real image, add a known amount of noise, and let a network predict that noise. That is plain regression, so it is stable. To generate, I start with pure noise and remove the predicted noise in small steps. In theory the network learns the gradient of the log density, which points towards likely images.\n\nText is fed in through cross-attention, and guidance pushes the result towards the text. To save time one works in the compressed space of an autoencoder. The weakness is the number of passes, which fast solvers and distillation have brought down to a few.",
+"more": [
+[
+"What is classifier-free guidance?",
+"Predict with and without the text, and go beyond the difference. More faithful to the text, less variety."
+],
+[
+"How is flow matching different?",
+"It learns a velocity along straight paths from noise to data. Simpler, with fewer steps. Many newer image models use it."
+],
+[
+"Why better variety than GANs?",
+"The loss covers every training image, so leaving some out costs something. A GAN can ignore them."
+]
+]
+}
+}

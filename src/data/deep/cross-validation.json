@@ -1,0 +1,112 @@
+{
+"problem": "200 patients. You put 40 aside for testing: 85% right. You shuffle, put another 40 aside: 75%. Which is it? With 40 people the score jumps by ±6 points through **pure luck of the draw**. A larger test set? Then too few are left for learning.\n\nEvery patient should serve for both, but never at the same time. So take turns.",
+"hand": {
+"title": "Five folds gave 0.80, 0.85, 0.75, 0.90, 0.80. Another model: 0.82, 0.86, 0.78, 0.91, 0.83.",
+"rows": [
+[
+"Mean of the first.",
+"$4.10/5 = 0.82$",
+""
+],
+[
+"Spread.",
+"$0.057$",
+""
+],
+[
+"Mean of the second.",
+"$4.20/5 = 0.84$",
+"Within the spread: no difference?"
+],
+[
+"Compare fold by fold.",
+"$0.02, 0.01, 0.03, 0.01, 0.03$",
+"The second wins **every time**."
+],
+[
+"Mean and spread of the differences.",
+"$0.02 \\pm 0.01$",
+"Same folds, same luck. The luck cancels."
+],
+[
+"Learning how often for 5 folds, 20 settings?",
+"$5 \\times 20 = 100$ times",
+"The price."
+]
+]
+},
+"derive": {
+"title": "How many folds?",
+"rows": [
+[
+"$$\\text{training part} = n\\,(1 - 1/k)$$",
+"With k = 2 the models learn from half the data and look too poor. That is a bias."
+],
+[
+"$$k = n: \\text{ nearly unbiased}$$",
+"Leave one out. But n trainings."
+],
+[
+"$$\\mathrm{Var}(\\text{mean}) = \\frac{\\sigma^2}{k}\\bigl(1 + (k - 1)\\rho\\bigr)$$",
+"And the n models are nearly twins, since they share almost all data (ρ large). Averaging twins helps little."
+],
+[
+"$$k = 5 \\text{ to } 10$$",
+"Nearly no bias left, costs bearable. That is all there is behind the famous 5 and 10."
+]
+]
+},
+"breaks": [
+[
+"Data with time",
+"Learns from the future, great score",
+"Forward splits, with a gap"
+],
+[
+"Several rows per person",
+"The same person on both sides",
+"GroupKFold"
+],
+[
+"Scaling before the split",
+"Test values leak in",
+"Everything into a pipeline"
+],
+[
+"Choosing *and* reporting on the same folds",
+"Score too good",
+"Nested cross-validation"
+]
+],
+"beliefs": [
+[
+"Cross-validation gives the final model.",
+"It gives an estimate of how good the *recipe* is. The final model is then trained on all data."
+],
+[
+"The spread over the folds is the uncertainty of the score.",
+"The folds share training data, so it is usually too small."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.model_selection import GridSearchCV, cross_val_score, RepeatedStratifiedKFold\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.svm import SVC\nX, y = load_breast_cancer(return_X_y=True)\none = [np.mean(cross_val_score(make_pipeline(StandardScaler(), SVC()), X, y, cv=RepeatedStratifiedKFold(n_splits=5, n_repeats=1, random_state=s))) for s in range(10)]\nprint(f\"ten different shuffles: from {min(one):.3f} to {max(one):.3f}\")\nsearch = GridSearchCV(make_pipeline(StandardScaler(), SVC()), {\"svc__C\": [.1, 1, 10], \"svc__gamma\": [.001, .01, .1]}, cv=5)\nprint(f\"nested, honest: {cross_val_score(search, X, y, cv=5).mean():.3f} | best score inside the search: {search.fit(X, y).best_score_:.3f} with {search.best_params_}\")",
+"out": "ten different shuffles: from 0.972 to 0.981\nnested, honest: 0.979 | best score inside the search: 0.979 with {'svc__C': 10, 'svc__gamma': 0.01}"
+},
+"say": {
+"text": "In k-fold cross-validation the data is cut into k parts. Each part is the test set once while the model learns from the rest, and I average the scores. So every row is used for both, never at the same time, and the estimate is much steadier than with one split.\n\nThe split has to imitate reality: by time for forecasts, by customer if there are several rows for each. All preparation belongs inside the folds. And if I also tune with it, I need an outer loop or an untouched test set for the final number.",
+"more": [
+[
+"Why 5 or 10 folds?",
+"Enough training data to have little bias, few enough trainings to be affordable."
+],
+[
+"How do you compare two models with it?",
+"On the same folds, and look at the differences, not at two separate averages."
+],
+[
+"What is nested cross-validation?",
+"An inner loop chooses the settings, an outer loop judges the whole procedure on data that the choice has not seen."
+]
+]
+}
+}

@@ -1,0 +1,126 @@
+{
+"problem": "A network has 10 million weights, and the answer was wrong. **Who is to blame, and by how much?** You could nudge each weight a little and see whether the result gets better. That would be 10 million runs, for a single step, and you need a hundred thousand steps.\n\nBut look: many of these runs compute almost the same. If you know how much the output reacts to layer 9, you need only a small step more for layer 8. So work backwards and reuse everything. That is all.",
+"hand": {
+"title": "$h = \\text{ReLU}(w_1x + b)$, $\\hat y = w_2h$, loss $(\\hat y - y)^2$. $x = 2, w_1 = 1, b = 1, w_2 = 3, y = 8$.",
+"rows": [
+[
+"Forward.",
+"$z = 3,\\; h = 3,\\; \\hat y = 9,\\; L = 1$",
+"Keep all of them."
+],
+[
+"$\\partial L/\\partial\\hat y$.",
+"$2(9 - 8) = 2$",
+"Start at the end."
+],
+[
+"$\\partial L/\\partial w_2 = 2 \\cdot h$.",
+"$6$",
+"What came in at the other side."
+],
+[
+"$\\partial L/\\partial h = 2 \\cdot w_2$.",
+"$6$",
+"Pass on the blame."
+],
+[
+"Through the ReLU.",
+"$6 \\times 1 = 6$",
+"$z > 0$, so unchanged."
+],
+[
+"$\\partial L/\\partial w_1 = 6 \\cdot x$, $\\;\\partial L/\\partial b$.",
+"$12,\\; 6$",
+""
+],
+[
+"A step with rate 0.01: new weights.",
+"$w_2 = 2.94,\\; w_1 = 0.88,\\; b = 0.94$",
+""
+],
+[
+"New output and loss.",
+"$2.94 \\times 2.70 = 7.94$, $\\;L = 0.004$",
+"From 1 to 0.004."
+]
+]
+},
+"derive": {
+"title": "In matrices: where do the shapes come from?",
+"rows": [
+[
+"$$z = Wx, \\quad L = L(z)$$",
+"One layer in the middle."
+],
+[
+"$$\\delta = \\frac{\\partial L}{\\partial z}$$",
+"The blame that arrives from above. One number per output."
+],
+[
+"$$dL = \\delta^\\top dz = \\delta^\\top(dW\\,x)$$",
+"Wiggle W a little and see what happens to L."
+],
+[
+"$$\\frac{\\partial L}{\\partial W} = \\delta\\,x^\\top$$",
+"Read off: blame at the output × signal at the input. The shape is that of W, as it must be."
+],
+[
+"$$\\frac{\\partial L}{\\partial x} = W^\\top\\delta$$",
+"And what goes on to the layer below: the same matrix, transposed. Two rules, and you can do every network."
+]
+]
+},
+"breaks": [
+[
+"50 layers without shortcuts",
+"Gradient vanishes or explodes",
+"Residuals, normalisation, clipping"
+],
+[
+"The same variable used twice",
+"One path forgotten",
+"Add up all paths"
+],
+[
+"Memory full in training, fine in use",
+"All intermediate values are kept",
+"Checkpointing, smaller batch"
+],
+[
+"Gradient wrong",
+"Trains, but badly",
+"Compare with nudging, in 64 bits"
+]
+],
+"beliefs": [
+[
+"Backpropagation is the learning.",
+"It only *computes the slopes*. The learning is done by the optimiser that takes the step."
+],
+[
+"It is simply the chain rule.",
+"The chain rule can be worked out in many orders. The point is the order from the back, which costs as much as about two forward passes instead of millions."
+]
+],
+"work": {
+"code": "import torch\nx, y = torch.tensor(2.), torch.tensor(8.); w1, b, w2 = (torch.tensor(v, requires_grad=True) for v in (1., 1., 3.))\nloss = (w2 * torch.relu(w1 * x + b) - y)**2; loss.backward()\nprint(\"our example:\", w1.grad.item(), b.grad.item(), w2.grad.item())\n\nclass Square(torch.autograd.Function):                       # write your own step, forward and backward\n    @staticmethod\n    def forward(ctx, a): ctx.save_for_backward(a); return a**2\n    @staticmethod\n    def backward(ctx, g): (a,) = ctx.saved_tensors; return g * 2 * a\nprint(\"own step is right:\", torch.autograd.gradcheck(Square.apply, torch.randn(5, dtype=torch.double, requires_grad=True)))",
+"out": "our example: 12.0 6.0 6.0\nown step is right: True"
+},
+"say": {
+"text": "Backpropagation computes the slope of the loss for every weight in one backward pass. In the forward pass all intermediate values are kept. Then one starts at the loss and applies the chain rule layer by layer: the gradient of a weight matrix is the error signal at its output times the signal at its input, and the error is passed down through the transposed matrix.\n\nIt is efficient because there is a single output and because shared parts are computed only once. The cost is about two or three forward passes. The price is memory, since all activations have to be stored.",
+"more": [
+[
+"Why not forward-mode differentiation?",
+"It needs one pass for each input. With millions of weights and one loss, reverse mode wins."
+],
+[
+"What happens where a value is used twice?",
+"The gradients of both paths are added."
+],
+[
+"How do you save memory?",
+"Gradient checkpointing: keep only some activations and recompute the others on the way back."
+]
+]
+}
+}

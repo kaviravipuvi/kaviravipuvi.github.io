@@ -1,0 +1,116 @@
+{
+"problem": "Forecast of sales: true 100, predicted 110, 90, 100, and one day 200. Is that a good model? \"On average 25 off\" says one. \"Typically 5 off, one disaster\" says another. Both are right.\n\nEvery measure contains an opinion about what is bad: many small errors, or one large one? And here is the sting: **whatever you measure, the model will aim at it**. If you choose the squared error it predicts the mean, with the absolute error the median. So choosing the measure means choosing the answer.",
+"hand": {
+"title": "Truth: 100, 100, 100, 100. Predictions: 110, 90, 100, 200.",
+"rows": [
+[
+"Errors.",
+"$10, -10, 0, 100$",
+""
+],
+[
+"MAE: mean of the sizes.",
+"$120/4 = 30$",
+"Each unit counts the same."
+],
+[
+"RMSE.",
+"$\\sqrt{(100 + 100 + 0 + 10000)/4} = 50.5$",
+"Large errors count much more."
+],
+[
+"Bias: mean with sign.",
+"$+25$",
+"On average too high."
+],
+[
+"MAPE, if the truth had been 1 instead of 100 once.",
+"$\\lvert 1 - 11\\rvert/1 = 1000\\%$",
+"One tiny truth ruins the average."
+],
+[
+"R² for truths $1, 2, 3$ and predictions $1, 2, 6$.",
+"$1 - \\dfrac{9}{2} = -3.5$",
+"Below 0: worse than always saying the mean."
+]
+]
+},
+"derive": {
+"title": "Which prediction is best for which measure?",
+"rows": [
+[
+"$$\\min_c \\mathbb{E}(y - c)^2$$",
+"Squared error: take the derivative."
+],
+[
+"$$-2\\,\\mathbb{E}(y - c) = 0 \\;\\Rightarrow\\; c = \\mathbb{E}\\,y$$",
+"The **mean**."
+],
+[
+"$$\\min_c \\mathbb{E}\\lvert y - c\\rvert \\;\\Rightarrow\\; P(y > c) = P(y < c)$$",
+"Absolute error: moving c up helps those above and hurts those below. Balance: the **median**."
+],
+[
+"$$\\rho_\\tau(e) = \\max(\\tau e, (\\tau - 1)e)$$",
+"If being too low costs more: tilt the measure."
+],
+[
+"$$P(y < c) = \\tau$$",
+"Then the best answer is the **quantile** τ. If running out costs nine times more than stock left over, order the 90% quantile."
+]
+]
+},
+"breaks": [
+[
+"A few giant values",
+"RMSE is decided by three days",
+"MAE, or logs"
+],
+[
+"True values near 0",
+"MAPE explodes",
+"MAE divided by the MAE of a naive forecast (MASE)"
+],
+[
+"R² on a trending series",
+"0.98, and still worse than \"same as yesterday\"",
+"Always compare with the naive forecast"
+],
+[
+"MAPE as target",
+"Forecasts systematically too low",
+"Pinball loss"
+]
+],
+"beliefs": [
+[
+"R² is the share of right predictions.",
+"It compares your squared error with that of \"always the mean\". It can be negative."
+],
+[
+"A higher R² means a better model.",
+"A new column never lowers it on the training data, even a random one. And 0.3 may be excellent for human behaviour, 0.99 poor for physics."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.linear_model import QuantileRegressor\nfrom sklearn.metrics import mean_absolute_error, mean_pinball_loss, r2_score, root_mean_squared_error\nrng = np.random.default_rng(0)\nx = rng.uniform(0, 10, 1500)[:, None]; sales = 20 + 3 * x[:, 0] + rng.exponential(5 + 2 * x[:, 0])       # many normal days, some huge\ntr, te = slice(0, 1000), slice(1000, None)\nfor q in (0.5, 0.9):\n    m = QuantileRegressor(quantile=q, alpha=0).fit(x[tr], sales[tr]); p = m.predict(x[te])\n    short, left = np.maximum(sales[te] - p, 0), np.maximum(p - sales[te], 0)\n    print(f\"order the {q:.0%} quantile: MAE {mean_absolute_error(sales[te], p):.1f}, RMSE {root_mean_squared_error(sales[te], p):.1f}, covers {np.mean(sales[te] < p):.0%}, cost {np.mean(9 * short + left):.0f}\")",
+"out": "order the 50% quantile: MAE 11.0, RMSE 19.1, covers 47%, cost 80\norder the 90% quantile: MAE 22.4, RMSE 26.4, covers 90%, cost 38"
+},
+"say": {
+"text": "always compare with a naive forecast, because R² can look excellent on a series with a trend. And I avoid MAPE when values come near zero.",
+"more": [
+[
+"When is RMSE much larger than MAE?",
+"When a few errors are very large. If all are equal, the two are the same."
+],
+[
+"Can R² be negative?",
+"Yes, on new data, or without an intercept. Then the mean would have been better."
+],
+[
+"How do you choose stock when a shortage costs 9 and a leftover 1?",
+"Order the 90% quantile: $9/(9 + 1)$."
+]
+]
+}
+}
