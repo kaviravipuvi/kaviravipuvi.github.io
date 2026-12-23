@@ -1,0 +1,116 @@
+{
+"problem": "You run a wind farm. Tomorrow at 2 pm you will produce \"about 80 MWh\". You must sell **today**. If tomorrow it is only 60, you owe 20 and must buy them, at whatever price. Sell only 60 to be safe? Then you give away 20 if the wind blows.\n\n\"Sell what you expect\" sounds sensible. It would be right if too much and too little were equally bad. They almost never are. So how much do you really bid?",
+"hand": {
+"title": "Forecast: 60, 80 or 100 MWh, each 1/3. Day-ahead price 50. Shortage is bought at 90, surplus sold at 40.",
+"rows": [
+[
+"Missing 1 MWh costs extra.",
+"$90 - 50 = 40$",
+""
+],
+[
+"1 MWh too much costs.",
+"$50 - 40 = 10$",
+""
+],
+[
+"Bid 80 (the expectation).",
+"$80 \\times 50 = 4{,}000$; then $-20 \\times 90,\\; 0,\\; +20 \\times 40$ → average $-333$",
+"$3{,}667$"
+],
+[
+"Bid 60.",
+"$3{,}000 + \\frac{0 + 800 + 1600}{3} = 3{,}800$",
+"**More**, although below the expectation."
+],
+[
+"Rule: bid the quantile.",
+"$\\dfrac{10}{10 + 40} = 20\\%$ quantile → 60",
+""
+],
+[
+"If shortage cost only 55.",
+"$\\dfrac{10}{15} = 67\\%$ → 80 to 100",
+"Then bid high."
+]
+]
+},
+"derive": {
+"title": "The newspaper seller's formula, in electricity.",
+"rows": [
+[
+"$$\\pi(q) = pq + s\\,(X - q)^+ - b\\,(q - X)^+$$",
+"Sell q ahead. Surplus at s, shortage at b."
+],
+[
+"$$\\pi'(q) = p - s\\,P(X > q) - b\\,P(X < q)$$",
+"One more unit: earns p for certain, saves or costs later."
+],
+[
+"$$p - s(1 - F) - bF = 0$$",
+"Set to zero, with $F = P(X < q)$."
+],
+[
+"$$F(q^*) = \\frac{p - s}{b - s}$$",
+"So the best bid is a *quantile* of the forecast. Not the mean!"
+],
+[
+"$$\\text{loss} = \\text{pinball loss}$$",
+"And therefore one trains the forecasting model on this quantile, and not on the squared error."
+]
+]
+},
+"breaks": [
+[
+"Point forecast only",
+"No idea how much to hold back",
+"Quantiles, ensembles"
+],
+[
+"Spikes once a month",
+"Average error looks fine, bill does not",
+"Judge by money"
+],
+[
+"Imbalance prices follow the weather that hits all",
+"Shortage is dear exactly when *you* are short",
+"Model both together"
+],
+[
+"Portfolio too small",
+"Errors do not offset",
+"Pool with others"
+]
+],
+"beliefs": [
+[
+"The best forecast gives the most money.",
+"Only if it is good where it counts, and if the bid takes the costs of both errors into account."
+],
+[
+"Intraday is for gamblers.",
+"It is for repairing: the forecast one hour ahead is far better than that of the day before."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor as GB\nrng = np.random.default_rng(0); n = 24 * 700; h = np.arange(n) % 24; day = np.arange(n) // 24\nsmooth = lambda k: np.convolve(rng.normal(size=n + k), np.ones(k) / k**.5, \"same\")[:n]\nload = 55 + 10 * np.sin((h - 8) / 24 * 2 * np.pi) + 5 * np.sin((h - 5) / 12 * 2 * np.pi) - 6 * (day % 7 > 4) + 1.5 * smooth(24); wind = np.clip(14 + 9 * smooth(48), 0, 45); sun = np.clip(np.sin((h - 6) / 13 * np.pi), 0, None) * (h < 19) * np.clip(25 + 8 * smooth(24), 0, None)\nrest = load - wind - sun; price = 20 + 1.1 * rest + np.exp((rest - 45) / 5) * 4 + 4 * smooth(3); gas = 1 + .1 * smooth(24 * 30); price *= gas\nfc = lambda x, s: x + rng.normal(0, s, n)                                                                      # what is known at noon of the day before: forecasts\nlag = lambda k: np.r_[np.full(k, np.nan), price[:-k]]\nX = np.c_[h, day % 7, fc(load, 1), fc(wind, 2.5), fc(sun, 1.5), lag(48), lag(168), np.r_[np.full(48, 1.), gas[:-48]]]; X = np.c_[X, X[:, 2] - X[:, 3] - X[:, 4]]\ntr, te = slice(168, 24 * 500), slice(24 * 502, None); y = price\nnaive = abs(y[te] - lag(168)[te]).mean(); m = GB(loss=\"absolute_error\", max_iter=300, learning_rate=.05).fit(X[tr], y[tr]); p = m.predict(X[te])\nprint(f\"error: same hour last week {naive:.1f}, model {abs(y[te] - p).mean():.1f} €/MWh\")\nlo, hi = (GB(loss=\"quantile\", quantile=q, max_iter=200, learning_rate=.05).fit(X[tr], y[tr]).predict(X[te]) for q in (.1, .9)); print(f\"80% range contains {np.mean((y[te] > lo) & (y[te] < hi)):.0%}\")\nD = y[te].reshape(-1, 24); money = lambda F: np.mean([d[f.argmax()] * .88 - d[f.argmin()] for d, f in zip(D, F.reshape(-1, 24))])\nprint(f\"battery, share of the best possible profit: last week's pattern {money(lag(168)[te]) / money(D):.0%}, model {money(p) / money(D):.0%}\")",
+"out": "error: same hour last week 15.6, model 5.0 €/MWh\n80% range contains 75%\nbattery, share of the best possible profit: last week's pattern 66%, model 86%"
+},
+"say": {
+"text": "Electricity is mainly traded a day ahead in an auction, with one price per hour. Because forecasts change, positions are corrected on the intraday market until shortly before delivery, and what remains is settled at the imbalance price.\n\nTo forecast day-ahead prices I use forecasts of demand, wind and solar, above all residual load, plus lagged prices, fuel and CO₂ prices and the calendar, strictly limited to what is known before the auction closes. For bidding, the mean is not enough: with asymmetric imbalance costs the best bid is a quantile of the production forecast. And I judge a model by the money earned, not only by its average error.",
+"more": [
+[
+"What are block bids?",
+"Offers for several hours together, because a power station cannot start for a single hour."
+],
+[
+"How does a battery earn?",
+"By spreads between hours, day-ahead and intraday, and by providing reserves. Best stacked together."
+],
+[
+"Why is MAPE unsuitable here?",
+"Prices come close to zero or below it."
+]
+]
+}
+}

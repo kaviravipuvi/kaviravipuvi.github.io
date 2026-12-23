@@ -1,0 +1,121 @@
+{
+"problem": "Two people estimate the length of a table. One: 2.00 m, and he is usually right to within 1 cm. The other: 2.06, within 3 cm. The average of 2.03? Then the sloppy one counts as much as the careful one. Only the good one? Then you throw information away.\n\nAnd now the table drives off. Between two measurements it moves, and you know roughly how. Then you have three sources: the last estimate, your knowledge of the motion, the new measurement. **How do you mix them so that nothing is wasted?**",
+"hand": {
+"title": "Estimate 2.00 ± 0.01 and 2.06 ± 0.03 m. Then a train.",
+"rows": [
+[
+"Weights: 1/variance.",
+"$10{,}000$ and $1{,}111$ → $0.9 : 0.1$",
+""
+],
+[
+"Mixed.",
+"$2.00 + 0.1 \\times 0.06 = 2.006$",
+""
+],
+[
+"Its uncertainty.",
+"$1/\\sqrt{11{,}111} = 0.0095$",
+"Better than *each* alone."
+],
+[
+"Train: at 100 m ± 3, speed about 20 m/s, uncertainty of the motion 4 m a second. Predict.",
+"$120$, variance $9 + 16 = 25$ → ±5",
+""
+],
+[
+"GPS says 127 ± 5. Weight.",
+"$K = \\dfrac{25}{25 + 25} = 0.5$",
+""
+],
+[
+"New estimate.",
+"$120 + 0.5 \\times 7 = 123.5$",
+""
+],
+[
+"New variance.",
+"$(1 - 0.5) \\times 25 = 12.5$ → ±3.5",
+""
+]
+]
+},
+"derive": {
+"title": "Where does the gain come from?",
+"rows": [
+[
+"$$\\hat x = (1 - K)a + Kz$$",
+"Mix prediction a (variance P) and measurement z (variance R)."
+],
+[
+"$$\\mathrm{Var} = (1 - K)^2P + K^2R$$",
+"Independent errors."
+],
+[
+"$$\\frac{d}{dK} = -2(1 - K)P + 2KR = 0$$",
+"Which K makes it smallest?"
+],
+[
+"$$K = \\frac{P}{P + R}$$",
+"Doubt in the prediction by total doubt. The formula with matrices is exactly this."
+],
+[
+"$$P_{new} = (1 - K)P = \\left(\\frac1P + \\frac1R\\right)^{-1}$$",
+"Certainties (1/variance) *add up*. Each measurement, however poor, helps a little."
+]
+]
+},
+"breaks": [
+[
+"Q too small",
+"Filter gets sure of itself and stops listening",
+"Raise Q, check innovations"
+],
+[
+"Outliers",
+"One wild value tears it away",
+"Gate, robust filter"
+],
+[
+"Strongly nonlinear",
+"EKF drifts off",
+"UKF, particle filter"
+],
+[
+"Measurement comes late",
+"Applied to the wrong moment",
+"Rewind, or put the delay into the state"
+]
+],
+"beliefs": [
+[
+"The filter smooths the data.",
+"A smoother looks at both sides and lags. The Kalman filter uses a *model* and gives the best estimate *now*."
+],
+[
+"P tells how large the error is.",
+"How large it believes it is. If the assumptions are wrong, it is dangerously sure."
+]
+],
+"work": {
+"code": "import numpy as np\nrng = np.random.default_rng(0); dt = .1; n = 1200; t = np.arange(n) * dt\na = np.sin(t / 3); v = np.cumsum(a) * dt; x = np.cumsum(v) * dt                                      # a robot on a rail\nacc = a + .15 + rng.normal(0, .1, n); gps = np.where(np.arange(n) % 10 == 0, x + rng.normal(0, 2, n), np.nan); gps[600:750] = np.nan        # biased, fast / exact, slow / tunnel\ndef fuse(bias, gate=4):\n    A = np.array([[1, dt, -dt**2 / 2], [0, 1, -dt], [0, 0, 1]]); B = np.array([dt**2 / 2, dt, 0]); m = np.zeros(3); P = np.diag([4, 1, .1 * bias + 1e-12]); Q = np.outer(B, B) * .1**2 + np.diag([0, 0, 1e-8 * bias]); out = []\n    for k in range(n):\n        m = A @ m + B * acc[k]; P = A @ P @ A.T + Q\n        if not np.isnan(gps[k]):\n            S = P[0, 0] + 4; e = gps[k] - m[0]\n            if e * e < gate**2 * S: K = P[:, 0] / S; m = m + K * e; P = P - np.outer(K, P[0])\n        out.append((m[0], P[0, 0]**.5))\n    return np.array(out), m[2]\nrms = lambda e: np.sqrt(np.mean(e[100:]**2)); dead = np.cumsum(np.cumsum(acc) * dt) * dt\nprint(f\"accelerometer alone: {rms(dead - x):7.1f} m | GPS alone: {np.sqrt(np.nanmean((gps - x)**2)):.1f} m, once a second\")\nfor b, name in ((0, \"fused, bias ignored \"), (1, \"fused, bias estimated\")): o, est = fuse(b); print(f\"{name}: {rms(o[:, 0] - x):5.2f} m, in the tunnel up to {abs(o[600:750, 0] - x[600:750]).max():.1f} m, believes ±{2 * o[600:750, 1].max():.1f}\" + (f\", bias found {est:.2f}\" if b else \"\"))",
+"out": "accelerometer alone:   497.9 m | GPS alone: 2.3 m, once a second\nfused, bias ignored : 401.18 m, in the tunnel up to 314.6 m, believes ±20.6\nfused, bias estimated:  2.08 m, in the tunnel up to 6.3 m, believes ±6.3, bias found 0.14"
+},
+"say": {
+"text": "A Kalman filter estimates the state of a system from a model and noisy measurements. It alternates two steps: predict with the model, which increases the uncertainty, and update with the measurement, which reduces it. The gain is the uncertainty of the prediction divided by the total uncertainty, so whoever is more reliable gets more weight.\n\nFor linear systems with Gaussian noise it is optimal, and it runs recursively with constant memory. It is used for navigation, tracking and sensor fusion. In practice the noise settings matter most, and I check them by looking at the innovations, which must be white and of the predicted size.",
+"more": [
+[
+"How do you deal with a sensor bias?",
+"Add it as an extra state that changes slowly. The filter learns it as long as another sensor makes it visible."
+],
+[
+"EKF, UKF or particles?",
+"EKF linearises, UKF sends a few chosen points through the function, particle filters take thousands and handle several hypotheses."
+],
+[
+"What is the steady-state gain?",
+"With constant A, Q, R the gain converges, so it can be computed beforehand from a Riccati equation."
+]
+]
+}
+}

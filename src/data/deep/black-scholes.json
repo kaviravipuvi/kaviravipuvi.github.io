@@ -1,0 +1,122 @@
+{
+"problem": "With two possible prices an option was easy: replicate. But a real share can land *anywhere*, and it moves in every second. With a million possible ends one needs a million equations?\n\n1973, Fischer Black and Myron Scholes: do not replicate for the whole year, but only for the **next moment**. In a moment nearly nothing happens. Hold just enough shares that the small movement cancels. Then adjust. If the risk is gone at each moment, it is gone in total.",
+"hand": {
+"title": "Share 100, strike 100, 1 year, volatility 20%, interest 5%.",
+"rows": [
+[
+"$d_1 = \\dfrac{\\ln(S/K) + (r + \\sigma^2/2)T}{\\sigma\\sqrt T}$.",
+"$(0 + 0.07)/0.2 = 0.35$",
+""
+],
+[
+"$d_2 = d_1 - \\sigma\\sqrt T$.",
+"$0.15$",
+""
+],
+[
+"$N(d_1), N(d_2)$.",
+"$0.6368,\\; 0.5596$",
+"From the table of the bell."
+],
+[
+"Share part.",
+"$100 \\times 0.6368 = 63.68$",
+"So many shares does the replica hold."
+],
+[
+"Debt.",
+"$100e^{-0.05} \\times 0.5596 = 53.23$",
+""
+],
+[
+"Call.",
+"$10.45$",
+""
+],
+[
+"Rule of thumb without interest: $0.4\\,S\\sigma\\sqrt T$.",
+"$8.0$",
+"Exact $7.97$. Useful in your head."
+]
+]
+},
+"derive": {
+"title": "The equation in five lines.",
+"rows": [
+[
+"$$dV = V_t\\,dt + V_S\\,dS + \\tfrac12V_{SS}\\sigma^2S^2dt$$",
+"Itô for the option value V(S, t)."
+],
+[
+"$$\\Pi = V - \\Delta S, \\quad \\Delta = V_S$$",
+"Own the option, sell Δ shares short. Then the $dS$ cancels: **no random part left**."
+],
+[
+"$$d\\Pi = \\left(V_t + \\tfrac12\\sigma^2S^2V_{SS}\\right)dt$$",
+"The portfolio is riskless for a moment."
+],
+[
+"$$d\\Pi = r\\,\\Pi\\,dt$$",
+"So it may earn only interest. Otherwise free money."
+],
+[
+"$$V_t + \\tfrac12\\sigma^2S^2V_{SS} + rSV_S - rV = 0$$",
+"Black-Scholes. Notice: the expected growth μ has vanished. And it is a heat equation that runs backwards."
+]
+]
+},
+"plot": "Left: the price of a call as time runs out melts onto the bent line. Right: in real markets each strike has its own volatility. The model says it should be one flat line.",
+"breaks": [
+[
+"Volatility is not constant",
+"Smile: each strike has another σ",
+"Local or stochastic volatility"
+],
+[
+"Jumps",
+"Hedge fails overnight",
+"Buy options as protection"
+],
+[
+"Trading costs",
+"Adjusting every second ruins you",
+"Hedge in bands"
+],
+[
+"American put, barriers",
+"No formula",
+"Tree, finite differences, Monte Carlo"
+]
+],
+"beliefs": [
+[
+"The formula predicts the right price.",
+"Traders use it the other way round: price in, volatility out. It is a *language* for quoting."
+],
+[
+"A higher expected growth makes the call dearer.",
+"μ does not occur. It sits in the share price already."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.optimize import brentq\nfrom scipy.stats import norm\ndef call(S, K, T, r, s): d = (np.log(S / K) + (r + s * s / 2) * T) / (s * T**.5); return S * norm.cdf(d) - K * np.exp(-r * T) * norm.cdf(d - s * T**.5)\ndef tree(S, K, T, r, s, n, put=False, early=False):\n    u = np.exp(s * (T / n)**.5); q = (np.exp(r * T / n) - 1 / u) / (u - 1 / u); P = S * u ** np.arange(n, -n - 1, -2.); pay = lambda P: np.maximum(K - P if put else P - K, 0); V = pay(P)\n    for i in range(n, 0, -1): P = P[:-1] / u; V = np.exp(-r * T / n) * (q * V[:-1] + (1 - q) * V[1:]); V = np.maximum(V, pay(P)) if early else V\n    return V[0]\nz = np.random.default_rng(0).normal(size=400_000); ST = 100 * np.exp(.03 + .2 * np.r_[z, -z]); mc = np.exp(-.05) * np.maximum(ST - 100, 0)\nprint(f\"formula {call(100, 100, 1, .05, .2):.3f} | tree {tree(100, 100, 1, .05, .2, 500):.3f} | simulation {mc.mean():.3f}\")\nprint(f\"put: European {tree(100, 100, 1, .05, .2, 500, True):.2f}, American {tree(100, 100, 1, .05, .2, 500, True, True):.2f}\")\nprint(\"market price 12 means a volatility of\", f\"{brentq(lambda s: call(100, 100, 1, .05, s) - 12, .01, 2):.1%}\")",
+"out": "formula 10.451 | tree 10.447 | simulation 10.468\nput: European 5.57, American 6.09\nmarket price 12 means a volatility of 24.1%"
+},
+"say": {
+"text": "Black-Scholes gives the price of a European option if the share follows a geometric Brownian motion with constant volatility. The idea is dynamic hedging: holding delta shares against the option removes the risk for a moment, so the portfolio must earn the riskless rate, and that gives a differential equation whose solution is the formula.\n\nThe expected return of the share does not appear. The only unknown is volatility. In practice one reads the implied volatility from market prices, and it varies with strike and maturity, the smile, which shows that the assumptions are violated: tails are fatter, and volatility changes.",
+"more": [
+[
+"What do $N(d_1)$ and $N(d_2)$ mean?",
+"$N(d_2)$ is the risk-neutral probability of exercise. $N(d_1)$ is the delta, the number of shares in the hedge."
+],
+[
+"Why the skew in share indices?",
+"Investors buy protection against crashes, and volatility rises when prices fall."
+],
+[
+"What do you use for path-dependent options?",
+"Monte Carlo for average price options, trees or finite differences for early exercise."
+]
+]
+}
+}

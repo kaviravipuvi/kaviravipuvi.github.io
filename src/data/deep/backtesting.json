@@ -1,0 +1,117 @@
+{
+"problem": "Monday: an idea. Back-test over ten years: 8% a year. Hm. Other window: 11%. Without Fridays: 14%. Only above the 50-day line: 19%! Friday: **a brilliant strategy.** Next year: −4%.\n\nYou did not cheat. You only tried 200 variants and kept the best. In 200 series of coin tosses there is also one with a wonderful run. How do you tell a discovery from the luckiest coin?",
+"hand": {
+"title": "5 years of daily data. The best of 200 variants has a Sharpe ratio of 1.3.",
+"rows": [
+[
+"Spread of an estimated Sharpe ratio over 5 years.",
+"$1/\\sqrt 5 = 0.45$",
+""
+],
+[
+"z of the winner, as if it were the only one.",
+"$1.3/0.45 = 2.9$, p = 0.002",
+"\"Highly significant!\""
+],
+[
+"What does the best of 200 worthless ones show?",
+"$\\approx 2.75 \\times 0.45 = 1.23$",
+"Practically the same."
+],
+[
+"Chance that at least one of 200 reaches 1.3 by luck.",
+"$1 - 0.998^{200} \\approx 32\\%$",
+""
+],
+[
+"Costs: trades every day, 0.1% each.",
+"$252 \\times 0.1\\% = 25\\%$ a year!",
+"Most miracles die here."
+],
+[
+"With 5% volatility a year and 25% costs?",
+"Dead",
+"With weekly trading 5%."
+]
+]
+},
+"derive": {
+"title": "How large must the Sharpe ratio be after N tries?",
+"rows": [
+[
+"$$\\widehat{SR} \\sim N(SR, 1/T)$$",
+"T in years. The estimate wobbles a lot."
+],
+[
+"$$\\mathbb{E}\\max_{i \\le N}Z_i \\approx \\sqrt{2\\ln N}$$",
+"The largest of N random numbers."
+],
+[
+"$$SR_{min} \\approx \\sqrt{\\frac{2\\ln N}{T}}$$",
+"So this much you get for nothing."
+],
+[
+"$$N = 200,\\; T = 5: \\; 1.46$$",
+"(A rough upper estimate. Exactly 1.23.)"
+],
+[
+"$$T_{min} \\approx \\frac{2\\ln N}{SR^2}$$",
+"The other way round: with 45 tries, 5 years of data already produce a worthless \"Sharpe 1\"."
+]
+]
+},
+"plot": "200 strategies without any value. Left: the best looks wonderful until the first test day. Right: the more you try, the better the best looks.",
+"breaks": [
+[
+"Closing price used for a trade at the close",
+"Looks into the future",
+"Trade at the next open"
+],
+[
+"Only today's index members",
+"The dead are missing",
+"Survivorship-free data"
+],
+[
+"Prices without spread and impact",
+"Profit exists only on paper",
+"Conservative costs"
+],
+[
+"Market changes",
+"Yesterday's edge is gone",
+"Small start, limits, watch decay"
+]
+],
+"beliefs": [
+[
+"A long back-test is proof.",
+"It proves that the rule *fits* the past. What counts is how many rules were tried, and why this one should work."
+],
+[
+"Out-of-sample means safe.",
+"Only the first time. After the tenth look it is training data."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.stats import norm, skew, kurtosis\nrng = np.random.default_rng(1); D = 252 * 5; mkt = rng.normal(.0003, .01, D); price = np.cumsum(mkt)          # one market, no hidden pattern\nR, names = [], []\nfor a in range(2, 40, 2):\n    for b in range(a + 5, 220, 7):\n        ma = lambda n: np.convolve(price, np.ones(n) / n)[:D]; pos = np.sign(ma(a) - ma(b)); pos[:b] = 0\n        r = np.r_[0, pos[:-1] * mkt[1:]] - .0005 * abs(np.diff(pos, prepend=0)); R.append(r); names.append((a, b))      # yesterday's signal, costs included\nR = np.array(R); sr = R.mean(1) / R.std(1); i = sr.argmax(); x = R[i]; e = .5772\nlucky = sr.std() * ((1 - e) * norm.ppf(1 - 1 / len(sr)) + e * norm.ppf(1 - 1 / (len(sr) * np.e)))                          # what the best of N shows by luck\ndsr = norm.cdf((sr[i] - lucky) * (D - 1)**.5 / (1 - skew(x) * sr[i] + kurtosis(x, fisher=False) / 4 * sr[i]**2)**.5)\nprint(f\"{len(sr)} rules, best {names[i]}: Sharpe {sr[i] * 252**.5:.2f}, alone it would have p = {norm.sf(sr[i] * D**.5):.3f}\")\nprint(f\"luck alone would show {lucky * 252**.5:.2f}. Chance that it is real (deflated Sharpe): {dsr:.0%}\")",
+"out": "538 rules, best (6, 123): Sharpe 0.74, alone it would have p = 0.048\nluck alone would show 0.55. Chance that it is real (deflated Sharpe): 66%"
+},
+"say": {
+"text": "A back-test simulates a strategy on past data. It is easily fooled. The three classic errors are look-ahead, survivorship and ignoring costs. The subtler one is multiple testing: if I try 200 variants, the best looks excellent even if none works.\n\nSo I start with an economic reason, count all my tries, and correct for them, for example with the deflated Sharpe ratio. I test walk-forward, with purging and an embargo between training and test, and with conservative costs. Then comes paper trading and a small amount of real money. A live Sharpe of half the back-test is a good result.",
+"more": [
+[
+"What is purging?",
+"Removing training rows whose labels overlap in time with the test period."
+],
+[
+"What does the deflated Sharpe ratio correct?",
+"The number of trials, the length of the sample, skewness and fat tails."
+],
+[
+"How do you notice that a strategy has died?",
+"Compare live results with the *distribution* of the back-test. A drawdown beyond what was plausible means stop and look for the cause."
+]
+]
+}
+}

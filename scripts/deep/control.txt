@@ -1,0 +1,398 @@
+@@ pid
+W A drone should hover at 6 metres. Thrust full on: it shoots up. Off: it crashes. On below 6, off above 6: it trembles up and down for ever, like an old fridge. **All or nothing never comes to rest.**
+
+So rather "far below: much, a little below: little". Better. Only: at exactly 6 metres the error is 0, so the thrust is 0, and the drone falls. It needs an error in order to stay up at all! What is missing? Something that *remembers* that it has been too low for a while. And something that brakes in time.
+H Target 10, now 7. Last measurement (0.5 s ago) 6. Sum of errors so far 4. $K_p = 2, K_i = 0.5, K_d = 1$.
+- Error. || $e = 3$ ||
+- P: now. || $2 \times 3 = 6$ ||
+- I: before. Sum $4 + 3 \times 0.5 = 5.5$. || $0.5 \times 5.5 = 2.75$ ||
+- D: speed of the *measurement* is $(7 - 6)/0.5 = 2$. || $-1 \times 2 = -2$ || It is already approaching fast, so brake.
+- Output. || $6 + 2.75 - 2 = 6.75$ ||
+- The motor can give at most 5. || Output 5, and do *not* go on adding to the sum || Anti-windup.
+- Once at rest on the target: P = 0, D = 0. Who holds it up? || Only I || It has learned the weight.
+D Why do exactly these three do it?
+- $$m\ddot y = u - mg$$ || The drone: force makes *acceleration*, not height.
+- $$u = K_pe: \; m\ddot e + K_pe = mg$$ || P alone is a spring: swings for ever, round a point that is too low by $mg/K_p$.
+- $$+ K_d\dot e: \; m\ddot e + K_d\dot e + K_pe = mg$$ || D is a damper. The swinging dies, the gap stays.
+- $$+ K_i\textstyle\int e: \; m\dddot e + K_d\ddot e + K_p\dot e + K_ie = 0$$ || Differentiate once: the constant g is **gone**. In the end e = 0.
+- $$K_dK_p > mK_i$$ || Price: a third derivative. Too much I, and it swings itself to death (Routh-Hurwitz).
+X
+- Motor at its limit || I runs full, large overshoot || Anti-windup
+- Noisy sensor || D trembles, motor gets hot || Filter, small $K_d$
+- Long dead time || Unstable at the slightest gain || Smith predictor, MPC
+- Several quantities linked || Controllers fight each other || Decouple, LQR, MPC
+N
+- PID is outdated. || Over 90% of industrial controllers are PID or only PI. If it works, nobody replaces it.
+- One needs a model of the system. || No, and that is its charm. With a model, however, one finds good settings faster.
+P
+```
+import numpy as np
+class PID:
+    def __init__(s, kp, ki, kd, lo, hi, dt, tau=.1): s.__dict__.update(kp=kp, ki=ki, kd=kd, lo=lo, hi=hi, dt=dt, a=dt / (tau + dt), I=0., d=0., y=None)
+    def __call__(s, target, y):
+        e = target - y; s.d += s.a * ((0 if s.y is None else (y - s.y) / s.dt) - s.d); s.y = y         # filtered speed of the measurement
+        u = s.kp * e + s.I - s.kd * s.d; out = min(max(u, s.lo), s.hi)
+        s.I += s.dt * (s.ki * e + (out - u) / .5)                                                      # back-calculation against windup
+        return out
+def oven(c, minutes=120, dt=.1, delay=20):                       # heats slowly, 2 minutes of dead time
+    T, q, log = 20., [0.] * delay, []
+    for k in range(int(minutes / dt)): q.append(c(180, T)); T += dt * (-(T - 20) / 25 + q.pop(0) * 12); log.append(T)
+    x = np.array(log); off = np.where(abs(x - 180) > 2)[0]
+    return f"ends at {x[-1]:5.1f} °C, overshoot {max(x.max() - 180, 0):4.1f}, within 2 °C after {'never' if off[-1] == len(x) - 1 else f'{(off[-1] + 1) * dt:.0f} min'}"
+class OnOff:
+    def __call__(s, r, y): return 1. * (y < r)
+print("on/off:    ", oven(OnOff())); print("P only:    ", oven(PID(.03, 0, 0, 0, 1, .1)), "<- never arrives")
+print("PID tuned: ", oven(PID(.03, .0012, .03, 0, 1, .1)))
+```
+I A PID controller computes its output from the error in three ways. P reacts to the present error, I to the accumulated past, D to the trend. P alone leaves a steady offset under a constant load, I removes it, and D adds damping.
+
+In practice the details decide: limit the integral when the actuator saturates, take the derivative of the measurement and not of the error, and filter it. I tune with a step test or a simple model, first P, then I, and D only if needed. For long dead times, constraints or strongly coupled variables I would go to MPC.
+- How do you tune without a model? || Raise P until it swings steadily, note gain and period, and use the Ziegler-Nichols table as a start, then soften it.
+- What is cascade control? || An inner fast loop (current, flow) inside an outer slow one (temperature). Disturbances are removed before they reach the outside.
+- What does feedforward add? || It reacts to measured disturbances before an error appears, for example outside temperature in heating.
+C
+```
+near(2*3 + .5*5.5 - 2, 6.75)
+```
+@@ mpc
+W From 5 pm electricity is five times as expensive. A thermostat does not know that. It waits until it is too warm, at 5:30 pm, and then switches on the cooling at the worst moment. A clever person cools *beforehand*, at 3 pm, as far as is comfortable, and lets the room coast.
+
+No setting of a thermostat can do that, since it only reacts. You need something that **looks ahead**, knows the limits, and calculates. And that admits an hour later that the forecast was wrong.
+H Battery: 1 kWh, now empty. Prices of the next three hours: 2, 1, 5. In each hour ±1 kWh is possible. At the end it may be empty.
+- Plan with horizon 1. || Do nothing || It sees no future in which to sell.
+- Horizon 3: all options. || Buy at 1, sell at 5: profit $4$ || Buy at 2, sell at 5: 3.
+- First step of the plan. || Wait || Only this is carried out.
+- An hour later the forecast says: 1, 1.5. || Buy at 1, sell at 1.5: $0.5$ ||
+- With 20% losses. || $0.8 \times 1.5 - 1 = 0.2$ || Still just worth it.
+- Number of plans for 24 hours and 3 options. || $3^{24} = 2.8 \times 10^{11}$ || So do not try out. Linear program.
+D When is throwing away the plan stable?
+- $$V_N(x) = \min\sum_{k=0}^{N-1}\ell(x_k, u_k) + V_f(x_N)$$ || Cost of the best plan from here.
+- $$\text{next hour}: \text{ use the rest of the old plan}$$ || It is still allowed, and one step is missing at the end.
+- $$V_f(f(x, u)) + \ell(x, u) \le V_f(x)$$ || If the final value is chosen so that one more step never costs more than it gives ...
+- $$V_N(x_{k+1}) \le V_N(x_k) - \ell(x_k, u_k)$$ || ... then the best cost falls with every hour.
+- $$\Rightarrow \text{ stable}$$ || It cannot run away. Without $V_f$, a horizon that is long enough usually does it as well.
+X
+- Forecast wrong || Drives into the limit || Safety margin, scenarios
+- No allowed plan exists || Solver gives up, no command || Soft limits
+- Model has aged || Systematically off || Estimate the error as an extra state
+- Solver too slow || Command comes late || Shorter horizon, warm start, learned policy
+N
+- A good plan needs a perfect forecast. || It needs a *new* one often enough. Feedback forgives a lot.
+- MPC is an algorithm. || It is a principle. Behind it may be an LP, a QP, a nonlinear solver or sampling.
+P
+```
+import numpy as np
+from scipy.optimize import linprog
+rng = np.random.default_rng(0); H = 24 * 14; h = np.arange(H + 48)
+price = 60 + 35 * np.sin((h - 13) / 24 * 2 * np.pi) + 25 * np.sin((h - 5) / 12 * 2 * np.pi) + 12 * np.convolve(rng.normal(size=H + 48), np.ones(6) / 6**.5, "same")
+def plan(p, level, cap=4, eff=.92, end=0.):                       # buy c, sell d, at most 1 MWh an hour
+    n = len(p); L = np.tril(np.ones((n, n))); A = np.block([[eff * L, -L / eff], [-eff * L, L / eff]]); b = np.r_[np.full(n, cap - level), np.full(n, level)]
+    x = linprog(np.r_[p - end * eff, -p + end / eff], A, b, bounds=(0, 1)).x; return x[0], x[n]
+def run(N, noise, end=0.):
+    level = money = 0.
+    for t in range(H):
+        f = price[t:t + N] + noise * np.sqrt(np.arange(N)) * rng.normal(size=N)      # the forecast gets worse further ahead
+        c, d = plan(f, level, end=end); money += price[t] * (d - c); level = min(max(level + .92 * c - d / .92, 0), 4)
+    return money
+best = run(36, 0)
+for N, noise, end, name in ((4, 5, 0, "4 hours, forecast"), (4, 5, 60, "4 hours + value of what is left"), (24, 5, 0, "24 hours, forecast"), (24, 0, 0, "24 hours, perfect")): print(f"{name:32}: {run(N, noise, end) / best:.0%} of the best possible")
+```
+I Model predictive control solves an optimisation problem at every step: with a model and forecasts it finds the best sequence of actions over a horizon, within all constraints, applies only the first one, then measures and plans again. That repetition turns open-loop planning into feedback.
+
+Its strengths are constraints, forecasts and several coupled variables, which a PID cannot handle. It needs a reasonable model and a solver that is fast enough. I pay attention to the horizon and the terminal cost, use soft constraints so that there is always a solution, and estimate model errors to avoid a steady offset.
+- MPC or reinforcement learning? || MPC if a decent model and hard limits exist. Reinforcement learning if the model is poor or too slow but a simulator is cheap. A learned final value inside a short MPC combines both.
+- How do you handle uncertain forecasts? || Tighten the limits, plan for several scenarios with a common first step, or chance constraints.
+- What does economic MPC mean? || It minimises real costs directly instead of the distance to a set point.
+C
+```
+near(.8*1.5 - 1, .2); near(3**24/1e11, 2.82)
+```
+@@ transfer-functions
+W You have an amplifier, a car, a building. You want to know what it does with *any* input: music, cobbles, an earthquake. Try all of them? There are infinitely many. But every sound consists of pure tones. If you know what the system does to each **single tone**, you know everything.
+
+And with a tone something nice happens: a linear system cannot change it, only make it louder or softer and delay it. Two numbers for each pitch. That fits on one sheet.
+H Low-pass $G(s) = \dfrac{1}{1 + 0.1s}$ (a sluggish thermometer, 0.1 s).
+- Slow, $\omega = 1$: $\lvert G\rvert$. || $1/\sqrt{1 + 0.01} = 0.995$ || Passes.
+- $\omega = 10$. || $1/\sqrt 2 = 0.707$, $-45°$ || The corner: −3 dB.
+- $\omega = 100$. || $1/\sqrt{101} = 0.0995$, $-84°$ || Ten times faster, ten times smaller.
+- Two in a row at $\omega = 10$. || $0.5$, $-90°$ || Gains multiply, angles add.
+- Feedback with $K = 9$: $\dfrac{9G}{1 + 9G}$. || $\dfrac{0.9}{1 + 0.01s}$ || Ten times as fast! And 10% too low: P without I.
+- In decibels: factor 0.1. || $20\log_{10}0.1 = -20$ dB ||
+D When does feedback turn against itself?
+- $$y = CG(r - y)$$ || The output is fed back and subtracted.
+- $$T = \frac{CG}{1 + CG}$$ || Solve for y/r.
+- $$CG = -1 \Rightarrow T = \infty$$ || The critical point: loop gain 1 *and* half a turn of delay. Then minus becomes plus, and it feeds itself.
+- $$\text{phase margin} = 180° + \angle CG \text{ where } \lvert CG\rvert = 1$$ || How far away from that? 60° is comfortable, 20° swings for long.
+- $$\int_0^\infty\ln\lvert S(i\omega)\rvert\,d\omega = 0$$ || And there is no free lunch (Bode): what you suppress at one frequency comes back at another. Like pushing on a waterbed.
+X
+- Dead time || Phase falls without end || Lower the gain, predictor
+- Nonlinear: limits, friction || Two inputs do not add up || Describing function, simulation
+- Pole and zero cancel in the right half || Looks stable, blows up inside || Never cancel unstable poles
+N
+- More gain, better control. || Up to the margin. Beyond that it howls, like a microphone in front of its loudspeaker.
+- The transfer function describes the system completely. || Only what goes from input to output, and only when starting from rest. Hidden states it does not show.
+I A transfer function is the ratio of output to input in the Laplace domain for a linear, time-invariant system. Its poles tell about stability and speed, its frequency response tells how each sine is amplified and delayed. Systems in series multiply, and a feedback loop becomes CG over one plus CG.
+
+For design I look at the Bode plot of the open loop: high gain at low frequencies for accuracy, low gain at high ones against noise, and at the crossover 45 to 60 degrees of phase margin for robustness.
+- What do lead and lag do? || Lead adds phase near the crossover, like D: faster, more damping. Lag raises the gain at low frequencies, like I.
+- What is a non-minimum-phase zero? || A zero in the right half-plane: the system first reacts in the wrong direction, like a car reversing. It limits the speed fundamentally.
+- What does the Nyquist criterion say? || From how the open-loop curve circles −1 it reads off the stability of the closed loop.
+C
+```
+G = lambda w: 1/(1 + .1j*w); near(abs(G(1)), .995); near(abs(G(10)), .707); near(abs(G(100)), .0995, .0002); near(np.degrees(np.angle(G(100))), -84.3)
+```
+@@ state-space
+W A photo of a broom that leans to the left. Will it fall? Not decidable! It might be on its way *up*. A second photo a moment later, and you know. So the position is not enough. One also needs the speed. And the acceleration? No, that follows from the lean.
+
+**What is the least you must know, so that the past no longer matters?** This list is the state. Once you have it, everything else is a matrix.
+H Cart: position x, speed v, push u. $\ddot x = u$. Time step 0.1 s.
+- State. || $(x, v)$ ||
+- One step. || $x \leftarrow x + 0.1v$, $\;v \leftarrow v + 0.1u$ ||
+- Matrix. || $A = \begin{pmatrix} 1 & 0.1 \\ 0 & 1 \end{pmatrix}, \; B = \begin{pmatrix} 0 \\ 0.1 \end{pmatrix}$ ||
+- From $(1, 0)$ with $u = -2x - 3v$: push. || $-2$ → $(1.0,\; -0.2)$ ||
+- Next step. || $u = -2 + 0.6 = -1.4$ → $(0.98,\; -0.34)$ ||
+- Controllable? $[B, AB]$. || $\begin{pmatrix} 0 & 0.01 \\ 0.1 & 0.1 \end{pmatrix}$, det $= -0.001 \ne 0$ ✓ || One push steers both numbers.
+- Only v is measured. Can you find x? || $[C; CA] = \begin{pmatrix} 0 & 1 \\ 0 & 1 \end{pmatrix}$, rank 1 ✗ || No! From the speed one never learns where one started.
+D Why may you place the eigenvalues wherever you like?
+- $$\dot x = Ax + Bu, \quad u = -Kx$$ || Push proportional to the state.
+- $$\dot x = (A - BK)x$$ || A new system with a matrix of your choice, within limits.
+- $$\text{example}: A - BK = \begin{pmatrix} 0 & 1 \\ -k_1 & -k_2 \end{pmatrix}$$ || Cart: only the lower row can be influenced.
+- $$s^2 + k_2s + k_1$$ || But that is enough: the two numbers are precisely the coefficients of the characteristic equation. Any polynomial is possible.
+- $$[B, AB, \dots, A^{n-1}B] \text{ full rank}$$ || In general exactly if the system is controllable: then coordinates exist in which it looks like this.
+X
+- Eigenvalues chosen too far left || Enormous pushes, noise amplified || LQR, know the motor's limit
+- Motor saturates || Unstable system falls || Compute the safe region
+- States not measured || K cannot be applied || Observer, Kalman filter
+- Operating point changes || Linear model wrong || Gain scheduling, nonlinear MPC
+N
+- There is one correct state. || Many descriptions fit. $(x, v)$ or $(x + v, x - v)$ behave the same. The eigenvalues are what stays.
+- With enough feedback everything can be controlled. || Not what B does not reach.
+I A state-space model describes a system by the smallest set of variables that determine its future, and by first-order equations: x dot equals A x plus B u, y equals C x. It handles many inputs and outputs, initial conditions and internal behaviour, which a transfer function does not show.
+
+Stability can be read from the eigenvalues of A. With state feedback I can place them anywhere if the system is controllable. If I cannot measure all states, I estimate them with an observer, which works if the system is observable, and both parts can be designed separately.
+- What are controllability and observability? || Can the input move every state? Can the output reveal every state? They are dual to each other.
+- How do you get from a transfer function to state space? || For example the companion form. The poles become the eigenvalues, unless something cancels.
+- How do you discretise? || $A_d = e^{A\Delta t}$, exactly for constant inputs during the step.
+C
+```
+x, v = 1, 0
+for _ in range(2): u = -2*x - 3*v; x, v = x + .1*v, v + .1*u
+near(x, .98); near(v, -.34)
+```
+@@ kalman-filter
+W Two people estimate the length of a table. One: 2.00 m, and he is usually right to within 1 cm. The other: 2.06, within 3 cm. The average of 2.03? Then the sloppy one counts as much as the careful one. Only the good one? Then you throw information away.
+
+And now the table drives off. Between two measurements it moves, and you know roughly how. Then you have three sources: the last estimate, your knowledge of the motion, the new measurement. **How do you mix them so that nothing is wasted?**
+H Estimate 2.00 ± 0.01 and 2.06 ± 0.03 m. Then a train.
+- Weights: 1/variance. || $10{,}000$ and $1{,}111$ → $0.9 : 0.1$ ||
+- Mixed. || $2.00 + 0.1 \times 0.06 = 2.006$ ||
+- Its uncertainty. || $1/\sqrt{11{,}111} = 0.0095$ || Better than *each* alone.
+- Train: at 100 m ± 3, speed about 20 m/s, uncertainty of the motion 4 m a second. Predict. || $120$, variance $9 + 16 = 25$ → ±5 ||
+- GPS says 127 ± 5. Weight. || $K = \dfrac{25}{25 + 25} = 0.5$ ||
+- New estimate. || $120 + 0.5 \times 7 = 123.5$ ||
+- New variance. || $(1 - 0.5) \times 25 = 12.5$ → ±3.5 ||
+D Where does the gain come from?
+- $$\hat x = (1 - K)a + Kz$$ || Mix prediction a (variance P) and measurement z (variance R).
+- $$\mathrm{Var} = (1 - K)^2P + K^2R$$ || Independent errors.
+- $$\frac{d}{dK} = -2(1 - K)P + 2KR = 0$$ || Which K makes it smallest?
+- $$K = \frac{P}{P + R}$$ || Doubt in the prediction by total doubt. The formula with matrices is exactly this.
+- $$P_{new} = (1 - K)P = \left(\frac1P + \frac1R\right)^{-1}$$ || Certainties (1/variance) *add up*. Each measurement, however poor, helps a little.
+X
+- Q too small || Filter gets sure of itself and stops listening || Raise Q, check innovations
+- Outliers || One wild value tears it away || Gate, robust filter
+- Strongly nonlinear || EKF drifts off || UKF, particle filter
+- Measurement comes late || Applied to the wrong moment || Rewind, or put the delay into the state
+N
+- The filter smooths the data. || A smoother looks at both sides and lags. The Kalman filter uses a *model* and gives the best estimate *now*.
+- P tells how large the error is. || How large it believes it is. If the assumptions are wrong, it is dangerously sure.
+P
+```
+import numpy as np
+rng = np.random.default_rng(0); dt = .1; n = 1200; t = np.arange(n) * dt
+a = np.sin(t / 3); v = np.cumsum(a) * dt; x = np.cumsum(v) * dt                                      # a robot on a rail
+acc = a + .15 + rng.normal(0, .1, n); gps = np.where(np.arange(n) % 10 == 0, x + rng.normal(0, 2, n), np.nan); gps[600:750] = np.nan        # biased, fast / exact, slow / tunnel
+def fuse(bias, gate=4):
+    A = np.array([[1, dt, -dt**2 / 2], [0, 1, -dt], [0, 0, 1]]); B = np.array([dt**2 / 2, dt, 0]); m = np.zeros(3); P = np.diag([4, 1, .1 * bias + 1e-12]); Q = np.outer(B, B) * .1**2 + np.diag([0, 0, 1e-8 * bias]); out = []
+    for k in range(n):
+        m = A @ m + B * acc[k]; P = A @ P @ A.T + Q
+        if not np.isnan(gps[k]):
+            S = P[0, 0] + 4; e = gps[k] - m[0]
+            if e * e < gate**2 * S: K = P[:, 0] / S; m = m + K * e; P = P - np.outer(K, P[0])
+        out.append((m[0], P[0, 0]**.5))
+    return np.array(out), m[2]
+rms = lambda e: np.sqrt(np.mean(e[100:]**2)); dead = np.cumsum(np.cumsum(acc) * dt) * dt
+print(f"accelerometer alone: {rms(dead - x):7.1f} m | GPS alone: {np.sqrt(np.nanmean((gps - x)**2)):.1f} m, once a second")
+for b, name in ((0, "fused, bias ignored "), (1, "fused, bias estimated")): o, est = fuse(b); print(f"{name}: {rms(o[:, 0] - x):5.2f} m, in the tunnel up to {abs(o[600:750, 0] - x[600:750]).max():.1f} m, believes ±{2 * o[600:750, 1].max():.1f}" + (f", bias found {est:.2f}" if b else ""))
+```
+I A Kalman filter estimates the state of a system from a model and noisy measurements. It alternates two steps: predict with the model, which increases the uncertainty, and update with the measurement, which reduces it. The gain is the uncertainty of the prediction divided by the total uncertainty, so whoever is more reliable gets more weight.
+
+For linear systems with Gaussian noise it is optimal, and it runs recursively with constant memory. It is used for navigation, tracking and sensor fusion. In practice the noise settings matter most, and I check them by looking at the innovations, which must be white and of the predicted size.
+- How do you deal with a sensor bias? || Add it as an extra state that changes slowly. The filter learns it as long as another sensor makes it visible.
+- EKF, UKF or particles? || EKF linearises, UKF sends a few chosen points through the function, particle filters take thousands and handle several hypotheses.
+- What is the steady-state gain? || With constant A, Q, R the gain converges, so it can be computed beforehand from a Riccati equation.
+C
+```
+w = np.array([1/.0001, 1/.0009]); near(w[0]/w.sum(), .9); near(1/sqrt(w.sum()), .0095, .0001); near(120 + .5*7, 123.5)
+```
+@@ lqr
+W You may place the eigenvalues wherever you like. Wonderful. **Where?** Far to the left: fast, but the motor screams. Close to zero: gentle, but it takes for ever. With 2 states you can try. With 12, as in a helicopter? Nobody has a feeling for twelve complex numbers.
+
+But you do have a feeling for something else: "One metre off is as bad as 5 newtons of force." If you can say *that*, somebody else can calculate the rest.
+H One state: $x_{k+1} = x_k + u_k$, cost $\sum x^2 + u^2$. What is the best push?
+- With 1 step left: cost $x^2$ (the last one only counts). || $P_0 = 1$ ||
+- One step before: $x^2 + u^2 + P_0(x + u)^2$. Best u. || $u = -\dfrac{P_0}{1 + P_0}x = -0.5x$ ||
+- Cost from there. || $P_1 = 1 + \dfrac{P_0}{1 + P_0} = 1.5$ ||
+- Again. || $P_2 = 1 + 1.5/2.5 = 1.6$, $\;K = 0.6$ ||
+- Again. || $P_3 = 1 + 1.6/2.6 = 1.615$, $\;K = 0.615$ ||
+- Where does it end? $P = 1 + \dfrac{P}{1 + P}$. || $P^2 - P - 1 = 0 \Rightarrow P = 1.618$ || The golden ratio!
+- Best push for ever. || $u = -0.618x$ ||
+D Why is the best strategy a plain matrix?
+- $$V(x) = x^\top Px$$ || Guess: the cost from here is a bowl. (At the last step it is one.)
+- $$V(x) = \min_u\bigl[x^\top Qx + u^\top Ru + (Ax + Bu)^\top P(Ax + Bu)\bigr]$$ || Bellman: price now + the best afterwards.
+- $$\nabla_u = 0: \; u = -(R + B^\top PB)^{-1}B^\top PA\,x$$ || A parabola in u has its lowest point at a *linear* function of x.
+- $$V \text{ is a bowl again}$$ || Put it in: quadratic again. So the guess survives each step backwards.
+- $$P = Q + A^\top PA - A^\top PB(R + B^\top PB)^{-1}B^\top PA$$ || Riccati. Iterate until it stands still. It is value iteration, only with a matrix instead of a table.
+X
+- Limits of the motor || Ignored || MPC, or raise R
+- Model wrong || Tuned for a system that does not exist || Robustness check, integral action
+- Constant disturbance || Steady offset || Add the integral of the error as a state
+- State estimated instead of measured || Guarantees are gone || Check margins of LQG
+N
+- Q and R have a true value. || They are your wishes, translated. One tries, looks, and adjusts.
+- Optimal means good. || Optimal for *this* cost and *this* model.
+I LQR finds the best linear state feedback for a linear system and a quadratic cost that weighs errors against control effort. The solution comes from the Riccati equation, and the result is simply u equals minus K x. It handles many states and inputs at once, where placing poles by hand is hopeless.
+
+I choose the weights with Bryson's rule, one over the largest acceptable value squared, simulate, and adjust. It has good built-in robustness if all states are measured. It knows no limits, so for these I use MPC, whose terminal cost is often exactly the LQR solution.
+- How do you remove a steady offset? || Add the integral of the error to the state, and design LQR for the enlarged system.
+- How is it related to the Kalman filter? || It is the dual problem: the same Riccati equation with A and C transposed.
+- What does iLQR do? || For nonlinear systems: linearise along a path, solve LQR, improve the path, repeat.
+C
+```
+P = 1
+for want in (1.5, 1.6, 1.615): P = 1 + P/(1 + P); near(P, want, .001)
+near((1 + sqrt(5))/2, 1.618)
+```
+@@ merit-order
+W Power from wind costs nothing, from coal 70, from gas 100. The village needs a bit of each. What price is fair? "To each his cost" says the first. Then the wind farmer would earn nothing and never build again. "The average" says the second. Then gas makes a loss and switches off, and it gets dark.
+
+There seems to be only one price at which **everyone needed is willing to run**: that of the most expensive among them. It looks like a gift to the wind farmer. Is it one?
+H Demand 60 GW. Wind 30 (€0), coal 20 (€70), gas 25 (€100), backup 15 (€180).
+- Fill up from the cheapest. || $30 + 20 = 50$, $10$ missing → gas || Price €100.
+- Wind earns per hour. || $30 \times 100 =$ €3.0 million || (GW × €/MWh = thousand €.)
+- Coal above its cost. || $20 \times 30 =$ €0.6 million ||
+- Gas. || $10 \times 0 = 0$ || How does it ever pay for its building? From hours in which backup sets the price.
+- 10 GW more wind. || $40 + 20 = 60$ → price €70 ||
+- Consumers save. || $60 \times 30 =$ €1.8 million an hour ||
+- But existing wind now earns. || $30 \times 70 = 2.1$ instead of $3.0$ || Wind destroys its own price.
+D Why is the price of the last one *optimal* and not merely customary?
+- $$\min\sum c_iq_i \quad \text{with } \sum q_i = D, \; 0 \le q_i \le \bar q_i$$ || The village wants to be supplied as cheaply as possible.
+- $$L = \sum c_iq_i - \lambda\left(\sum q_i - D\right) + \dots$$ || Lagrange: λ is the price of the constraint "demand must be met".
+- $$c_i < \lambda: \text{ full}, \quad c_i > \lambda: \text{ off}, \quad c_i = \lambda: \text{ partly}$$ || The conditions say exactly: merit order.
+- $$\lambda = c_{\text{last}}$$ || So λ = what one more unit would cost.
+- $$\max_{q_i}(\lambda - c_i)q_i$$ || And if everyone looks only at his own profit at price λ, he does by himself what is best for all. That is why one uses *this* price.
+X
+- A supplier is indispensable || Dictates the price || Supervision, more competition
+- Line overloaded || One price is wrong || Zones or nodes with prices of their own
+- Starting up costs a lot || Cheapest per hour is not cheapest per day || Unit commitment, block bids
+- Almost only wind and sun || Price is 0 or extremely high || Capacity market, storage, flexible demand
+N
+- Pay-as-bid would be cheaper. || Then nobody bids his cost any more; everybody guesses the last price. Result: about the same bill, but the wrong plants run.
+- The high price goes to the gas plant. || It just covers its fuel. The rent goes to those who are cheaper.
+I In the merit order, power plants are sorted by their marginal cost and used from the cheapest upwards until demand is met. The last one needed sets the price for all. That is not a trick: it is the Lagrange multiplier of the least-cost dispatch, and at this price every plant voluntarily does the right thing.
+
+Plants with low running costs earn a margin that pays for their investment. More wind and solar push expensive plants out and lower the price, but they also lower their own revenue. Residual load, demand minus renewables, is therefore the best single predictor of the price.
+- Why are prices sometimes negative? || Stopping and restarting costs more, or support payments continue. So some pay to keep running.
+- How do CO₂ prices act? || They raise the marginal cost of coal more than that of gas, and at some level the two swap places.
+- What is missing money? || If prices are capped, peak plants cannot earn their fixed costs. Hence capacity markets.
+C
+```
+near(60*30/1000, 1.8); near(30*70/1000, 2.1)
+```
+@@ day-ahead-trading
+W You run a wind farm. Tomorrow at 2 pm you will produce "about 80 MWh". You must sell **today**. If tomorrow it is only 60, you owe 20 and must buy them, at whatever price. Sell only 60 to be safe? Then you give away 20 if the wind blows.
+
+"Sell what you expect" sounds sensible. It would be right if too much and too little were equally bad. They almost never are. So how much do you really bid?
+H Forecast: 60, 80 or 100 MWh, each 1/3. Day-ahead price 50. Shortage is bought at 90, surplus sold at 40.
+- Missing 1 MWh costs extra. || $90 - 50 = 40$ ||
+- 1 MWh too much costs. || $50 - 40 = 10$ ||
+- Bid 80 (the expectation). || $80 \times 50 = 4{,}000$; then $-20 \times 90,\; 0,\; +20 \times 40$ → average $-333$ || $3{,}667$
+- Bid 60. || $3{,}000 + \frac{0 + 800 + 1600}{3} = 3{,}800$ || **More**, although below the expectation.
+- Rule: bid the quantile. || $\dfrac{10}{10 + 40} = 20\%$ quantile → 60 ||
+- If shortage cost only 55. || $\dfrac{10}{15} = 67\%$ → 80 to 100 || Then bid high.
+D The newspaper seller's formula, in electricity.
+- $$\pi(q) = pq + s\,(X - q)^+ - b\,(q - X)^+$$ || Sell q ahead. Surplus at s, shortage at b.
+- $$\pi'(q) = p - s\,P(X > q) - b\,P(X < q)$$ || One more unit: earns p for certain, saves or costs later.
+- $$p - s(1 - F) - bF = 0$$ || Set to zero, with $F = P(X < q)$.
+- $$F(q^*) = \frac{p - s}{b - s}$$ || So the best bid is a *quantile* of the forecast. Not the mean!
+- $$\text{loss} = \text{pinball loss}$$ || And therefore one trains the forecasting model on this quantile, and not on the squared error.
+X
+- Point forecast only || No idea how much to hold back || Quantiles, ensembles
+- Spikes once a month || Average error looks fine, bill does not || Judge by money
+- Imbalance prices follow the weather that hits all || Shortage is dear exactly when *you* are short || Model both together
+- Portfolio too small || Errors do not offset || Pool with others
+N
+- The best forecast gives the most money. || Only if it is good where it counts, and if the bid takes the costs of both errors into account.
+- Intraday is for gamblers. || It is for repairing: the forecast one hour ahead is far better than that of the day before.
+P
+```
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingRegressor as GB
+rng = np.random.default_rng(0); n = 24 * 700; h = np.arange(n) % 24; day = np.arange(n) // 24
+smooth = lambda k: np.convolve(rng.normal(size=n + k), np.ones(k) / k**.5, "same")[:n]
+load = 55 + 10 * np.sin((h - 8) / 24 * 2 * np.pi) + 5 * np.sin((h - 5) / 12 * 2 * np.pi) - 6 * (day % 7 > 4) + 1.5 * smooth(24); wind = np.clip(14 + 9 * smooth(48), 0, 45); sun = np.clip(np.sin((h - 6) / 13 * np.pi), 0, None) * (h < 19) * np.clip(25 + 8 * smooth(24), 0, None)
+rest = load - wind - sun; price = 20 + 1.1 * rest + np.exp((rest - 45) / 5) * 4 + 4 * smooth(3); gas = 1 + .1 * smooth(24 * 30); price *= gas
+fc = lambda x, s: x + rng.normal(0, s, n)                                                                      # what is known at noon of the day before: forecasts
+lag = lambda k: np.r_[np.full(k, np.nan), price[:-k]]
+X = np.c_[h, day % 7, fc(load, 1), fc(wind, 2.5), fc(sun, 1.5), lag(48), lag(168), np.r_[np.full(48, 1.), gas[:-48]]]; X = np.c_[X, X[:, 2] - X[:, 3] - X[:, 4]]
+tr, te = slice(168, 24 * 500), slice(24 * 502, None); y = price
+naive = abs(y[te] - lag(168)[te]).mean(); m = GB(loss="absolute_error", max_iter=300, learning_rate=.05).fit(X[tr], y[tr]); p = m.predict(X[te])
+print(f"error: same hour last week {naive:.1f}, model {abs(y[te] - p).mean():.1f} €/MWh")
+lo, hi = (GB(loss="quantile", quantile=q, max_iter=200, learning_rate=.05).fit(X[tr], y[tr]).predict(X[te]) for q in (.1, .9)); print(f"80% range contains {np.mean((y[te] > lo) & (y[te] < hi)):.0%}")
+D = y[te].reshape(-1, 24); money = lambda F: np.mean([d[f.argmax()] * .88 - d[f.argmin()] for d, f in zip(D, F.reshape(-1, 24))])
+print(f"battery, share of the best possible profit: last week's pattern {money(lag(168)[te]) / money(D):.0%}, model {money(p) / money(D):.0%}")
+```
+I Electricity is mainly traded a day ahead in an auction, with one price per hour. Because forecasts change, positions are corrected on the intraday market until shortly before delivery, and what remains is settled at the imbalance price.
+
+To forecast day-ahead prices I use forecasts of demand, wind and solar, above all residual load, plus lagged prices, fuel and CO₂ prices and the calendar, strictly limited to what is known before the auction closes. For bidding, the mean is not enough: with asymmetric imbalance costs the best bid is a quantile of the production forecast. And I judge a model by the money earned, not only by its average error.
+- What are block bids? || Offers for several hours together, because a power station cannot start for a single hour.
+- How does a battery earn? || By spreads between hours, day-ahead and intraday, and by providing reserves. Best stacked together.
+- Why is MAPE unsuitable here? || Prices come close to zero or below it.
+C
+```
+r = lambda q, b=90: np.mean([50*q + 40*max(x-q, 0) - b*max(q-x, 0) for x in (60, 80, 100)]); near(r(80), 3666.7); near(r(60), 3800); near((50 - 40)/(90 - 40), .2)
+```
+@@ balancing-the-grid
+W A lamp is switched on in Chennai. In the same second somewhere a generator must deliver a little more. Not later, not "on average". Electricity cannot wait in the wires. And there are 1.4 billion people pressing switches, without telling anyone.
+
+Who does the coordination? No control centre could react quickly enough. The answer is wonderful: **the grid itself tells everyone**, through one single number that is the same in every socket.
+H Grid with 200 GW load, H = 5 s. A 1 GW plant fails. All plants together give 20 GW per hertz.
+- Missing share. || $1/200 = 0.5\%$ ||
+- How fast does the frequency fall at first? || $\dfrac{50}{2 \times 5} \times 0.005 = 0.025$ Hz per second ||
+- Where does primary control stop it? || $1/20 = 0.05$ Hz → $49.95$ || P leaves a gap, as always.
+- What does your clock do if it stays there for a day? || $0.05/50 \times 86{,}400 = 86$ s slow || That really happened in Europe in 2018.
+- Secondary control must deliver. || Exactly 1 GW → back to 50.00 || The I part.
+- The same in an island grid with 10 GW. || $10\%$ missing, $0.5$ Hz per second || Twenty times worse. Large grids are strong.
+D Where does the equation for the fall come from?
+- $$E = \tfrac12J\omega^2$$ || Energy in all rotating masses together.
+- $$\frac{dE}{dt} = J\omega\dot\omega = P_{gen} - P_{load}$$ || Whatever is missing is taken from there.
+- $$H = \frac{E}{S}$$ || Measured in seconds: for how long would the rotation alone feed the full load?
+- $$\frac{2HS}{f_0}\dot f = \Delta P$$ || Insert ($E = HS$, $\omega \propto f$).
+- $$\dot f = \frac{f_0}{2H}\cdot\frac{\Delta P}{S}$$ || Fall = missing share / inertia. Solar panels contribute no H, so the fall gets faster the greener the grid.
+X
+- Frequency falls too fast || Protection relays switch off more plants || Synthetic inertia, limit the largest unit
+- Everybody's inverter switches off at 50.2 Hz || Suddenly gigawatts missing || Staggered behaviour (learned in Germany)
+- Reserve is behind a full line || Exists, but cannot help || Reserve per region
+- Voltage, not frequency || Local collapse || Reactive power on site
+N
+- Balancing means averaging over the hour. || Every *second*. The quarter-hour is only for the bill.
+- Renewables make the grid unstable. || Without additional measures the reaction time gets shorter. Batteries react faster than any turbine and more than make up for it.
+I In an electricity grid, generation and consumption must match at every moment. Any imbalance changes the kinetic energy of the rotating machines and therefore the frequency. So frequency is a global signal that every plant can measure locally.
+
+Inertia determines how fast it falls, primary control stops the fall within seconds in proportion to the deviation, secondary control brings it back to 50 hertz within minutes, and tertiary reserves take over. With less rotating mass there is less time, so fast reserves from batteries and grid-forming inverters become more important. Whoever causes an imbalance pays the imbalance price.
+- How can heating and cooling help? || They can shift load by 15 to 30 minutes without anyone noticing, so aggregated they offer reserve.
+- What does N−1 mean? || The grid must survive the loss of any single element.
+- How do you size reserves? || For the largest single failure, plus the forecast errors of load, wind and solar at a chosen risk level.
+C
+```
+near(50/10*.005, .025); near(.05/50*86400, 86.4); near(50/10*.1, .5)
+```

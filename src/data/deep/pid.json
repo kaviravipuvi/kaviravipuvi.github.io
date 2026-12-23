@@ -1,0 +1,121 @@
+{
+"problem": "A drone should hover at 6 metres. Thrust full on: it shoots up. Off: it crashes. On below 6, off above 6: it trembles up and down for ever, like an old fridge. **All or nothing never comes to rest.**\n\nSo rather \"far below: much, a little below: little\". Better. Only: at exactly 6 metres the error is 0, so the thrust is 0, and the drone falls. It needs an error in order to stay up at all! What is missing? Something that *remembers* that it has been too low for a while. And something that brakes in time.",
+"hand": {
+"title": "Target 10, now 7. Last measurement (0.5 s ago) 6. Sum of errors so far 4. $K_p = 2, K_i = 0.5, K_d = 1$.",
+"rows": [
+[
+"Error.",
+"$e = 3$",
+""
+],
+[
+"P: now.",
+"$2 \\times 3 = 6$",
+""
+],
+[
+"I: before. Sum $4 + 3 \\times 0.5 = 5.5$.",
+"$0.5 \\times 5.5 = 2.75$",
+""
+],
+[
+"D: speed of the *measurement* is $(7 - 6)/0.5 = 2$.",
+"$-1 \\times 2 = -2$",
+"It is already approaching fast, so brake."
+],
+[
+"Output.",
+"$6 + 2.75 - 2 = 6.75$",
+""
+],
+[
+"The motor can give at most 5.",
+"Output 5, and do *not* go on adding to the sum",
+"Anti-windup."
+],
+[
+"Once at rest on the target: P = 0, D = 0. Who holds it up?",
+"Only I",
+"It has learned the weight."
+]
+]
+},
+"derive": {
+"title": "Why do exactly these three do it?",
+"rows": [
+[
+"$$m\\ddot y = u - mg$$",
+"The drone: force makes *acceleration*, not height."
+],
+[
+"$$u = K_pe: \\; m\\ddot e + K_pe = mg$$",
+"P alone is a spring: swings for ever, round a point that is too low by $mg/K_p$."
+],
+[
+"$$+ K_d\\dot e: \\; m\\ddot e + K_d\\dot e + K_pe = mg$$",
+"D is a damper. The swinging dies, the gap stays."
+],
+[
+"$$+ K_i\\textstyle\\int e: \\; m\\dddot e + K_d\\ddot e + K_p\\dot e + K_ie = 0$$",
+"Differentiate once: the constant g is **gone**. In the end e = 0."
+],
+[
+"$$K_dK_p > mK_i$$",
+"Price: a third derivative. Too much I, and it swings itself to death (Routh-Hurwitz)."
+]
+]
+},
+"breaks": [
+[
+"Motor at its limit",
+"I runs full, large overshoot",
+"Anti-windup"
+],
+[
+"Noisy sensor",
+"D trembles, motor gets hot",
+"Filter, small $K_d$"
+],
+[
+"Long dead time",
+"Unstable at the slightest gain",
+"Smith predictor, MPC"
+],
+[
+"Several quantities linked",
+"Controllers fight each other",
+"Decouple, LQR, MPC"
+]
+],
+"beliefs": [
+[
+"PID is outdated.",
+"Over 90% of industrial controllers are PID or only PI. If it works, nobody replaces it."
+],
+[
+"One needs a model of the system.",
+"No, and that is its charm. With a model, however, one finds good settings faster."
+]
+],
+"work": {
+"code": "import numpy as np\nclass PID:\n    def __init__(s, kp, ki, kd, lo, hi, dt, tau=.1): s.__dict__.update(kp=kp, ki=ki, kd=kd, lo=lo, hi=hi, dt=dt, a=dt / (tau + dt), I=0., d=0., y=None)\n    def __call__(s, target, y):\n        e = target - y; s.d += s.a * ((0 if s.y is None else (y - s.y) / s.dt) - s.d); s.y = y         # filtered speed of the measurement\n        u = s.kp * e + s.I - s.kd * s.d; out = min(max(u, s.lo), s.hi)\n        s.I += s.dt * (s.ki * e + (out - u) / .5)                                                      # back-calculation against windup\n        return out\ndef oven(c, minutes=120, dt=.1, delay=20):                       # heats slowly, 2 minutes of dead time\n    T, q, log = 20., [0.] * delay, []\n    for k in range(int(minutes / dt)): q.append(c(180, T)); T += dt * (-(T - 20) / 25 + q.pop(0) * 12); log.append(T)\n    x = np.array(log); off = np.where(abs(x - 180) > 2)[0]\n    return f\"ends at {x[-1]:5.1f} °C, overshoot {max(x.max() - 180, 0):4.1f}, within 2 °C after {'never' if off[-1] == len(x) - 1 else f'{(off[-1] + 1) * dt:.0f} min'}\"\nclass OnOff:\n    def __call__(s, r, y): return 1. * (y < r)\nprint(\"on/off:    \", oven(OnOff())); print(\"P only:    \", oven(PID(.03, 0, 0, 0, 1, .1)), \"<- never arrives\")\nprint(\"PID tuned: \", oven(PID(.03, .0012, .03, 0, 1, .1)))",
+"out": "on/off:     ends at 177.4 °C, overshoot 11.3, within 2 °C after never\nP only:     ends at  54.3 °C, overshoot  0.0, within 2 °C after never <- never arrives\nPID tuned:  ends at 179.0 °C, overshoot  0.0, within 2 °C after 104 min"
+},
+"say": {
+"text": "A PID controller computes its output from the error in three ways. P reacts to the present error, I to the accumulated past, D to the trend. P alone leaves a steady offset under a constant load, I removes it, and D adds damping.\n\nIn practice the details decide: limit the integral when the actuator saturates, take the derivative of the measurement and not of the error, and filter it. I tune with a step test or a simple model, first P, then I, and D only if needed. For long dead times, constraints or strongly coupled variables I would go to MPC.",
+"more": [
+[
+"How do you tune without a model?",
+"Raise P until it swings steadily, note gain and period, and use the Ziegler-Nichols table as a start, then soften it."
+],
+[
+"What is cascade control?",
+"An inner fast loop (current, flow) inside an outer slow one (temperature). Disturbances are removed before they reach the outside."
+],
+[
+"What does feedforward add?",
+"It reacts to measured disturbances before an error appears, for example outside temperature in heating."
+]
+]
+}
+}

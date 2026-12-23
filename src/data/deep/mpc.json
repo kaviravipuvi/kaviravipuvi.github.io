@@ -1,0 +1,116 @@
+{
+"problem": "From 5 pm electricity is five times as expensive. A thermostat does not know that. It waits until it is too warm, at 5:30 pm, and then switches on the cooling at the worst moment. A clever person cools *beforehand*, at 3 pm, as far as is comfortable, and lets the room coast.\n\nNo setting of a thermostat can do that, since it only reacts. You need something that **looks ahead**, knows the limits, and calculates. And that admits an hour later that the forecast was wrong.",
+"hand": {
+"title": "Battery: 1 kWh, now empty. Prices of the next three hours: 2, 1, 5. In each hour ±1 kWh is possible. At the end it may be empty.",
+"rows": [
+[
+"Plan with horizon 1.",
+"Do nothing",
+"It sees no future in which to sell."
+],
+[
+"Horizon 3: all options.",
+"Buy at 1, sell at 5: profit $4$",
+"Buy at 2, sell at 5: 3."
+],
+[
+"First step of the plan.",
+"Wait",
+"Only this is carried out."
+],
+[
+"An hour later the forecast says: 1, 1.5.",
+"Buy at 1, sell at 1.5: $0.5$",
+""
+],
+[
+"With 20% losses.",
+"$0.8 \\times 1.5 - 1 = 0.2$",
+"Still just worth it."
+],
+[
+"Number of plans for 24 hours and 3 options.",
+"$3^{24} = 2.8 \\times 10^{11}$",
+"So do not try out. Linear program."
+]
+]
+},
+"derive": {
+"title": "When is throwing away the plan stable?",
+"rows": [
+[
+"$$V_N(x) = \\min\\sum_{k=0}^{N-1}\\ell(x_k, u_k) + V_f(x_N)$$",
+"Cost of the best plan from here."
+],
+[
+"$$\\text{next hour}: \\text{ use the rest of the old plan}$$",
+"It is still allowed, and one step is missing at the end."
+],
+[
+"$$V_f(f(x, u)) + \\ell(x, u) \\le V_f(x)$$",
+"If the final value is chosen so that one more step never costs more than it gives ..."
+],
+[
+"$$V_N(x_{k+1}) \\le V_N(x_k) - \\ell(x_k, u_k)$$",
+"... then the best cost falls with every hour."
+],
+[
+"$$\\Rightarrow \\text{ stable}$$",
+"It cannot run away. Without $V_f$, a horizon that is long enough usually does it as well."
+]
+]
+},
+"breaks": [
+[
+"Forecast wrong",
+"Drives into the limit",
+"Safety margin, scenarios"
+],
+[
+"No allowed plan exists",
+"Solver gives up, no command",
+"Soft limits"
+],
+[
+"Model has aged",
+"Systematically off",
+"Estimate the error as an extra state"
+],
+[
+"Solver too slow",
+"Command comes late",
+"Shorter horizon, warm start, learned policy"
+]
+],
+"beliefs": [
+[
+"A good plan needs a perfect forecast.",
+"It needs a *new* one often enough. Feedback forgives a lot."
+],
+[
+"MPC is an algorithm.",
+"It is a principle. Behind it may be an LP, a QP, a nonlinear solver or sampling."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom scipy.optimize import linprog\nrng = np.random.default_rng(0); H = 24 * 14; h = np.arange(H + 48)\nprice = 60 + 35 * np.sin((h - 13) / 24 * 2 * np.pi) + 25 * np.sin((h - 5) / 12 * 2 * np.pi) + 12 * np.convolve(rng.normal(size=H + 48), np.ones(6) / 6**.5, \"same\")\ndef plan(p, level, cap=4, eff=.92, end=0.):                       # buy c, sell d, at most 1 MWh an hour\n    n = len(p); L = np.tril(np.ones((n, n))); A = np.block([[eff * L, -L / eff], [-eff * L, L / eff]]); b = np.r_[np.full(n, cap - level), np.full(n, level)]\n    x = linprog(np.r_[p - end * eff, -p + end / eff], A, b, bounds=(0, 1)).x; return x[0], x[n]\ndef run(N, noise, end=0.):\n    level = money = 0.\n    for t in range(H):\n        f = price[t:t + N] + noise * np.sqrt(np.arange(N)) * rng.normal(size=N)      # the forecast gets worse further ahead\n        c, d = plan(f, level, end=end); money += price[t] * (d - c); level = min(max(level + .92 * c - d / .92, 0), 4)\n    return money\nbest = run(36, 0)\nfor N, noise, end, name in ((4, 5, 0, \"4 hours, forecast\"), (4, 5, 60, \"4 hours + value of what is left\"), (24, 5, 0, \"24 hours, forecast\"), (24, 0, 0, \"24 hours, perfect\")): print(f\"{name:32}: {run(N, noise, end) / best:.0%} of the best possible\")",
+"out": "4 hours, forecast               : 77% of the best possible\n4 hours + value of what is left : 84% of the best possible\n24 hours, forecast              : 98% of the best possible\n24 hours, perfect               : 100% of the best possible"
+},
+"say": {
+"text": "Model predictive control solves an optimisation problem at every step: with a model and forecasts it finds the best sequence of actions over a horizon, within all constraints, applies only the first one, then measures and plans again. That repetition turns open-loop planning into feedback.\n\nIts strengths are constraints, forecasts and several coupled variables, which a PID cannot handle. It needs a reasonable model and a solver that is fast enough. I pay attention to the horizon and the terminal cost, use soft constraints so that there is always a solution, and estimate model errors to avoid a steady offset.",
+"more": [
+[
+"MPC or reinforcement learning?",
+"MPC if a decent model and hard limits exist. Reinforcement learning if the model is poor or too slow but a simulator is cheap. A learned final value inside a short MPC combines both."
+],
+[
+"How do you handle uncertain forecasts?",
+"Tighten the limits, plan for several scenarios with a common first step, or chance constraints."
+],
+[
+"What does economic MPC mean?",
+"It minimises real costs directly instead of the distance to a set point."
+]
+]
+}
+}
