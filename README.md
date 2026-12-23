@@ -12,6 +12,12 @@ A crash course in one place: one example per topic, a figure you can play with, 
 
 Put text that contains a colon in quotes.
 
+## Story lessons
+
+A lesson with an `ask:` line is a story lesson, such as `pid.mdx`. It has a drawing on top (`src/components/heroes/<lesson>.astro`), then `<Story fig="Pid">` with `<Step do={{ ... }}>` blocks. The figure stays in view and acts out each step. The last step has `free: 1`, which shows the controls.
+
+`tough:` holds the hard questions. Each has a `kind` (Maths, Why or Case), a question `q`, exactly three `hints` and a full solution `a`. Check every number before publishing. Progress is saved in the reader's browser.
+
 ## Figures
 
 Figures are in `src/components/figures` and can be used in a lesson by name, for example `<Coins />`. New ones should use `Fig` (title, controls, legend, explanation) and the helpers in `src/lib/fig.js`: `chart()` draws labelled axes and `legend()` fills in the legend. The maths behind them is in `src/lib/models.js`, and the classic datasets are in `src/data/classics.json`.

@@ -2,45 +2,49 @@
 import Fig from '../Fig.astro';
 import Slide from '../Slide.astro';
 ---
-<Fig name="pid" title="Hold a drone at a chosen height" box="0 0 640 380" alt="A drone and a chart of its height over time">
+<Fig name="pid" title="Hold the drone at 6 metres" box="0 0 640 400" alt="A drone and a chart of its height over time">
   <Fragment slot="controls">
-    <button class="btn plain" type="button" data-set="4,0,0">1. P only</button>
-    <button class="btn plain" type="button" data-set="8,0,4">2. Add D</button>
-    <button class="btn plain" type="button" data-set="8,4,4">3. Add I</button>
+    <Slide k="p" label="P" min={0} max={16} step={0.5} value={8} dp={1} />
+    <Slide k="i" label="I" min={0} max={10} step={0.5} value={4} dp={1} />
+    <Slide k="d" label="D" min={0} max={10} step={0.5} value={4} dp={1} />
     <button class="btn" type="button" data-gust>Push it down</button>
-    <button class="btn plain" type="button" data-pause></button>
-    <Slide k="p" label="P" min={0} max={16} step={0.5} value={4} dp={1} />
-    <Slide k="i" label="I" min={0} max={10} step={0.5} value={0} dp={1} />
-    <Slide k="d" label="D" min={0} max={10} step={0.5} value={0} dp={1} />
+    <button class="btn plain" type="button" data-drop>Drop it</button>
   </Fragment>
 </Fig>
 <script>
-  import { figure, controls, whileVisible, draggable, legend, path, text, seg, clamp, calm, C } from '../../lib/fig.js';
+  import { figure, controls, whileVisible, legend, story, path, text, seg, calm, C } from '../../lib/fig.js';
   import { newDrone, fly } from '../../lib/models.js';
   figure('pid', (el, $) => {
-    const Y = (m) => 322 - m * 28;
-    let s = newDrone(), log = [], on = !calm, spin = 0, acc = 0, target = 6;
-    legend(el, [['Height of the drone', C.main, 'line'], ['Target height (drag it)', C.gold, 'dash'], ['Thrust of the motors', 'rgb(245 189 79 / 0.55)', 'box']]);
-    const [v, set] = controls(el, () => draw());
+    const Y = (m) => 340 - m * 29, target = 6;
+    let s = newDrone(), log = [], spin = 0, acc = 0, n = 0, wait = 0, ground = false;
+    const [v, set] = controls(el, () => {});
+    const bar = (x, name, val, col) => { const h = Math.max(-70, Math.min(70, val * 2.9)); return `<rect x="${x}" y="${h > 0 ? 120 - h : 120}" width="24" height="${Math.abs(h)}" fill="${col}"/>` + text(x + 12, 208, name, 'text-anchor="middle" class="axis"'); };
     function draw() {
       const y = Y(s.y), blade = 18 * Math.abs(Math.cos(spin)) + 4;
-      let o = [0, 2, 4, 6, 8, 10].map((m) => seg(40, Y(m), 632, Y(m), C.line, 1) + text(32, Y(m) + 5, m, 'text-anchor="end"')).join('') + text(4, 18, 'Height (metres)', 'class="axis"');
-      o += seg(40, Y(0) + 14, 632, Y(0) + 14, C.grey, 2) + text(420, 372, 'Time: the last 10 seconds, newest on the right', 'text-anchor="middle" class="axis"');
-      o += `<path d="M76 ${y + 9}l9 ${s.u * 2.1}l9 ${-s.u * 2.1}zM134 ${y + 9}l9 ${s.u * 2.1}l9 ${-s.u * 2.1}z" fill="${C.gold}" opacity=".55"/><rect x="80" y="${y - 3}" width="68" height="7" fill="${C.main}"/><rect x="99" y="${y - 8}" width="30" height="20" rx="5" fill="${C.main}"/>`;
-      for (const x of [85, 143]) o += seg(x, y - 12, x, y, C.main, 4) + seg(x - blade, y - 13, x + blade, y - 13, C.ink, 3);
-      o += `<g data-drag="t" class="grab"><rect x="40" y="${Y(target) - 16}" width="592" height="32" fill="transparent"/>${seg(40, Y(target), 632, Y(target), C.gold, 3, 'stroke-dasharray="9 6"')}</g>`;
-      if (log.length > 1) o += `<path d="${path(log.map((h, i) => [220 + (i / 300) * 412, Y(h)]))}" fill="none" stroke="${C.main}" stroke-width="4" stroke-linejoin="round"/>`;
+      let o = [0, 2, 4, 6, 8, 10].map((m) => seg(40, Y(m), 520, Y(m), C.line, 1) + text(32, Y(m) + 5, m, 'text-anchor="end"')).join('') + text(4, 18, 'Height (metres)', 'class="axis"') + text(300, 392, 'Time (last 10 seconds)', 'text-anchor="middle" class="axis"');
+      o += seg(40, Y(target), 520, Y(target), C.gold, 3, 'stroke-dasharray="9 6"') + seg(40, Y(0) + 14, 520, Y(0) + 14, C.ink, 2);
+      o += `<path d="M76 ${y + 9}l9 ${s.u * 2}l9 ${-s.u * 2}zM134 ${y + 9}l9 ${s.u * 2}l9 ${-s.u * 2}z" fill="${C.gold}" opacity=".6"/><rect x="80" y="${y - 3}" width="68" height="7" fill="${C.ink}"/><rect x="99" y="${y - 9}" width="30" height="21" rx="6" fill="${C.main}"/>`;
+      for (const x of [85, 143]) o += seg(x, y - 12, x, y, C.ink, 4) + seg(x - blade, y - 13, x + blade, y - 13, C.ink, 3);
+      if (log.length > 1) o += `<path d="${path(log.map((h, i) => [175 + (i / 300) * 345, Y(h)]))}" fill="none" stroke="${C.main}" stroke-width="4" stroke-linejoin="round"/>`;
+      o += text(590, 32, 'Push from', 'text-anchor="middle" class="axis"') + bar(542, 'P', s.P, C.main) + bar(578, 'I', s.I, C.blue) + bar(614, 'D', s.D, C.purple) + seg(536, 120, 640, 120, C.ink, 1.5);
+      o += text(590, 250, 'thrust', 'text-anchor="middle"') + `<text x="590" y="280" text-anchor="middle" font-size="26" font-weight="700" fill="${C.ink}">${s.u.toFixed(1)}</text>` + text(590, 306, 'gravity 9.8', 'text-anchor="middle"');
       $('[data-main]').innerHTML = o;
-      const miss = target - s.y, still = Math.abs(s.v) < 0.05 && Math.abs(s.u - 9.8) < 0.15;
-      $('[data-says]').textContent = Math.abs(miss) < 0.06 && still ? `Holding exactly ${target} m. I now supplies ${s.I.toFixed(1)} of the 9.8 thrust needed to beat gravity.` : still && v.i === 0 && s.y > 0.1 ? `Stuck ${miss.toFixed(1)} m too low. P gives thrust only while there is an error, so some error must stay.` : `${s.y.toFixed(1)} m up, ${Math.abs(miss).toFixed(1)} m ${miss > 0 ? 'below' : 'above'} the target. Thrust: P ${s.P.toFixed(1)}, I ${s.I.toFixed(1)}, D ${s.D.toFixed(1)}.`;
-      $('[data-pause]').textContent = on ? 'Pause' : 'Play';
+      if (++n % 12 === 0) $('[data-says]').textContent = Math.abs(target - s.y) < 0.06 && Math.abs(s.v) < 0.05 ? 'Holding at 6 metres.' : `${Math.abs(target - s.y).toFixed(1)} metres ${s.y < target ? 'below' : 'above'} the target.`;
     }
+    legend(el, [['Height of the drone', C.main, 'line'], ['Target', C.gold, 'dash'], ['Air pushed down', C.gold, 'box']]);
     $('[data-says]').setAttribute('aria-live', 'off');
+    const fresh = () => { s = newDrone(); log = []; };
     $('[data-gust]').addEventListener('click', () => { s.v -= 7; });
-    $('[data-pause]').addEventListener('click', () => { on = !on; draw(); });
-    el.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => { b.dataset.set.split(',').forEach((n, i) => set('pid'[i], n)); s = newDrone(); log = []; draw(); }));
-    draggable($('[data-main]'), (_, x, y) => { target = clamp(Math.round((322 - y) / 14) / 2, 1, 9); draw(); });
-    whileVisible(el, (dt) => { if (!on) return; for (acc += dt; acc >= 0.01; acc -= 0.01) { fly(s, target, v); if ((spin = spin + 0.4) && Math.round(spin / 0.4) % 3 === 0) { log.push(s.y); if (log.length > 300) log.shift(); } } draw(); });
+    $('[data-drop]').addEventListener('click', fresh);
+    story(el, (a) => {
+      ground = !!a.wait; wait = 0;
+      if (a.k) a.k.forEach((g, i) => set('pid'[i], g));
+      if (a.settled) { fresh(); for (let i = 0; i < 3000; i++) fly(s, target, v); log = Array(300).fill(s.y); } else if (!a.keep) fresh();
+      if (a.push) setTimeout(() => { s.v -= 7; }, 900);
+      if (calm) { for (let i = 0; i < 900; i++) { if (!ground) fly(s, target, v); if (i % 3 === 0) { log.push(s.y); if (log.length > 300) log.shift(); } } }
+      draw();
+    });
+    whileVisible(el, (dt) => { if (calm && !el.classList.contains('free')) return; if (!ground) for (acc += dt; acc >= 0.01; acc -= 0.01) { fly(s, target, v); if (++wait % 3 === 0) { log.push(s.y); if (log.length > 300) log.shift(); } } spin += ground ? 0 : dt * 40; draw(); });
     draw();
   });
 </script>

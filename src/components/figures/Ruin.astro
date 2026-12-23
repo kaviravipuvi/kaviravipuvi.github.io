@@ -1,0 +1,42 @@
+---
+import Fig from '../Fig.astro';
+---
+<Fig name="ruin" title="Start with ₹500. Stop at ₹1,000 or at zero." alt="Many gamblers' money over time, ending at zero or at 1,000">
+  <Fragment slot="controls">
+    <label>Bet each time <select data-k="bet"><option value="500">₹500</option><option value="100" selected>₹100</option><option value="50">₹50</option><option value="20">₹20</option></select></label>
+    <label>Game <select data-k="game"><option value="fair">Fair coin</option><option value="wheel" selected>Roulette</option></select></label>
+    <button class="btn" type="button" data-go>Send 200 gamblers</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, whileVisible, chart, legend, story, path, seg, dot, text, calm, C } from '../../lib/fig.js';
+  figure('ruin', (el, $) => {
+    let walks = [], N, unit, p, speed, top, done = true, tick = 0;
+    const [v, set] = controls(el, () => {}), odds = (i, n, q) => (q === 0.5 ? i / n : (1 - ((1 - q) / q) ** i) / (1 - ((1 - q) / q) ** n));
+    function start(many, bet, game) {
+      unit = +bet; N = 1000 / unit; p = game === 'fair' ? 0.5 : 18 / 37;
+      top = Math.max(8, Math.round((N * N) / 4 * 2.6)); // time shown: about 2.6 times the average length
+      speed = Math.max(1, Math.round(top / 150));
+      walks = Array.from({ length: many }, () => ({ at: N / 2, log: [N / 2] })); done = false; tick = 0;
+      if (calm) while (!done) step();
+      draw();
+    }
+    function step() { let live = 0; for (const w of walks) if (w.at > 0 && w.at < N) { w.at += Math.random() < p ? 1 : -1; w.log.push(w.at); live++; } if (!live) done = true; }
+    function draw() {
+      const c = chart({ x: [0, top], y: [0, 1000], xl: 'Number of bets', yl: 'Money (₹)', xt: [0, Math.round(top / 2), top], yt: [0, 250, 500, 750, 1000], fx: (q) => q.toLocaleString('en-IN'), fy: (q) => q.toLocaleString('en-IN'), r: 118 });
+      const won = walks.filter((w) => w.at === N).length, lost = walks.filter((w) => w.at === 0).length, many = walks.length > 1, X1 = c.X(top);
+      let s = c.base + seg(58, c.Y(1000), X1, c.Y(1000), C.main, 3) + seg(58, c.Y(0), X1, c.Y(0), C.red, 3);
+      s += walks.map((w) => { const e = Math.max(1, Math.floor(w.log.length / 160)), pts = w.log.map((m, i) => [i, m]).filter(([i]) => i <= top && (i % e === 0 || i === w.log.length - 1)); return `<path d="${path(pts.map(([i, m]) => [c.X(i), c.Y(m * unit)]))}" fill="none" stroke="${w.at === 0 ? C.red : w.at === N ? C.main : C.grey}" stroke-width="${many ? 1.3 : 3.5}" opacity="${many ? 0.35 : 1}"/>`; }).join('');
+      if (!many && walks[0]) { const w = walks[0], i = Math.min(top, w.log.length - 1); s += dot(c.X(i), c.Y(w.at * unit), 9, C.ink); }
+      s += text(X1 + 10, c.Y(1000) + 5, many ? `${won} won` : 'Goal', 'class="axis"') + text(X1 + 10, c.Y(0) + 5, many ? `${lost} broke` : 'Broke', 'class="axis"');
+      $('[data-main]').innerHTML = s;
+      const th = odds(N / 2, N, p) * 100;
+      legend(el, [['Reached ₹1,000', C.main, 'line'], ['Went broke', C.red, 'line'], ['Still playing', C.grey, 'line']]);
+      $('[data-says]').textContent = walks.length ? `${won} won and ${lost} went broke${done ? '' : ' so far'}. Theory says ${th.toFixed(1)}% should win${done && many ? `, and ${((won / walks.length) * 100).toFixed(1)}% did` : ''}.` : '';
+    }
+    $('[data-go]').addEventListener('click', () => start(200, v.bet, v.game));
+    story(el, (a) => { set('bet', a.bet ?? 100); set('game', a.game ?? 'fair'); start(a.many ?? 1, a.bet ?? 100, a.game ?? 'fair'); });
+    whileVisible(el, (dt) => { if (done || (tick += dt) < (walks.length > 1 ? 0.03 : 0.28)) return; tick = 0; for (let i = 0; i < (walks.length > 1 ? speed : 1) && !done; i++) step(); draw(); });
+    start(1, 100, 'fair');
+  });
+</script>

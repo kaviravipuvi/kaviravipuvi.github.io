@@ -1,0 +1,136 @@
+---
+title: "Regularisation"
+ask: "Why make a model worse on purpose?"
+summary: "Let the weights grow freely and they will fit every accident in your data. So we charge rent for size."
+date: 2026-12-23
+remember:
+  - "Add a price for large weights: a bit more bias, much less variance."
+  - "Ridge (L2) shrinks all weights. Lasso (L1) can set some to exactly zero."
+  - "Scale your columns first, or the penalty is unfair."
+example: "Two weights start at (2.40, 1.00). Ridge with λ = 1 gives (1.25, 0.85). Lasso with λ = 2 gives (1.00, 0): one input is gone."
+source: "The picture of ellipses touching a circle or a diamond is from Robert Tibshirani's lasso paper (1996), and is used in Hastie, Tibshirani and Friedman, The Elements of Statistical Learning. The numbers here were made for this page."
+questions:
+  - q: "What is the difference between L1 and L2 regularisation?"
+    a: "L2 (ridge) penalises squared weights, shrinks all of them and keeps every input. L1 (lasso) penalises absolute weights and can set some to exactly zero, so it also selects inputs."
+  - q: "What happens to bias and variance as λ grows?"
+    a: "Bias rises and variance falls. The best λ is where their sum, the error on new data, is lowest."
+  - q: "Why should you scale inputs before regularising?"
+    a: "The penalty treats all weights alike, but the size of a weight depends on the units of its input. Without scaling, inputs in small units are penalised less for no good reason."
+tough:
+  - kind: Maths
+    q: "One weight, and the data alone wants $w = 3$. So you minimise $\\frac{1}{2}(w-3)^2$ plus a penalty.\n\nFind the best $w$ for **lasso**, $\\lambda|w|$, and for **ridge**, $\\frac{\\lambda}{2}w^2$. For which $\\lambda$ does each one reach **exactly zero**?"
+    hints:
+      - "For $w > 0$, the slope of $\\lambda|w|$ is always $\\lambda$. The slope of $\\frac{\\lambda}{2}w^2$ is $\\lambda w$. What happens to each near zero?"
+      - "Set the slopes to zero: $w - 3 + \\lambda = 0$ for lasso, and $w - 3 + \\lambda w = 0$ for ridge."
+      - "The lasso formula turns negative when $\\lambda > 3$. Would a negative $w$ make sense there?"
+    a: "**Lasso:** $w = 3 - \\lambda$, stopping at 0. With $\\lambda = 1$ it gives 2. It is **exactly zero for every $\\lambda \\ge 3$**.\n\n**Ridge:** $w = \\frac{3}{1 + \\lambda}$. With $\\lambda = 1$ it gives 1.5. It gets small but is **never zero** for any finite $\\lambda$.\n\nThe reason is the push near zero. Lasso pushes with a **constant** force $\\lambda$, however small $w$ is, so it can finish the job. The ridge push is $\\lambda w$, which fades as $w$ shrinks.\n\n**What a strong candidate adds:** lasso subtracts and ridge divides. So lasso hits small weights hardest in relative terms, while ridge takes the same percentage from all of them."
+  - kind: Maths
+    q: "You believe, before seeing data, that each weight comes from a normal distribution with mean 0 and **variance 0.5**. The noise in the data has **variance 4**.\n\nShow that the most probable weights are a ridge regression. Which $\\lambda$ should you use in $\\sum(y - xw)^2 + \\lambda w^2$?"
+    hints:
+      - "Most probable means: maximise likelihood × prior. Take the log, so the product becomes a sum."
+      - "The log of a normal density is $-\\frac{(\\text{distance})^2}{2 \\cdot \\text{variance}}$ plus a constant. Write both parts."
+      - "Multiply everything by $-2 \\cdot 4$, so that the first part becomes the plain sum of squares."
+    a: "Maximising the posterior is the same as minimising\n\n$$\\frac{\\sum(y - xw)^2}{2\\sigma^2} + \\frac{w^2}{2\\tau^2}$$\n\nMultiply by $2\\sigma^2$:\n\n$$\\sum(y - xw)^2 + \\frac{\\sigma^2}{\\tau^2}\\,w^2$$\n\nThat is ridge, with $\\lambda = \\sigma^2/\\tau^2 = 4/0.5 =$ **8**.\n\n**What a strong candidate reads from it:** noisy data or a strong belief in small weights both call for more penalty. And as more rows arrive, the first sum grows while $\\lambda$ stays, so the data slowly wins.\n\nLasso is the same story with a Laplace prior, which has a sharp peak at zero."
+  - kind: Why
+    q: "By accident, the **same column is in your data twice**. What do the two weights look like with no penalty, with ridge, and with lasso? Do the predictions differ?"
+    hints:
+      - "Only the **sum** of the two weights affects the prediction. How many ways are there to split it?"
+      - "Compare splitting a total of 2 as $(2, 0)$ and as $(1, 1)$. What does each cost under $w^2$? Under $|w|$?"
+      - "If two splits cost the same, what decides?"
+    a: "Only the sum matters for the prediction. The penalty decides how to split it.\n\n- **No penalty:** infinitely many answers, even $(1000, -998)$. The matrix cannot be inverted. Predictions are fine, the weights mean nothing.\n- **Ridge:** splits **equally**. $(1,1)$ costs 2 while $(2,0)$ costs 4. There is one clear answer.\n- **Lasso:** any split with the same sign costs the **same**, so the answer is not unique. The algorithm often keeps one and drops the other, by luck.\n\n**What a strong candidate adds:** real columns are not identical but nearly so, and the same thing happens in a softer form. Ridge shares the weight between related inputs. Lasso picks one, and may pick another next month. **Elastic net** mixes both: it still drops useless inputs, but keeps related groups together."
+  - kind: Case
+    q: "You build a credit model with **10,000 inputs and 200 customers**, using lasso. It keeps 15 inputs and works reasonably. A month later you retrain on almost the same customers, and it keeps a **mostly different** 15.\n\nThe regulator asks which factors drive the decision. What do you say, and what do you change?"
+    hints:
+      - "With 10,000 inputs, how many are close relatives of each other? Think of 40 versions of \"income\"."
+      - "The accuracy hardly changed, but the list did. What does that tell you about the list?"
+      - "Instead of asking \"what did lasso pick?\", ask \"what does it pick **nearly every time**?\""
+    a: "Say it honestly: **the predictions are stable, but the list is not**, so the list must not be read as \"the causes\".\n\nWith far more inputs than customers, many are nearly interchangeable. Lasso picks one from each family, and small changes in the data change which one. Being picked is weak evidence, and being dropped is no evidence of being unimportant.\n\n**What to change:**\n\n- **Group first.** Cluster related inputs and keep one agreed, understandable input per family.\n- **Elastic net**, so related inputs enter together.\n- **Stability selection.** Refit on many random halves of the data, and keep inputs chosen in, say, 80% of the fits.\n- **Do not trust standard p-values** on the chosen inputs. They ignore that the same data did the choosing.\n- **Choose $\\lambda$ and the inputs inside** cross-validation, not before it. Otherwise the score is too good.\n\n**What a strong candidate adds:** 200 customers may simply be too few for a decision that must be explained. Fewer inputs, chosen with domain knowledge, may be the better model here."
+---
+
+<Story fig="Penalty">
+<Step do={{ lam: 0 }}>
+
+### Two weights to choose
+
+Each point on this map is a pair of weights. On one ring, all pairs have the same error. In the centre the error is lowest.
+
+With no rules, the model goes straight to the centre.
+
+</Step>
+<Step do={{ kind: 'L2', lam: 1, area: 1 }}>
+
+### Ridge: a circle around zero
+
+Now size costs something. The weights must stay inside the circle, so the model takes the best point it can reach: where a ring just **touches** the circle.
+
+Both weights shrink.
+
+</Step>
+<Step do={{ kind: 'L2', lam: 4, area: 1 }}>
+
+### Pull harder
+
+They shrink more. But follow the dotted trail: it curves towards zero and never quite lands on an axis. **Ridge keeps everything**, a little.
+
+</Step>
+<Step do={{ kind: 'L1', lam: 1, area: 1 }}>
+
+### Lasso: a diamond
+
+Pay for the absolute size instead of the square. The circle becomes a diamond, and a diamond has **corners**.
+
+</Step>
+<Step do={{ kind: 'L1', lam: 2, area: 1 }}>
+
+### The corner wins
+
+The ring now touches the diamond at its corner. Weight 2 is not small. It is **exactly zero**. Lasso has thrown that input away.
+
+</Step>
+<Step do={{ kind: 'L1', lam: 1, area: 1, free: 1 }}>
+
+### Your turn
+
+With lasso, find the λ where weight 2 first becomes zero. Then switch to ridge at the same λ.
+
+</Step>
+</Story>
+
+<Insight>
+
+Regularisation is not a trick to stop big numbers. It is a way of saying what you **believed before you saw the data**: that most effects are small.
+
+With little data, that belief should speak loudly. With a lot of data, it should barely whisper.
+
+</Insight>
+
+## The tools you need
+
+<Note term="Bias">Error from a model that is held back too much.</Note>
+<Note term="Variance">Error from a model that changes too much with the data it happened to see.</Note>
+
+$$
+\text{loss} = \underbrace{\sum_i (y_i - \hat{y}_i)^2}_{\text{fit the data}} + \underbrace{\lambda \sum_j w_j^2}_{\text{ridge}} \quad\text{or}\quad + \underbrace{\lambda \sum_j |w_j|}_{\text{lasso}}
+$$
+
+- **The push near zero.** The ridge push is proportional to $w$, so it fades. The lasso push stays the same size.
+- **Units matter.** Change salary from rupees to lakhs and its weight becomes 100,000 times larger, so the penalty hits it much harder. Standardise first. Do not penalise the intercept.
+- **Choose λ** by cross-validation.
+
+<Maths title="The two answers, and why ridge always has one">
+
+Setting the gradient of the ridge loss to zero:
+
+$$
+-2X^\top(y - Xw) + 2\lambda w = 0 \quad\Rightarrow\quad w = (X^\top X + \lambda I)^{-1}X^\top y
+$$
+
+Adding $\lambda I$ lifts every eigenvalue of $X^\top X$ by $\lambda$. So the matrix can always be inverted, even with more columns than rows.
+
+As a belief: if $w \sim \mathcal{N}(0, \tau^2)$ and the noise is $\mathcal{N}(0, \sigma^2)$, then
+
+$$
+\ln P(w \mid \text{data}) = -\frac{\sum(y - xw)^2}{2\sigma^2} - \frac{w^2}{2\tau^2} + \text{constant}
+$$
+
+</Maths>

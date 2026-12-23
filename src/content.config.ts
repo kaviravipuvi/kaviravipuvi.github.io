@@ -14,7 +14,10 @@ const common = {
 // Where a lesson sits is decided in src/data/tree.ts, not here.
 const topics = defineCollection({
   loader: glob({ pattern: '[!_]*.{md,mdx}', base: './src/content/topics' }),
-  schema: z.object({ ...common, remember: z.array(z.string()).default([]), example: z.string().optional(), source: z.string().optional() }),
+  schema: z.object({ ...common, remember: z.array(z.string()).default([]), example: z.string().optional(), source: z.string().optional(),
+    // Story lessons: the opening question, and tough questions with exactly three hints each.
+    ask: z.string().optional(),
+    tough: z.array(z.object({ kind: z.enum(['Maths', 'Why', 'Case']), q: z.string(), hints: z.array(z.string()).length(3), a: z.string() })).default([]) }),
 });
 
 const essays = defineCollection({

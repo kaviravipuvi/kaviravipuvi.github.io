@@ -2,36 +2,41 @@
 import Fig from '../Fig.astro';
 import Slide from '../Slide.astro';
 ---
-<Fig name="orings" title="Does cold weather damage the shuttle's rubber seals?" alt="Twenty-three flights by temperature, and a curve giving the chance of damage">
-  <Fragment slot="controls">
-    <button class="btn" type="button" data-go>Learn the curve</button>
-    <button class="btn plain" type="button" data-reset>Start over</button>
-    <Slide k="t" label="Launch temperature" min={-1} max={28} value={18} unit=" °C" />
-  </Fragment>
+<Fig name="orings" title="Shuttle flights before Challenger" alt="Flights by temperature, and a curve giving the chance of seal damage">
+  <Fragment slot="controls"><Slide k="t" label="Launch temperature" min={-1} max={28} value={18} unit=" °C" /></Fragment>
 </Fig>
 <script>
-  import { figure, controls, whileVisible, chart, legend, path, seg, dot, C } from '../../lib/fig.js';
-  import { logStep, logLoss, sigmoid } from '../../lib/models.js';
+  import { figure, controls, chart, legend, path, seg, dot, text, story, glide, clamp, C } from '../../lib/fig.js';
+  import { logStep, sigmoid } from '../../lib/models.js';
   import data from '../../data/classics.json';
   figure('orings', (el, $) => {
     const raw = data.orings, m = raw.reduce((s, p) => s + p[0], 0) / raw.length, sd = Math.sqrt(raw.reduce((s, p) => s + (p[0] - m) ** 2, 0) / raw.length);
     const pts = raw.map(([x, c]) => ({ x: 5 + (x - m) / sd, c }));
-    const c = chart({ x: [-2, 30], y: [0, 1], xl: 'Temperature at launch (°C)', yl: 'Chance of seal damage (%)', xt: [0, 5, 10, 15, 20, 25, 30], yt: [0, 0.25, 0.5, 0.75, 1], fy: (q) => Math.round(q * 100), t: 48 });
-    legend(el, [['Flight with damage', C.red], ['Flight with no damage', C.main], ['Our curve', C.ink, 'line'], ['Prediction', C.gold]]);
-    let w, b, run, old;
-    const [v] = controls(el, () => draw()), P = (t) => sigmoid((w * (t - m)) / sd + b), pile = {};
-    const spots = raw.map(([x, d]) => { const k = x + '/' + d; pile[k] = (pile[k] || 0) + 1; return [x, d, (pile[k] - 1) * 11]; });
-    const reset = () => { w = 0; b = 0; run = false; old = 9; draw(); };
+    let W = 0, B = 0; for (let i = 0; i < 6000; i++) [W, B] = logStep(pts, W, B, 0.3);
+    const my = raw.reduce((s, p) => s + p[1], 0) / raw.length, slope = raw.reduce((s, p) => s + (p[0] - m) * (p[1] - my), 0) / raw.reduce((s, p) => s + (p[0] - m) ** 2, 0);
+    const c = chart({ x: [-2, 30], y: [-0.12, 1.32], xl: 'Temperature at launch (°C)', yl: 'Chance of seal damage (%)', xt: [0, 5, 10, 15, 20, 25, 30], yt: [0, 0.5, 1], fy: (q) => Math.round(q * 100) });
+    const pile = {}, spots = raw.map(([x, d]) => { const k = x + '/' + d; pile[k] = (pile[k] || 0) + 1; return [x, d, (pile[k] - 1) * 12]; });
+    const P = (t, k = 1) => sigmoid(k * ((W * (t - m)) / sd + B)), L = (t) => my + slope * (t - m), ts = Array.from({ length: 129 }, (_, i) => -2 + i / 4);
+    const s = { good: 0, line: 0, bend: 0, t: null };
+    const [v] = controls(el, () => { s.t = v.t; draw(); });
     function draw() {
-      $('[data-main]').innerHTML = `<rect x="${c.X(-2)}" y="48" width="${c.X(11.7) - c.X(-2)}" height="${c.Y(0) - 48}" fill="#fff" opacity=".05"/>` + c.base + `<text x="${c.X(4.8)}" y="${c.Y(0.56)}" text-anchor="middle" font-size="14" fill="${C.muted}">no flight this cold before</text>`
-        + `<path d="${path(Array.from({ length: 129 }, (_, i) => -2 + i / 4).map((t) => [c.X(t), c.Y(P(t))]))}" fill="none" stroke="${C.ink}" stroke-width="4"/>`
-        + spots.map(([x, d, up]) => dot(c.X(x), c.Y(d) + (d ? up : -up), 6.5, d ? C.red : C.main, `stroke="${C.panel}" stroke-width="1.5"`)).join('')
-        + seg(c.X(v.t), c.Y(0), c.X(v.t), c.Y(P(v.t)), C.gold, 2, 'stroke-dasharray="5 5"') + dot(c.X(v.t), c.Y(P(v.t)), 9, C.gold);
-      $('[data-says]').textContent = `At ${v.t} °C the curve gives a ${P(v.t) > 0.995 ? 'more than 99' : Math.round(P(v.t) * 100)}% chance of damage.` + (v.t < 11 ? ' Every earlier flight was at 11.7 °C or warmer, so the model is guessing outside its experience here.' : '');
+      legend(el, [['Seals damaged', C.red], ...(s.good ? [['No damage', C.main]] : []), ...(s.line ? [['Straight line', C.grey, 'line']] : []), ...(s.bend ? [['Our S-curve', C.ink, 'line']] : []), ...(s.t !== null ? [['Prediction', C.gold]] : [])]);
+      let o = c.base;
+      if (s.line) o += `<path d="${path(ts.map((t) => [c.X(t), c.Y(clamp(L(t), -0.12, 1.32))]))}" fill="none" stroke="${C.grey}" stroke-width="3.5" opacity="${s.line}"/>`;
+      if (s.bend) o += `<path d="${path(ts.map((t) => [c.X(t), c.Y(P(t, s.bend))]))}" fill="none" stroke="${C.ink}" stroke-width="4"/>`;
+      o += spots.map(([x, d, up]) => (d ? dot(c.X(x), c.Y(1) + up, 7, C.red) : s.good ? dot(c.X(x), c.Y(0) - up, 7, C.main, `opacity="${s.good}"`) : '')).join('');
+      if (s.t !== null) { const p = P(s.t); o += seg(c.X(s.t), c.Y(0), c.X(s.t), c.Y(p), C.gold, 2.5, 'stroke-dasharray="5 5"') + dot(c.X(s.t), c.Y(p), 10, C.gold) + text(c.X(s.t) + (s.t > 20 ? -16 : 16), c.Y(p) + (p > 0.6 ? 26 : -14), `${p > 0.995 ? 'over 99' : Math.round(p * 100)}% at ${s.t.toFixed(0)} °C`.replace('-', '−'), `class="axis halo" text-anchor="${s.t > 20 ? 'end' : 'start'}"`); }
+      $('[data-main]').innerHTML = o;
+      if (s.t !== null) $('[data-says]').textContent = s.t < 11 ? 'No earlier flight was colder than 11.7 °C. Out here the model is guessing, however sure it sounds.' : `The curve is built from ${raw.length} flights, and flights this warm are in the data.`;
     }
-    $('[data-go]').addEventListener('click', () => { run = true; });
-    $('[data-reset]').addEventListener('click', reset);
-    whileVisible(el, () => { if (!run) return; for (let i = 0; i < 2; i++) [w, b] = logStep(pts, w, b, 0.12); const l = logLoss(pts, w, b); if (old - l < 1e-7) run = false; old = l; draw(); });
-    reset();
+    story(el, (a) => {
+      const from = { ...s }, to = { good: a.good ?? 0, line: a.line ?? 0, bend: a.bend ?? 0 }, t0 = from.t ?? 18;
+      glide('orings', a.t !== undefined ? 1800 : 900, (q) => {
+        for (const k of ['good', 'line', 'bend']) s[k] = from[k] + (to[k] - from[k]) * q;
+        s.t = a.free ? v.t : a.t === undefined ? null : t0 + (a.t - t0) * q;
+        draw();
+      });
+    });
+    draw();
   });
 </script>

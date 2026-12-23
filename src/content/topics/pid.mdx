@@ -1,11 +1,12 @@
 ---
 title: "PID control"
-summary: "Three simple reactions that can hold a drone in the air."
+ask: "How does a drone stay still?"
+summary: "It cannot see gravity and it does not know its own weight. It only knows one number: how wrong it is."
 date: 2026-12-23
 remember:
-  - "P reacts to the error now, I to the error so far, D to how fast it changes."
-  - "P alone stops short. I closes the gap. D calms the bouncing."
-  - "Watch for windup when the motors are already at their limit."
+  - "P pushes on the error now, I on the error so far, D on how fast it changes."
+  - "P alone leaves a gap of load ÷ Kp. I closes it. D calms the swing."
+  - "I needs protection from windup, and D needs protection from noise."
 example: "With P = 4 the drone hovers 2.45 m too low, because P needs an error to produce the 9.8 of thrust that beats gravity."
 source: "PID control is covered in Åström and Murray, Feedback Systems (free online). The drone is a simple simulation made for this page."
 questions:
@@ -17,43 +18,126 @@ questions:
     a: When the actuator is at its limit, the error keeps adding up in the I term, and the system then overshoots badly. Stop integrating while saturated, clamp the integral, or use back-calculation.
   - q: Why is the D term often filtered?
     a: It reacts to change, so it amplifies sensor noise. A low-pass filter keeps the damping without the jitter.
+tough:
+  - kind: Maths
+    q: "A 1 kg drone hovers with $K_p = 8$, $K_d = 4$ and **no I**. In mid-air it is handed a 0.5 kg parcel.\n\nHow far does it sink? What changes if you double $K_d$? What changes if you add I?"
+    hints:
+      - "When it is hanging still, which of P and D is still doing something?"
+      - "At rest, the P thrust alone must equal the weight: $K_p\\, e = mg$."
+      - "Find the gap $e$ for 1 kg and for 1.5 kg, and subtract."
+    a: "It sinks **0.61 metres**.\n\nAt rest nothing changes, so D gives nothing and $K_p\\,e = mg$.\n\n- Before: $e = 9.8/8 = 1.23$ m below the target\n- After: $e = 14.7/8 = 1.84$ m below the target\n\n**Doubling $K_d$** changes how it gets there, not where it stops: a slower, smoother sink to the same place.\n\n**Adding I** brings it all the way back. I keeps growing as long as any gap is left, until it supplies the full 14.7 N by itself and P is back to zero.\n\n**What a strong candidate adds:** this shows what I really is. It **measures the unknown load** for you."
+  - kind: Maths
+    q: "Ignore air resistance. A 1 kg drone uses $K_p = 8$ and $K_d = 4$. You raise $K_i$ slowly.\n\nAt which value does it start to swing out of control?"
+    hints:
+      - "Write the equation of motion for the error. Gravity is constant, so it only shifts the resting point and you can drop it."
+      - "Differentiate once to get rid of the integral: $\\dddot{e} + K_d\\ddot{e} + K_p\\dot{e} + K_i e = 0$."
+      - "For $s^3 + a s^2 + b s + c$ with positive numbers, the motion dies out exactly when $ab > c$ (Routh–Hurwitz)."
+    a: "At **$K_i = 32$**.\n\nWith $\\ddot{e} = -K_p e - K_i\\int e - K_d \\dot{e}$, one derivative gives the characteristic equation\n\n$$s^3 + 4s^2 + 8s + K_i = 0$$\n\nRouth–Hurwitz asks for $K_d K_p > K_i$, so $4 \\times 8 = 32$. Exactly there the drone swings forever, at $\\omega = \\sqrt{K_p} = 2.8$ radians per second, one swing every 2.2 seconds.\n\n**What a strong candidate reads from it:** the limit is $K_p K_d$. So D is not only for comfort. **It buys you room for I.** With $K_d = 0$ and no friction, any I at all is unstable."
+  - kind: Why
+    q: "You hold the drone down by hand for **10 seconds** with the controller running. Then you let go. It shoots far past the target and takes a long time to come back.\n\nWhat happened inside the controller? Give two different fixes."
+    hints:
+      - "The error was large for the whole 10 seconds. Which term remembers that?"
+      - "The motors were already at full power. Did the extra I do anything useful during that time?"
+      - "What must happen to the stored error before I becomes small again? That is why it stays above the target."
+    a: "This is **integral windup**.\n\nWhile you hold it, the error stays large and I keeps adding it up. The motors are already at their limit, so the growing I changes nothing outside. But it is stored. After release, I still demands full thrust long after the target is passed. It only shrinks once the error is **negative**, so the drone **must** spend time above the target to empty it.\n\n**Fixes:**\n\n- **Stop adding when saturated.** If the motors are at the limit and the error would push further, freeze I. The drone on this page does this.\n- **Back-calculation.** Feed the difference between wanted and real thrust back into I, so it drains by itself.\n- **Clamp I** to what could ever be useful, for example a little above the weight.\n\n**What a strong candidate adds:** it is not only a drone problem. A heating controller winds up every cold night when the boiler is already at full power, and then overheats the morning."
+  - kind: Case
+    q: "On the real drone, the motors **buzz and run hot**. Lowering $K_d$ stops the buzz, but now it overshoots. It also jerks every time the pilot moves the target height.\n\nHow do you keep the damping without the buzz and the jerk?"
+    hints:
+      - "Two separate problems. What does taking a derivative do to a small, fast, random wobble in the height reading?"
+      - "If the noise is 1 cm and samples are 1 ms apart, what speed does D think it sees?"
+      - "For the jerk: the target jumps, so the **error** jumps, so its derivative is a spike. Does the height itself jump?"
+    a: "Both come from the **D term**, for different reasons.\n\n**Buzz: noise.** A 1 cm wobble between samples 1 ms apart looks like 10 metres per second. D reacts to that ghost.\n\n- Put a **low-pass filter** on D. Keep its cut-off well above the drone's own motion, or the delay it adds eats up the damping you wanted.\n- Better, **measure speed with another sensor**. Drones use the gyro and accelerometer, fused with the height in a Kalman filter.\n\n**Jerk: derivative kick.** Take the derivative of the **measured height**, not of the error. While the target stands still the two are the same except for the sign. When the target jumps, the height does not. Then smooth the target too, with a ramp.\n\n**What a strong candidate adds:** check the timing. If the loop time jitters, dividing by the wrong $dt$ creates noise that no filter tuning will remove."
 ---
 
-A drone should hover at **6 metres**. The controller can only read the height and set the motors. Nobody tells it about gravity. It reacts to one number: the **error**, how far it is from the target.
+<Story fig="Pid">
+<Step do={{ k: [0, 0, 0], wait: 1 }}>
 
-<Pid />
+### On the ground
 
-## Try this
+The controller reads one thing: the **error**, 6 metres minus the current height. From that alone it must choose the thrust.
 
-1. **P only.** Push harder the further away you are. It bounces, then stops too low.
-2. **Add D.** Ease off when closing in fast. No more bouncing, but it is still too low.
-3. **Add I.** Remember the error that stays. It slowly adds thrust until the gap is gone. Then press **Push it down**.
+Nobody tells it about gravity.
 
-## What is going on
+</Step>
+<Step do={{ k: [4, 0, 0] }}>
 
-Why does P stop too low? To hover, the motors must fight gravity all the time. But P gives thrust only when there **is** an error. So it settles where a small error remains.
+### P: push harder when further away
 
-| | Looks at | Fixes | Too much of it |
-|---|---|---|---|
-| **P** | The error now | Most of the distance | Bouncing |
-| **I** | The error so far | The last gap | Slow, large swings |
-| **D** | How fast it changes | Overshoot | Jitter from noisy sensors |
+It jumps, bounces, and settles far **below** the line. It will never get there.
 
-<Maths>
+Why? Hovering needs 9.8 of thrust, all the time. P gives thrust only while there is an error. So an error must **stay**.
+
+</Step>
+<Step do={{ k: [8, 0, 4] }}>
+
+### D: brake before you arrive
+
+D looks at how fast the gap is closing and pushes back. The bouncing is gone.
+
+The gap is smaller because P is stronger, but it is still there. D cannot fix it: at rest, nothing changes, so D is zero.
+
+</Step>
+<Step do={{ k: [8, 4, 4] }}>
+
+### I: remember what is still wrong
+
+I adds up the leftover error, moment after moment. It grows until the gap is gone.
+
+Watch the bars. At the end P is zero, and **I carries the whole weight**.
+
+</Step>
+<Step do={{ k: [8, 4, 4], settled: 1, push: 1 }}>
+
+### A gust of wind
+
+It is hit, and it recovers. Nobody programmed "wind". It only knows that it is wrong, and by how much.
+
+</Step>
+<Step do={{ k: [8, 4, 4], free: 1 }}>
+
+### Your turn
+
+Set D to 0 and raise I. Can you make it crash?
+
+</Step>
+</Story>
+
+<Insight>
+
+At rest, the I term **is** the drone's weight. The controller was never told the weight. It **found** it by being wrong for a while.
+
+That is the deep idea: feedback lets you control something you do not understand.
+
+</Insight>
+
+## The tools you need
+
+<Note term="Error, e">Target minus measurement.</Note>
+<Note term="Saturated">The motors are already at full power, or off.</Note>
+<Note term="Overshoot">How far it goes past the target.</Note>
 
 $$
-u(t) = K_p\,e(t) + K_i \int_0^t e(\tau)\,d\tau + K_d\,\frac{de}{dt}
+u = K_p\,e + K_i \int e\,dt + K_d\,\frac{de}{dt}
 $$
 
-With P only, hovering needs $K_p e = 9.8$ per kilogram. For $K_p = 4$ the drone stops $9.8/4 = 2.45$ metres too low, which is what you see.
+- **At rest**, D is zero and only P and I hold the load. With no I: $K_p\,e = mg$.
+- **D amplifies noise.** Dividing a tiny wobble by a tiny time gives a large number.
+- **I has a memory.** It only shrinks when the error changes sign.
 
-In code, one step looks like this:
+<Maths title="When does it stay stable?">
 
-```python
-error = target - height
-integral += error * dt
-derivative = (error - last_error) / dt
-thrust = Kp * error + Ki * integral + Kd * derivative
-```
+With mass 1 and no air resistance, the error follows
+
+$$
+\ddot{e} = -K_p\,e - K_i\int e\,dt - K_d\,\dot{e} + g
+$$
+
+Differentiate once. Gravity is constant, so it disappears:
+
+$$
+\dddot{e} + K_d\,\ddot{e} + K_p\,\dot{e} + K_i\,e = 0
+$$
+
+Try $e = e^{st}$ and you get $s^3 + K_d s^2 + K_p s + K_i = 0$. The error dies out when every solution $s$ has a negative real part. For a cubic $s^3 + as^2 + bs + c$ with positive numbers, the **Routh–Hurwitz** rule says that this happens exactly when $ab > c$.
 
 </Maths>

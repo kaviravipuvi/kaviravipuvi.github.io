@@ -50,5 +50,9 @@ export async function getQuestions() {
   return [...lessons, ...essays];
 }
 
+/** Every tough question, in sidebar order. The id is what progress is saved under. */
+export const getTough = async () => allLessons(await getTree()).flatMap(({ lesson, trail }) =>
+  lesson.data.tough.map((t: any, i: number) => ({ ...t, id: `${lesson.id}-${i + 1}`, n: i + 1, lesson, trail })));
+
 export const formatDate = (d: Date) =>
   d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });

@@ -1,0 +1,68 @@
+---
+import Base from '../layouts/Base.astro';
+import { md } from '../lib/md';
+import { getTough, getTree } from '../lib/content';
+const all = await getTough();
+const subjects = (await getTree()).map((t) => ({ ...t, list: all.filter((q) => q.trail[0].id === t.id) })).filter((t) => t.list.length);
+const kinds: any = { Maths: 'Maths', Why: 'Explain why', Case: 'Case study' };
+---
+<Base title="Tough questions" description="Hard interview questions, and how you did on each one.">
+  <div class="wrap">
+    <h1>Tough questions</h1>
+    <p class="lede read">Written to the level of a hard final round. Each one opens on its lesson, with three hints before the solution.</p>
+    <p class="tally" data-tally aria-live="polite"></p>
+    <div class="bar" data-bar aria-hidden="true"></div>
+    <div class="btn-row filter" role="group" aria-label="Show">
+      <button class="btn" type="button" data-show="">All</button>
+      <button class="btn plain" type="button" data-show="none">Not tried</button>
+      <button class="btn plain" type="button" data-show="hints">Needed help</button>
+      <button class="btn plain" type="button" data-show="missed">Not solved</button>
+      <button class="btn plain" type="button" data-show="solved">Solved alone</button>
+    </div>
+    {subjects.map((s) => (
+      <section data-subject={s.id} data-group>
+        <h2 class="subject-name">{s.title}</h2>
+        <ul class="track">
+          {s.list.map((q) => (
+            <li data-row={q.id}>
+              <a href={`/topics/${q.lesson.id}/#tough`} set:html={md(q.q.split('\n\n')[0]).replace(/<\/?p>/g, '')} />
+              <span class="small muted">{q.lesson.data.title}, {kinds[q.kind].toLowerCase()}. <b data-state></b></span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+    <p data-empty hidden>Nothing here.</p>
+    <h2>Move your progress</h2>
+    <p class="read">Progress is saved only in this browser. To continue on another device, save a backup here and open it there.</p>
+    <div class="btn-row">
+      <button class="btn plain" type="button" data-save>Save a backup</button>
+      <label class="btn plain">Open a backup<input type="file" accept="application/json" data-open hidden /></label>
+    </div>
+    <p class="small muted" data-note aria-live="polite"></p>
+  </div>
+</Base>
+<script>
+  import { load, label, backup, restore } from '../lib/progress';
+  const $ = (s: string) => document.querySelector<any>(s), rows = [...document.querySelectorAll<HTMLElement>('[data-row]')];
+  let show = '';
+  const paint = () => {
+    const p = load(), n: any = { solved: 0, hints: 0, missed: 0 };
+    let seen = 0;
+    rows.forEach((r) => {
+      const e = p[r.dataset.row!], k = e?.result ?? 'none';
+      if (e) n[k]++;
+      r.dataset.result = k;
+      r.querySelector('[data-state]')!.textContent = e ? label(e) + '.' : 'Not tried yet.';
+      r.hidden = !!show && show !== k; seen += +!r.hidden;
+    });
+    document.querySelectorAll<HTMLElement>('[data-group]').forEach((g) => { g.hidden = !g.querySelector('[data-row]:not([hidden])'); });
+    $('[data-empty]').hidden = seen > 0;
+    $('[data-tally]').textContent = `${n.solved} of ${rows.length} solved alone. ${n.hints} needed help. ${n.missed} not solved yet.`;
+    $('[data-bar]').innerHTML = ['solved', 'hints', 'missed'].map((k) => `<i class="${k}" style="flex:${n[k]}"></i>`).join('') + `<i style="flex:${rows.length - n.solved - n.hints - n.missed}"></i>`;
+  };
+  document.querySelectorAll<HTMLElement>('[data-show]').forEach((b) => b.addEventListener('click', () => { show = b.dataset.show!; document.querySelectorAll('[data-show]').forEach((o) => o.classList.toggle('plain', o !== b)); paint(); }));
+  $('[data-save]').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([backup()], { type: 'application/json' })); a.download = 'learning-progress.json'; a.click(); $('[data-note]').textContent = 'Saved as learning-progress.json.'; });
+  $('[data-open]').addEventListener('change', async (e: any) => { try { restore(await e.target.files[0].text()); paint(); $('[data-note]').textContent = 'Your progress is restored.'; } catch { $('[data-note]').textContent = 'That file is not a backup from this site. Choose learning-progress.json.'; } });
+  paint();
+</script>

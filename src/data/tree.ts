@@ -9,7 +9,7 @@ export const tree: Group[] = [
   {
     id: 'maths', title: 'Maths foundations', summary: 'The few ideas that everything else is built on.',
     items: [
-      { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['~Vectors', 'matrices', '~Eigenvectors', '~Singular value decomposition'] },
+      { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['~Vectors', 'matrices', 'eigenvectors', '~Singular value decomposition'] },
       { id: 'calculus', title: 'Calculus', summary: 'How things change, and how change adds up.', items: ['derivatives', '~The chain rule', '~Gradients', '~Integrals'] },
       { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', '~Second-order systems', '~Laplace transform', '~Partial differential equations'] },
     ],
@@ -17,7 +17,7 @@ export const tree: Group[] = [
   {
     id: 'stats', title: 'Statistics and probability', summary: 'Reasoning when you cannot be sure.',
     items: [
-      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['probability', 'bayes', 'distributions', '~Expected value and variance', '~Markov chains'] },
+      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['probability', 'bayes', 'distributions', '~Expected value and variance', 'markov-chains'] },
       { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['central-limit', 'confidence-intervals', 'p-values', 'correlation', '~A/B testing', '~ANOVA', '~Maximum likelihood'] },
     ],
   },
@@ -27,7 +27,7 @@ export const tree: Group[] = [
       {
         id: 'machine-learning', title: 'Machine learning', summary: 'Programs that find the rules from examples, instead of being told them.',
         items: [
-          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'precision-recall', 'leakage', '~Cross-validation', '~Regularisation', '~Feature engineering'] },
+          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'precision-recall', 'leakage', '~Cross-validation', 'regularisation', '~Feature engineering'] },
           {
             id: 'supervised-learning', title: 'Supervised learning', summary: 'Every example comes with the right answer.',
             items: ['linear-regression', 'logistic-regression', 'decision-trees', '~k-nearest neighbours', '~Naive Bayes', '~Support vector machines',
