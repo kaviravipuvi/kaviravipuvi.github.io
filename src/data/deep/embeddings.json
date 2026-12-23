@@ -1,0 +1,107 @@
+{
+"problem": "Give each word a number: cat 1, dog 2, car 3. Now the machine thinks that a dog lies between a cat and a car. **One-hot** lists repair that, with 50,000 zeros and a single one, but then cat is exactly as far from dog as from car. Everything it learns about \"cat\" is useless for \"dog\".\n\nWe want a space in which **similar things are close**, without anybody saying what is similar. The way out: look at the neighbours. Words that can stand in the same gap must be alike.",
+"hand": {
+"title": "How similar are these three? cat $(2, 1)$, dog $(1, 1)$, car $(-1, 2)$.",
+"rows": [
+[
+"Lengths.",
+"$\\sqrt 5 = 2.236,\\; \\sqrt 2 = 1.414,\\; \\sqrt 5 = 2.236$",
+"We compare directions, not lengths."
+],
+[
+"cat and dog: dot product.",
+"$2 \\times 1 + 1 \\times 1 = 3$",
+""
+],
+[
+"Divide by both lengths.",
+"$3/(2.236 \\times 1.414) = 0.949$",
+"Cosine near 1: the same direction."
+],
+[
+"cat and car.",
+"$(-2 + 2)/5 = 0$",
+"At right angles: nothing in common."
+],
+[
+"A search for \"pet\" $(3, 2)$: which one first?",
+"cat $8/(3.606 \\times 2.236) = 0.992$, dog $5/(3.606 \\times 1.414) = 0.981$",
+"Both close, cat a little ahead."
+]
+]
+},
+"derive": {
+"title": "Why does king − man + woman come out near queen? It follows from counting.",
+"rows": [
+[
+"$$u_w^\\top v_c \\approx \\ln\\frac{P(w, c)}{P(w)P(c)}$$",
+"Skip-gram training ends about here: the dot product says how much more often w and c meet than by chance."
+],
+[
+"$$(u_{king} - u_{man})^\\top v_c \\approx \\ln\\frac{P(c \\mid king)}{P(c \\mid man)}$$",
+"Subtract two words: only what *distinguishes* them is left."
+],
+[
+"$$\\frac{P(c \\mid king)}{P(c \\mid man)} \\approx \\frac{P(c \\mid queen)}{P(c \\mid woman)}$$",
+"\"Crown\" is more typical for king than for man, and by the same factor for queen than for woman."
+],
+[
+"$$u_{king} - u_{man} \\approx u_{queen} - u_{woman}$$",
+"Equal ratios for all c, so equal arrows. Move one term over and you have the famous sum."
+]
+]
+},
+"breaks": [
+[
+"Negation",
+"\"I like it\" and \"I do not like it\" are neighbours",
+"Cross-encoder that reads both together"
+],
+[
+"Codes and names",
+"E-4017 is close to E-4071",
+"Add keyword search"
+],
+[
+"One vector for a whole book",
+"An average of everything, close to nothing",
+"Embed passages"
+],
+[
+"Two different models",
+"Scores mean nothing",
+"Embed everything again with one model"
+]
+],
+"beliefs": [
+[
+"A cosine of 0.8 means 80% similar.",
+"The number has no fixed meaning. In some models even unrelated texts reach 0.7. Only the **order** counts, and a limit must be measured on your own data."
+],
+[
+"Opposites are far apart.",
+"\"Hot\" and \"cold\" stand in the same sentences, so they are close neighbours."
+]
+],
+"work": {
+"code": "import torch, torch.nn.functional as F\ntorch.manual_seed(0)\n# Train a search model the modern way: matching pairs together, all others in the batch apart\ntopics = torch.randn(200, 32)                                            # hidden meaning of 200 documents\ndocs, asks = topics @ torch.randn(32, 64) + .3 * torch.randn(200, 64), topics @ torch.randn(32, 64) + .3 * torch.randn(200, 64)\nD, Q = torch.nn.Linear(64, 24), torch.nn.Linear(64, 24)\nopt = torch.optim.Adam([*D.parameters(), *Q.parameters()], 1e-2)\n\ndef scores(q, d): return F.normalize(Q(q), dim=1) @ F.normalize(D(d), dim=1).T\nhits = lambda i: (scores(asks[i], docs[i]).argmax(1) == torch.arange(len(i))).float().mean().item()\ntest, train = torch.arange(150, 200), torch.arange(150)\nprint(f\"before: right document first in {hits(test):.0%}\")\nfor _ in range(300):\n    i = train[torch.randperm(150)[:64]]\n    loss = F.cross_entropy(scores(asks[i], docs[i]) / 0.07, torch.arange(64)); opt.zero_grad(); loss.backward(); opt.step()\nprint(f\"after:  right document first in {hits(test):.0%} (documents never seen in training)\")",
+"out": "before: right document first in 0%\nafter:  right document first in 100% (documents never seen in training)"
+},
+"say": {
+"text": "An embedding turns a word, a text or a product into a list of numbers so that similar things are close together. It is learned from context: things that appear in the same surroundings get similar vectors. Older methods give each word one fixed vector. Transformers compute it from the whole sentence, so \"bank\" by the river and \"bank\" with money differ.\n\nIn practice I use sentence embeddings for search and recommendations, compare them by cosine, and store them in an approximate nearest-neighbour index. I always add keyword search, because embeddings are weak at names, numbers and negation.",
+"more": [
+[
+"How are they trained for search?",
+"Contrastively: a question and its right passage are pulled together, all other passages in the batch are pushed away. Hard negatives matter most."
+],
+[
+"How many dimensions?",
+"256 to 1,536 usually. More costs memory and time and helps less and less. Some models let you cut the vector off (Matryoshka)."
+],
+[
+"How do you search 100 million vectors quickly?",
+"HNSW graphs, or clusters plus compressed vectors (IVF-PQ). You trade a few percent of recall for a factor of 1,000 in speed."
+]
+]
+}
+}

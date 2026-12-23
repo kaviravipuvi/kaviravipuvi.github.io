@@ -1,0 +1,111 @@
+{
+"problem": "\"The cat sat because **it** was tired.\" To understand \"was\", the model needs two things at once: the subject (*it*) and the state (*tired*). One attention gives **one** weighted average. Half subject, half state, stirred together. You cannot get them apart any more.\n\nMaking the one attention bigger does not help: it is still one average. But if we cut the lists into parts and let each part look **on its own**, we get several separate answers for the same price.",
+"hand": {
+"title": "Two heads, two words. Head 1 likes word A, head 2 likes word B. What is the difference to one head?",
+"rows": [
+[
+"The values.",
+"A $= (4 \\mid 1)$, B $= (0 \\mid 9)$",
+"Left number for head 1, right number for head 2."
+],
+[
+"One head, weights 0.5 and 0.5, for both numbers.",
+"$(2,\\; 5)$",
+"A mixture. Neither 4 nor 9 can be read off."
+],
+[
+"Head 1 with weights 0.9, 0.1 on the left number.",
+"$0.9 \\times 4 + 0.1 \\times 0 = 3.6$",
+"Mostly A."
+],
+[
+"Head 2 with weights 0.1, 0.9 on the right number.",
+"$0.1 \\times 1 + 0.9 \\times 9 = 8.2$",
+"Mostly B."
+],
+[
+"Join.",
+"$(3.6,\\; 8.2)$",
+"Both facts are there, side by side."
+],
+[
+"Numbers to learn for $d = 512$ and 8 heads.",
+"$4 \\times 512^2 = 1{,}048{,}576$",
+"The same as for one head. We only cut, we did not add."
+]
+]
+},
+"derive": {
+"title": "Why do several heads cost no more than one?",
+"rows": [
+[
+"$$\\text{one head: } n^2 d$$",
+"$n^2$ comparisons of lists with $d$ numbers."
+],
+[
+"$$h \\text{ heads of size } d/h: \\; h \\cdot n^2 \\cdot \\frac dh$$",
+"Each head compares shorter lists."
+],
+[
+"$$= n^2 d$$",
+"The h cancels. The number of heads is free of charge, almost."
+],
+[
+"$$\\text{out} = [\\text{head}_1; \\dots; \\text{head}_h]\\,W^O$$",
+"Without the last matrix the heads would stay in their own columns forever. It lets later layers use them together."
+],
+[
+"$$\\text{rank}(A_i) \\le \\frac dh$$",
+"The hidden price: with too many heads each one becomes too small to ask a precise question."
+]
+]
+},
+"breaks": [
+[
+"Too many heads for the width",
+"Each head is blind: 8 numbers cannot express much",
+"Keep about 64 numbers per head"
+],
+[
+"No causal mask in a writer",
+"Perfect in training, nonsense in use",
+"Test: change a later word, earlier outputs must stay the same"
+],
+[
+"Padding not masked",
+"Words attend to empty places, results depend on the batch",
+"Padding mask"
+]
+],
+"beliefs": [
+[
+"Each head has a clear job, such as grammar.",
+"A few do. Most cannot be named, many can be removed with little loss, and jobs are often shared between heads."
+],
+[
+"Cross-attention is a different mechanism.",
+"It is the same formula. Only the keys and values come from another text or an image."
+]
+],
+"work": {
+"code": "import torch\ntorch.manual_seed(0)\natt = torch.nn.MultiheadAttention(64, 8, batch_first=True); x = torch.randn(1, 6, 64)\nmask = torch.nn.Transformer.generate_square_subsequent_mask(6)\na, _ = att(x, x, x, attn_mask=mask)\nx2 = x.clone(); x2[0, 4:] += 5                                    # the test every writer model must pass\nb, _ = att(x2, x2, x2, attn_mask=mask)\nprint(\"earlier words unchanged:\", torch.allclose(a[0, :4], b[0, :4], atol=1e-5))\nfor h in (1, 8, 32): print(h, \"heads:\", sum(p.numel() for p in torch.nn.MultiheadAttention(64, h).parameters()), \"numbers to learn\")",
+"out": "earlier words unchanged: True\n1 heads: 16640 numbers to learn\n8 heads: 16640 numbers to learn\n32 heads: 16640 numbers to learn"
+},
+"say": {
+"text": "Multi-head attention runs several attentions in parallel on slices of the vectors. One attention can only return one weighted average, so if a word needs two different facts they get mixed. With several heads each can look at another place, and the results are joined and mixed by a last matrix. Because each head works in d over h dimensions, the cost stays about the same.\n\nSelf-attention looks within one text, cross-attention looks from one text into another, and a causal mask hides the future when the model writes.",
+"more": [
+[
+"How many heads do you choose?",
+"The width divided by about 64. Then each head has enough room to express a question."
+],
+[
+"What does the output matrix do?",
+"It mixes the heads, so that the next layer can combine what they found."
+],
+[
+"What is an induction head?",
+"A head that finds the last place where the current word occurred and copies what came after it. It explains much of learning from examples in the prompt."
+]
+]
+}
+}

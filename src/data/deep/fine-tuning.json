@@ -1,0 +1,112 @@
+{
+"problem": "You want a model to answer in your company's style. Training all its 7 billion numbers needs about **110 GB** of GPU memory, because each number drags three or four companions along. The result is another 14 GB file. For 50 departments: 50 copies.\n\nBut how much are you really changing? The model already knows language, politeness and tables. You want a slight turn, not a new brain. So measure the change $\\Delta W$ after an ordinary fine-tuning. People did, and found that it has **very few directions**. Then why store the whole matrix?",
+"hand": {
+"title": "A LoRA for a $4 \\times 4$ matrix with rank 1.",
+"rows": [
+[
+"The strips.",
+"$B = (1, 0, 2, 0)^\\top$, $A = (0.5, 0, 0, 1)$",
+"8 numbers."
+],
+[
+"Their product.",
+"Row 1: $(0.5, 0, 0, 1)$. Row 3: $(1, 0, 0, 2)$. Rows 2 and 4: zeros",
+"16 numbers from 8, all in one direction."
+],
+[
+"Input $x = (2, 1, 0, 1)$. First $Ax$.",
+"$0.5 \\times 2 + 1 \\times 1 = 2$",
+"One single number passes the narrow gate."
+],
+[
+"Then $B$ times that.",
+"$(2, 0, 4, 0)$",
+"This is added to the ordinary output $Wx$."
+],
+[
+"A real matrix: $4096 \\times 4096$, rank 16.",
+"$2 \\times 4096 \\times 16 = 131{,}072$ of $16{,}777{,}216$",
+"0.78%."
+]
+]
+},
+"derive": {
+"title": "Why does it save so much more than disk space?",
+"rows": [
+[
+"$$\\text{full: } 16 \\text{ bytes per number}$$",
+"4 master copy, 8 for Adam's two memories, 4 for gradient and working copy."
+],
+[
+"$$7 \\times 10^9 \\times 16 = 112 \\text{ GB}$$",
+"Far too much for one GPU."
+],
+[
+"$$\\text{frozen: } 2 \\text{ bytes, no gradient, no Adam}$$",
+"A frozen number needs only itself: 14 GB. In 4 bits: 3.5 GB."
+],
+[
+"$$\\text{trained: } 0.5\\% \\times 7 \\times 10^9 \\times 16 = 0.56 \\text{ GB}$$",
+"Only the strips have companions."
+],
+[
+"$$3.5 + 0.56 + \\text{activations} < 16 \\text{ GB}$$",
+"A 7-billion model on a gaming card. That is QLoRA."
+]
+]
+},
+"plot": "A matrix of true change with 3 strong directions and noise. Rank 3 catches it. A higher rank only starts to learn the noise.",
+"breaks": [
+[
+"New facts",
+"It invents more, with more confidence",
+"Retrieval"
+],
+[
+"200 sloppy examples",
+"It copies the sloppiness",
+"200 excellent ones"
+],
+[
+"Learning rate too high",
+"Forgets how to do other things",
+"Lower rate, fewer rounds, test old skills too"
+],
+[
+"A completely new language",
+"Rank 16 is too narrow",
+"Continue the pretraining"
+]
+],
+"beliefs": [
+[
+"Fine-tuning teaches the model your documents.",
+"It teaches **behaviour**. Single facts hardly stick, and next month they are out of date."
+],
+[
+"More examples are always better.",
+"After a few hundred to a few thousand, quality wins. Copies of the same pattern only make it one-sided."
+]
+],
+"work": {
+"code": "import torch, torch.nn as nn\ntorch.manual_seed(0)\nclass LoRA(nn.Module):\n    def __init__(s, base, r=4, alpha=8):\n        super().__init__(); s.base = base.requires_grad_(False); s.k = alpha / r\n        s.A = nn.Parameter(torch.randn(r, base.in_features) / r**.5); s.B = nn.Parameter(torch.zeros(base.out_features, r))\n    def forward(s, x): return s.base(x) + s.k * (x @ s.A.T) @ s.B.T\n\nX = torch.randn(2000, 32); old = X[:, :1] * X[:, 1:2]; new = old + X[:, 2:3]          # the new task differs a little\nnet = nn.Sequential(nn.Linear(32, 256), nn.ReLU(), nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, 1))\ndef train(params, y, n):\n    opt = torch.optim.Adam(params, 2e-3)\n    for _ in range(n): i = torch.randint(2000, (128,)); l = ((net(X[i]) - y[i])**2).mean(); opt.zero_grad(); l.backward(); opt.step()\ntrain(net.parameters(), old, 1500)\nerr = lambda y: ((net(X) - y)**2).mean().item()\nprint(f\"error on the new task before: {err(new):.2f}\")\nfor i in (0, 2, 4): net[i] = LoRA(net[i])\np = [q for q in net.parameters() if q.requires_grad]\nprint(f\"after LoRA start (B = 0, nothing changed): {err(new):.2f}\")\ntrain(p, new, 800)\nprint(f\"trained {sum(q.numel() for q in p):,} of {sum(q.numel() for q in net.parameters()):,} numbers, error now {err(new):.2f}\")",
+"out": "error on the new task before: 1.02\nafter LoRA start (B = 0, nothing changed): 1.02\ntrained 4,228 of 78,725 numbers, error now 0.01"
+},
+"say": {
+"text": "would first try prompting, then retrieval if facts are missing, and fine-tune only for style, format or a narrow skill. The quality of the examples decides, not their number.",
+"more": [
+[
+"How do you choose the rank?",
+"Start with 8 or 16. Raise it only if the training error stays high. A higher rank also overfits more easily."
+],
+[
+"How do you know that it worked?",
+"A held-out set for the new task, and a second one for old abilities, to notice forgetting."
+],
+[
+"Can several LoRAs share one model?",
+"Yes. The base model stays in memory once, and each request adds its own small matrices."
+]
+]
+}
+}

@@ -1,0 +1,112 @@
+{
+"problem": "Recurrent networks read word by word. Word 500 has to wait for 499 others, so a chip with 10,000 cores uses one. And what was said at the start fades. Convolutions run in parallel, but see only a few neighbours: for 500 words you need many layers.\n\nWhat if every word could look at every other **at once**, in a single step? Attention can do that. In 2017 eight people at Google asked the radical question: if we have attention, **do we need the rest at all?** They threw out recurrence and convolution. What was left had to be repaired in four places: order, depth, thinking and looking ahead.",
+"hand": {
+"title": "Count GPT-2 small: 12 blocks, width 768, vocabulary 50,257, up to 1,024 positions.",
+"rows": [
+[
+"Attention in one block: four matrices.",
+"$4 \\times 768^2 = 2{,}359{,}296$",
+"Query, key, value, output."
+],
+[
+"Feed-forward: up to $4 \\times 768$ and back.",
+"$2 \\times 768 \\times 3072 = 4{,}718{,}592$",
+"Twice as much as attention."
+],
+[
+"Twelve blocks.",
+"$12 \\times 7{,}077{,}888 = 84{,}934{,}656$",
+"This is $12 L d^2$."
+],
+[
+"Word table.",
+"$50{,}257 \\times 768 = 38{,}597{,}376$",
+"Used again at the end, so counted once."
+],
+[
+"Positions.",
+"$1024 \\times 768 = 786{,}432$",
+""
+],
+[
+"Sum.",
+"$124{,}318{,}464 \\approx 124$ million",
+"The official number. Biases and norms add 0.1%."
+]
+]
+},
+"derive": {
+"title": "Four repairs turn attention into a transformer.",
+"rows": [
+[
+"$$x \\leftarrow x + p$$",
+"Repair 1, **order**: attention sees a bag, so add positions (today: rotate)."
+],
+[
+"$$x \\leftarrow x + \\text{Attn}(x)$$",
+"Repair 2, **depth**: add instead of replace. The gradient always has a direct way back, so 100 blocks can be trained."
+],
+[
+"$$\\text{Norm}(x) = \\frac{x - \\mu}{\\sigma}\\gamma + \\beta$$",
+"Each addition makes the numbers grow. Bring them back to size before each step."
+],
+[
+"$$x \\leftarrow x + W_2\\,\\phi(W_1\\,\\text{Norm}(x))$$",
+"Repair 3, **thinking**: attention only takes averages, and an average of averages is an average. A bend is needed."
+],
+[
+"$$M_{ij} = -\\infty \\text{ for } j > i$$",
+"Repair 4, **no peeking**: with the mask one text of $n$ words gives $n$ training examples in a single pass."
+]
+]
+},
+"plot": "Left: from which length on attention (n²) costs more than the feed-forward part (width 4,096). Right: without the shortcut the signal of the first layer is gone after a few dozen layers.",
+"breaks": [
+[
+"Little data",
+"Worse than simple models: it has no built-in assumptions",
+"Use a pretrained one, or boosting for tables"
+],
+[
+"Learning rate too high at the start",
+"Loss jumps, then NaN",
+"Warm-up, norm before the layer, clip gradients"
+],
+[
+"Very long texts",
+"Memory and time explode",
+"Efficient attention, or retrieve what matters"
+]
+],
+"beliefs": [
+[
+"Attention is all you need.",
+"Attention alone collapses: without shortcuts and feed-forward parts, all words quickly become the same average. About two thirds of the numbers are *not* attention."
+],
+[
+"Transformers are only for language.",
+"Cut an image, a protein, a sound or a car surface into pieces, give each a position, and the same block works."
+]
+],
+"work": {
+"code": "import torch, torch.nn as nn, torch.nn.functional as F\ntorch.manual_seed(0)\nclass Block(nn.Module):\n    def __init__(s, d, h):\n        super().__init__(); s.h = h; s.n1, s.n2 = nn.RMSNorm(d), nn.RMSNorm(d)\n        s.qkv, s.out = nn.Linear(d, 3 * d, bias=False), nn.Linear(d, d, bias=False)\n        s.ff = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))\n    def forward(s, x):\n        B, T, d = x.shape\n        q, k, v = (t.view(B, T, s.h, -1).transpose(1, 2) for t in s.qkv(s.n1(x)).chunk(3, -1))\n        x = x + s.out(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, d))\n        return x + s.ff(s.n2(x))\n\nclass GPT(nn.Module):\n    def __init__(s, V, d=64, h=4, L=2, T=32):\n        super().__init__(); s.e, s.p = nn.Embedding(V, d), nn.Embedding(T, d); s.b = nn.Sequential(*[Block(d, h) for _ in range(L)]); s.n = nn.RMSNorm(d)\n        nn.init.normal_(s.e.weight, 0, 0.05)                              # start small, or the first loss is huge\n    def forward(s, x): return s.n(s.b(s.e(x) + s.p(torch.arange(x.shape[1])))) @ s.e.weight.T\n\nnet = GPT(12); opt = torch.optim.AdamW(net.parameters(), 3e-3)          # task: repeat the first 8 digits\nfor step in range(151):\n    a = torch.randint(10, (64, 8)); x = torch.cat([a, torch.full((64, 1), 10), a], 1)\n    loss = F.cross_entropy(net(x[:, :-1])[:, 8:].flatten(0, 1), x[:, 9:].flatten()); opt.zero_grad(); loss.backward(); opt.step()\n    if step % 50 == 0: print(f\"step {step}: loss {loss.item():.3f}\")\nx = torch.tensor([[3, 1, 4, 1, 5, 9, 2, 6, 10]])\nfor _ in range(8): x = torch.cat([x, net(x)[:, -1:].argmax(-1)], 1)\nprint(\"copies:\", x[0, 9:].tolist())",
+"out": "step 0: loss 2.538\nstep 50: loss 2.309\nstep 100: loss 2.302\nstep 150: loss 0.246\ncopies: [3, 1, 4, 1, 5, 9, 2, 6]"
+},
+"say": {
+"text": "A transformer is one block repeated many times. In each block the words first exchange information through attention, then each word is processed alone by a small feed-forward network. Around both there is a shortcut that adds the input again, and a normalisation. At the start tokens become vectors with a position, at the end the last vector is compared with the vocabulary to give chances for the next word.\n\nIt won because all positions are computed in parallel, any two words are one step apart, and it keeps improving with more data and size.",
+"more": [
+[
+"Encoder or decoder?",
+"Encoders see both directions and are good for understanding, like BERT. Decoders see only the past and can write, like GPT. Most large models are decoders."
+],
+[
+"Where does the knowledge sit?",
+"Largely in the feed-forward layers, which act like a store: a pattern comes in, a fact is added to the stream."
+],
+[
+"Norm before or after the layer?",
+"Before. The shortcut then stays completely free, and deep models train without trouble."
+]
+]
+}
+}

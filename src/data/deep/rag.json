@@ -1,0 +1,116 @@
+{
+"problem": "A customer asks: \"How many days of parental leave do I get?\" The model has never seen your handbook. It answers fluently: \"two weeks\". Train it on the handbook? Expensive, it only half remembers, and in January the rules change. Paste the whole handbook into every question? 400 pages, slow and expensive, and in the middle it overlooks the line.\n\nWhat do *you* do when you do not know something? You look it up, read the paragraph, and answer. So: first search, then read, then answer.",
+"hand": {
+"title": "Which passage is fetched? Score keyword and meaning separately, then merge.",
+"rows": [
+[
+"Ranking by keywords.",
+"A, C, B",
+"A contains \"parental leave\" word for word."
+],
+[
+"Ranking by meaning.",
+"B, A, D",
+"B speaks of \"time off for new mothers and fathers\"."
+],
+[
+"Merge by rank: each list gives $1/(60 + \\text{rank})$.",
+"A: $\\frac1{61} + \\frac1{62} = 0.03252$",
+"First in one, second in the other."
+],
+[
+"B.",
+"$\\frac1{63} + \\frac1{61} = 0.03227$",
+""
+],
+[
+"C and D.",
+"$\\frac1{62} = 0.01613,\\; \\frac1{63} = 0.01587$",
+"Found by only one of the two."
+],
+[
+"Order.",
+"A, B, C, D",
+"Passages that both searches like come first. No need to compare their scores."
+]
+]
+},
+"derive": {
+"title": "How many passages should you fetch? A small calculation.",
+"rows": [
+[
+"$$P(\\text{found}) = r_k$$",
+"The chance that the right passage is among the first k. It rises with k, but ever more slowly."
+],
+[
+"$$P(\\text{used} \\mid \\text{found}) = u_k$$",
+"The chance that the reader then uses it. It *falls* with k, because the rest distracts."
+],
+[
+"$$P(\\text{right}) \\approx r_k\\,u_k$$",
+"Both must succeed."
+],
+[
+"$$k = 3: 0.80 \\times 0.95 = 0.76, \\quad k = 20: 0.95 \\times 0.78 = 0.74$$",
+"More text is not better."
+],
+[
+"$$\\text{fetch 50, re-rank, keep 5}: 0.92 \\times 0.93 = 0.86$$",
+"The way out: a wide net first, then a careful reader that picks the best few. (The numbers are typical, not from a study.)"
+]
+]
+},
+"breaks": [
+[
+"Tables and numbers cut in half",
+"\"20\" without \"days\"",
+"Cut by structure, keep the headings"
+],
+[
+"Old and new version both stored",
+"Mixes both rules",
+"Keep dates, filter before searching"
+],
+[
+"\"How many contracts expire this year?\"",
+"Counts only the 5 passages it saw",
+"A database query, not a search"
+],
+[
+"Nothing fits",
+"Answers anyway",
+"A minimum score, and permission to say \"not found\""
+]
+],
+"beliefs": [
+[
+"With a context of a million tokens RAG is no longer needed.",
+"Reading a million tokens for each question costs time and money, and models still overlook things in the middle. Fetching also gives you sources and access rights."
+],
+[
+"If the answer is wrong, take a better language model.",
+"Look first at what was fetched. In most cases the right passage was simply not there."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom collections import Counter\nfrom sklearn.decomposition import TruncatedSVD\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ndocs = [\"Parental leave is 20 days for each parent in the first year.\", \"Annual leave is 24 days and expires in March.\",\n        \"New mothers and fathers may take time off after a birth, 20 days each.\", \"Error E-4017 means that the pump is blocked.\",\n        \"Error E-4071 means that the sensor is cold.\", \"Flights under four hours are booked in economy.\"]\nwords = lambda s: s.lower().replace(\".\", \"\").replace(\",\", \"\").replace(\"?\", \"\").split()\nN, L = len(docs), np.mean([len(words(d)) for d in docs]); df = Counter(w for d in docs for w in set(words(d)))\ndef bm25(q, d, k=1.5, b=.75):\n    c = Counter(words(d)); return sum(np.log(1 + (N - df[w] + .5) / (df[w] + .5)) * c[w] * (k + 1) / (c[w] + k * (1 - b + b * len(words(d)) / L)) for w in words(q) if w in c)\ntf = TfidfVectorizer(ngram_range=(1, 2)).fit(docs); svd = TruncatedSVD(4, random_state=0).fit(tf.transform(docs)); E = svd.transform(tf.transform(docs))\ndef search(q, k=2):\n    v = svd.transform(tf.transform([q]))[0]\n    meaning = E @ v / (np.linalg.norm(E, axis=1) * np.linalg.norm(v) + 1e-9); s = np.zeros(N)\n    for r in (np.argsort([-bm25(q, d) for d in docs]), np.argsort(-meaning)): s[r] += 1 / (61 + np.arange(N))\n    return [docs[i] for i in np.argsort(-s)[:k]]\nfor q in (\"parental leave days\", \"what does E-4017 mean\"): print(q, \"->\", search(q)[0])",
+"out": "parental leave days -> Parental leave is 20 days for each parent in the first year.\nwhat does E-4017 mean -> Error E-4017 means that the pump is blocked."
+},
+"say": {
+"text": "Retrieval-augmented generation gives a language model the right documents at the moment of the question. Documents are cut into passages and indexed. For each question I fetch the best passages, put them into the prompt, and tell the model to answer only from them and name the source. So the knowledge stays current and can be checked, without training.\n\nThe search is usually the weak point. I combine keyword and vector search, re-rank the best fifty, and measure retrieval and answers separately, on real questions.",
+"more": [
+[
+"How do you cut the documents?",
+"By structure: headings and paragraphs, a few hundred tokens each, with the title added so that each piece makes sense alone."
+],
+[
+"How do you evaluate it?",
+"Retrieval: is the right passage in the top five? Answer: is each claim supported by the passages, and does it answer the question?"
+],
+[
+"What about access rights?",
+"Filter by the user's rights *before* the search. Never rely on the model to keep something secret."
+]
+]
+}
+}

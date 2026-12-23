@@ -1,0 +1,112 @@
+{
+"problem": "The model has written 999 words. For word 1,000 it needs the keys and values of all 999 again. Without tricks it **computes them all once more**, for each new word. For 1,000 words that is half a million computations instead of 1,000.\n\nSo store them. Problem solved? Now the notes fill the memory: a long chat with a large model needs more room for notes than some models need for themselves. So the question becomes: how do we make the notes smaller without forgetting?",
+"hand": {
+"title": "How large is the cache? 32 layers, 32 heads of size 128, 8,000 words, 2 bytes per number.",
+"rows": [
+[
+"Numbers per word and layer.",
+"$2 \\times 32 \\times 128 = 8{,}192$",
+"Key and value for each head."
+],
+[
+"All layers.",
+"$\\times 32 = 262{,}144$",
+""
+],
+[
+"Bytes per word.",
+"$\\times 2 = 524{,}288$, half a megabyte",
+"For one single word!"
+],
+[
+"8,000 words.",
+"$4.19$ GB",
+"One chat."
+],
+[
+"Share between 4 heads (8 groups).",
+"$4.19/4 = 1.05$ GB",
+"Grouped queries."
+],
+[
+"100 users at the same time.",
+"105 GB instead of 419 GB",
+"This is why every open model does it."
+]
+]
+},
+"derive": {
+"title": "How fast can it write? Not limited by computing, but by reading.",
+"rows": [
+[
+"$$t_{\\text{word}} \\ge \\frac{\\text{bytes to read}}{\\text{memory speed}}$$",
+"For each new word all weights and all notes must travel from memory to the chip once."
+],
+[
+"$$\\frac{14\\text{ GB} + 4\\text{ GB}}{1000\\text{ GB/s}} = 18\\text{ ms}$$",
+"A 7-billion model at 16 bits with one long chat: at most 55 words a second, however fast the chip computes."
+],
+[
+"$$\\frac{14 + B \\cdot 4}{B} \\to 4 \\text{ GB per user}$$",
+"With B users together the weights are read only once. Notes are read for each. So now the **notes** are the bottleneck."
+],
+[
+"$$\\frac{14 + B \\cdot 1}{B} \\to 1$$",
+"Grouped queries: four times the users at the same speed. That is the real reason for them."
+]
+]
+},
+"breaks": [
+[
+"Very long prompts",
+"Seconds of waiting before the first word",
+"Prefix caching, prefill in chunks"
+],
+[
+"Many different lengths",
+"Reserved memory stays empty",
+"Paged cache (vLLM)"
+],
+[
+"One shared head (MQA)",
+"Slightly worse answers",
+"Groups instead of one"
+],
+[
+"Cache not cut after an edit",
+"Answers refer to deleted text",
+"Throw away notes from the changed place on"
+]
+],
+"beliefs": [
+[
+"FlashAttention is an approximation.",
+"It computes exactly the same numbers. It only orders the work so that the data stays in the fast memory near the chip."
+],
+[
+"A context window of 1 million words is free if the model supports it.",
+"The notes for one such chat can fill several GPUs."
+]
+],
+"work": {
+"code": "import torch, time\ntorch.manual_seed(0); torch.set_num_threads(2)\nd, h, L = 256, 8, 4\nW = [torch.nn.Linear(d, 3 * d, bias=False) for _ in range(L)]\ndef step(x, cache):                                          # x: only the new words\n    for i, w in enumerate(W):\n        q, k, v = (t.view(1, -1, h, d // h).transpose(1, 2) for t in w(x).chunk(3, -1))\n        if cache[i]: k, v = torch.cat([cache[i][0], k], 2), torch.cat([cache[i][1], v], 2)\n        cache[i] = (k, v)\n        x = x + torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=q.shape[2] > 1).transpose(1, 2).reshape(1, -1, d)\n    return x\nwith torch.no_grad():\n    words = torch.randn(1, 400, d)\n    t = time.time(); cache = [None] * L\n    for i in range(400): a = step(words[:, i:i + 1], cache)\n    fast = time.time() - t; t = time.time()\n    for i in range(400): b = step(words[:, :i + 1], [None] * L)\n    slow = time.time() - t\nprint(\"same answer:\", torch.allclose(a[:, -1], b[:, -1], atol=1e-3), \"| clearly faster with the cache:\", slow > 3 * fast)",
+"out": "same answer: True | clearly faster with the cache: True"
+},
+"say": {
+"text": "When a model writes, the keys and values of earlier words never change, so we store them and compute only the new word. That is the KV cache. It makes generation linear instead of quadratic, but the cache grows with layers, heads and length, and it soon becomes the limit.\n\nGrouped-query attention lets several query heads share one set of keys and values, which cuts the cache by the size of the group with little loss. Latent attention, used by DeepSeek, stores a compressed vector instead. FlashAttention is something else: exact, only faster through better use of memory.",
+"more": [
+[
+"What is the difference between prefill and decode?",
+"Prefill reads the whole prompt at once and is limited by computing. Decode writes one word at a time and is limited by memory speed."
+],
+[
+"What is speculative decoding?",
+"A small model proposes several words, the large one checks them in one pass and keeps those it agrees with. The result is the same as without it."
+],
+[
+"How do you serve many users?",
+"Continuous batching: new requests join as soon as others finish, and memory is handed out in pages."
+]
+]
+}
+}

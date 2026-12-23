@@ -1,0 +1,106 @@
+{
+"problem": "You want a machine that writes. First idea: write down the rules of grammar. People tried for 40 years, and every rule had exceptions. Second idea: count. After \"opened the\", which word came next most often? That works for two words of history. For ten words, **almost every sequence in the world is new**, so there is nothing to count.\n\nSo we need something that has never seen this exact sentence but has seen *similar* ones, and gives every possible next word a chance. That is a language model: counting, replaced by a function that can generalise.",
+"hand": {
+"title": "The model gives raw scores for three words: window 2, door 1, fridge 0. What are the chances, and what does temperature do?",
+"rows": [
+[
+"Take $e$ to each score.",
+"$7.39,\\; 2.72,\\; 1$. Sum $11.11$",
+"Scores can be negative, chances cannot."
+],
+[
+"Divide by the sum.",
+"$0.665,\\; 0.245,\\; 0.090$",
+"Temperature 1: the model's own opinion."
+],
+[
+"Temperature 0.5: first divide the scores by 0.5.",
+"Scores $4, 2, 0 \\to 0.867,\\; 0.117,\\; 0.016$",
+"Cold: the favourite wins nearly always."
+],
+[
+"Temperature 2.",
+"Scores $1, 0.5, 0 \\to 0.506,\\; 0.307,\\; 0.186$",
+"Hot: \"fridge\" gets a real chance."
+],
+[
+"The true word was \"door\". What does the model pay at temperature 1?",
+"$-\\ln 0.245 = 1.41$",
+"This is the loss. Being surprised costs."
+]
+]
+},
+"derive": {
+"title": "Why do we train with the logarithm, and not simply count right guesses?",
+"rows": [
+[
+"$$P(\\text{text}) = \\prod_t P(w_t \\mid w_{<t})$$",
+"The chain rule of probability. No assumption at all: any text can be cut like this."
+],
+[
+"$$\\max \\prod_t P(w_t \\mid w_{<t})$$",
+"Choose the model that finds the real text most likely."
+],
+[
+"$$\\max \\sum_t \\ln P(w_t \\mid w_{<t})$$",
+"A product of 1,000 small numbers underflows to 0. The log turns it into a sum, and the best model stays the same."
+],
+[
+"$$L = -\\frac1n\\sum_t \\ln P(w_t \\mid w_{<t})$$",
+"Flip the sign and average. That is cross-entropy, the loss of every GPT."
+],
+[
+"$$\\frac{\\partial L}{\\partial z_i} = p_i - y_i$$",
+"Its slope is simply \"guess minus truth\". Counting right guesses would have slope zero nearly everywhere."
+]
+]
+},
+"breaks": [
+[
+"The fact was rare in training",
+"A fluent, wrong answer with full confidence",
+"Look it up (RAG), or train it to say \"I do not know\""
+],
+[
+"Always taking the top word",
+"Loops: the same sentence again and again",
+"Sample with a moderate temperature"
+],
+[
+"A long plan is needed",
+"It writes itself into a corner",
+"Let it think first, then answer"
+]
+],
+"beliefs": [
+[
+"It copies sentences from the internet.",
+"It stores patterns in its weights, not a database. It can recite texts it saw very often, but most of what it writes has never been written before."
+],
+[
+"Temperature makes it more creative.",
+"It only makes unlikely words likelier. The ideas are the same. At high values you get noise, not imagination."
+]
+],
+"work": {
+"code": "import torch, torch.nn.functional as F\ntorch.manual_seed(0)\ntext = \"she opened the window and looked at the garden. he opened the door and walked into the garden. \" * 40\nchars = sorted(set(text)); ids = torch.tensor([chars.index(c) for c in text]); N = 16\n\nclass Tiny(torch.nn.Module):\n    def __init__(s, V, d=48):\n        super().__init__(); s.e = torch.nn.Embedding(V, d); s.p = torch.nn.Embedding(N, d)\n        s.b = torch.nn.TransformerEncoderLayer(d, 4, 96, 0.0, batch_first=True, norm_first=True); s.o = torch.nn.Linear(d, V)\n    def forward(s, x):\n        m = torch.nn.Transformer.generate_square_subsequent_mask(x.shape[1])\n        return s.o(s.b(s.e(x) + s.p(torch.arange(x.shape[1])), src_mask=m, is_causal=True))\n\nnet = Tiny(len(chars)); opt = torch.optim.AdamW(net.parameters(), 3e-3)\nfor step in range(301):\n    i = torch.randint(len(ids) - N - 1, (32,)); x = torch.stack([ids[j:j + N] for j in i]); y = torch.stack([ids[j + 1:j + N + 1] for j in i])\n    loss = F.cross_entropy(net(x).flatten(0, 1), y.flatten()); opt.zero_grad(); loss.backward(); opt.step()\n    if step % 100 == 0: print(f\"step {step}: loss {loss.item():.2f}, hesitates between {loss.exp().item():.1f} letters\")\nout = ids[:4]\nfor _ in range(60): out = torch.cat([out, net(out[None, -N:])[0, -1].argmax()[None]])\nprint(\"\".join(chars[i] for i in out))",
+"out": "step 0: loss 3.02, hesitates between 20.6 letters\nstep 100: loss 0.21, hesitates between 1.2 letters\nstep 200: loss 0.15, hesitates between 1.2 letters\nstep 300: loss 0.16, hesitates between 1.2 letters\nshe opened the door and walked into the garden. he opened the do"
+},
+"say": {
+"text": "A language model gives a probability to every possible next token, given everything before it. It writes by picking one, adding it to the text, and repeating. It is trained by minimising cross-entropy: it pays the negative log of the probability it gave to the word that really came.\n\nThe task sounds small, but predicting well needs grammar, facts and some reasoning. The weakness comes from the same place: it is rewarded for plausible, not for true.",
+"more": [
+[
+"What is perplexity?",
+"$e^{\\text{loss}}$. It says among how many equally likely words the model hesitates. Perplexity 1 would be perfect knowledge."
+],
+[
+"Why does it hallucinate?",
+"The training never rewarded \"I do not know\", and a rare fact looks to it like any other gap to be filled with something plausible."
+],
+[
+"Can you compare the perplexity of two models?",
+"Only with the same tokens. Otherwise compare bits per character."
+]
+]
+}
+}

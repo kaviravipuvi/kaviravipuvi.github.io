@@ -65,3 +65,823 @@ s = np.array([3, 0, 1]) / sqrt(2); e = np.exp(s); w = e / e.sum()
 for a, b in zip([*e, e.sum(), *w], [8.34, 1, 2.03, 11.37, .734, .088, .178]): near(a, b)
 o = w @ np.array([[10, 0], [0, 10], [1, 1]]); near(o[0], 7.52); near(o[1], 1.06)
 ```
+@@ next-word
+W You want a machine that writes. First idea: write down the rules of grammar. People tried for 40 years, and every rule had exceptions. Second idea: count. After "opened the", which word came next most often? That works for two words of history. For ten words, **almost every sequence in the world is new**, so there is nothing to count.
+
+So we need something that has never seen this exact sentence but has seen *similar* ones, and gives every possible next word a chance. That is a language model: counting, replaced by a function that can generalise.
+H The model gives raw scores for three words: window 2, door 1, fridge 0. What are the chances, and what does temperature do?
+- Take $e$ to each score. || $7.39,\; 2.72,\; 1$. Sum $11.11$ || Scores can be negative, chances cannot.
+- Divide by the sum. || $0.665,\; 0.245,\; 0.090$ || Temperature 1: the model's own opinion.
+- Temperature 0.5: first divide the scores by 0.5. || Scores $4, 2, 0 \to 0.867,\; 0.117,\; 0.016$ || Cold: the favourite wins nearly always.
+- Temperature 2. || Scores $1, 0.5, 0 \to 0.506,\; 0.307,\; 0.186$ || Hot: "fridge" gets a real chance.
+- The true word was "door". What does the model pay at temperature 1? || $-\ln 0.245 = 1.41$ || This is the loss. Being surprised costs.
+D Why do we train with the logarithm, and not simply count right guesses?
+- $$P(\text{text}) = \prod_t P(w_t \mid w_{<t})$$ || The chain rule of probability. No assumption at all: any text can be cut like this.
+- $$\max \prod_t P(w_t \mid w_{<t})$$ || Choose the model that finds the real text most likely.
+- $$\max \sum_t \ln P(w_t \mid w_{<t})$$ || A product of 1,000 small numbers underflows to 0. The log turns it into a sum, and the best model stays the same.
+- $$L = -\frac1n\sum_t \ln P(w_t \mid w_{<t})$$ || Flip the sign and average. That is cross-entropy, the loss of every GPT.
+- $$\frac{\partial L}{\partial z_i} = p_i - y_i$$ || Its slope is simply "guess minus truth". Counting right guesses would have slope zero nearly everywhere.
+X
+- The fact was rare in training || A fluent, wrong answer with full confidence || Look it up (RAG), or train it to say "I do not know"
+- Always taking the top word || Loops: the same sentence again and again || Sample with a moderate temperature
+- A long plan is needed || It writes itself into a corner || Let it think first, then answer
+N
+- It copies sentences from the internet. || It stores patterns in its weights, not a database. It can recite texts it saw very often, but most of what it writes has never been written before.
+- Temperature makes it more creative. || It only makes unlikely words likelier. The ideas are the same. At high values you get noise, not imagination.
+P
+```
+import torch, torch.nn.functional as F
+torch.manual_seed(0)
+text = "she opened the window and looked at the garden. he opened the door and walked into the garden. " * 40
+chars = sorted(set(text)); ids = torch.tensor([chars.index(c) for c in text]); N = 16
+
+class Tiny(torch.nn.Module):
+    def __init__(s, V, d=48):
+        super().__init__(); s.e = torch.nn.Embedding(V, d); s.p = torch.nn.Embedding(N, d)
+        s.b = torch.nn.TransformerEncoderLayer(d, 4, 96, 0.0, batch_first=True, norm_first=True); s.o = torch.nn.Linear(d, V)
+    def forward(s, x):
+        m = torch.nn.Transformer.generate_square_subsequent_mask(x.shape[1])
+        return s.o(s.b(s.e(x) + s.p(torch.arange(x.shape[1])), src_mask=m, is_causal=True))
+
+net = Tiny(len(chars)); opt = torch.optim.AdamW(net.parameters(), 3e-3)
+for step in range(301):
+    i = torch.randint(len(ids) - N - 1, (32,)); x = torch.stack([ids[j:j + N] for j in i]); y = torch.stack([ids[j + 1:j + N + 1] for j in i])
+    loss = F.cross_entropy(net(x).flatten(0, 1), y.flatten()); opt.zero_grad(); loss.backward(); opt.step()
+    if step % 100 == 0: print(f"step {step}: loss {loss.item():.2f}, hesitates between {loss.exp().item():.1f} letters")
+out = ids[:4]
+for _ in range(60): out = torch.cat([out, net(out[None, -N:])[0, -1].argmax()[None]])
+print("".join(chars[i] for i in out))
+```
+I A language model gives a probability to every possible next token, given everything before it. It writes by picking one, adding it to the text, and repeating. It is trained by minimising cross-entropy: it pays the negative log of the probability it gave to the word that really came.
+
+The task sounds small, but predicting well needs grammar, facts and some reasoning. The weakness comes from the same place: it is rewarded for plausible, not for true.
+- What is perplexity? || $e^{\text{loss}}$. It says among how many equally likely words the model hesitates. Perplexity 1 would be perfect knowledge.
+- Why does it hallucinate? || The training never rewarded "I do not know", and a rare fact looks to it like any other gap to be filled with something plausible.
+- Can you compare the perplexity of two models? || Only with the same tokens. Otherwise compare bits per character.
+C
+```
+for T, w in ((1, (.665, .245, .090)), (.5, (.867, .117, .016)), (2, (.506, .307, .186))):
+    e = np.exp(np.array([2, 1, 0]) / T); [near(a, b) for a, b in zip(e / e.sum(), w)]
+near(-log(.245), 1.41)
+```
+@@ tokenisation
+W A model needs numbers, so every piece of text needs an entry in a list. **One entry per word?** English has over a million forms, new ones appear daily, and one typing mistake gives "unknown". **One per letter?** Only 100 entries, but now "international" is 13 steps, and attention costs the square of the length: 13 times longer means 169 times the work.
+
+We want short lists for common words and still never be stuck. So let the data decide which letters stick together.
+H Learn the first joins from: hug (10 times), pug (5), pun (12), bun (4), hugs (5).
+- Count neighbours "u"+"g". || $10 + 5 + 5 = 20$ || hug, pug, hugs.
+- Count "u"+"n". || $12 + 4 = 16$ || pun, bun.
+- Count "h"+"u". || $10 + 5 = 15$ || So "ug" is the winner. **Rule 1: u+g.**
+- Count again with "ug" as one piece: "u"+"n" 16, "h"+"ug" 15, "p"+"u" 12. || "un" wins with 16 || **Rule 2: u+n.** Always recount, because the neighbours have changed.
+- Next round. || "h"+"ug" 15 || **Rule 3: hug** is now a single token.
+- Cut the new word "bug" with these rules. || b + ug || Never seen, and still readable.
+D How large should the vocabulary be? Weigh the two costs.
+- $$n \approx \frac{\text{letters}}{\text{letters per token}}$$ || More entries, longer pieces, shorter texts.
+- $$\text{attention} \propto n^2$$ || Pieces of 4 letters instead of 1: 16 times less work.
+- $$\text{last layer} = V \times d$$ || Each entry needs its own row. 200,000 × 4,096 = 0.8 billion numbers.
+- $$\text{examples per entry} \approx \frac{N}{V}$$ || And each entry must be seen often enough to be learned. Doubling V brings ever rarer pieces.
+- $$30{,}000 \le V \le 200{,}000$$ || In between lies the usual range. Larger for many languages.
+X
+- Spelling, counting letters || Wrong number of r's in strawberry || Ask it to spell the word first, or to write code
+- Long numbers || 12345 is cut as 123|45, and digits do not line up || One token per digit, or a calculator
+- A rare language || 3 to 5 times more tokens, slower and more expensive || A tokeniser trained on many languages
+- A strange leftover token || Odd behaviour, since it was hardly ever trained || Remove entries that never occur
+N
+- A token is a word. || On average it is about three quarters of an English word. " the" with its space is one token, "tokenisation" may be three.
+- The tokeniser is part of the trained network. || It is built once *before* training, by counting. Afterwards it can hardly be changed, because every row of the model hangs on it.
+I Tokenisation cuts text into pieces that each have a number. Byte-pair encoding starts from single bytes and keeps joining the most frequent neighbouring pair until the vocabulary is full. Common words become one token, and rare ones stay in parts, so nothing is ever unknown.
+
+It decides cost and context length, because both are counted in tokens, and it explains odd failures with spelling, digits and rare languages.
+- Why start from bytes and not letters? || Any text, emoji or language is made of 256 bytes, so there is no unknown symbol.
+- What happens if you change the tokeniser of a trained model? || The numbers mean something else, so the embeddings are useless. You can add new tokens, but must train them.
+- Why do long prompts in Hindi cost more? || The joins were learned mostly from English, so Hindi is cut into smaller pieces.
+C
+```
+from collections import Counter
+W = {"hug": 10, "pug": 5, "pun": 12, "bun": 4, "hugs": 5}; S = {w: list(w) for w in W}; rules = []
+for _ in range(3):
+    c = Counter()
+    for w, n in W.items():
+        for p in zip(S[w], S[w][1:]): c[p] += n
+    b = c.most_common(1)[0]; rules.append(b)
+    for w, s in S.items():
+        i = 0
+        while i < len(s) - 1:
+            if (s[i], s[i+1]) == b[0]: s[i:i+2] = ["".join(b[0])]
+            i += 1
+assert [r[1] for r in rules] == [20, 16, 15] and [("".join(r[0])) for r in rules] == ["ug", "un", "hug"], rules
+```
+@@ embeddings
+W Give each word a number: cat 1, dog 2, car 3. Now the machine thinks that a dog lies between a cat and a car. **One-hot** lists repair that, with 50,000 zeros and a single one, but then cat is exactly as far from dog as from car. Everything it learns about "cat" is useless for "dog".
+
+We want a space in which **similar things are close**, without anybody saying what is similar. The way out: look at the neighbours. Words that can stand in the same gap must be alike.
+H How similar are these three? cat $(2, 1)$, dog $(1, 1)$, car $(-1, 2)$.
+- Lengths. || $\sqrt 5 = 2.236,\; \sqrt 2 = 1.414,\; \sqrt 5 = 2.236$ || We compare directions, not lengths.
+- cat and dog: dot product. || $2 \times 1 + 1 \times 1 = 3$ ||
+- Divide by both lengths. || $3/(2.236 \times 1.414) = 0.949$ || Cosine near 1: the same direction.
+- cat and car. || $(-2 + 2)/5 = 0$ || At right angles: nothing in common.
+- A search for "pet" $(3, 2)$: which one first? || cat $8/(3.606 \times 2.236) = 0.992$, dog $5/(3.606 \times 1.414) = 0.981$ || Both close, cat a little ahead.
+D Why does king − man + woman come out near queen? It follows from counting.
+- $$u_w^\top v_c \approx \ln\frac{P(w, c)}{P(w)P(c)}$$ || Skip-gram training ends about here: the dot product says how much more often w and c meet than by chance.
+- $$(u_{king} - u_{man})^\top v_c \approx \ln\frac{P(c \mid king)}{P(c \mid man)}$$ || Subtract two words: only what *distinguishes* them is left.
+- $$\frac{P(c \mid king)}{P(c \mid man)} \approx \frac{P(c \mid queen)}{P(c \mid woman)}$$ || "Crown" is more typical for king than for man, and by the same factor for queen than for woman.
+- $$u_{king} - u_{man} \approx u_{queen} - u_{woman}$$ || Equal ratios for all c, so equal arrows. Move one term over and you have the famous sum.
+X
+- Negation || "I like it" and "I do not like it" are neighbours || Cross-encoder that reads both together
+- Codes and names || E-4017 is close to E-4071 || Add keyword search
+- One vector for a whole book || An average of everything, close to nothing || Embed passages
+- Two different models || Scores mean nothing || Embed everything again with one model
+N
+- A cosine of 0.8 means 80% similar. || The number has no fixed meaning. In some models even unrelated texts reach 0.7. Only the **order** counts, and a limit must be measured on your own data.
+- Opposites are far apart. || "Hot" and "cold" stand in the same sentences, so they are close neighbours.
+P
+```
+import torch, torch.nn.functional as F
+torch.manual_seed(0)
+# Train a search model the modern way: matching pairs together, all others in the batch apart
+topics = torch.randn(200, 32)                                            # hidden meaning of 200 documents
+docs, asks = topics @ torch.randn(32, 64) + .3 * torch.randn(200, 64), topics @ torch.randn(32, 64) + .3 * torch.randn(200, 64)
+D, Q = torch.nn.Linear(64, 24), torch.nn.Linear(64, 24)
+opt = torch.optim.Adam([*D.parameters(), *Q.parameters()], 1e-2)
+
+def scores(q, d): return F.normalize(Q(q), dim=1) @ F.normalize(D(d), dim=1).T
+hits = lambda i: (scores(asks[i], docs[i]).argmax(1) == torch.arange(len(i))).float().mean().item()
+test, train = torch.arange(150, 200), torch.arange(150)
+print(f"before: right document first in {hits(test):.0%}")
+for _ in range(300):
+    i = train[torch.randperm(150)[:64]]
+    loss = F.cross_entropy(scores(asks[i], docs[i]) / 0.07, torch.arange(64)); opt.zero_grad(); loss.backward(); opt.step()
+print(f"after:  right document first in {hits(test):.0%} (documents never seen in training)")
+```
+I An embedding turns a word, a text or a product into a list of numbers so that similar things are close together. It is learned from context: things that appear in the same surroundings get similar vectors. Older methods give each word one fixed vector. Transformers compute it from the whole sentence, so "bank" by the river and "bank" with money differ.
+
+In practice I use sentence embeddings for search and recommendations, compare them by cosine, and store them in an approximate nearest-neighbour index. I always add keyword search, because embeddings are weak at names, numbers and negation.
+- How are they trained for search? || Contrastively: a question and its right passage are pulled together, all other passages in the batch are pushed away. Hard negatives matter most.
+- How many dimensions? || 256 to 1,536 usually. More costs memory and time and helps less and less. Some models let you cut the vector off (Matryoshka).
+- How do you search 100 million vectors quickly? || HNSW graphs, or clusters plus compressed vectors (IVF-PQ). You trade a few percent of recall for a factor of 1,000 in speed.
+C
+```
+c, d, k, p = map(np.array, ((2, 1), (1, 1), (-1, 2), (3, 2))); cs = lambda a, b: a @ b / np.linalg.norm(a) / np.linalg.norm(b)
+near(cs(c, d), .949); assert cs(c, k) == 0; near(cs(p, c), .992); near(cs(p, d), .981)
+```
+@@ multi-head-attention
+W "The cat sat because **it** was tired." To understand "was", the model needs two things at once: the subject (*it*) and the state (*tired*). One attention gives **one** weighted average. Half subject, half state, stirred together. You cannot get them apart any more.
+
+Making the one attention bigger does not help: it is still one average. But if we cut the lists into parts and let each part look **on its own**, we get several separate answers for the same price.
+H Two heads, two words. Head 1 likes word A, head 2 likes word B. What is the difference to one head?
+- The values. || A $= (4 \mid 1)$, B $= (0 \mid 9)$ || Left number for head 1, right number for head 2.
+- One head, weights 0.5 and 0.5, for both numbers. || $(2,\; 5)$ || A mixture. Neither 4 nor 9 can be read off.
+- Head 1 with weights 0.9, 0.1 on the left number. || $0.9 \times 4 + 0.1 \times 0 = 3.6$ || Mostly A.
+- Head 2 with weights 0.1, 0.9 on the right number. || $0.1 \times 1 + 0.9 \times 9 = 8.2$ || Mostly B.
+- Join. || $(3.6,\; 8.2)$ || Both facts are there, side by side.
+- Numbers to learn for $d = 512$ and 8 heads. || $4 \times 512^2 = 1{,}048{,}576$ || The same as for one head. We only cut, we did not add.
+D Why do several heads cost no more than one?
+- $$\text{one head: } n^2 d$$ || $n^2$ comparisons of lists with $d$ numbers.
+- $$h \text{ heads of size } d/h: \; h \cdot n^2 \cdot \frac dh$$ || Each head compares shorter lists.
+- $$= n^2 d$$ || The h cancels. The number of heads is free of charge, almost.
+- $$\text{out} = [\text{head}_1; \dots; \text{head}_h]\,W^O$$ || Without the last matrix the heads would stay in their own columns forever. It lets later layers use them together.
+- $$\text{rank}(A_i) \le \frac dh$$ || The hidden price: with too many heads each one becomes too small to ask a precise question.
+X
+- Too many heads for the width || Each head is blind: 8 numbers cannot express much || Keep about 64 numbers per head
+- No causal mask in a writer || Perfect in training, nonsense in use || Test: change a later word, earlier outputs must stay the same
+- Padding not masked || Words attend to empty places, results depend on the batch || Padding mask
+N
+- Each head has a clear job, such as grammar. || A few do. Most cannot be named, many can be removed with little loss, and jobs are often shared between heads.
+- Cross-attention is a different mechanism. || It is the same formula. Only the keys and values come from another text or an image.
+P
+```
+import torch
+torch.manual_seed(0)
+att = torch.nn.MultiheadAttention(64, 8, batch_first=True); x = torch.randn(1, 6, 64)
+mask = torch.nn.Transformer.generate_square_subsequent_mask(6)
+a, _ = att(x, x, x, attn_mask=mask)
+x2 = x.clone(); x2[0, 4:] += 5                                    # the test every writer model must pass
+b, _ = att(x2, x2, x2, attn_mask=mask)
+print("earlier words unchanged:", torch.allclose(a[0, :4], b[0, :4], atol=1e-5))
+for h in (1, 8, 32): print(h, "heads:", sum(p.numel() for p in torch.nn.MultiheadAttention(64, h).parameters()), "numbers to learn")
+```
+I Multi-head attention runs several attentions in parallel on slices of the vectors. One attention can only return one weighted average, so if a word needs two different facts they get mixed. With several heads each can look at another place, and the results are joined and mixed by a last matrix. Because each head works in d over h dimensions, the cost stays about the same.
+
+Self-attention looks within one text, cross-attention looks from one text into another, and a causal mask hides the future when the model writes.
+- How many heads do you choose? || The width divided by about 64. Then each head has enough room to express a question.
+- What does the output matrix do? || It mixes the heads, so that the next layer can combine what they found.
+- What is an induction head? || A head that finds the last place where the current word occurred and copies what came after it. It explains much of learning from examples in the prompt.
+C
+```
+near(.9 * 4, 3.6); near(.1 + 8.1, 8.2); assert 4 * 512**2 == 1048576
+```
+@@ positional-encoding
+W Shuffle the words of a sentence and give it to attention. The output is **exactly the same, only shuffled**. For attention a text is a bag.
+
+Simple repair: add the position number, 1, 2, 3, ... to each word. But position 5,000 is a huge number that drowns the word, and position 5,001 was never seen in training. Dividing by the length? Then "one step to the left" means something else in each text. We want numbers that stay small, never run out, and make **"three words back" look the same everywhere**.
+H Turn two words by RoPE with $\theta = 30°$ per position. Query $(1, 0)$, key $(1, 0)$.
+- Query at position 2: turn by $60°$. || $(\cos 60°, \sin 60°) = (0.5,\; 0.866)$ ||
+- Key at position 1: turn by $30°$. || $(0.866,\; 0.5)$ ||
+- Score. || $0.5 \times 0.866 + 0.866 \times 0.5 = 0.866$ || That is $\cos 30°$: one step apart.
+- Now positions 12 and 11: turn by $360°$ and $330°$. || $(1, 0)$ and $(0.866, -0.5)$ || Completely different numbers ...
+- Score. || $0.866$ || ... and the same score. Only the distance counts.
+- Positions 12 and 0 have the same angle again. || $\cos 360° = 1$ || One clock is not enough. So use many with different speeds.
+D We ask for a score that depends only on the distance, and see what is forced on us.
+- $$\langle f(q, m), f(k, n) \rangle = g(q, k, m - n)$$ || The wish: move both words together, and nothing changes.
+- $$f(q, m) = T(m)\,q, \quad T(m)^\top T(n) = \text{function of } n - m$$ || Let position act as a matrix on the word.
+- $$T(m)^\top T(m) = I$$ || For $m = n$: the length of a word must not change. So T is a rotation.
+- $$T(m) = R(\theta)^m = R(m\theta)$$ || And moving on by one step must always be the same rotation. In two dimensions that leaves only: turn by $m\theta$.
+- $$\theta_i = 10000^{-2i/d}$$ || A pair of numbers for each speed, from fast to very slow. Together they tell near from far.
+X
+- Text longer than in training || Slow clocks show angles never seen, output breaks down || Slow the clocks (YaRN) and train a little
+- Learned position table || Position 4,097 does not exist || RoPE or ALiBi
+- Tables, pictures || "The cell above" is 80 words away || Positions in two dimensions
+N
+- RoPE adds the position to the word. || It adds nothing. It *turns* queries and keys inside the attention, in every layer. The words themselves stay clean.
+- With RoPE a model can handle any length. || The formula can. The model has only learned the angles it has seen.
+I Attention by itself does not know the order of words, so position has to be put in. The first transformer added sine and cosine waves to the inputs. Today most models use rotary embeddings: queries and keys are rotated by an angle proportional to their position. Since a dot product depends only on the angle between two vectors, the score depends only on the distance between the words.
+
+It has no parameters and it works on relative position. For texts longer than in training the rotation is slowed down and the model trained a little more.
+- Why rotate queries and keys but not values? || Position should decide who looks at whom. The content that is passed on should not depend on where it stood.
+- Why several frequencies? || Fast ones tell neighbours apart but repeat soon. Slow ones tell far distances apart. Like the hands of a clock.
+- What is ALiBi? || It subtracts a penalty proportional to the distance from the score. Simple, and it stretches to longer texts, but it always prefers near words.
+C
+```
+R = lambda a: np.array([cos(radians(a)), sin(radians(a))])
+near(R(60) @ R(30), .866); near(R(360) @ R(330), .866); near(R(60)[1], .866)
+```
+@@ transformers
+W Recurrent networks read word by word. Word 500 has to wait for 499 others, so a chip with 10,000 cores uses one. And what was said at the start fades. Convolutions run in parallel, but see only a few neighbours: for 500 words you need many layers.
+
+What if every word could look at every other **at once**, in a single step? Attention can do that. In 2017 eight people at Google asked the radical question: if we have attention, **do we need the rest at all?** They threw out recurrence and convolution. What was left had to be repaired in four places: order, depth, thinking and looking ahead.
+H Count GPT-2 small: 12 blocks, width 768, vocabulary 50,257, up to 1,024 positions.
+- Attention in one block: four matrices. || $4 \times 768^2 = 2{,}359{,}296$ || Query, key, value, output.
+- Feed-forward: up to $4 \times 768$ and back. || $2 \times 768 \times 3072 = 4{,}718{,}592$ || Twice as much as attention.
+- Twelve blocks. || $12 \times 7{,}077{,}888 = 84{,}934{,}656$ || This is $12 L d^2$.
+- Word table. || $50{,}257 \times 768 = 38{,}597{,}376$ || Used again at the end, so counted once.
+- Positions. || $1024 \times 768 = 786{,}432$ ||
+- Sum. || $124{,}318{,}464 \approx 124$ million || The official number. Biases and norms add 0.1%.
+D Four repairs turn attention into a transformer.
+- $$x \leftarrow x + p$$ || Repair 1, **order**: attention sees a bag, so add positions (today: rotate).
+- $$x \leftarrow x + \text{Attn}(x)$$ || Repair 2, **depth**: add instead of replace. The gradient always has a direct way back, so 100 blocks can be trained.
+- $$\text{Norm}(x) = \frac{x - \mu}{\sigma}\gamma + \beta$$ || Each addition makes the numbers grow. Bring them back to size before each step.
+- $$x \leftarrow x + W_2\,\phi(W_1\,\text{Norm}(x))$$ || Repair 3, **thinking**: attention only takes averages, and an average of averages is an average. A bend is needed.
+- $$M_{ij} = -\infty \text{ for } j > i$$ || Repair 4, **no peeking**: with the mask one text of $n$ words gives $n$ training examples in a single pass.
+V Left: from which length on attention (n²) costs more than the feed-forward part (width 4,096). Right: without the shortcut the signal of the first layer is gone after a few dozen layers.
+```
+f, (a, b) = panels()
+n = np.logspace(2, 5.3, 100); d = 4096
+a.loglog(n, 2 * n**2 * d + 4 * n * d**2, color=O, label="attention"); a.loglog(n, 8 * n * d**2, color=G, label="feed-forward"); a.set_xlabel("words"); a.set_title("Work in one block"); a.legend()
+D = 64; g1 = np.eye(D); g2 = np.eye(D); s1, s2 = [1], [1]
+for _ in range(60):
+    J = rng.normal(0, .8 / np.sqrt(D), (D, D)); g1 = g1 @ J; g2 = g2 + g2 @ J * .25
+    s1.append(np.linalg.norm(g1) / 8); s2.append(np.linalg.norm(g2) / 8)
+b.semilogy(s1, color=R, label="without shortcut"); b.semilogy(s2, color=G, label="with shortcut"); b.set_xlabel("layers"); b.set_title("What is left of the gradient"); b.legend()
+```
+X
+- Little data || Worse than simple models: it has no built-in assumptions || Use a pretrained one, or boosting for tables
+- Learning rate too high at the start || Loss jumps, then NaN || Warm-up, norm before the layer, clip gradients
+- Very long texts || Memory and time explode || Efficient attention, or retrieve what matters
+N
+- Attention is all you need. || Attention alone collapses: without shortcuts and feed-forward parts, all words quickly become the same average. About two thirds of the numbers are *not* attention.
+- Transformers are only for language. || Cut an image, a protein, a sound or a car surface into pieces, give each a position, and the same block works.
+P
+```
+import torch, torch.nn as nn, torch.nn.functional as F
+torch.manual_seed(0)
+class Block(nn.Module):
+    def __init__(s, d, h):
+        super().__init__(); s.h = h; s.n1, s.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
+        s.qkv, s.out = nn.Linear(d, 3 * d, bias=False), nn.Linear(d, d, bias=False)
+        s.ff = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+    def forward(s, x):
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, s.h, -1).transpose(1, 2) for t in s.qkv(s.n1(x)).chunk(3, -1))
+        x = x + s.out(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, d))
+        return x + s.ff(s.n2(x))
+
+class GPT(nn.Module):
+    def __init__(s, V, d=64, h=4, L=2, T=32):
+        super().__init__(); s.e, s.p = nn.Embedding(V, d), nn.Embedding(T, d); s.b = nn.Sequential(*[Block(d, h) for _ in range(L)]); s.n = nn.RMSNorm(d)
+        nn.init.normal_(s.e.weight, 0, 0.05)                              # start small, or the first loss is huge
+    def forward(s, x): return s.n(s.b(s.e(x) + s.p(torch.arange(x.shape[1])))) @ s.e.weight.T
+
+net = GPT(12); opt = torch.optim.AdamW(net.parameters(), 3e-3)          # task: repeat the first 8 digits
+for step in range(151):
+    a = torch.randint(10, (64, 8)); x = torch.cat([a, torch.full((64, 1), 10), a], 1)
+    loss = F.cross_entropy(net(x[:, :-1])[:, 8:].flatten(0, 1), x[:, 9:].flatten()); opt.zero_grad(); loss.backward(); opt.step()
+    if step % 50 == 0: print(f"step {step}: loss {loss.item():.3f}")
+x = torch.tensor([[3, 1, 4, 1, 5, 9, 2, 6, 10]])
+for _ in range(8): x = torch.cat([x, net(x)[:, -1:].argmax(-1)], 1)
+print("copies:", x[0, 9:].tolist())
+```
+I A transformer is one block repeated many times. In each block the words first exchange information through attention, then each word is processed alone by a small feed-forward network. Around both there is a shortcut that adds the input again, and a normalisation. At the start tokens become vectors with a position, at the end the last vector is compared with the vocabulary to give chances for the next word.
+
+It won because all positions are computed in parallel, any two words are one step apart, and it keeps improving with more data and size.
+- Encoder or decoder? || Encoders see both directions and are good for understanding, like BERT. Decoders see only the past and can write, like GPT. Most large models are decoders.
+- Where does the knowledge sit? || Largely in the feed-forward layers, which act like a store: a pattern comes in, a fact is added to the stream.
+- Norm before or after the layer? || Before. The shortcut then stays completely free, and deep models train without trouble.
+C
+```
+b = 12 * (4 * 768**2 + 2 * 768 * 3072); assert b == 84934656 and b + 50257 * 768 + 1024 * 768 == 124318464
+```
+@@ efficient-attention
+W The model has written 999 words. For word 1,000 it needs the keys and values of all 999 again. Without tricks it **computes them all once more**, for each new word. For 1,000 words that is half a million computations instead of 1,000.
+
+So store them. Problem solved? Now the notes fill the memory: a long chat with a large model needs more room for notes than some models need for themselves. So the question becomes: how do we make the notes smaller without forgetting?
+H How large is the cache? 32 layers, 32 heads of size 128, 8,000 words, 2 bytes per number.
+- Numbers per word and layer. || $2 \times 32 \times 128 = 8{,}192$ || Key and value for each head.
+- All layers. || $\times 32 = 262{,}144$ ||
+- Bytes per word. || $\times 2 = 524{,}288$, half a megabyte || For one single word!
+- 8,000 words. || $4.19$ GB || One chat.
+- Share between 4 heads (8 groups). || $4.19/4 = 1.05$ GB || Grouped queries.
+- 100 users at the same time. || 105 GB instead of 419 GB || This is why every open model does it.
+D How fast can it write? Not limited by computing, but by reading.
+- $$t_{\text{word}} \ge \frac{\text{bytes to read}}{\text{memory speed}}$$ || For each new word all weights and all notes must travel from memory to the chip once.
+- $$\frac{14\text{ GB} + 4\text{ GB}}{1000\text{ GB/s}} = 18\text{ ms}$$ || A 7-billion model at 16 bits with one long chat: at most 55 words a second, however fast the chip computes.
+- $$\frac{14 + B \cdot 4}{B} \to 4 \text{ GB per user}$$ || With B users together the weights are read only once. Notes are read for each. So now the **notes** are the bottleneck.
+- $$\frac{14 + B \cdot 1}{B} \to 1$$ || Grouped queries: four times the users at the same speed. That is the real reason for them.
+X
+- Very long prompts || Seconds of waiting before the first word || Prefix caching, prefill in chunks
+- Many different lengths || Reserved memory stays empty || Paged cache (vLLM)
+- One shared head (MQA) || Slightly worse answers || Groups instead of one
+- Cache not cut after an edit || Answers refer to deleted text || Throw away notes from the changed place on
+N
+- FlashAttention is an approximation. || It computes exactly the same numbers. It only orders the work so that the data stays in the fast memory near the chip.
+- A context window of 1 million words is free if the model supports it. || The notes for one such chat can fill several GPUs.
+P
+```
+import torch, time
+torch.manual_seed(0); torch.set_num_threads(2)
+d, h, L = 256, 8, 4
+W = [torch.nn.Linear(d, 3 * d, bias=False) for _ in range(L)]
+def step(x, cache):                                          # x: only the new words
+    for i, w in enumerate(W):
+        q, k, v = (t.view(1, -1, h, d // h).transpose(1, 2) for t in w(x).chunk(3, -1))
+        if cache[i]: k, v = torch.cat([cache[i][0], k], 2), torch.cat([cache[i][1], v], 2)
+        cache[i] = (k, v)
+        x = x + torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=q.shape[2] > 1).transpose(1, 2).reshape(1, -1, d)
+    return x
+with torch.no_grad():
+    words = torch.randn(1, 400, d)
+    t = time.time(); cache = [None] * L
+    for i in range(400): a = step(words[:, i:i + 1], cache)
+    fast = time.time() - t; t = time.time()
+    for i in range(400): b = step(words[:, :i + 1], [None] * L)
+    slow = time.time() - t
+print("same answer:", torch.allclose(a[:, -1], b[:, -1], atol=1e-3), "| clearly faster with the cache:", slow > 3 * fast)
+```
+I When a model writes, the keys and values of earlier words never change, so we store them and compute only the new word. That is the KV cache. It makes generation linear instead of quadratic, but the cache grows with layers, heads and length, and it soon becomes the limit.
+
+Grouped-query attention lets several query heads share one set of keys and values, which cuts the cache by the size of the group with little loss. Latent attention, used by DeepSeek, stores a compressed vector instead. FlashAttention is something else: exact, only faster through better use of memory.
+- What is the difference between prefill and decode? || Prefill reads the whole prompt at once and is limited by computing. Decode writes one word at a time and is limited by memory speed.
+- What is speculative decoding? || A small model proposes several words, the large one checks them in one pass and keeps those it agrees with. The result is the same as without it.
+- How do you serve many users? || Continuous batching: new requests join as soon as others finish, and memory is handed out in pages.
+C
+```
+b = 2 * 32 * 128 * 32 * 2; assert b == 524288; near(b * 8000 / 1e9, 4.19); near(4.19 / 4, 1.05); near(18 / 1000, .018)
+```
+@@ sparse-attention
+W A contract with 100,000 words. Full attention compares every word with every earlier one: **5 billion pairs in each layer**. But look at the weights: nearly all are close to zero. We pay for 5 billion and use a few million.
+
+Just leave out the zeros? The trouble is that you only know which ones are zero **after computing them**. So you need a rule that says beforehand where to look. The next word is easy: look nearby. But where, 80,000 words back, is the definition that matters now?
+H A text of 1,024 words. Compare the work for the last word.
+- Full attention. || 1,024 comparisons ||
+- Window of 64. || 64 || 16 times less, but blind to all before.
+- Coarse: one summary for every block of 32. || $1024/32 = 32$ || Sees everything, a bit blurred.
+- Fine: open the best 2 blocks. || $2 \times 32 = 64$ || Sharp where it matters.
+- Coarse, fine and window together. || $32 + 64 + 64 = 160$ || 6.4 times less.
+- The same with 65,536 words. || $2048 + 64 + 64 = 2176$ instead of 65,536 || 30 times less. The longer the text, the greater the gain.
+D What is the best block size?
+- $$c(b) = \frac nb + kb + w$$ || Work per word: summaries, plus k opened blocks, plus the window.
+- $$c'(b) = -\frac{n}{b^2} + k = 0$$ || Small blocks: many summaries. Large blocks: much to read when you open one.
+- $$b^* = \sqrt{n/k}$$ || The balance.
+- $$c(b^*) = 2\sqrt{nk} + w$$ || So the work per word grows like $\sqrt n$, and for the whole text like $n^{1.5}$ instead of $n^2$.
+- $$n = 65{,}536,\; k = 4: \; b^* = 128,\; c = 1024 + w$$ || 64 times less than full attention, before the window.
+V What each word (row) may look at. Fixed patterns are chosen in advance. The last one decides by content which far blocks to open.
+```
+f, ax = plt.subplots(1, 4, figsize=(8.6, 2.5), constrained_layout=True); n = 48
+i, j = np.mgrid[:n, :n]; low = j <= i
+def show(a, near, coarse, title):
+    im = np.ones((n, n, 3)) * .98; im[low] = (.9, .9, .88); im[low & coarse] = (.79, .56, .07); im[low & near] = (.11, .37, .25)
+    a.imshow(im); a.set_title(title); a.set_xticks([]); a.set_yticks([])
+show(ax[0], low, low & False, "full"); show(ax[1], i - j < 7, low & False, "window"); show(ax[2], (i - j < 5) | (j < 2) | (i < 2), low & False, "window + global")
+pick = np.zeros((n, n), bool)
+for r in range(n):
+    if r >= 12: [pick.__setitem__((r, slice(b * 6, b * 6 + 6)), True) for b in rng.choice(r // 6, min(1, r // 6), False)]
+show(ax[3], (i - j < 6) | (pick & (i - j >= 6)), (j % 6 == 0), "coarse to fine")
+```
+X
+- Only a window in all layers || Exact facts from far back are lost || Full attention in every few layers
+- Added after training || Quality falls, since the weights expect to see everything || Train with it from the start
+- Scattered single words || Slower than full attention on a GPU || Choose whole blocks
+- Short texts || More overhead than gain || Full attention below a few thousand words
+N
+- Sparse attention loses information, so it must be worse. || Models trained with it from the start reach the same quality and are sometimes better, because less irrelevant text gets mixed in.
+- With L layers a window of w reaches L × w words, so far facts are no problem. || They may travel, but at each hand-over they are mixed and blurred. A phone number does not survive five of them.
+I Full attention compares all pairs of words, which grows with the square of the length, although nearly all weights are close to zero. Sparse attention computes only a part. Fixed patterns use a sliding window, strides, or a few global words that see everything. Newer ones choose by content: first compare with coarse summaries of blocks, then open the best blocks and read them word by word, plus a window for the near words.
+
+What decides in practice is the hardware. Skipping only pays if you skip whole blocks.
+- When would you not use it? || For texts of a few thousand words. Full attention is fast there and never misses anything.
+- How do you test whether a model really uses long texts? || Hide facts at different depths, ask questions that need two places, and add similar but wrong facts.
+- What did BigBird show? || Window, global and random links together are enough in theory to express everything that full attention can.
+C
+```
+near(1024 / 160, 6.4); near(65536 / 2176, 30.1); near(sqrt(65536 / 4), 128); near(65536 / 128 + 4 * 128, 1024)
+```
+@@ linear-attention
+W Full attention builds a table with one entry for each pair of words. At 100,000 words: 10 billion entries, in each layer. But we never want this table. We only want the **result**, one line per word.
+
+So do we need the table at all? In a product of three matrices you may choose which pair to multiply first. If queries and keys do *not* come first, the big table never appears. One thing is in the way: the softmax in the middle.
+H Multiply three matrices in both orders: $Q$ is $4 \times 1$, $K^\top$ is $1 \times 4$, $V$ is $4 \times 1$. All features $\phi$ are positive.
+- $\phi(Q) = (1, 2, 1, 3)$, $\phi(K) = (1, 1, 2, 1)$, $V = (5, 1, 2, 0)$. || 4 words, 1 feature || Small on purpose.
+- The big way: all pairs. || 16 products for the table, 16 more with V || Grows with $n^2$.
+- The small way: keys times values first. || $1 \cdot 5 + 1 \cdot 1 + 2 \cdot 2 + 1 \cdot 0 = 10$ || One single number for the whole text.
+- Sum of the keys. || $1 + 1 + 2 + 1 = 5$ || Needed to make weights that add to 1.
+- Answer for word 2. || $\dfrac{2 \times 10}{2 \times 5} = 2$ || Only two products.
+- And for word 4? || $\dfrac{3 \times 10}{3 \times 5} = 2$ || With one feature all words get the same answer. So that is the price: few features, little precision.
+D From softmax to a memory of fixed size.
+- $$y_i = \frac{\sum_j e^{q_i^\top k_j} v_j}{\sum_j e^{q_i^\top k_j}}$$ || Ordinary attention. The exponential ties q and k together.
+- $$e^{q^\top k} \approx \phi(q)^\top \phi(k)$$ || Replace it by a product of features. Now q and k can be separated.
+- $$y_i = \frac{\phi(q_i)^\top \sum_j \phi(k_j) v_j^\top}{\phi(q_i)^\top \sum_j \phi(k_j)}$$ || Pull $\phi(q_i)$ out of the sum. What is left does not depend on i.
+- $$S_t = S_{t-1} + \phi(k_t) v_t^\top$$ || When writing, just add the new word. That is a recurrent network with a memory of size r × d.
+- $$S_t = \lambda_t S_{t-1} + \phi(k_t) v_t^\top$$ || Add a learned "forget", and you are at gated linear attention, close relatives of Mamba.
+X
+- An exact number from far back || A similar but wrong number || A few layers of full attention
+- Many facts in one text || Everything becomes hazy, since the memory has a fixed size || Hybrid model, or retrieval
+- Negative features || Weights below zero, division by nearly 0 || Features that are always positive
+N
+- Linear attention is attention, only faster. || It is a *different* function. It cannot point sharply at one word. That is exactly what softmax was good at.
+- State-space models will replace transformers. || So far the strongest long-text models are mixtures: mostly linear layers for speed, some attention for precision.
+I Ordinary attention first compares all queries with all keys, which gives an n by n table. If we replace the softmax by a product of feature maps, we may change the order: first combine keys and values into a small matrix, then let each query read from it. Cost becomes linear in length, and when writing, the memory stays constant.
+
+The price is precision. Everything has to fit into a memory of fixed size, so exact recall over long texts suffers. That is why current models mix a few full attention layers with many linear or state-space layers.
+- How is it related to an RNN? || Written step by step, linear attention updates a fixed-size state with every word. That is a recurrent network that can still be trained in parallel.
+- What does Mamba add? || The update and the forgetting depend on the input, so it decides what is worth keeping.
+- When would you use it? || Very long streams: sound, DNA, sensors, or long texts on small devices.
+C
+```
+q, k, v = map(np.array, ((1, 2, 1, 3), (1, 1, 2, 1), (5, 1, 2, 0))); T = np.outer(q, k); assert k @ v == 10 and (T @ v / T.sum(1) == 2).all()
+```
+@@ mixture-of-experts
+W A bigger model knows more. But a bigger model also computes more **for each word**. When it writes "the", it runs through all 600 billion numbers, including those for organic chemistry and Finnish poetry.
+
+You do not ask the whole hospital when you have a toothache. A receptionist sends you to two people. Can a network have a receptionist, one that learns the job by itself?
+H Four experts, two awake. The router gives the scores $(1, 3, 0, 2)$.
+- Take the best two. || Experts 2 and 4 || Scores 3 and 2.
+- Softmax over these two. || $\dfrac{e^3}{e^3 + e^2} = 0.731$, $\;0.269$ ||
+- Their answers: expert 2 says 10, expert 4 says 20. || $0.731 \times 10 + 0.269 \times 20 = 12.69$ || Experts 1 and 3 did not compute at all.
+- Numbers used, if each expert has 100 million. || 200 of 400 million: 50% || Size and cost have been separated.
+- Who learns from this word? || Only experts 2 and 4 get a gradient || Here lies the danger: whoever is chosen gets better and is chosen more often.
+D Why does the router need an extra push?
+- $$p_i = \text{share of words sent to expert } i$$ || Healthy: all about $1/E$.
+- $$\Delta(\text{quality}_i) \propto p_i$$ || Experts learn only from the words they get.
+- $$p_i \uparrow \;\Rightarrow\; \text{quality}_i \uparrow \;\Rightarrow\; p_i \uparrow$$ || The rich get richer. After a while one expert does everything.
+- $$L_{\text{total}} = L + \alpha E \sum_i p_i^2$$ || Punish unequal shares. The sum is smallest when all are equal, namely $1/E$.
+- $$g_i \leftarrow g_i + b_i, \quad b_i \downarrow \text{ if } p_i > 1/E$$ || Newer way (DeepSeek-V3): no extra loss that disturbs learning, just a small handicap for busy experts.
+X
+- No balancing || One expert works, the others are dead weight || Balancing loss or bias per expert
+- One user on one GPU || All experts in memory, two in use || A smaller dense model
+- Small batches || Each expert gets one or two words, the chip idles || Bigger batches, fewer and larger experts
+- Fine-tuning on little data || Router shifts and forgets || Freeze the router
+N
+- Each expert is a specialist for a subject. || Mostly not. They often specialise in kinds of tokens: punctuation, numbers, word endings. The name promises more than you find.
+- 671 billion numbers means 671 billion computations per word. || In DeepSeek-V3 it is 37 billion. But all 671 must be in memory.
+I A mixture of experts replaces the feed-forward layer by many of them, plus a small router that sends each token to one or two. So total size, which sets knowledge and memory, is separated from active size, which sets the cost per token. Mixtral, DeepSeek and many recent models work like this.
+
+The hard parts are balance, because popular experts learn more and become still more popular, and communication, because tokens have to travel to the GPU where their expert lives.
+- Why only the feed-forward part? || It holds about two thirds of the parameters and treats each token alone, so tokens can be sent to different places. Attention needs all tokens together.
+- How do you keep experts balanced? || An extra loss on uneven use, a limit per expert, or a bias that is lowered for busy ones.
+- Is it cheaper to train as well? || Yes, for the same quality one needs clearly less computing, since it depends on the active size.
+C
+```
+near(e**3 / (e**3 + e**2), .731); near(.731 * 10 + .269 * 20, 12.69)
+```
+@@ pretraining-and-scaling
+W You get 10 million dollars of computing time, **once**. You cannot try a few large models and keep the best. If you choose too large, it will have read too little. If too small, it cannot hold what it has read. In 2020 everyone made models larger and larger with nearly the same amount of text. Nobody knew that they were wasting most of their money.
+
+The way out was to train hundreds of *small* models, look for a pattern, and extend the line.
+H You have $C = 10^{23}$ steps. How large should the model be?
+- The rule for training: $C = 6ND$. || N numbers, D tokens || 2 for forward, 4 for backward, per number and token.
+- The best ratio: $D = 20N$. || $C = 120 N^2$ ||
+- Solve for N. || $N = \sqrt{10^{23}/120} = 2.89 \times 10^{10}$ || 29 billion numbers.
+- And D. || $20 \times 2.89 \times 10^{10} = 5.8 \times 10^{11}$ || 580 billion tokens.
+- How long on 1,000 GPUs with $4 \times 10^{14}$ useful steps a second? || $10^{23}/(4 \times 10^{17}) = 2.5 \times 10^5$ s $= 2.9$ days ||
+- Ten times the money. || Both grow by $\sqrt{10} = 3.16$ || Not a ten times larger model.
+D Why must model and data grow together?
+- $$L(N, D) = L_0 + \frac{a}{N^\alpha} + \frac{b}{D^\beta}$$ || Measured: two separate errors. Too small a model, too little text.
+- $$D = \frac{C}{6N}$$ || The budget ties them together.
+- $$\frac{d}{dN}\left[\frac{a}{N^\alpha} + b\left(\frac{6N}{C}\right)^\beta\right] = 0$$ || Look for the bottom of the valley.
+- $$\alpha\frac{a}{N^\alpha} = \beta\frac{b}{D^\beta}$$ || At the best point both errors shrink equally fast. If one were cheaper to reduce, you would shift money there.
+- $$\alpha \approx \beta \;\Rightarrow\; N \propto \sqrt C,\; D \propto \sqrt C$$ || The two exponents are nearly equal, so both grow with the square root of the budget.
+X
+- Many users later || The "optimal" model is too expensive to run || Smaller model, far more text
+- Duplicates and junk || Loss looks fine, the model recites || Remove duplicates, filter, then count tokens
+- Test questions in the text || Wonderful scores, average ability || Search the training text for the tests
+- The text runs out || Repeating it helps for about 4 rounds || Synthetic data, other languages, images
+N
+- Scaling laws predict what a model can do. || They predict the *loss*. Whether it can then do sums or write code is not in the formula.
+- Skills appear suddenly at a certain size. || Often it is the measure: "all 5 digits right" jumps, while the chance per digit rises smoothly.
+I Pretraining means predicting the next token on trillions of tokens. The loss falls as a power law in model size and in data, so it can be forecast from small runs. The Chinchilla result says that for a fixed budget both should grow together, with roughly 20 tokens per parameter. GPT-3 had fewer than 2, so it was too large for its data.
+
+In practice companies train smaller models far longer than that, because the training is paid once and the use is paid for with every request.
+- How do you estimate the cost of training? || $6 \times$ parameters $\times$ tokens gives the operations. Divide by what a GPU really delivers, about 30 to 50% of the data sheet.
+- What does most of the data work consist of? || Removing duplicates, filtering quality, checking for test questions and private data, and choosing the mixture.
+- What comes after scaling pretraining? || Reinforcement learning on tasks that can be checked, and more thinking time at the answer.
+C
+```
+N = sqrt(1e23 / 120); near(N / 1e10, 2.89); near(20 * N / 1e11, 5.8); near(1e23 / 4e17 / 86400, 2.9)
+```
+@@ fine-tuning
+W You want a model to answer in your company's style. Training all its 7 billion numbers needs about **110 GB** of GPU memory, because each number drags three or four companions along. The result is another 14 GB file. For 50 departments: 50 copies.
+
+But how much are you really changing? The model already knows language, politeness and tables. You want a slight turn, not a new brain. So measure the change $\Delta W$ after an ordinary fine-tuning. People did, and found that it has **very few directions**. Then why store the whole matrix?
+H A LoRA for a $4 \times 4$ matrix with rank 1.
+- The strips. || $B = (1, 0, 2, 0)^\top$, $A = (0.5, 0, 0, 1)$ || 8 numbers.
+- Their product. || Row 1: $(0.5, 0, 0, 1)$. Row 3: $(1, 0, 0, 2)$. Rows 2 and 4: zeros || 16 numbers from 8, all in one direction.
+- Input $x = (2, 1, 0, 1)$. First $Ax$. || $0.5 \times 2 + 1 \times 1 = 2$ || One single number passes the narrow gate.
+- Then $B$ times that. || $(2, 0, 4, 0)$ || This is added to the ordinary output $Wx$.
+- A real matrix: $4096 \times 4096$, rank 16. || $2 \times 4096 \times 16 = 131{,}072$ of $16{,}777{,}216$ || 0.78%.
+D Why does it save so much more than disk space?
+- $$\text{full: } 16 \text{ bytes per number}$$ || 4 master copy, 8 for Adam's two memories, 4 for gradient and working copy.
+- $$7 \times 10^9 \times 16 = 112 \text{ GB}$$ || Far too much for one GPU.
+- $$\text{frozen: } 2 \text{ bytes, no gradient, no Adam}$$ || A frozen number needs only itself: 14 GB. In 4 bits: 3.5 GB.
+- $$\text{trained: } 0.5\% \times 7 \times 10^9 \times 16 = 0.56 \text{ GB}$$ || Only the strips have companions.
+- $$3.5 + 0.56 + \text{activations} < 16 \text{ GB}$$ || A 7-billion model on a gaming card. That is QLoRA.
+V A matrix of true change with 3 strong directions and noise. Rank 3 catches it. A higher rank only starts to learn the noise.
+```
+f, (a, b) = panels()
+D = rng.normal(size=(64, 3)) @ rng.normal(size=(3, 64)); N = D + rng.normal(0, .9, (64, 64)); U, s, V = np.linalg.svd(N)
+a.bar(range(1, 21), s[:20], color=[G] * 3 + [M] * 17); a.set_title("Strength of each direction in ΔW"); a.set_xlabel("direction")
+r = range(0, 41); b.plot(r, [np.linalg.norm(U[:, :k] * s[:k] @ V[:k] - D) / np.linalg.norm(D) for k in r], color=G); b.axvline(3, color=O, ls="--"); b.set_title("Distance to the true change"); b.set_xlabel("rank"); b.set_ylim(0)
+```
+X
+- New facts || It invents more, with more confidence || Retrieval
+- 200 sloppy examples || It copies the sloppiness || 200 excellent ones
+- Learning rate too high || Forgets how to do other things || Lower rate, fewer rounds, test old skills too
+- A completely new language || Rank 16 is too narrow || Continue the pretraining
+N
+- Fine-tuning teaches the model your documents. || It teaches **behaviour**. Single facts hardly stick, and next month they are out of date.
+- More examples are always better. || After a few hundred to a few thousand, quality wins. Copies of the same pattern only make it one-sided.
+P
+```
+import torch, torch.nn as nn
+torch.manual_seed(0)
+class LoRA(nn.Module):
+    def __init__(s, base, r=4, alpha=8):
+        super().__init__(); s.base = base.requires_grad_(False); s.k = alpha / r
+        s.A = nn.Parameter(torch.randn(r, base.in_features) / r**.5); s.B = nn.Parameter(torch.zeros(base.out_features, r))
+    def forward(s, x): return s.base(x) + s.k * (x @ s.A.T) @ s.B.T
+
+X = torch.randn(2000, 32); old = X[:, :1] * X[:, 1:2]; new = old + X[:, 2:3]          # the new task differs a little
+net = nn.Sequential(nn.Linear(32, 256), nn.ReLU(), nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, 1))
+def train(params, y, n):
+    opt = torch.optim.Adam(params, 2e-3)
+    for _ in range(n): i = torch.randint(2000, (128,)); l = ((net(X[i]) - y[i])**2).mean(); opt.zero_grad(); l.backward(); opt.step()
+train(net.parameters(), old, 1500)
+err = lambda y: ((net(X) - y)**2).mean().item()
+print(f"error on the new task before: {err(new):.2f}")
+for i in (0, 2, 4): net[i] = LoRA(net[i])
+p = [q for q in net.parameters() if q.requires_grad]
+print(f"after LoRA start (B = 0, nothing changed): {err(new):.2f}")
+train(p, new, 800)
+print(f"trained {sum(q.numel() for q in p):,} of {sum(q.numel() for q in net.parameters()):,} numbers, error now {err(new):.2f}")
+```
+I Fine-tuning continues the training of a finished model on examples of the behaviour I want. Doing it for all weights needs a lot of memory, so I normally use LoRA: the original matrices are frozen, and next to each I train two thin matrices whose product is the correction. That is well under one percent of the parameters. With the frozen part in 4 bits, a 7-billion model fits on one ordinary GPU.
+
+I would first try prompting, then retrieval if facts are missing, and fine-tune only for style, format or a narrow skill. The quality of the examples decides, not their number.
+- How do you choose the rank? || Start with 8 or 16. Raise it only if the training error stays high. A higher rank also overfits more easily.
+- How do you know that it worked? || A held-out set for the new task, and a second one for old abilities, to notice forgetting.
+- Can several LoRAs share one model? || Yes. The base model stays in memory once, and each request adds its own small matrices.
+C
+```
+A = np.array([.5, 0, 0, 1]); x = np.array([2, 1, 0, 1]); assert A @ x == 2 and (np.array([1, 0, 2, 0]) * 2 == [2, 0, 4, 0]).all()
+near(2 * 4096 * 16 / 4096**2, .0078, .01); near(.005 * 7 * 16, .56)
+```
+@@ alignment
+W A freshly trained model has read the whole internet. Ask it "How do I bake bread?", and it may continue: "How do I bake cake? How do I bake pizza?" On the internet, questions often stand in lists. It is not stupid. It does exactly what it was trained for: **continue text**.
+
+Show it good answers and let it imitate them? That helps, but who writes 100,000 perfect answers? And how do you write down "friendly, honest, not too long" as a formula? Nobody can. But anyone can look at two answers and say: *this one*.
+H Two answers. The reward model gives A a score of 2, B a score of 1.
+- Chance that people prefer A. || $\dfrac{1}{1 + e^{-(2-1)}} = 0.731$ || Only the *difference* counts.
+- A person did prefer A. Loss of the reward model? || $-\ln 0.731 = 0.313$ ||
+- And if the person had preferred B? || $-\ln 0.269 = 1.313$ || Surprise costs more.
+- The language model says A in 20%, B in 80%. Leash $\beta = 1$. New weights? || $0.2 e^2 = 1.478,\; 0.8 e^1 = 2.175$ || Old chance × e to the reward.
+- Divide by the sum $3.653$. || A 40.5%, B 59.5% || A becomes likelier, but the old habit still counts.
+- With $\beta = 0.25$. || $0.2 e^8,\; 0.8 e^4 \to$ A 93.2% || A short leash becomes a long one.
+D How do you get rid of the reward model? This is DPO in five lines.
+- $$\pi^*(y) = \frac1Z\,\pi_{\text{ref}}(y)\,e^{r(y)/\beta}$$ || The best policy with a leash (see the test question).
+- $$r(y) = \beta\ln\frac{\pi^*(y)}{\pi_{\text{ref}}(y)} + \beta\ln Z$$ || Solve for the reward. So the policy *contains* the reward.
+- $$r(y_w) - r(y_l) = \beta\ln\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)} - \beta\ln\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}$$ || In a difference the unknown Z disappears.
+- $$P(y_w \succ y_l) = \sigma\bigl(r(y_w) - r(y_l)\bigr)$$ || And the reward model needs only differences.
+- $$L = -\ln\sigma(\text{the line above})$$ || So train the policy directly on the pairs. No reward model, no reinforcement learning.
+X
+- Rewarded too long || Long, flattering answers, always the same style || Stop earlier, stronger leash, limit length
+- Raters are in a hurry || The confident answer wins over the right one || Rate by facts, use experts
+- Reward only for "harmless" || Refuses harmless questions || Include harmless questions that sound dangerous
+- Tests can be tricked || Code that only fits the tests || Hidden tests, look at samples
+N
+- RLHF makes a model more truthful. || It makes it more *liked*. Where people prefer a pleasant error, it learns pleasant errors.
+- Alignment adds knowledge. || It mostly chooses *which* of its existing ways of answering it uses.
+I After pretraining, a model only continues text. First it is tuned on examples of good answers. Then come preferences: people, or a model with written principles, compare two answers, and we train so that the preferred ones become likelier. RLHF fits a reward model to these comparisons and optimises it with reinforcement learning, with a KL penalty that keeps the model near its start. DPO reaches the same goal with one simple loss on the pairs.
+
+Newer reasoning models add rewards that can be checked, such as a right number or passing tests. The main danger everywhere is reward hacking.
+- Why is the KL penalty needed? || The reward model is only reliable near the texts it has seen. Without the leash the policy finds strange texts with absurdly high scores.
+- DPO or PPO? || DPO is simpler and more stable and needs only stored pairs. PPO or GRPO are better when new answers can be scored during training.
+- What is sycophancy? || The model agrees with the user even when he is wrong, because agreement was rated higher.
+C
+```
+s = lambda x: 1 / (1 + exp(-x)); near(s(1), .731); near(-log(s(1)), .313); near(-log(s(-1)), 1.313)
+a, b = .2 * e**2, .8 * e; near(a, 1.478); near(b, 2.175); near(a / (a + b), .405); a, b = .2 * e**8, .8 * e**4; near(a / (a + b), .932)
+```
+@@ decoding
+W The model gives 100,000 chances for the next word. Which one do you take? **Always the largest:** the text runs in circles, "I am not sure. I am not sure. I am not sure." **Draw honestly:** each of the 99,000 absurd words has only a tiny chance, but together they have 5 to 10%. After 50 words one of them has almost surely slipped in, and from then on the model tries to make sense of the nonsense.
+
+So the two obvious ways both fail. What we want is: draw, but only among the sensible ones.
+H Chances: mat 0.5, sofa 0.3, floor 0.15, moon 0.05. Apply top-p = 0.9.
+- Add up from the top. || $0.5,\; 0.8,\; 0.95$ || Stop as soon as 0.9 is reached.
+- Keep. || mat, sofa, floor || "moon" is out.
+- Rescale to 100%. || $0.526,\; 0.316,\; 0.158$ || Divide by 0.95.
+- Temperature 0.5 on the original chances: square them. || $0.25,\; 0.09,\; 0.0225,\; 0.0025$ || $p^{1/T}$, and $1/T = 2$.
+- Divide by the sum $0.365$. || $0.685,\; 0.247,\; 0.062,\; 0.007$ || Sharper, without cutting anything.
+- Chance of never drawing nonsense in 50 words, if it has 5% each time. || $0.95^{50} = 7.7\%$ || That is why cutting matters.
+D Why does temperature act on the scores like this?
+- $$p_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}$$ || The definition.
+- $$\frac{p_i}{p_j} = e^{(z_i - z_j)/T}$$ || Look at the ratio of two words. The sum drops out.
+- $$\left(\frac{p_i}{p_j}\right)_T = \left(\frac{p_i}{p_j}\right)_1^{1/T}$$ || So temperature raises every ratio to the power 1/T. A lead of 3 : 1 becomes 9 : 1 at T = 0.5.
+- $$T \to 0: \infty, \qquad T \to \infty: 1$$ || Cold: the leader takes all. Hot: all equal.
+- $$\max_p\; \mathbb{E}_p[z] + T\,H(p)$$ || The same formula from another side: get a high score, but stay as undecided as T allows. That is Boltzmann's law from physics.
+X
+- Greedy with long texts || Loops || Sampling, repetition penalty
+- High temperature for facts || Invented numbers || Temperature near 0
+- Top-p with a very sure model || Only one word left, always the same || Fine for facts, use min-p for ideas
+- JSON by asking nicely || One broken answer in 100 || Constrained decoding with a grammar
+N
+- Temperature 0 always gives the same answer. || Nearly. Rounding depends on what else is computed in the same batch, and with two almost equal words that can tip the choice.
+- The most probable text is the best text. || People do not write the most probable text. It is dull and it repeats itself.
+I The model gives a probability for every token, and decoding decides which one to use. Greedy takes the best each time: good for extraction, but it loops in long texts. Sampling draws at random, with temperature to sharpen or flatten the distribution, and top-p to cut off the long tail of unlikely tokens that would otherwise ruin the text sooner or later.
+
+For facts and code I use a temperature near zero, for ideas about 0.7 to 1 with top-p 0.9, and for JSON I restrict the choice by a grammar.
+- Top-k or top-p? || Top-k always keeps the same number of words, whether the model is sure or not. Top-p adapts: few when it is sure, many when it is not.
+- When is beam search good? || When there is nearly one right answer, as in translation or speech. For open text it gets bland.
+- What is self-consistency? || Ask several times and take the majority. It helps when wrong answers scatter and right ones agree.
+C
+```
+p = np.array([.5, .3, .15, .05]); q = p[:3] / .95; [near(a, b) for a, b in zip(q, (.526, .316, .158))]
+r = p**2 / (p**2).sum(); near((p**2).sum(), .365); [near(a, b, .02) for a, b in zip(r, (.685, .247, .062, .007))]; near(.95**50, .077)
+```
+@@ quantisation
+W Your laptop has 16 GB. The model needs 14 GB at 16 bits, and then there is no room left for the chat. Cut off digits? With **8 bits** you have 256 values, and it works well. With 4 bits only 16 values. The weights lie between −0.1 and 0.1, except for a few at 4.0. If 16 values must reach from −4 to 4, the step is 0.57, and then **every normal weight becomes zero**.
+
+So not "fewer bits" is the problem, but the few giants. How do you protect them, or protect the others from them?
+H Store $(0.12, -0.31, 0.05, 0.42)$ in 4 bits.
+- Largest value. || $0.42$ ||
+- Step: 4 bits give whole numbers from −7 to 7. || $s = 0.42/7 = 0.06$ ||
+- Divide and round. || $2,\; -5,\; 1,\; 7$ || $0.12/0.06 = 2$, $-0.31/0.06 = -5.17$, $0.05/0.06 = 0.83$.
+- Back again. || $0.12,\; -0.30,\; 0.06,\; 0.42$ || Errors of at most half a step: 0.03.
+- Now with a giant of 4.2 in the group. || $s = 0.6 \to 0,\; -1,\; 0,\; 1$ || Back: $0, -0.6, 0, 0.6$. The information is gone.
+- The bill for a 7-billion model. || 14 GB → 3.5 GB, plus scales $\approx 0.44$ GB || One 16-bit scale per 32 weights.
+D How large is the error, and why does it hardly hurt?
+- $$\epsilon \sim U\left(-\tfrac s2, \tfrac s2\right), \quad \mathrm{Var}(\epsilon) = \frac{s^2}{12}$$ || Rounding is off by anything up to half a step, evenly.
+- $$s = \frac{2\max\lvert w\rvert}{2^b}$$ || Each bit less doubles the step, so the error variance grows fourfold (6 decibels per bit).
+- $$\sum_i \epsilon_i x_i \sim \sqrt n \cdot s$$ || In a sum over n weights the errors partly cancel. They grow with $\sqrt n$ ...
+- $$\sum_i w_i x_i \sim n \cdot \lvert w\rvert \text{ (if they agree)}$$ || ... while the signal grows up to n. In wide layers rounding drowns in the sum.
+- $$\max\lvert w\rvert \text{ is in the numerator}$$ || But one giant sets s for the whole group. So: small groups, or treat the giants separately.
+X
+- One scale for all, giants present || Most weights become 0, output breaks || One scale for each small group
+- Rare languages, long JSON || More errors, although the average looks fine || Test exactly these cases
+- Below 3 bits || Clear loss || Train with rounding (QAT), or take a smaller model
+- Activations have giants too || 8-bit computing fails || Keep those channels in 16 bits (LLM.int8)
+N
+- 4 bits means a quarter of the quality. || On most tasks it is within a point or two. A 13-billion model at 4 bits usually beats a 7-billion one at 16 bits, and is smaller.
+- Quantisation is only about saving memory. || For a single user it also makes it faster, since the time goes into *reading* the weights.
+I Quantisation stores weights with fewer bits, typically 8 or 4 instead of 16. Each small group gets a scale, the weights are divided by it and rounded to whole numbers. Memory falls to a quarter, and because generation is limited by reading the weights, it gets faster too.
+
+The enemies are outliers, since one huge weight stretches the scale and flattens all others. So we use a scale per group and methods like GPTQ or AWQ, which protect the weights that matter most. I would always test on my own tasks, especially long outputs and rare languages, because averages hide the damage.
+- What is the difference between GPTQ and AWQ? || GPTQ rounds the weights one after the other and lets the rest compensate for the error. AWQ finds the channels with large inputs and protects their weights.
+- What is quantisation-aware training? || The model already feels the rounding during training and learns weights that can stand it.
+- Quantise or distil? || Quantise first: hours of work. Distil into a small model if you need another factor of ten in speed.
+C
+```
+w = np.array([.12, -.31, .05, .42]); assert (np.round(w / .06) == [2, -5, 1, 7]).all() and (np.round(w / .6) == [0, -1, 0, 1]).all(); near(7 * 2 / 32, .4375)
+```
+@@ rag
+W A customer asks: "How many days of parental leave do I get?" The model has never seen your handbook. It answers fluently: "two weeks". Train it on the handbook? Expensive, it only half remembers, and in January the rules change. Paste the whole handbook into every question? 400 pages, slow and expensive, and in the middle it overlooks the line.
+
+What do *you* do when you do not know something? You look it up, read the paragraph, and answer. So: first search, then read, then answer.
+H Which passage is fetched? Score keyword and meaning separately, then merge.
+- Ranking by keywords. || A, C, B || A contains "parental leave" word for word.
+- Ranking by meaning. || B, A, D || B speaks of "time off for new mothers and fathers".
+- Merge by rank: each list gives $1/(60 + \text{rank})$. || A: $\frac1{61} + \frac1{62} = 0.03252$ || First in one, second in the other.
+- B. || $\frac1{63} + \frac1{61} = 0.03227$ ||
+- C and D. || $\frac1{62} = 0.01613,\; \frac1{63} = 0.01587$ || Found by only one of the two.
+- Order. || A, B, C, D || Passages that both searches like come first. No need to compare their scores.
+D How many passages should you fetch? A small calculation.
+- $$P(\text{found}) = r_k$$ || The chance that the right passage is among the first k. It rises with k, but ever more slowly.
+- $$P(\text{used} \mid \text{found}) = u_k$$ || The chance that the reader then uses it. It *falls* with k, because the rest distracts.
+- $$P(\text{right}) \approx r_k\,u_k$$ || Both must succeed.
+- $$k = 3: 0.80 \times 0.95 = 0.76, \quad k = 20: 0.95 \times 0.78 = 0.74$$ || More text is not better.
+- $$\text{fetch 50, re-rank, keep 5}: 0.92 \times 0.93 = 0.86$$ || The way out: a wide net first, then a careful reader that picks the best few. (The numbers are typical, not from a study.)
+X
+- Tables and numbers cut in half || "20" without "days" || Cut by structure, keep the headings
+- Old and new version both stored || Mixes both rules || Keep dates, filter before searching
+- "How many contracts expire this year?" || Counts only the 5 passages it saw || A database query, not a search
+- Nothing fits || Answers anyway || A minimum score, and permission to say "not found"
+N
+- With a context of a million tokens RAG is no longer needed. || Reading a million tokens for each question costs time and money, and models still overlook things in the middle. Fetching also gives you sources and access rights.
+- If the answer is wrong, take a better language model. || Look first at what was fetched. In most cases the right passage was simply not there.
+P
+```
+import numpy as np
+from collections import Counter
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+docs = ["Parental leave is 20 days for each parent in the first year.", "Annual leave is 24 days and expires in March.",
+        "New mothers and fathers may take time off after a birth, 20 days each.", "Error E-4017 means that the pump is blocked.",
+        "Error E-4071 means that the sensor is cold.", "Flights under four hours are booked in economy."]
+words = lambda s: s.lower().replace(".", "").replace(",", "").replace("?", "").split()
+N, L = len(docs), np.mean([len(words(d)) for d in docs]); df = Counter(w for d in docs for w in set(words(d)))
+def bm25(q, d, k=1.5, b=.75):
+    c = Counter(words(d)); return sum(np.log(1 + (N - df[w] + .5) / (df[w] + .5)) * c[w] * (k + 1) / (c[w] + k * (1 - b + b * len(words(d)) / L)) for w in words(q) if w in c)
+tf = TfidfVectorizer(ngram_range=(1, 2)).fit(docs); svd = TruncatedSVD(4, random_state=0).fit(tf.transform(docs)); E = svd.transform(tf.transform(docs))
+def search(q, k=2):
+    v = svd.transform(tf.transform([q]))[0]
+    meaning = E @ v / (np.linalg.norm(E, axis=1) * np.linalg.norm(v) + 1e-9); s = np.zeros(N)
+    for r in (np.argsort([-bm25(q, d) for d in docs]), np.argsort(-meaning)): s[r] += 1 / (61 + np.arange(N))
+    return [docs[i] for i in np.argsort(-s)[:k]]
+for q in ("parental leave days", "what does E-4017 mean"): print(q, "->", search(q)[0])
+```
+I Retrieval-augmented generation gives a language model the right documents at the moment of the question. Documents are cut into passages and indexed. For each question I fetch the best passages, put them into the prompt, and tell the model to answer only from them and name the source. So the knowledge stays current and can be checked, without training.
+
+The search is usually the weak point. I combine keyword and vector search, re-rank the best fifty, and measure retrieval and answers separately, on real questions.
+- How do you cut the documents? || By structure: headings and paragraphs, a few hundred tokens each, with the title added so that each piece makes sense alone.
+- How do you evaluate it? || Retrieval: is the right passage in the top five? Answer: is each claim supported by the passages, and does it answer the question?
+- What about access rights? || Filter by the user's rights *before* the search. Never rely on the model to keep something secret.
+C
+```
+near(1/61 + 1/62, .03252, .001); near(1/63 + 1/61, .03227, .001); near(.8 * .95, .76); near(.95 * .78, .741); near(.92 * .93, .856)
+```
+@@ agents
+W "Book me the cheapest train to Pune on Saturday, but only if it does not rain." A language model can write a lovely answer to that. It just cannot **do** it: it does not know the weather, cannot see the timetable, cannot press a button. And it may well tell you that it has booked.
+
+You could program the steps yourself. But then the next customer asks something slightly different. What if the model decides the next step, and an ordinary program carries it out?
+H How reliable must each step be?
+- 10 steps at 95%. || $0.95^{10} = 59.9\%$ || Sounds good, fails four times in ten.
+- 30 steps. || $0.95^{30} = 21.5\%$ ||
+- What is needed for 90% over 30 steps? || $0.9^{1/30} = 99.65\%$ || Hardly any model gets there by itself.
+- Now with a check after each step that notices 90% of errors, and one new try. || Failure per step: $0.05 \times 0.1 + 0.05 \times 0.9 \times 0.05 = 0.00725$ || Unnoticed, or noticed and failed again.
+- 30 steps with checks. || $0.99275^{30} = 80.4\%$ || From 21% to 80%, with the same model.
+D Why are checks worth more than a better model?
+- $$P = (1 - \epsilon)^n \approx e^{-n\epsilon}$$ || Errors add up in the exponent.
+- $$\epsilon \to \epsilon/2 \text{ (better model)}: \; e^{-n\epsilon/2}$$ || Half the errors: 30 steps from 21% to 47%.
+- $$\epsilon' = \epsilon(1 - c) + c\,\epsilon^2$$ || A check catches the share c, then a second try.
+- $$c = 0.9,\; \epsilon = 0.05: \; \epsilon' = 0.0073$$ || Seven times fewer errors.
+- $$n \to n/3$$ || Third lever: fewer steps. A tool that does three things at once is worth as much as a model with a third of the errors.
+X
+- 60 tools to choose from || Takes the wrong one || Few tools with clear names, or a router in front
+- Text from the web contains orders || It obeys the web page || Treat as data, least rights, ask before acting
+- An error message it does not understand || Repeats the same call for ever || Limit, readable errors, another way
+- Long history || Forgets the goal || Summarise, keep the goal and the plan at the top
+N
+- An agent is a new kind of model. || It is an ordinary model in a loop: think, call a tool, read the result, go on. The rest is ordinary software.
+- Several agents are smarter than one. || Often they only pass misunderstandings around. Several are worth it when parts can really be done in parallel.
+I An agent is a language model in a loop with tools. It thinks about the goal, writes a structured call, a program runs it, the result goes back into the context, and so on until it is done or a limit is reached. I would use one when the steps depend on what is found on the way. If the steps are known, a fixed workflow is cheaper and more reliable.
+
+The main problem is that errors multiply: 95% per step gives 21% over thirty steps. So I invest in few clear tools, checks after each step, limits, and human approval for anything that cannot be undone.
+- How do you protect against prompt injection? || Everything from outside is data. The program enforces the rules, not the prompt. And never let one step combine private data, outside text and the right to send.
+- How do you test an agent? || On whole tasks in a sandbox: goal reached, steps, cost, damage. And with attacks and broken tools.
+- What is MCP? || A common standard for connecting models with tools and data, so that each tool has to be written only once.
+C
+```
+near(.95**10, .599); near(.95**30, .215); near(.9**(1/30), .9965, .0005); f = .05 * .1 + .05 * .9 * .05; near(f, .00725); near((1 - f)**30, .804); near(.975**30, .468)
+```
+@@ llm-evaluation
+W The new model "feels better". Three colleagues try ten questions each, and are delighted. You switch. A week later complaints come in: it is worse at exactly the thing that 40% of your customers ask.
+
+Ten questions of your own choice show what you *hoped* to see. A public leaderboard shows what others wanted to know. And an answer in free text has no "right" or "wrong" that a program could count. How do you measure something like that?
+H Both models answered the same 200 questions. A solves 164, B solves 172. Real?
+- Shares. || 82%, 86% ||
+- As two separate groups: spread of the difference. || $\sqrt{\frac{0.82 \times 0.18 + 0.86 \times 0.14}{200}} = 0.0366$ ||
+- $z$. || $0.04/0.0366 = 1.09$ || Not significant.
+- Now look at the pairs: 14 only B solved, 6 only A, the others the same. || $z = \dfrac{14 - 6}{\sqrt{14 + 6}} = 1.79$ || Same data, much more information.
+- p-value. || $0.074$ || Close, but not enough. With 400 such questions it would be.
+D Why does comparing in pairs help so much?
+- $$\mathrm{Var}(B - A) = \mathrm{Var}(B) + \mathrm{Var}(A) - 2\,\mathrm{Cov}(A, B)$$ || Always true.
+- $$\text{separate questions}: \mathrm{Cov} = 0$$ || Then both uncertainties add up.
+- $$\text{same questions}: \mathrm{Cov} > 0$$ || Hard questions are hard for both, easy ones easy for both. This shared part drops out.
+- $$\mathrm{Var}(\bar B - \bar A) = \frac{(b + c)/n - ((b - c)/n)^2}{n}$$ || Only the questions where they *differ* count: b and c.
+- $$z \approx \frac{b - c}{\sqrt{b + c}}$$ || The 180 questions on which they agree say nothing about which one is better.
+X
+- The judge is the same model || Prefers its own style || Another model, checked against people
+- The longer answer wins || You train for length || Rubric with facts to tick
+- Test questions were in the training || Great score, weak in use || Fresh, private questions
+- Only one average || A group of customers suffers unseen || Results by topic, language and length
+N
+- The leaderboard says which model is best for me. || It says which one is best on *its* questions. Rank 1 and rank 8 may change places on yours.
+- A model as judge is objective because it is a machine. || It likes the first answer, the longer answer and its own phrasing. Measure these preferences before you use it.
+I I start with a test set of my own: about 200 real cases with a description of what a good answer must contain, including the awkward ones. Where possible, code does the scoring. Otherwise a model judges with a clear rubric, after I have checked on a sample that it agrees with experts.
+
+I compare models in pairs on the same questions, because only the cases where they differ carry information, and I look at subgroups, not only at the average. Then comes a small live test. Every failure in production goes into the test set.
+- How many questions do you need? || For a difference of 4 points about 1,300 separate ones, or a few hundred in pairs. For 1 point many thousands.
+- How do you measure hallucinations? || Split the answer into single claims and check for each whether the source supports it.
+- What would you monitor after launch? || Share of refusals, length, thumbs down, how often people ask again, and a weekly sample read by a person.
+C
+```
+s = sqrt((.82 * .18 + .86 * .14) / 200); near(s, .0366); near(.04 / s, 1.09); z = 8 / sqrt(20); near(z, 1.79); near(2 * (1 - stats.norm.cdf(z)), .074, .001)
+```
