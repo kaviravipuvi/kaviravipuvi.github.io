@@ -18,8 +18,8 @@ export const tree: Group[] = [
   {
     id: 'stats', title: 'Statistics and probability', summary: 'Reasoning when you cannot be sure.',
     items: [
-      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['probability', 'bayes', 'distributions', '~Expected value and variance', 'markov-chains'] },
-      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['central-limit', 'confidence-intervals', 'p-values', 'correlation', '~A/B testing', '~ANOVA', '~Maximum likelihood'] },
+      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['counting', 'probability', 'bayes', 'expected-value', 'distributions', 'joint-distributions', 'markov-chains', 'monte-carlo'] },
+      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['describing-data', 'central-limit', 'confidence-intervals', 'p-values', 'choosing-a-test', 'statistical-power', 'ab-testing', 'anova', 'correlation', 'causation', 'maximum-likelihood', 'bayesian-inference', 'bootstrap', 'design-of-experiments', 'time-series'] },
     ],
   },
   {
@@ -28,14 +28,14 @@ export const tree: Group[] = [
       {
         id: 'machine-learning', title: 'Machine learning', summary: 'Programs that find the rules from examples, instead of being told them.',
         items: [
-          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'precision-recall', 'leakage', '~Cross-validation', 'regularisation', '~Feature engineering'] },
+          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'confusion-matrix', 'precision-recall', 'roc-auc', 'regression-metrics', 'cross-validation', 'leakage', 'regularisation', 'feature-engineering', 'calibration-and-imbalance', 'hyperparameter-tuning', 'explainability'] },
           {
             id: 'supervised-learning', title: 'Supervised learning', summary: 'Every example comes with the right answer.',
-            items: ['linear-regression', 'logistic-regression', 'decision-trees', '~k-nearest neighbours', '~Naive Bayes', '~Support vector machines',
-              { id: 'ensembles', title: 'Ensembles', summary: 'Many weak models that are strong together.', items: ['bagging', '~Random forests', 'boosting', '~XGBoost'] }],
+            items: ['linear-regression', 'logistic-regression', 'linear-discriminant-analysis', 'k-nearest-neighbours', 'naive-bayes', 'support-vector-machines', 'gaussian-processes', 'decision-trees',
+              { id: 'ensembles', title: 'Ensembles', summary: 'Many weak models that are strong together.', items: ['bagging', 'random-forests', 'boosting', 'xgboost', 'stacking'] }],
           },
-          { id: 'unsupervised-learning', title: 'Unsupervised learning', summary: 'No answers given. Find the structure yourself.', items: ['k-means', 'pca', '~Hierarchical clustering', '~DBSCAN', '~Anomaly detection'] },
-          { id: 'reinforcement-learning', title: 'Reinforcement learning', summary: 'Learn by acting and seeing what happens.', items: ['q-learning', '~Policy gradients', '~Actor-critic and SAC'] },
+          { id: 'unsupervised-learning', title: 'Unsupervised learning', summary: 'No answers given. Find the structure yourself.', items: ['k-means', 'hierarchical-clustering', 'dbscan', 'gaussian-mixtures', 'pca', 'tsne-and-umap', 'anomaly-detection'] },
+          { id: 'reinforcement-learning', title: 'Reinforcement learning', summary: 'Learn by acting and seeing what happens.', items: ['bandits', 'markov-decision-processes', 'q-learning', 'deep-q-networks', 'policy-gradients', 'actor-critic'] },
         ],
       },
       { id: 'deep-learning', title: 'Deep learning', summary: 'Machine learning with many layers of simple units.', items: ['neural-networks', 'backpropagation', 'convolution', '~Recurrent networks', '~Transformers'] },

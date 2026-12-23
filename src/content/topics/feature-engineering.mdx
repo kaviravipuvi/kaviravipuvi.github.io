@@ -1,0 +1,131 @@
+---
+title: "Feature engineering"
+ask: "Is 23:00 far away from 01:00?"
+summary: "For the model, yes: 22 apart. Unless you tell it that the day is a circle."
+date: 2026-12-23
+remember:
+  - "Features put knowledge into a form the model can use."
+  - "Everything that learns from the target must stay inside the folds."
+  - "Only use what is known at the moment of prediction."
+example: "As plain numbers 23 and 1 are 22 apart. As sine and cosine they are as close as 11 and 13."
+questions:
+  - q: "Which models need scaling?"
+    a: "Those that use distances or penalties: k-NN, SVM, PCA, k-means, ridge, lasso, neural networks. Trees and tree ensembles do not."
+  - q: "What is target encoding and its danger?"
+    a: "Replacing a category with the average target of its rows. If a row's own target is included, it leaks. Compute it from other folds and shrink rare categories."
+tough:
+  - kind: Why
+    q: "You add a column `days_since_last_login` to a churn model. Its importance is huge and the offline score jumps. In production it does **nothing**.\n\nGive three different explanations and a check for each."
+    hints:
+      - "When was the column computed: on the day of the label, or on the day of the prediction?"
+      - "Could the value be missing or stale in production?"
+      - "What does the label itself mean?"
+    a: "1. **It looks into the future.** The table was built today, so for people who left in March the value is 250 days. On the prediction day in February it was 2. *Check:* recompute it as of the prediction day.\n2. **It is the label in disguise.** If \"churned\" is defined as \"no login for 30 days\", the column **is** the definition, one step early. *Check:* read how the label is made. Leave a gap between the features and the label period.\n3. **Skew.** Offline it comes from a clean nightly table, online from a cache that is 3 days old, or counts app opens as logins. *Check:* log the online values and compare them row by row with the offline ones.\n\n**What a strong candidate adds:** a sudden large jump from one column is a **bug report** until proven otherwise. Train a model on that column alone. If it gets nearly the full score, ask how the business managed without it for so long."
+---
+
+<Story fig="stats/clock">
+
+<Step do={{"h": 23, "v": "the number"}}>
+
+### The day as a line
+
+23:00 and 01:00 sit at opposite ends. The model must learn midnight twice.
+
+</Step>
+
+<Step do={{"h": 23, "v": "sine and cosine"}}>
+
+### The day as a circle
+
+Two numbers instead of one: $\sin$ and $\cos$ of the angle. Now midnight has no edge.
+
+</Step>
+
+<Step do={{"h": 11, "v": "sine and cosine"}}>
+
+### Any hour
+
+Two hours are the same distance everywhere. Do the same for weekdays, months and wind direction.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which other column of yours means something different from what the number says?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A feature is a **piece of knowledge you hand over** so the model need not discover it. The best ones come from asking someone who does the job: "how do *you* notice it?" One good ratio, such as debt divided by income, often beats a week of tuning.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Column | What to do |
+|---|---|
+| Numbers | Scale (linear models, networks, k-NN). Trees do not need it. |
+| Lopsided | Log, or ranks |
+| Few categories | One-hot |
+| Many categories | Target encoding (inside the folds), embeddings, hashing |
+| Dates | Hour, weekday, holiday, days since the last event |
+| Cycles | Sine and cosine |
+| Missing | Fill **and** add a column "was missing" |
+| Text, images | Embeddings from a trained model |
+| Events | Counts and sums over 7, 30, 90 days, only from the past |
+
+- **Target encoding** with shrinkage: $\dfrac{n\,\bar y_c + m\,\bar y}{n + m}$
+- **Choosing:** remove what never changes and what is known only later. Then permutation importance, L1, or forward selection.
+
+</Tools>
+
+<Terms>
+
+<Note term="One-hot">One 0/1 column per category.</Note>
+<Note term="Interaction">A product or ratio of two columns.</Note>
+<Note term="Train-serve skew">A feature computed differently in training and in production.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down the moment of prediction", "For each column ask: is it known by then? |", "Turn dates, cycles, categories and gaps into useful numbers", "Add ratios and past sums that an expert would look at", "Score with cross-validation", "?Did it improve by more than the noise? | No: remove it. Fewer features are easier to run.", "Use the same code for training and production"]}>
+
+```python
+import numpy as np
+from sklearn.linear_model import Ridge
+
+rng = np.random.default_rng(0)
+hour = rng.integers(0, 24, 5000)
+demand = 50 + 12 * np.cos((hour - 1) / 24 * 2 * np.pi) + rng.normal(0, 2, 5000)   # peak at 1 at night
+
+plain = hour[:, None]
+angle = hour / 24 * 2 * np.pi
+circle = np.column_stack([np.sin(angle), np.cos(angle)])
+for name, X in (("hour as a number", plain), ("sine and cosine", circle)):
+    print(f"{name}: R² = {Ridge().fit(X[:4000], demand[:4000]).score(X[4000:], demand[4000:]):.2f}")
+
+city = np.array(["a"] * 3 + ["b"] * 200)                    # a rare and a common city
+bought = np.array([1, 1, 1] + [1] * 60 + [0] * 140)
+for c in "ab":
+    y = bought[city == c]
+    print(c, "raw", round(y.mean(), 2), "| shrunk", round((y.sum() + 20 * bought.mean()) / (len(y) + 20), 2))
+```
+
+```text
+hour as a number: R² = 0.09
+sine and cosine: R² = 0.95
+a raw 1.0 | shrunk 0.4
+b raw 0.3 | shrunk 0.3
+```
+
+</Recipe>

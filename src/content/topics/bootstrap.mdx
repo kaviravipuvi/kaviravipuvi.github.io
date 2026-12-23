@@ -1,0 +1,129 @@
+---
+title: "The bootstrap"
+ask: "How sure are you, if there is no formula?"
+summary: "Pretend your sample is the whole world, and draw from it again and again."
+date: 2026-12-23
+remember:
+  - "Resample rows with replacement and recompute the number."
+  - "The spread of the repeats is the uncertainty."
+  - "Resample the independent unit: people, not their rows."
+example: "40 waiting times have a median of 74.0 minutes. 95% of 2,000 repeats lie between 62.0 and 78.5."
+source: "Bradley Efron (1979). The data are waiting times at the Old Faithful geyser."
+questions:
+  - q: "What is the difference between the bootstrap and a permutation test?"
+    a: "The bootstrap resamples with replacement to measure the uncertainty of an estimate. A permutation test shuffles labels to see what happens when there is no effect."
+  - q: "How would you bootstrap an AUC or a complicated metric?"
+    a: "Resample the test rows (or customers) with replacement, compute the metric each time, and take the quantiles. To compare two models, use the same resample for both."
+tough:
+  - kind: Why
+    q: "You want a 95% interval for the **maximum** load of a power line. You have 365 daily values and bootstrap the maximum.\n\nWhy does this fail? What do you do instead?"
+    hints:
+      - "Can a resample ever contain a value above the largest one you have seen?"
+      - "How often is the bootstrap maximum exactly the sample maximum?"
+      - "Which theory describes extremes?"
+    a: "A resample can never exceed your largest value. So the interval ends exactly at the sample maximum, while the true risk lies **above** it.\n\nAnd the sample maximum is in a resample with chance $1 - (1 - 1/n)^n \\approx 1 - e^{-1} = 63\\%$. So 63% of the repeats give the very same number. That is a spike, not a distribution.\n\n**Instead:** model the tail. Take all values above a high threshold and fit a generalised Pareto distribution, or the yearly maxima with a GEV. From that you can read \"the load exceeded once in 50 years\", with an interval that reaches beyond your data.\n\n**What a strong candidate adds:** that interval will be very wide, and honestly so: one year of data says little about a 50-year event. More years, similar lines, or physics (a temperature that cannot be exceeded) help far more than a cleverer statistic."
+---
+
+<Story fig="stats/boot">
+
+<Step do={{"m": 1, "what": "median"}}>
+
+### One repeat
+
+From our 40 values, draw 40 **with replacement**: some appear twice, some not at all. Work out the median.
+
+</Step>
+
+<Step do={{"m": 50, "what": "median"}}>
+
+### Fifty repeats
+
+Each repeat gives a slightly different median. That variation is the uncertainty.
+
+</Step>
+
+<Step do={{"m": 2000, "what": "median", "ms": 2500}}>
+
+### Two thousand
+
+95% lie between 62.0 and 78.5. There is no simple formula for the median. We did not need one.
+
+</Step>
+
+<Step do={{"m": 2000, "what": "mean"}}>
+
+### The mean instead
+
+Same procedure, another question. A smooth hill, and narrower.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Look at the odd shape for the median: Old Faithful has short waits and long waits, with little in between.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+You would love to repeat the study a thousand times. You cannot. So you repeat it **inside the computer**, with the best picture of the world you have: your data. It gives no new information. It only shows how much your answer depends on which people happened to be in your sample.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+1. Draw $n$ rows with replacement. 2. Compute your number. 3. Repeat 2,000 times or more. 4. Take the 2.5% and 97.5% quantiles.
+
+- Each repeat leaves out about $e^{-1} = 37\%$ of the rows. **Bagging** uses exactly these for testing (out-of-bag).
+- **BCa** interval: corrects bias and skew. A better default than plain quantiles.
+- **Dependent data:** draw whole blocks (time series) or whole customers (repeated rows).
+
+**It fails for** the maximum, for very small samples (below about 20), and for infinite variance.
+
+</Tools>
+
+<Terms>
+
+<Note term="Resampling">Drawing new samples from your own data.</Note>
+<Note term="With replacement">Put it back after each draw.</Note>
+<Note term="Percentile interval">The middle 95% of the repeats.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Decide what the independent unit is: a row, a customer or a week", "Draw as many units as you have, with replacement", "Compute your number", "?Fewer than 2,000 repeats? | Yes: go back to step 2", "Sort the results and cut off 2.5% at each end"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+def interval(x, f, repeats=5000):
+    return np.percentile([f(rng.choice(x, len(x))) for _ in range(repeats)], [2.5, 97.5]).round(1)
+
+x = rng.lognormal(3, 0.8, 60)                          # 60 repair costs, lopsided
+print("mean  ", x.mean().round(1), interval(x, np.mean))
+print("median", np.median(x).round(1), interval(x, np.median))
+print("90%   ", np.quantile(x, 0.9).round(1), interval(x, lambda v: np.quantile(v, 0.9)))
+
+i = rng.integers(0, 1000, (2000, 1000))
+print("rows left out per repeat:", f"{np.mean([1 - len(set(r)) / 1000 for r in i]):.1%}")
+```
+
+```text
+mean   27.4 [22.5 32.8]
+median 21.7 [17.3 26.7]
+90%    59.0 [38.5 67.4]
+rows left out per repeat: 36.7%
+```
+
+</Recipe>

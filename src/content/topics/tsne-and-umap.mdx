@@ -1,0 +1,135 @@
+---
+title: "t-SNE and UMAP"
+ask: "How do you draw 300 dimensions on paper?"
+summary: "Keep the neighbours together. Give up on everything else."
+date: 2026-12-23
+remember:
+  - "They keep neighbours together and distort the rest."
+  - "Distances between islands and their sizes mean little."
+  - "Try several settings. Real groups survive."
+example: "Flowers with ten measurements each fall into islands. The islands are real. Their sizes and distances are not."
+source: "t-SNE: van der Maaten and Hinton (2008). UMAP: McInnes, Healy and Melville (2018)."
+questions:
+  - q: "What can you not read from a t-SNE plot?"
+    a: "Distances between groups, sizes and densities of groups, and whether tiny clusters are real. Only who is near whom."
+  - q: "Why does t-SNE use a t-distribution on paper?"
+    a: "Its heavy tail lets moderately distant points sit far apart, which relieves the crowding when many dimensions are squeezed into two."
+tough:
+  - kind: Case
+    q: "Marketing shows a UMAP of all customers with **seven islands** and wants seven campaigns. You learn that the input included `signup_country` as one-hot columns, and that the plot looks different every time.\n\nWhat do you check, and what do you tell them?"
+    hints:
+      - "What can one-hot columns do to distances?"
+      - "How do you test if islands are real?"
+      - "What would a campaign need the groups for?"
+    a: "**Check 1, the input:** colour the plot by country. If each island is a country, the picture only repeats a column you already had. One-hot columns put all customers of different countries at the same fixed distance, which forces islands.\n\n**Check 2, stability:** run it with 5 seeds and 3 values of `n_neighbors`. Do the same *customers* stay together? Do the same with shuffled columns: islands there mean islands prove nothing.\n\n**Check 3, the original space:** cluster in the full data, not on paper, and see whether the groups match the islands.\n\n**Tell them:** \"The picture shows who is similar. It does not show seven kinds of people. Let us define groups by what a campaign can change, such as how often they buy and what they paid, and test with a small experiment whether the groups *react* differently.\"\n\n**What a strong candidate adds:** the plot is still useful. Ask what is odd: a tiny far island is often test accounts, bots or an import error. That finding is usually worth more than the seven campaigns."
+---
+
+<Story fig="ml/flat">
+
+<Step do={{"p": 15, "n": 0}}>
+
+### Everybody in the middle
+
+Each point has ten numbers. We only know who is close to whom in those ten dimensions.
+
+</Step>
+
+<Step do={{"p": 15, "n": 100, "ms": 2000}}>
+
+### Friends attract
+
+Neighbours pull each other. Everybody else pushes away a little.
+
+</Step>
+
+<Step do={{"p": 15, "n": 300, "ms": 2500}}>
+
+### Islands
+
+Points that were neighbours are neighbours again. The kinds separate, although nobody told the method about kinds.
+
+</Step>
+
+<Step do={{"p": 3, "n": 300}}>
+
+### Too few neighbours
+
+With only 3, it finds little islands inside the real groups. **Some of them are not real.**
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try a few settings before you believe any picture.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Two islands far apart are not "more different" than two close ones. A big island is not more varied. The method **stretches and squeezes** to make neighbours fit. So use it to get ideas and to spot errors in your data. Never as proof, and never as input for clustering without a check.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **In high dimensions:** chance that $i$ would pick $j$ as a neighbour, with a bell whose width is set so that everyone has about the same number of neighbours (**perplexity**, 5 to 50).
+- **On paper:** the same with a heavy-tailed t curve, so that middle distances can become larger.
+- Minimise $\;KL(P \,\|\, Q) = \sum_{ij} p_{ij}\ln\dfrac{p_{ij}}{q_{ij}}$ by gradient descent.
+- **UMAP:** a similar idea on a neighbour graph. Faster, keeps a bit more of the big picture, and can place new points. Settings: `n_neighbors`, `min_dist`.
+- First reduce to about 50 columns with PCA. It is faster and removes noise.
+
+| | PCA | t-SNE, UMAP |
+|---|---|---|
+| Keeps | Large distances | Neighbours |
+| Axes mean something | yes | no |
+| Same result each time | yes | no |
+| New points | yes | UMAP only |
+
+</Tools>
+
+<Terms>
+
+<Note term="Perplexity">Roughly how many neighbours each point cares about.</Note>
+<Note term="Crowding problem">Paper has too little room for all the middle distances.</Note>
+<Note term="Manifold">A bent surface on which the data really lives.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Scale, then reduce to about 50 columns with PCA", "For each point, find its neighbours and how strong each tie is", "Place all points in the middle, with tiny random shifts", "Pull neighbours together, push the others apart", "?Do the points still move? | Yes: go back to step 4", "Repeat with other settings. Trust only what stays."]}>
+
+```python
+import numpy as np
+from sklearn.datasets import load_digits
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+from sklearn.neighbors import KNeighborsClassifier
+
+X, y = load_digits(return_X_y=True)                       # 1,797 digits with 64 pixels
+def kept(Z):                                              # do neighbours share the digit?
+    return KNeighborsClassifier(6).fit(Z, y).predict(Z).__eq__(y).mean()
+
+print(f"64 pixels: {kept(X):.0%} | PCA to 2: {kept(PCA(2).fit_transform(X)):.0%}"
+      f" | t-SNE to 2: {kept(TSNE(random_state=0).fit_transform(X)):.0%}")
+
+noise = np.random.default_rng(0).normal(size=(300, 50))   # no groups at all
+Z = TSNE(perplexity=3, random_state=0).fit_transform(noise)
+from sklearn.cluster import DBSCAN
+print("islands found in pure noise:", DBSCAN(eps=6, min_samples=4).fit_predict(Z).max() + 1)
+```
+
+```text
+64 pixels: 99% | PCA to 2: 73% | t-SNE to 2: 99%
+islands found in pure noise: 20
+```
+
+</Recipe>

@@ -1,0 +1,147 @@
+---
+title: "Maximum likelihood"
+ask: "7 heads in 10 tosses. Which coin was it?"
+summary: "Take the coin under which your data would be least surprising."
+date: 2026-12-23
+remember:
+  - "Choose the settings that make the observed data most probable."
+  - "Most loss functions are negative log-likelihoods."
+  - "The curvature at the top gives the standard error."
+example: "A fair coin explains 7 heads in 10 with 43.9% of the likelihood of the best coin. With 70 in 100, practically 0%."
+source: "Ronald Fisher (1922)."
+questions:
+  - q: "Is likelihood a probability?"
+    a: "Not of the parameter. It is the probability of the data, read as a function of the parameter, and it does not add up to 1 over parameters."
+  - q: "What is the difference between MLE and MAP?"
+    a: "MAP multiplies the likelihood by a prior before maximising. With a flat prior they agree. A normal prior gives ridge regression, a Laplace prior gives lasso."
+tough:
+  - kind: Maths
+    q: "In the war, the Allies captured German tanks with the serial numbers **19, 40, 42 and 60**. Tanks are numbered 1, 2, 3, … up to $N$.\n\nWhat is the maximum likelihood estimate of $N$? Why is it certainly not good, and what is better?"
+    hints:
+      - "The chance of any set of 4 numbers is $1/\\binom N4$, if $N \\ge 60$."
+      - "That gets smaller as $N$ grows. So where is the maximum?"
+      - "How large are the gaps between the numbers you saw? Expect another gap like that at the top."
+    a: "The likelihood is $1/\\binom{N}{4}$ for $N \\ge 60$ and 0 below. It falls with $N$, so the maximum is at **60**, the largest number seen.\n\nThat is always too low: the true $N$ is at least the largest number, and nearly always larger. The MLE is *biased* here.\n\nBetter: add the average gap. With largest number $m$ and $k$ tanks:\n\n$$\\hat N = m + \\frac{m}{k} - 1 = 60 + 15 - 1 = \\textbf{74}$$\n\n**What a strong candidate adds:** the usual large-sample theory (normal, best possible) fails here, because the **range** of the data depends on the parameter. After the war, records showed that such estimates were far closer to real production than the reports of spies."
+---
+
+<Story fig="stats/coinlik">
+
+<Step do={{"p": 0.3, "n": 10}}>
+
+### Try a coin
+
+How likely are 7 heads in 10 with this coin? Not very. Try another.
+
+</Step>
+
+<Step do={{"p": 0.7, "n": 10}}>
+
+### The top of the hill
+
+At 0.7 the data are least surprising. That is the **maximum likelihood estimate**. Here it is what you guessed anyway: 7 out of 10.
+
+</Step>
+
+<Step do={{"p": 0.5, "n": 10}}>
+
+### Is it a fair coin?
+
+A fair coin still explains it quite well. Ten tosses prove little.
+
+</Step>
+
+<Step do={{"p": 0.5, "n": 100}}>
+
+### A hundred tosses
+
+The same 70%, but the hill is now **narrow**, and the fair coin is out. The width of the hill is your uncertainty.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Slide the number of tosses. The top stays, the hill sharpens.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+You have been doing this all along. **Squared error** is maximum likelihood with normal noise. **Cross-entropy** is maximum likelihood for categories. Absolute error belongs to heavier tails. So choosing a loss is choosing a **belief about the noise**.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\hat\theta = \arg\max_\theta \sum_i \ln p(x_i \mid \theta)
+$$
+
+1. Write down the likelihood. 2. Take the log. 3. Set the slope to zero.
+
+- **Fisher information** $I(\theta)$: how sharply the hill is curved. Standard error $\approx 1/\sqrt{n I(\theta)}$.
+- For large $n$ it is unbiased, normal, and nobody can do better (Cramér-Rao).
+- **Compare models:** likelihood ratio test, $\text{AIC} = 2k - 2\ln L$, $\text{BIC} = k\ln n - 2\ln L$.
+- With a **prior** you get MAP: that is regularisation.
+
+<Maths title="Why squared error is maximum likelihood">
+
+If $y_i = f(x_i) + \epsilon_i$ with $\epsilon_i \sim N(0, \sigma^2)$, then
+
+$$
+\ln L = -\frac{n}{2}\ln(2\pi\sigma^2) - \frac{1}{2\sigma^2}\sum_i (y_i - f(x_i))^2
+$$
+
+The only part with $f$ is the sum of squared errors.
+
+</Maths>
+
+</Tools>
+
+<Terms>
+
+<Note term="Likelihood">How probable the data are, seen as a function of the setting.</Note>
+<Note term="Estimator">A recipe that turns data into a guess.</Note>
+<Note term="Consistent">Gets the right answer with endless data.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Choose a model for how the data arise", "Write the chance of each data point as a formula", "Take logs and add", "?Can you solve \"slope = 0\" by hand? | No: climb with gradient ascent", "Read the standard error from the curvature", "Compare models with AIC, or on new data"]}>
+
+```python
+import numpy as np
+from scipy.optimize import minimize
+
+rng = np.random.default_rng(0)
+waits = rng.gamma(shape=3.0, scale=2.0, size=500)          # minutes between calls
+
+def surprise(p):                                           # negative log-likelihood
+    from scipy.stats import gamma
+    k, s = np.exp(p)
+    return -gamma.logpdf(waits, k, scale=s).sum()
+
+best = minimize(surprise, [0, 0])
+k, s = np.exp(best.x)
+error = np.exp(best.x) * np.sqrt(np.diag(best.hess_inv))
+print(f"shape {k:.2f} ± {error[0]:.2f}, scale {s:.2f} ± {error[1]:.2f}   (true: 3 and 2)")
+
+one = waits.mean()                                         # simpler model: exponential
+print("AIC, gamma:", round(2 * 2 + 2 * best.fun), "| exponential:",
+      round(2 * 1 + 2 * (len(waits) * np.log(one) + waits.sum() / one)))
+```
+
+```text
+shape 3.24 ± 0.20, scale 1.77 ± 0.12   (true: 3 and 2)
+AIC, gamma: 2474 | exponential: 2752
+```
+
+</Recipe>

@@ -1,0 +1,135 @@
+---
+title: "Correlation and causation"
+ask: "Which treatment would you choose?"
+summary: "A is better for small stones. A is better for large stones. B is better overall. All three are true."
+date: 2026-12-23
+remember:
+  - "A third variable can create, hide or reverse a relation."
+  - "Control for confounders, not for mediators or colliders."
+  - "Randomising removes confounding, known and unknown."
+example: "Kidney stones: overall 78% for A and 83% for B. Small stones 93% and 87%. Large stones 73% and 69%."
+source: "Charig and others (1986). A classic case of Simpson's paradox."
+questions:
+  - q: "What is Simpson's paradox?"
+    a: "A relation that holds in every group reverses when the groups are combined, because the groups have different sizes in the two arms."
+  - q: "Why can controlling for more variables make things worse?"
+    a: "Controlling for a collider opens a false path between cause and result, and controlling for a mediator removes part of the real effect."
+tough:
+  - kind: Case
+    q: "Customers who got a **discount call** cancel **more often** (20%) than those who did not (8%). The head of sales wants to stop the calls.\n\nWhat do you tell her? How do you find the true effect? And who should get the calls?"
+    hints:
+      - "Who chooses whom to call?"
+      - "What would those customers have done without a call?"
+      - "Is the aim to call people who will leave, or people who will change their mind?"
+    a: "Sales calls people **because they look likely to leave**. The risk drives both the call and the cancellation. So 20% against 8% compares sick people with healthy ones. The call may well help: without it, the 20% could have been 30%.\n\n**Find the effect:**\n- *Best:* for the next month, leave out a random 20% of those who would have been called. Compare.\n- *With old data:* compare customers with the same risk score, where some were called and some were not, for example because the team ran out of time.\n\n**Who to call:** not those most likely to leave, but those whose decision **changes**. There are four kinds: persuadable, sure to stay, lost anyway, and \"do not disturb\", people who only remember to cancel because you called. Train an *uplift* model on the experiment and call only the first kind.\n\n**What a strong candidate adds:** the old churn model is now contaminated. Its training data includes the effect of the calls, so high-risk customers saved by a call look like loyal ones. Keep a small random group that is never called, for as long as you run the programme."
+---
+
+<Story fig="stats/simpson">
+
+<Step do={{"v": "everyone together"}}>
+
+### All patients
+
+B wins: 83% against 78%. Case closed?
+
+</Step>
+
+<Step do={{"v": "small stones"}}>
+
+### Only small stones
+
+A wins: 93% against 87%.
+
+</Step>
+
+<Step do={{"v": "large stones"}}>
+
+### Only large stones
+
+A wins again: 73% against 69%. **How can A win twice and lose in total?**
+
+</Step>
+
+<Step do={{"v": "everyone together"}}>
+
+### The hidden hand
+
+Look at the numbers of patients. Doctors gave A mostly to the **hard** cases. The size of the stone decided both the treatment and the result.
+
+</Step>
+
+<Step do={{"v": "small stones", "free": 1}}>
+
+### Your turn
+
+Which number would you tell a patient? The one for their group.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The data alone cannot tell you which table to trust. You need to know **what caused what**. Here size comes before the choice, so you compare within sizes. But if you split by something that happens *after* the treatment, splitting would be the mistake. Causes come from knowledge, not from numbers.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Three patterns between a cause X and a result Y:**
+
+| Third variable Z | Picture | Control for Z? |
+|---|---|---|
+| Confounder | X ← Z → Y | **Yes** |
+| Mediator | X → Z → Y | No, it carries the effect |
+| Collider | X → Z ← Y | **No**, it creates a false link |
+
+- **Adjustment:** $P(Y \mid do(X)) = \sum_z P(Y \mid X, z)\,P(z)$
+- **Best:** an experiment. Chance cuts every arrow into X.
+- **Without one:** matching and propensity scores, difference in differences, instrumental variables, regression discontinuity.
+- **ATE:** the average effect over everyone. Different people may react differently (uplift).
+
+</Tools>
+
+<Terms>
+
+<Note term="Confounder">Something that drives both the cause and the result.</Note>
+<Note term="Collider">Something that is caused by both.</Note>
+<Note term="Counterfactual">What would have happened otherwise.</Note>
+<Note term="Propensity score">The chance of getting the treatment, given what we know.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Draw what you believe causes what", "List everything that points to both the treatment and the result", "?Can you randomise? | Yes: do it, you are done", "?Have you measured all confounders? | No: look for a natural experiment", "Compare like with like: within groups, or with weights", "Test it: does it also \"find\" an effect where there can be none?"]}>
+
+```python
+data = {("A", "small"): (81, 87), ("A", "large"): (192, 263),
+        ("B", "small"): (234, 270), ("B", "large"): (55, 80)}
+
+share = {s: sum(n for (_, z), (_, n) in data.items() if z == s) / 700 for s in ("small", "large")}
+for t in "AB":
+    ok, n = (sum(data[t, s][i] for s in share) for i in (0, 1))
+    fair = sum(data[t, s][0] / data[t, s][1] * share[s] for s in share)
+    print(f"treatment {t}: raw {ok / n:.1%}, same mix of patients {fair:.1%}")
+
+import numpy as np                                      # a collider at work
+rng = np.random.default_rng(0)
+looks, talent = rng.normal(size=(2, 100_000))           # not related at all
+famous = looks + talent > 2
+print("looks and talent, everyone:", abs(np.corrcoef(looks, talent)[0, 1]).round(2),
+      "| among the famous:", np.corrcoef(looks[famous], talent[famous])[0, 1].round(2))
+```
+
+```text
+treatment A: raw 78.0%, same mix of patients 83.3%
+treatment B: raw 82.6%, same mix of patients 77.9%
+looks and talent, everyone: 0.0 | among the famous: -0.73
+```
+
+</Recipe>

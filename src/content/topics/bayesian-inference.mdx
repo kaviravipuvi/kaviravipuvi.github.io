@@ -1,0 +1,135 @@
+---
+title: "Bayesian inference"
+ask: "Would seven heads in ten make you distrust a coin?"
+summary: "It depends on what you believed before. Bayes shows exactly how much to change your mind."
+date: 2026-12-23
+remember:
+  - "Posterior = prior × likelihood, rescaled."
+  - "A prior acts like extra data."
+  - "More data makes the prior matter less."
+example: "Start with a belief worth 10 heads and 10 tails. After 7 heads and 3 tails it moves from 0.50 to 0.57."
+questions:
+  - q: "What is the difference between a credible and a confidence interval?"
+    a: "A 95% credible interval contains the parameter with 95% probability, given prior and data. A 95% confidence interval is made by a method that covers the truth in 95% of repeated studies."
+  - q: "What is shrinkage in a hierarchical model?"
+    a: "Estimates of small groups are pulled towards the overall average, more strongly the less data they have. That lowers the total error."
+tough:
+  - kind: Case
+    q: "You rank **500 delivery drivers** by their share of late deliveries. The ten worst all have fewer than 20 deliveries. So do the ten best.\n\nWhy? What do you show the manager instead? How strong should the prior be?"
+    hints:
+      - "What does the spread of a share look like for $n = 15$ and for $n = 2000$?"
+      - "Give each driver a few imaginary deliveries at the average rate. How many?"
+      - "Choose the number so that it matches how much drivers *really* differ."
+    a: "With few deliveries, a share swings wildly: 2 late of 10 is 20%, by pure luck. So the extremes at **both ends** are always the small ones. The ranking measures how few deliveries someone had.\n\n**Do this:** a Beta prior for all drivers together. If the average is 6% late, and drivers truly vary by about 2 percentage points, then\n\n$$a + b \\approx \\frac{0.06 \\times 0.94}{0.02^2} - 1 = 140$$\n\nso the prior is worth 140 deliveries. The driver with 2 late of 10 gets $\\frac{8.4 + 2}{140 + 10} = 6.9\\%$: hardly different from anyone. One with 200 late of 2000 gets $\\frac{208.4}{2140} = 9.7\\%$: that is real.\n\n**Show** the shrunken value with its interval, and rank by the *chance of being above 8%*, not by the estimate.\n\n**What a strong candidate adds:** routes differ. A city centre at rush hour is not the driver's fault. Put route and hour into the model before anyone is judged. This way of learning the prior from all drivers is called *empirical Bayes*."
+---
+
+<Story fig="stats/belief">
+
+<Step do={{"a": 10, "b": 10, "h": 0, "t": 0}}>
+
+### What you believe
+
+Most coins are fair. So your belief is a hill around 0.5: as if you had already seen 10 heads and 10 tails.
+
+</Step>
+
+<Step do={{"a": 10, "b": 10, "h": 7, "t": 3}}>
+
+### Ten tosses
+
+7 heads. The data alone say 0.70. Your belief moves to **0.57**: a compromise, weighted by how much each side knows.
+
+</Step>
+
+<Step do={{"a": 1, "b": 1, "h": 7, "t": 3}}>
+
+### No opinion
+
+With a flat belief, the data decide nearly alone: 0.67, and very unsure.
+
+</Step>
+
+<Step do={{"a": 10, "b": 10, "h": 70, "t": 30}}>
+
+### A hundred tosses
+
+Now the data win: 0.67. With enough evidence, everybody ends up in the same place.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Make the first belief very strong. How much evidence does it take to move it?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Look at the numbers: belief 10 + data 7 = 17. **You simply add.** A prior is only imaginary data. That makes the dispute about priors harmless: say how many cases your belief is worth, and everyone can judge whether that is fair.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+p(\theta \mid \text{data}) = \frac{p(\text{data} \mid \theta)\,p(\theta)}{p(\text{data})} \propto \text{likelihood} \times \text{prior}
+$$
+
+| Data | Prior | Posterior |
+|---|---|---|
+| $k$ heads in $n$ | Beta$(a, b)$ | Beta$(a + k,\; b + n - k)$ |
+| Counts | Gamma$(a, b)$ | Gamma$(a + \sum x,\; b + n)$ |
+| Normal, known noise | Normal | Normal, weighted by precision |
+
+- **Credible interval:** "with 95% probability θ lies here". That is what people *think* a confidence interval says.
+- **Prediction:** average over all θ, not only the best one.
+- **When there is no formula:** MCMC (exact in the long run) or variational inference (fast, approximate).
+- **Hierarchical models:** small groups borrow strength from the rest.
+
+</Tools>
+
+<Terms>
+
+<Note term="Prior">What you believe before the data.</Note>
+<Note term="Posterior">What you believe afterwards.</Note>
+<Note term="Conjugate">Prior and posterior have the same form, so you only add.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down what you believe, and how many cases it is worth", "Collect data", "Multiply belief by likelihood, or simply add the counts", "Read off the average, the interval and any probability you need", "?More data coming? | Yes: today's posterior is tomorrow's prior"]}>
+
+```python
+import numpy as np
+from scipy import stats
+
+a, b = 10, 10                                   # belief worth 20 tosses
+post = stats.beta(a + 7, b + 3)
+lo, hi = post.interval(0.95)
+print(f"after 7 of 10: {post.mean():.2f}, 95% sure between {lo:.2f} and {hi:.2f}")
+print(f"chance that the coin favours heads: {post.sf(0.5):.0%}")
+
+# Two products: 4.8 stars from 5 reviews, or 4.6 from 200?
+like = {"X": (5, 5), "Y": (184, 200)}           # liked it, of all
+for name, (k, n) in like.items():
+    print(name, "raw", f"{k / n:.0%}", "| with a prior worth 20 reviews at 80%:",
+          f"{(16 + k) / (20 + n):.0%}")
+```
+
+```text
+after 7 of 10: 0.57, 95% sure between 0.39 and 0.74
+chance that the coin favours heads: 77%
+X raw 100% | with a prior worth 20 reviews at 80%: 84%
+Y raw 92% | with a prior worth 20 reviews at 80%: 91%
+```
+
+</Recipe>

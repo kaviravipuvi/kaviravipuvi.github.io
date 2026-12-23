@@ -1,0 +1,125 @@
+---
+title: "Analysis of variance"
+ask: "Do these three fertilisers really differ?"
+summary: "Compare the distance between the groups with the mess inside them."
+date: 2026-12-23
+remember:
+  - "F compares differences between groups with noise within groups."
+  - "A large F says that some group differs, not which one."
+  - "Many t-tests inflate false alarms. ANOVA asks once."
+example: "Between the groups 8.50, within the groups 0.57. The ratio F = 14.8 is far above the limit of 3.89."
+source: "Ronald Fisher, Rothamsted farm, 1920s."
+questions:
+  - q: "What does a significant F tell you?"
+    a: "That not all group averages are equal. It does not say which ones differ or by how much. For that, use Tukey's test or planned comparisons."
+  - q: "How is ANOVA related to regression?"
+    a: "It is a regression on 0/1 columns for the groups. The F-test compares that model with one that has only an intercept."
+tough:
+  - kind: Maths
+    q: "You have only **two** groups. Show that ANOVA and the ordinary t-test give the same answer.\n\nThen: with two groups of 10 and $F = 4.0$, what is $t$? Is it significant at 5%, when the limit for $t$ with 18 degrees of freedom is 2.10?"
+    hints:
+      - "Write the overall mean as the midpoint of the two group means."
+      - "Between: $n\\left(\\frac{d}{2}\\right)^2 \\times 2 = \\frac{n d^2}{2}$ with $d = \\bar x_1 - \\bar x_2$."
+      - "Compare with $t^2 = \\frac{d^2}{2 s^2/n}$."
+    a: "With equal sizes $n$ and $d = \\bar x_1 - \\bar x_2$, each group mean is $d/2$ from the middle. Between: $\\frac{2n(d/2)^2}{1} = \\frac{nd^2}{2}$. Within: the pooled variance $s^2$. So\n\n$$F = \\frac{n d^2/2}{s^2} = \\frac{d^2}{2s^2/n} = t^2$$\n\n$F = 4.0$ gives $|t| = 2.0$, just below 2.10: **not** significant. The limit for F is $2.10^2 = 4.41$, so both agree.\n\n**What a strong candidate adds:** F has no sign, so it cannot test \"B is better than A\" in one direction. If you had a clear question, such as \"does the dose help more and more?\", a planned contrast is stronger than the general F-test."
+---
+
+<Story fig="stats/groups">
+
+<Step do={{"d": 1.5, "s": 1}}>
+
+### Three groups, little noise
+
+The averages differ, and the plots inside each group agree. F = 14.8: this is not luck.
+
+</Step>
+
+<Step do={{"d": 1.5, "s": 3}}>
+
+### The same difference, more noise
+
+The averages are just as far apart. But the plots jump around so much that luck explains it. **Distance alone proves nothing.**
+
+</Step>
+
+<Step do={{"d": 3, "s": 1}}>
+
+### Larger differences
+
+
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find a pair of settings where F is close to 3.89. By eye, would you have known?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Why not simply run three t-tests? With 3 groups there are 3 pairs, with 10 groups 45. At 5% each, you would "find" a difference among 10 equal groups about 60% of the time. ANOVA asks **one** question first: is there anything here at all?
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+F = \frac{\text{variance between groups}}{\text{variance within groups}} = \frac{\sum_i n_i(\bar x_i - \bar x)^2/(k - 1)}{\sum_{ij}(x_{ij} - \bar x_i)^2/(N - k)}
+$$
+
+- If nothing differs, F is about 1.
+- **Afterwards:** Tukey's test compares all pairs and keeps the total error at 5%.
+- **Two-way ANOVA:** two factors and their **interaction**.
+- **Assumes** independent values, similar spread, roughly normal leftovers. If the spreads differ: Welch's ANOVA. If the shapes are odd: Kruskal-Wallis.
+- **Share explained:** $\eta^2 = SS_{\text{between}}/SS_{\text{total}}$, the same as R².
+
+</Tools>
+
+<Terms>
+
+<Note term="Between-group variance">How far apart the averages are.</Note>
+<Note term="Within-group variance">How messy each group is.</Note>
+<Note term="Post hoc test">Finding out which groups differ, afterwards.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["= 62. No doubt.", "Work out the average of each group and of everything", "Between: how far are the group averages from the overall one?", "Within: how far are the values from their own group average?", "F = between / within", "?Is F above the limit? | No: stop, no difference shown", "Compare the pairs with Tukey's test"]}>
+
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(1)
+A, B, C = (rng.normal(m, 1, 5) for m in (4.5, 6.3, 7.2))
+
+F, p = stats.f_oneway(A, B, C)
+print(f"F = {F:.1f}, p = {p:.4f}, limit {stats.f.ppf(0.95, 2, 12):.2f}")
+r = stats.tukey_hsd(A, B, C)
+for i, j in ((0, 1), (0, 2), (1, 2)):
+    print("ABC"[i], "against", "ABC"[j], "p =", r.pvalue[i, j].round(3))
+
+wins = [any(stats.ttest_ind(g[i], g[j]).pvalue < 0.05 for i in range(10) for j in range(i))
+        for g in rng.normal(size=(1000, 10, 20))]
+print(f"10 equal groups, all pairs tested: {np.mean(wins):.0%} find a 'difference'")
+```
+
+```text
+F = 18.1, p = 0.0002, limit 3.89
+A against B p = 0.002
+A against C p = 0.0
+B against C p = 0.445
+10 equal groups, all pairs tested: 62% find a 'difference'
+```
+
+</Recipe>

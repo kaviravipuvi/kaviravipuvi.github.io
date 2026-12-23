@@ -1,0 +1,127 @@
+---
+title: "Hierarchical clustering"
+ask: "How many groups are there?"
+summary: "Do not decide yet. Build the family tree first, then cut it where you like."
+date: 2026-12-23
+remember:
+  - "Join the closest groups again and again."
+  - "The dendrogram shows every number of groups at once."
+  - "Linkage decides the shape. Ward is a good start."
+example: "Nine towns. Five joins are short, up to 66. The next ones are 135, 217 and 301, so stop at four groups."
+questions:
+  - q: "What does the height in a dendrogram mean?"
+    a: "The distance at which two groups were joined. A big jump suggests a natural place to cut."
+  - q: "What is the weakness of single linkage?"
+    a: "Chaining: one row of points between two groups is enough to merge them."
+tough:
+  - kind: Why
+    q: "You cluster customers by **age (18 to 90)** and **yearly income in rupees (2 lakh to 50 lakh)**. The groups turn out to be pure income bands.\n\nWhat went wrong? And after you fix it, a colleague asks: \"Are the groups real?\" How do you answer?"
+    hints:
+      - "What is the distance between two people who differ by 40 years, and by one lakh?"
+      - "After scaling, would the method also find groups in random data?"
+      - "Does the result survive a different sample?"
+    a: "**Units.** One lakh is 100,000, forty years are 40. Distance is income, and age does not exist. Take the log of income and divide both by their spread.\n\n**Are they real?** Clustering *always* returns groups, also in pure noise. Test:\n- **Stability:** cluster two random halves. Do the same people end up together (adjusted Rand index)?\n- **Compare with noise:** the same procedure on data with shuffled columns. Is the silhouette clearly better (gap statistic)?\n- **Use:** do the groups differ in something you did *not* use, such as returns or complaints?\n\n**What a strong candidate adds:** often the honest answer is \"no, customers form one smooth cloud, and we cut it into handy pieces\". That can still be useful for a mailing. Just do not call the pieces *types of people*, and do not be surprised when next month's run cuts elsewhere."
+---
+
+<Story fig="ml/merge">
+
+<Step do={{"k": 0}}>
+
+### Nine towns
+
+Everyone is their own group.
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### Join the closest two
+
+The two nearest become one. On the right, a small bridge appears. Its **height is the distance**.
+
+</Step>
+
+<Step do={{"k": 5, "ms": 1800}}>
+
+### Keep joining
+
+Now four groups. All joins so far were short, up to a distance of 66.
+
+</Step>
+
+<Step do={{"k": 8}}>
+
+### The last joins are long
+
+The bridges suddenly get tall. Groups that far apart probably should **not** be joined. Cut the tree below them.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Where would you cut for two groups? For four?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+k-means wants the answer (how many?) before it starts. The tree shows **all answers at once**. And it often fits reality better: species, languages and product ranges really are nested groups. The price: a wrong early join is never undone.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Linkage: distance between groups | Shape it likes |
+|---|---|
+| Single: closest pair | Long chains |
+| Complete: farthest pair | Tight, round |
+| Average | In between |
+| **Ward:** growth of the squared spread | Equal, round. A good default. |
+
+- **Bottom-up** (agglomerative) is usual. Top-down is rare.
+- **Cost:** memory $n^2$, so up to about 20,000 points.
+- **Where to cut:** at the biggest jump in height, or by the silhouette score.
+- **Silhouette** for one point: $\;s = \dfrac{b - a}{\max(a, b)}$, with $a$ the average distance inside its group and $b$ to the next group.
+
+</Tools>
+
+<Terms>
+
+<Note term="Dendrogram">The family tree of the joins.</Note>
+<Note term="Linkage">How the distance between two groups is measured.</Note>
+<Note term="Cophenetic distance">The height at which two points first meet.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Scale the columns", "Make every point its own group", "Find the two closest groups and join them. Note the distance.", "?More than one group left? | Yes: go back to step 3", "Draw the tree and look for the biggest jump", "Cut there"]}>
+
+```python
+import numpy as np
+from scipy.cluster.hierarchy import linkage, fcluster
+
+towns = np.array([[80, 230], [130, 260], [110, 190], [250, 90], [300, 70],
+                  [280, 130], [480, 210], [530, 240], [420, 120]])
+tree = linkage(towns, "average")
+heights = tree[:, 2]
+print("joins at:", heights.round(0))
+gap = (heights[1:] / heights[:-1]).argmax()
+print("biggest jump after join", gap + 1, "->", len(towns) - gap - 1, "groups:",
+      fcluster(tree, heights[gap] + 1, "distance"))
+```
+
+```text
+joins at: [ 50.  50.  58.  59.  66. 135. 217. 301.]
+biggest jump after join 5 -> 4 groups: [4 4 4 3 3 3 1 1 2]
+```
+
+</Recipe>

@@ -1,0 +1,135 @@
+---
+title: "Calibration and rare classes"
+ask: "When the model says 80%, does it rain on 80% of those days?"
+summary: "A good order is not enough. If money depends on the number, the number must be honest."
+date: 2026-12-23
+remember:
+  - "Calibration is about honest numbers, AUC about the order."
+  - "Resampling changes the predicted chances. Correct them."
+  - "Recalibrate on fresh data with one or two numbers."
+example: "An overconfident model says 80%, and it happens 65% of the time."
+questions:
+  - q: "How do you check calibration?"
+    a: "Put predictions into bins and compare the average prediction with the real share in each bin. Summarise with ECE or the Brier score."
+  - q: "What do you do with 0.1% positives?"
+    a: "Use precision-recall measures, keep the natural distribution or undersample negatives and correct, choose the limit by cost, and look for better features and more positives first."
+tough:
+  - kind: Maths
+    q: "A fraud model was trained after keeping **all frauds and 1% of the normal payments**. For one payment it says **0.90**.\n\nWhat is the real chance? You block payments when a missed fraud costs 50 times as much as a wrongly blocked one. Block or not?"
+    hints:
+      - "Undersampling multiplies the odds by 100."
+      - "Odds of 0.90 are 9. Divide by 100."
+      - "The limit is $\\frac{1}{1 + 50}$."
+    a: "Odds $= 9$, corrected $9/100 = 0.09$, so $p = 0.09/1.09 =$ **8.3%**.\n\nThe limit is $\\frac{c_{FP}}{c_{FP} + c_{FN}} = \\frac{1}{51} =$ **2.0%**. Since 8.3% is higher: **block**, even though it is probably an honest customer.\n\nOn the raw scale the same limit is $\\frac{100 \\times 0.02}{1 + 100 \\times 0.02}$, about 0.67. Many teams use 0.5 on the raw score without knowing that they have chosen a price.\n\n**What a strong candidate adds:** 50 times is a guess. The cost of blocking includes customers who leave after an embarrassing refusal. Instead of blocking, ask for a confirmation in the app: it costs far less, so the limit can be lower and annoys fewer people."
+---
+
+<Story fig="stats/calib">
+
+<Step do={{"b": 2.2, "s": 0}}>
+
+### Too sure of itself
+
+The gap to the dashed line is the lie. When it says 80%, it happens 65% of the time. Modern neural networks often look like this.
+
+</Step>
+
+<Step do={{"b": 1, "s": 0}}>
+
+### Honest
+
+On the diagonal: 80% means 80%. The **order** of the cases has not changed at all, so the AUC is the same.
+
+</Step>
+
+<Step do={{"b": 0.5, "s": 0}}>
+
+### Too shy
+
+Bagging and heavy regularisation can do this: averages rarely reach the extremes.
+
+</Step>
+
+<Step do={{"b": 1, "s": 1}}>
+
+### Shifted
+
+Trained on 50% positives, used where there are fewer: every number is too high.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+One number for the slope and one for the shift. Fixing them is a tiny logistic regression.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+With rare classes, people reach for oversampling. It mostly **moves the limit**, and it destroys calibration. Usually it is enough to train on the data as they are, get honest chances, and choose the limit by cost. Undersample to save time, then correct the numbers.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Reliability curve:** sort into bins, compare the average prediction with the real share.
+- **ECE:** average gap over the bins. **Brier score:** $\frac{1}{n}\sum(p - y)^2$, order and honesty in one.
+
+| Fix | How |
+|---|---|
+| Platt | Logistic regression on the score |
+| Temperature | Divide the logits by one number $T$ |
+| Isotonic | Any rising curve. Needs more data. |
+
+- Fit it on data the model has **not** been trained on.
+- **After keeping only a share $\beta$ of the negatives:** $\;p = \dfrac{\beta\,p_s}{\beta\,p_s + 1 - p_s}$
+- **Class weights** and **focal loss** change the training focus, and also distort the chances.
+- **SMOTE** invents new rare cases between neighbours. Only inside the training folds.
+
+</Tools>
+
+<Terms>
+
+<Note term="Calibrated">What it calls 80% happens 80% of the time.</Note>
+<Note term="Logit">The score before it is squeezed into 0 to 1.</Note>
+<Note term="Focal loss">Pays less attention to easy cases.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Predict on data that was not used in training", "Sort into ten bins and compare the prediction with what happened", "?Is the gap small? | Yes: done", "Fit a tiny model from score to outcome (temperature or Platt)", "Check again on another part of the data", "Repeat it whenever the share of positives changes"]}>
+
+```python
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+rng = np.random.default_rng(0)
+def world(n): 
+    x = rng.normal(size=(n, 1))
+    return x, rng.random(n) < 1 / (1 + np.exp(-(1.2 * x[:, 0] - 4.5)))
+
+X, y = world(400_000)
+keep = y | (rng.random(len(y)) < 0.02)                       # keep 2% of the negatives
+model = LogisticRegression().fit(X[keep], y[keep])
+
+Xt, yt = world(200_000)
+p = model.predict_proba(Xt)[:, 1]
+fixed = 0.02 * p / (0.02 * p + 1 - p)
+print(f"really positive {yt.mean():.2%} | model says {p.mean():.2%} | corrected {fixed.mean():.2%}")
+print("Brier before", ((p - yt) ** 2).mean().round(4), "after", ((fixed - yt) ** 2).mean().round(4))
+```
+
+```text
+really positive 2.09% | model says 38.37% | corrected 2.05%
+Brier before 0.192 after 0.0196
+```
+
+</Recipe>

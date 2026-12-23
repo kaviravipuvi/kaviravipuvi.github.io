@@ -1,0 +1,137 @@
+---
+title: "Anomaly detection"
+ask: "How do you find the odd one, if you do not know what odd means?"
+summary: "Cut the map at random. The odd one is alone after very few cuts."
+date: 2026-12-23
+remember:
+  - "Odd points are isolated by few random cuts."
+  - "There are point, context and sequence anomalies."
+  - "Set the limit by how many alerts people can handle."
+example: "The odd point is alone after 4.2 random cuts on average. A point in the crowd needs 12.2."
+source: "Isolation forest: Liu, Ting and Zhou (2008)."
+questions:
+  - q: "Why does an isolation forest use small samples per tree?"
+    a: "Few points per tree make anomalies stand out and prevent crowds of similar anomalies from hiding each other. It is also fast."
+  - q: "How do you evaluate without labels?"
+    a: "Have experts check the top alerts and measure precision there, insert known faults, and compare the alert rate and stability over time."
+tough:
+  - kind: Maths
+    q: "A detector finds **99%** of faults and has a false alarm rate of **0.1%**. It checks 2,000 sensors **every minute**. There is one real fault a day.\n\nHow many alarms a day? What share is real? How do you get down to 10 alarms a day without a better model?"
+    hints:
+      - "How many checks are there in a day?"
+      - "$2000 \\times 1440$."
+      - "Do real faults last one minute? Do false alarms?"
+    a: "Checks: $2000 \\times 1440 = 2.88$ million. False alarms: **2,880 a day**. Real: about 1. So 99.97% are false, and within a week nobody looks any more.\n\n**Use time.** A real fault lasts. A false alarm is mostly one noisy minute. Ask for 3 alarms within 5 minutes. If false alarms were independent, the chance per window is about $\\binom 53 (0.001)^3 = 10^{-8}$, so 0.03 a day. In reality they are related, so expect more, but the drop is huge. Cost: a delay of 3 minutes.\n\nAlso: group alarms of the same machine into **one** ticket.\n\n**What a strong candidate adds:** state the target as \"alarms per person per shift\", not as a rate per check. A rate of 0.1% sounds excellent and is useless here. And measure the time from fault to alarm, because a warning 3 minutes later is fine for a bearing and fatal for a gas leak."
+---
+
+<Story fig="ml/isolate">
+
+<Step do={{"w": "the odd one", "n": 0, "seed": 3}}>
+
+### Watch the odd one
+
+Three points lie away from the crowd. No one labelled them.
+
+</Step>
+
+<Step do={{"w": "the odd one", "n": 5, "seed": 3}}>
+
+### Cut at random
+
+Draw random lines and keep the part with our point. After a few cuts it is **alone**.
+
+</Step>
+
+<Step do={{"w": "one in the crowd", "n": 5, "seed": 3}}>
+
+### One in the crowd
+
+The same number of cuts. This one still has plenty of company.
+
+</Step>
+
+<Step do={{"w": "one in the crowd", "n": 14, "seed": 3, "ms": 1800}}>
+
+### Keep cutting
+
+It takes many more. So: **few cuts = odd**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try other random cuts. One tree is unreliable. The average over 200 is not.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Other methods learn what is *normal* and measure the distance. This one skips that and goes straight for the odd ones, because they are **few and different**. But "odd" is not "bad". The biggest order of the year is an anomaly too. Someone has to look, and their answers are the labels for a better model.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Isolation forest score:** $\;s = 2^{-\overline{\text{depth}}/c(n)}$. Near 1 is odd, about 0.5 is normal.
+
+| Method | Idea |
+|---|---|
+| z-score, IQR, MAD | Far from the middle, one column at a time |
+| Mahalanobis distance | Far away, considering correlations |
+| Local outlier factor | Emptier here than around my neighbours |
+| One-class SVM | A border around the normal ones |
+| Autoencoder | Hard to rebuild from a summary |
+| Forecast error | A series does what nobody expected |
+
+- **Three kinds:** a single point, a point in the wrong *context* (30 °C in January), a strange *sequence*.
+- **Alert rate:** choose the limit by how many cases people can check in a day.
+- **Drift detection** for streams: CUSUM, or compare windows.
+
+</Tools>
+
+<Terms>
+
+<Note term="Outlier">A value far from the rest.</Note>
+<Note term="Novelty detection">Training data is clean, look for new things.</Note>
+<Note term="Contamination">The expected share of odd cases.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take a random sample of the rows", "Pick a random column and a random cut between its smallest and largest value", "?Is every point alone? | No: go back to step 2 in each part", "Repeat for 100 to 200 trees", "Average the number of cuts for each point", "Send the ones with the fewest cuts to a person"]}>
+
+```python
+import numpy as np
+from sklearn.ensemble import IsolationForest
+
+rng = np.random.default_rng(0)
+hour = rng.uniform(0, 24, 5000)
+power = 40 + 25 * np.sin((hour - 9) / 24 * 2 * np.pi) + rng.normal(0, 3, 5000)
+X = np.column_stack([hour, power])
+odd = np.array([[15, 40], [3, 60]])                       # normal values at the wrong hour
+
+z = abs((odd[:, 1] - power.mean()) / power.std())
+print("z-scores of the two odd points:", z.round(1), "-> nothing special")
+
+expected = lambda h: 40 + 25 * np.sin((h - 9) / 24 * 2 * np.pi)
+rest = (power - expected(hour))[:, None]
+f = IsolationForest(n_estimators=200, random_state=0).fit(rest)
+s = lambda v: (f.score_samples(v) <= np.quantile(f.score_samples(rest), 0.001))
+print("after removing the daily pattern, flagged:", s((odd[:, 1] - expected(odd[:, 0]))[:, None]))
+```
+
+```text
+z-scores of the two odd points: [0.  1.1] -> nothing special
+after removing the daily pattern, flagged: [ True  True]
+```
+
+</Recipe>

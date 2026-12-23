@@ -1,0 +1,148 @@
+---
+title: "Explaining a model"
+ask: "Why did the model refuse my loan?"
+summary: "Split the prediction into fair shares, one for each reason."
+date: 2026-12-23
+remember:
+  - "Shapley values split a prediction into fair shares that add up."
+  - "Explanations describe the model, not causes in the world."
+  - "Correlated columns share or steal credit."
+example: "The average person has 20% risk. +34, +17, −14 and +5 lead to 62%."
+source: "Lloyd Shapley (1953), for sharing the winnings of a game. Brought to machine learning by Lundberg and Lee (2017)."
+questions:
+  - q: "What does a SHAP value mean?"
+    a: "How much this feature moved this prediction away from the average prediction, averaged over all orders in which features could be revealed."
+  - q: "Why can permutation importance be misleading?"
+    a: "If two columns carry the same information, shuffling one hurts little because the other stands in, so both look unimportant."
+tough:
+  - kind: Case
+    q: "A bank must tell every refused customer the **main reason**. The data scientist sends the largest SHAP value. Two customers complain: one was told \"**your age**\", the other \"**number of recent enquiries**\", although he has only one.\n\nWhat is wrong legally, technically, and for the customer? What do you do instead?"
+    hints:
+      - "May age be used at all here? What if you remove it?"
+      - "What does the SHAP value compare the customer with?"
+      - "What would a customer want to know?"
+    a: "**Legal:** age may be protected or restricted in lending. Removing the column is not enough, because years of credit history stand in for it. You must test the *results* for groups, not only the list of inputs.\n\n**Technical:** SHAP compares with an average person. \"One enquiry\" may be above the average of 0.4, so it gets a positive share although it is harmless. And it is split between correlated columns, so the true reason, such as three loans, may appear in small pieces.\n\n**For the customer:** he asks \"what must I change?\". That is a **counterfactual**: \"with card use below 50% you would have been accepted\".\n\n**Do:** compare refused customers with those *just accepted*, not with the average. Group related columns into one reason. List only reasons people can act on. Test reasons by changing the value and running the model again.\n\n**What a strong candidate adds:** for a decision like this, consider a model that is readable by design, such as a scorecard or a boosted model with monotone constraints. The loss in AUC is often below 0.01, and the reason is then exact, not an estimate."
+---
+
+<Story fig="stats/shap">
+
+<Step do={{"k": 0}}>
+
+### Start with the average
+
+Knowing nothing about you, the model would say 20%.
+
+</Step>
+
+<Step do={{"k": 1}}>
+
+### Add one fact
+
+"Missed two payments." The prediction rises by 34. That is its share.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### And another
+
+High use of credit adds 17.
+
+</Step>
+
+<Step do={{"k": 3}}>
+
+### Something in your favour
+
+Nine years in the same job takes 14 away.
+
+</Step>
+
+<Step do={{"k": 4}}>
+
+### They add up
+
+20 + 34 + 17 − 14 + 5 = **62**. Nothing is left over. That is what makes it fair.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which reason would you try to change first? Careful: the next box is about that question.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+SHAP explains **the model, not the world**. "Same job for 9 years lowers the risk" does not mean that staying longer will save you. And if two columns carry the same information, the credit is split between them in a way that says nothing about causes. Never give it as advice.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Shapley value:** average, over all orders in which facts can arrive, of the change that fact $i$ makes:
+
+$$
+\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!\,(|F| - |S| - 1)!}{|F|!}\,\bigl[f(S \cup \{i\}) - f(S)\bigr]
+$$
+
+| Tool | Answers | Watch out |
+|---|---|---|
+| Coefficients | How much per unit | Scale, correlated columns |
+| Permutation importance | How much worse without it? | Correlated columns hide each other |
+| Partial dependence | What shape is the effect? | Invents impossible combinations |
+| SHAP | Why this prediction? | Slow in general, exact and fast for trees |
+| Counterfactual | What would change the answer? | Must be something you can change |
+
+- Gain importance in trees favours columns with many values. Do not trust it alone.
+
+</Tools>
+
+<Terms>
+
+<Note term="Global">About the model as a whole.</Note>
+<Note term="Local">About a single prediction.</Note>
+<Note term="Counterfactual">The smallest change that flips the decision.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take one prediction and the average prediction", "Reveal the facts one by one in a random order", "Note how much each one changes the prediction", "?Enough random orders? | No: go back to step 2", "Average the changes for each fact", "Check that they add up to prediction − average"]}>
+
+```python
+import numpy as np
+from itertools import permutations
+
+background = np.random.default_rng(0).normal(size=(500, 3))
+f = lambda X: 2 * X[:, 0] + X[:, 1] * X[:, 2]              # an interaction, and one main effect
+
+def shapley(x):
+    phi = np.zeros(3); orders = list(permutations(range(3)))
+    for order in orders:
+        X = background.copy(); before = f(X).mean()
+        for i in order:
+            X[:, i] = x[i]; now = f(X).mean()
+            phi[i] += now - before; before = now
+    return phi / len(orders)
+
+x = np.array([1.0, 2.0, 3.0])
+phi = shapley(x)
+print("shares:", phi.round(2), "| sum", phi.sum().round(2))
+print("prediction − average:", (f(x[None])[0] - f(background).mean()).round(2))
+```
+
+```text
+shares: [2.25 2.88 3.12] | sum 8.25
+prediction − average: 8.25
+```
+
+</Recipe>

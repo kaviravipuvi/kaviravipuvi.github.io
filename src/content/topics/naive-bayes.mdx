@@ -1,0 +1,135 @@
+---
+title: "Naive Bayes"
+ask: "How did the first spam filters work?"
+summary: "Each word votes. The votes simply add up."
+date: 2026-12-23
+remember:
+  - "Add the log evidence of every word to the prior."
+  - "Smoothing avoids zero probabilities."
+  - "Decisions are good, probabilities are overconfident."
+example: "\"free\" is 7 times as common in spam. Each word multiplies the odds by its own factor."
+questions:
+  - q: "Why is it called naive?"
+    a: "It assumes the features are independent given the class, which is almost never true."
+  - q: "When does it beat logistic regression?"
+    a: "With very little data and many features, because it only counts and needs few examples. With more data, logistic regression usually wins."
+tough:
+  - kind: Why
+    q: "You copy one column of your data **ten times**. What happens to the prediction of naive Bayes? Of logistic regression with a penalty? Of a random forest?"
+    hints:
+      - "Naive Bayes multiplies in every column as a new clue."
+      - "What does ridge do with identical columns?"
+      - "How does a forest choose the columns for each split?"
+    a: "**Naive Bayes:** counts the same clue ten times. Its log-odds for that column are multiplied by 10. A weak hint becomes near certainty, and it may outvote everything else. The decision itself can flip.\n\n**Logistic regression with L2:** spreads the weight over the ten copies. The sum stays nearly the same (a bit larger, since the penalty per unit of effect falls). Predictions hardly change.\n\n**Random forest:** each split sees a random subset of columns. The copied column is now offered far more often, so other columns are seen less. Single trees become more alike. Accuracy drops a little, and importance is spread over the copies.\n\n**What a strong candidate adds:** real data is full of near-copies: income and salary, page views and clicks. So remove them for naive Bayes, or use *complement* or *tree-augmented* versions, and never use its raw probabilities for a decision about money without calibrating them."
+---
+
+<Story fig="ml/spam">
+
+<Step do={{"m": "free winner", "k": 0, "p": 40}}>
+
+### Before reading
+
+40% of all mail is spam. That is where we start.
+
+</Step>
+
+<Step do={{"m": "free winner", "k": 1, "p": 40}}>
+
+### "free"
+
+This word is 7 times as frequent in spam. The bar pushes right.
+
+</Step>
+
+<Step do={{"m": "free winner", "k": 2, "p": 40}}>
+
+### "winner"
+
+21 times as frequent. Together there is hardly any doubt.
+
+</Step>
+
+<Step do={{"m": "free meeting tomorrow", "k": 3, "p": 40}}>
+
+### Mixed signals
+
+"free" speaks for spam, "meeting" and "tomorrow" against it. They add up, and it is fine.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Change the share of spam. Everything shifts by the same amount.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+It assumes that words know nothing of each other. That is **obviously false**: "Hong" and "Kong" are one clue, counted twice. So its *chances* are far too extreme. But the *side* it lands on is usually right. A wrong model can still make good decisions.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+P(c \mid x) \propto P(c)\prod_i P(x_i \mid c) \;\;\Rightarrow\;\; \ln\frac{P(\text{spam} \mid x)}{P(\text{ham} \mid x)} = \ln\frac{P(\text{spam})}{P(\text{ham})} + \sum_i \ln\frac{P(x_i \mid \text{spam})}{P(x_i \mid \text{ham})}
+$$
+
+- **Laplace smoothing:** $\dfrac{\text{count} + 1}{\text{total} + \text{vocabulary}}$. Without it, one unseen word makes everything zero.
+- **Multinomial** for word counts, **Bernoulli** for yes/no, **Gaussian** for numbers.
+- Training is counting: one pass over the data.
+- It is a **linear** classifier, like logistic regression, but learned from counts instead of by optimisation.
+
+</Tools>
+
+<Terms>
+
+<Note term="Conditional independence">Given the class, the features tell nothing about each other.</Note>
+<Note term="Smoothing">Pretending to have seen everything once.</Note>
+<Note term="Generative model">Describes how each class produces data.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Count how often each class occurs", "Count each word in each class, and add 1 everywhere", "For a new text: start with the log of the class shares", "Add the log chance of each word", "?More words? | Yes: go back to step 4", "Answer with the larger sum"]}>
+
+```python
+import numpy as np
+from collections import Counter
+
+spam = ["free winner prize", "free money now", "winner claim prize now"]
+ham = ["meeting tomorrow morning", "invoice for the meeting", "free tomorrow for lunch"]
+
+def learn(texts):
+    c = Counter(w for t in texts for w in t.split())
+    return c, sum(c.values())
+
+(s, ns), (h, nh) = learn(spam), learn(ham)
+V = len(set(s) | set(h))
+
+def chance(text):
+    odds = np.log(len(spam) / len(ham))
+    for w in text.split():
+        odds += np.log((s[w] + 1) / (ns + V)) - np.log((h[w] + 1) / (nh + V))
+    return 1 / (1 + np.exp(-odds))
+
+for t in ("free prize", "free meeting tomorrow", "claim prize prize prize"):
+    print(f"{t!r}: {chance(t):.0%} spam")
+```
+
+```text
+'free prize': 83% spam
+'free meeting tomorrow': 16% spam
+'claim prize prize prize': 98% spam
+```
+
+</Recipe>

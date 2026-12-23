@@ -1,0 +1,123 @@
+---
+title: "k-nearest neighbours"
+ask: "Can you predict without learning anything?"
+summary: "Keep all the examples. When a new one comes, ask the most similar ones."
+date: 2026-12-23
+remember:
+  - "Predict from the k most similar examples."
+  - "k controls how smooth the border is."
+  - "Scale first, and beware of many dimensions."
+example: "On two interlocked moons, 15 neighbours get 97% of new points right. 61 neighbours only 74%."
+questions:
+  - q: "What happens at k = 1 and at k = n?"
+    a: "k = 1 has zero training error and overfits. k = n always answers with the overall majority."
+  - q: "Why does k-NN fail in high dimensions?"
+    a: "Distances concentrate: the nearest and the farthest point are almost equally far, so \"nearest\" loses its meaning unless the data lies on something low-dimensional."
+tough:
+  - kind: Maths
+    q: "Points are spread evenly in a cube with side 1. You want the **1%** nearest to a point in the middle.\n\nHow wide must your small cube be in 2 dimensions? In 100? What does this say about \"local\" methods?"
+    hints:
+      - "A cube of side $s$ holds the share $s^d$."
+      - "Solve $s^d = 0.01$."
+      - "$0.01^{1/100}$."
+    a: "$s = 0.01^{1/d}$.\n\n- $d = 2$: $s = 0.1$. A small neighbourhood.\n- $d = 100$: $s = 0.01^{0.01} =$ **0.955**. To collect 1% of the points you must cover 95% of the range of **every** column.\n\nSo the \"neighbours\" are not near in any useful sense. Everything that averages locally suffers: k-NN, kernels, density estimates.\n\n**What a strong candidate adds:** real data is not spread evenly. Photos of faces have a million pixels but vary in maybe 50 ways. So k-NN on **embeddings** works, although k-NN on pixels does not. The number that counts is the *intrinsic* dimension."
+---
+
+<Story fig="ml/knn">
+
+<Step do={{"k": 1, "x": 0.6}}>
+
+### Ask one
+
+The new point copies its closest neighbour. The border bends around every single point, also around the odd ones.
+
+</Step>
+
+<Step do={{"k": 15, "x": 0.6}}>
+
+### Ask fifteen
+
+A vote. The border becomes calm. Single mistakes no longer count.
+
+</Step>
+
+<Step do={{"k": 61, "x": 0.6}}>
+
+### Ask sixty-one
+
+Now you ask people from the other side of town. The shape of the moons is lost.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Move the point across the border and watch who is asked.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+There is no training. All the work comes at the moment you ask. This "lazy" idea is behind **vector search**, and so behind RAG and recommendations: with good embeddings, "find the closest" is often all you need.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Classify:** majority of the $k$ nearest. **Regress:** their average. Weigh by $1/\text{distance}$ if you like.
+- Small $k$: wiggly, high variance. Large $k$: smooth, high bias. Start near $\sqrt n$ and tune.
+- **Scale the columns first**, or the one with the biggest numbers decides alone.
+- **Cost:** nothing to train, $n \cdot d$ for each question. Trees (KD, ball) help in few dimensions. **HNSW** finds nearly the closest among millions in milliseconds.
+- **Curse of dimensionality:** in many dimensions, all points are almost equally far away.
+
+</Tools>
+
+<Terms>
+
+<Note term="Lazy learner">Stores the data and thinks only when asked.</Note>
+<Note term="Metric">The way distance is measured: Euclidean, cosine, Manhattan.</Note>
+<Note term="Approximate search">Nearly the nearest, much faster.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Scale all columns", "Measure the distance from the new point to every stored one", "Take the k closest", "?A class or a number? | A number: average them", "Count the votes and answer with the majority"]}>
+
+```python
+import numpy as np
+from sklearn.datasets import make_moons
+
+X, y = make_moons(400, noise=0.25, random_state=0)
+Xt, yt = make_moons(2000, noise=0.25, random_state=1)
+
+def predict(new, k):
+    d = ((new[:, None] - X) ** 2).sum(2)
+    near = d.argpartition(k - 1, axis=1)[:, :k]
+    return y[near].mean(1) > 0.5
+
+for k in (1, 15, 301):
+    print(f"k = {k:>3}: {(predict(Xt, k) == yt).mean():.1%}")
+
+rng = np.random.default_rng(0)
+for dim in (2, 1000):
+    d = np.linalg.norm(rng.random((1000, dim)) - 0.5, axis=1)
+    print(f"{dim} dimensions: nearest / farthest = {d.min() / d.max():.2f}")
+```
+
+```text
+k =   1: 89.1%
+k =  15: 93.5%
+k = 301: 76.4%
+2 dimensions: nearest / farthest = 0.00
+1000 dimensions: nearest / farthest = 0.91
+```
+
+</Recipe>

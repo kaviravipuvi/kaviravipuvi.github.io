@@ -1,0 +1,134 @@
+---
+title: "Multi-armed bandits"
+ask: "Four adverts. Do you stick with the winner or keep trying?"
+summary: "Every try costs you clicks. Not trying can cost you more."
+date: 2026-12-23
+remember:
+  - "Balance trying new things with using the best one."
+  - "Thompson sampling and UCB explore less as they become sure."
+  - "Log the probability of every choice, or old data is useless."
+example: "2,000 visitors. Always taking the best so far lost 200 clicks in one run, by getting stuck on the wrong advert."
+source: "Thompson (1933), Lai and Robbins (1985), Auer and others (2002)."
+questions:
+  - q: "Why does Thompson sampling work?"
+    a: "It plays each option with the probability that it is the best, given the data. Uncertain options get tried, clearly bad ones hardly ever."
+  - q: "Bandit or A/B test?"
+    a: "Bandit to earn while learning, with many short-lived options. A/B test for a clean estimate of the effect, for delayed results, and for decisions you will live with for long."
+tough:
+  - kind: Case
+    q: "A news site uses Thompson sampling for headlines. At **3 a.m.** headline A leads clearly. By noon, B would be better, but the system **still shows A**.\n\nWhat is going on? Name two causes and a fix for each."
+    hints:
+      - "Who reads at 3 a.m., and who at noon?"
+      - "How many successes and failures does the belief hold by the morning?"
+      - "What if clicks arrive late?"
+    a: "1. **The world changed.** The method assumes fixed rates. By morning, A has thousands of views behind it, so its belief is narrow. B's few noon clicks can hardly win a draw. *Fix:* forget. Multiply all counts by 0.99 every few minutes, or use only the last hour.\n2. **Different readers.** Night owls like A, commuters like B. That is not change over time but *context*. *Fix:* a contextual bandit with hour, device and section as inputs.\n\nAlso possible: B was shown less, so it is judged on worse positions or on delayed clicks. Compare only equal positions and wait for late clicks before updating.\n\n**What a strong candidate adds:** keep a floor of 1 to 2% for each option. It costs little, notices changes, and leaves clean random data to evaluate the next idea offline. And ask what \"better\" means: A may win clicks and lose readers after five seconds."
+---
+
+<Story fig="ml/slots">
+
+<Step do={{"how": "always the best so far", "n": 2000, "seed": 5, "ms": 2000}}>
+
+### Greedy
+
+Advert 3 is really the best. But it had a bad start, so it never got a second chance. **200 clicks lost.**
+
+</Step>
+
+<Step do={{"how": "explore 10%", "n": 2000, "seed": 5}}>
+
+### Explore 10%
+
+One visitor in ten gets a random advert. It finds the best one, but keeps wasting 10% for ever.
+
+</Step>
+
+<Step do={{"how": "optimism (UCB)", "n": 2000, "seed": 5}}>
+
+### Optimism
+
+Choose by "as good as it **might** be". What you know little about gets a bonus, which melts away with every try.
+
+</Step>
+
+<Step do={{"how": "Thompson sampling", "n": 2000, "seed": 5}}>
+
+### Thompson
+
+Draw a random guess from what you believe about each advert, and take the highest. Tries become rare by themselves.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try other runs. Greedy is sometimes perfect and sometimes terrible.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+An A/B test **first learns, then earns**. A bandit does both at once. So use it when options are many, short-lived and cheap to switch, like headlines. Use a test when you need a clean answer about *how much* better, because a bandit gives the losers too little data to say.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Regret:** clicks lost compared with always choosing the best: $\;R_T = T\mu^* - \sum_t \mu_{a_t}$
+- **ε-greedy:** regret grows in a straight line. **UCB** and **Thompson:** only with $\ln T$.
+- **UCB1:** $\;\bar x_a + \sqrt{\dfrac{2\ln t}{n_a}}$
+- **Thompson** for clicks: draw from Beta(clicks + 1, misses + 1), take the largest.
+- **Contextual bandits** (LinUCB): the best choice depends on the visitor.
+- **Off-policy evaluation:** weigh old data by $1/p$, where $p$ is the logged chance of that choice.
+
+</Tools>
+
+<Terms>
+
+<Note term="Exploration">Trying something to learn about it.</Note>
+<Note term="Exploitation">Using what looks best now.</Note>
+<Note term="Regret">What learning has cost you.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with an open mind about every option", "Draw one random guess per option from your belief", "Show the option with the highest guess", "Note success or failure and update that belief", "?Another visitor? | Yes: go back to step 2", "Let old data fade if the world changes"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+rates = np.array([0.30, 0.45, 0.60, 0.50])
+
+def play(rule, T=2000):
+    win, n, lost = np.zeros(4), np.zeros(4), 0.0
+    for t in range(1, T + 1):
+        if rule == "Thompson": a = rng.beta(win + 1, n - win + 1).argmax()
+        elif t <= 4: a = t - 1
+        elif rule == "UCB": a = (win / n + np.sqrt(2 * np.log(t) / n)).argmax()
+        elif rule == "10% random" and rng.random() < 0.1: a = rng.integers(4)
+        else: a = (win / n).argmax()
+        n[a] += 1; win[a] += rng.random() < rates[a]
+        lost += rates.max() - rates[a]
+    return lost
+
+for rule in ("greedy", "10% random", "UCB", "Thompson"):
+    r = [play(rule) for _ in range(100)]
+    print(f"{rule:10}: {np.mean(r):.0f} clicks lost on average, worst run {np.max(r):.0f}")
+```
+
+```text
+greedy    : 142 clicks lost on average, worst run 599
+10% random: 59 clicks lost on average, worst run 265
+UCB       : 96 clicks lost on average, worst run 131
+Thompson  : 33 clicks lost on average, worst run 218
+```
+
+</Recipe>

@@ -1,0 +1,154 @@
+---
+title: "XGBoost and modern boosting"
+ask: "Why does it win nearly every contest on tables?"
+summary: "It works out exactly how much each question is worth, and refuses the ones that do not pay."
+date: 2026-12-23
+remember:
+  - "Each tree fits the gradient, and uses the curvature for its steps."
+  - "λ shrinks leaf values, γ is the price of a split."
+  - "Small learning rate plus early stopping is the standard recipe."
+example: "The best split of these 40 points is at 7.5, with a gain of 31.2. If a split costs 60, the tree stops."
+source: "XGBoost: Chen and Guestrin (2016). LightGBM: Ke and others (2017). CatBoost: Prokhorenkova and others (2018)."
+questions:
+  - q: "What makes XGBoost different from classic gradient boosting?"
+    a: "It uses second-order information, puts a penalty on leaf values and on the number of leaves, handles missing values, and is engineered for speed."
+  - q: "How does it handle missing values?"
+    a: "At each split it tries sending the missing rows left and right, and remembers the better direction."
+tough:
+  - kind: Why
+    q: "A team trains XGBoost to forecast sales. It is excellent on last year's data. This year sales **grow by 20%**, and the forecasts stay stuck at last year's level.\n\nWhy can the model not see the growth, although \"year\" is a column? Give two fixes."
+    hints:
+      - "What does a leaf return?"
+      - "What happens to a row with year = 2027 in a split \"year < 2025.5\"?"
+      - "What could you predict instead of the sales?"
+    a: "A leaf returns a **constant**, learned from the past. A row from the new year falls into the same leaf as the last year and gets the same value. Trees cannot continue a trend. Outside the data they are **flat**.\n\n**Fixes:**\n1. **Change the target:** predict the *ratio* to the same week last year, or the change from last month. Then growth is built into the baseline.\n2. **Take the trend out:** fit a simple straight line or exponential smoothing first, and let the trees explain the rest.\n\nAlso useful: linear models in the leaves (LightGBM's `linear_tree`).\n\n**What a strong candidate adds:** the same happens with prices after inflation, with new customers whose ID is above every ID seen, and with temperatures in a record summer. Check in advance: for each column, what share of this month's rows lies outside the training range? Monitor that number."
+---
+
+<Story fig="ml/gain">
+
+<Step do={{"s": 3, "lam": 1, "gam": 0}}>
+
+### What is left to explain
+
+The dots are what earlier trees got wrong. A new tree asks one question: left or right of a line? The gold bars are its two answers.
+
+</Step>
+
+<Step do={{"s": 7.5, "lam": 1, "gam": 0}}>
+
+### Slide the question
+
+The red curve shows the **gain** of every possible position. Here it is highest.
+
+</Step>
+
+<Step do={{"s": 7.5, "lam": 20, "gam": 0}}>
+
+### Be careful
+
+λ pulls the answers towards zero, most of all where there are few points.
+
+</Step>
+
+<Step do={{"s": 7.5, "lam": 1, "gam": 60}}>
+
+### Charge for each split
+
+γ is a price. The best gain is now below zero, so **no split is made**. The tree prunes itself.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Look at the two peaks. A tree with two levels would use both.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Two ideas make it special. First, it uses the **slope and the curvature** of the loss, so any loss works, and each leaf has an exact best answer. Second, a hundred engineering tricks: histograms, sparse columns, learned directions for missing values. Better *systems*, not only better mathematics.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+With $g_i$ and $h_i$ the first and second derivative of the loss for each row, and sums $G$, $H$ in a leaf:
+
+$$
+w^* = -\frac{G}{H + \lambda}, \qquad \text{Gain} = \frac{1}{2}\left[\frac{G_L^2}{H_L + \lambda} + \frac{G_R^2}{H_R + \lambda} - \frac{(G_L + G_R)^2}{H_L + H_R + \lambda}\right] - \gamma
+$$
+
+- Squared error: $g = \hat y - y$, $h = 1$. Log loss: $g = p - y$, $h = p(1 - p)$.
+
+| Setting | Start | Effect |
+|---|---|---|
+| Learning rate | 0.05 | Lower is better but needs more trees |
+| Number of trees | Early stopping | Never fix it by hand |
+| Depth or leaves | 6, or 31 | How many columns can interact |
+| min_child_weight | 1 to 10 | Higher is calmer |
+| Row and column sampling | 0.8 | Less overfitting |
+
+- **LightGBM** grows the best leaf first and is fast. **CatBoost** handles categories without leakage.
+
+</Tools>
+
+<Terms>
+
+<Note term="Leaf weight">What a leaf adds to the prediction.</Note>
+<Note term="Histogram split">Testing only a few hundred positions per column.</Note>
+<Note term="Shrinkage">Another name for the learning rate.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with one number for everyone", "Compute slope g and curvature h of the loss for every row", "For every column, scan the sorted values and note the best gain", "?Is the gain above zero after paying γ? | No: make it a leaf with −G / (H + λ)", "Split and repeat on both sides until the depth limit", "Add the tree, multiplied by the learning rate", "?Is the validation score still improving? | Yes: go back to step 2"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.uniform(-3, 3, (3000, 5))
+p = 1 / (1 + np.exp(-(2 * np.sin(X[:, 0]) + X[:, 1] * X[:, 2] * 0.6)))
+y = (rng.random(3000) < p).astype(float)
+tr, va = slice(0, 2000), slice(2000, 3000)
+
+def grow(X, g, h, depth, lam=1.0, gamma=0.5):
+    best, G, H = (0, None), g.sum(), h.sum()
+    if depth:
+        for j in range(X.shape[1]):
+            o = X[:, j].argsort(); GL, HL = g[o].cumsum()[:-1], h[o].cumsum()[:-1]
+            gain = 0.5 * (GL**2 / (HL + lam) + (G - GL)**2 / (H - HL + lam) - G**2 / (H + lam)) - gamma
+            i = gain.argmax()
+            if gain[i] > best[0]: best = (gain[i], j, X[o[i:i + 2], j].mean())
+    if best[1] is None: return -G / (H + lam)
+    _, j, t = best; L = X[:, j] < t
+    return j, t, grow(X[L], g[L], h[L], depth - 1), grow(X[~L], g[~L], h[~L], depth - 1)
+
+def ask(tree, X):
+    if not isinstance(tree, tuple): return np.full(len(X), tree)
+    j, t, l, r = tree
+    return np.where(X[:, j] < t, ask(l, X), ask(r, X))
+
+F = np.zeros(3000); logloss = lambda s: -np.mean(np.log(np.where(y[s] == 1, 1 / (1 + np.exp(-F[s])), 1 / (1 + np.exp(F[s])))))
+for m in range(1, 151):
+    q = 1 / (1 + np.exp(-F[tr]))
+    F += 0.1 * ask(grow(X[tr], q - y[tr], q * (1 - q), 3), X)
+    if m in (1, 50, 150): print(f"{m:>3} trees: train loss {logloss(tr):.3f}, new data {logloss(va):.3f}")
+```
+
+```text
+  1 trees: train loss 0.674, new data 0.674
+ 50 trees: train loss 0.472, new data 0.529
+150 trees: train loss 0.444, new data 0.507
+```
+
+</Recipe>

@@ -1,0 +1,122 @@
+---
+title: "Support vector machines"
+ask: "Many lines separate the groups. Which is best?"
+summary: "The one with the widest street. Only the houses at the kerb matter."
+date: 2026-12-23
+remember:
+  - "Find the separating line with the widest margin."
+  - "Only the support vectors matter."
+  - "Kernels give curved borders at the price of a dot product."
+example: "With strictness 0.1 the street is 1.79 wide and rests on 18 points. With 100 it is 0.65 wide and rests on two."
+source: "Vapnik and Chervonenkis (1960s), Boser, Guyon and Vapnik (1992), Cortes and Vapnik (1995)."
+questions:
+  - q: "What does C do?"
+    a: "It sets the price of points on the wrong side of the margin. Large C fits the training data strictly, small C allows mistakes for a wider margin."
+  - q: "How does an SVM differ from logistic regression?"
+    a: "Hinge loss is exactly zero for points well on the right side, so only the border points matter. Logistic loss uses all points and gives probabilities."
+tough:
+  - kind: Maths
+    q: "Show that the kernel $K(x, z) = (x^\\top z)^2$ in **two** dimensions is an ordinary dot product in **three**. How many dimensions would $(x^\\top z)^5$ have for inputs with 1,000 columns?"
+    hints:
+      - "Write out $(x_1z_1 + x_2z_2)^2$."
+      - "Three terms: $x_1^2z_1^2 + 2x_1x_2z_1z_2 + x_2^2z_2^2$."
+      - "For degree 5: how many ways are there to choose 5 of 1,000 with repeats?"
+    a: "$(x_1z_1 + x_2z_2)^2 = x_1^2z_1^2 + 2x_1x_2z_1z_2 + x_2^2z_2^2 = \\phi(x)^\\top\\phi(z)$ with\n\n$$\\phi(x) = \\left(x_1^2,\\; \\sqrt2\\,x_1x_2,\\; x_2^2\\right)$$\n\nFor degree 5 and 1,000 columns: $\\binom{1004}{5} \\approx 8.4 \\times 10^{12}$ dimensions. The kernel gets the same dot product with 1,000 multiplications and one power.\n\n**What a strong candidate adds:** not every similarity is allowed. The matrix of all $K(x_i, x_j)$ must have no negative eigenvalue (Mercer), otherwise there is no such space and the optimisation is no longer convex. And the trick has a cost: you need all pairs of points, $n^2$, which is why deep networks, that learn $\\phi$ themselves, took over for large data."
+---
+
+<Story fig="ml/street">
+
+<Step do={{"c": 0}}>
+
+### As wide as possible
+
+Put a street between the groups and make it as wide as you can. New points then have the most room for error.
+
+</Step>
+
+<Step do={{"c": -1}}>
+
+### Forgive more
+
+Allow some points onto the street. It gets wider, and one odd point can no longer turn it.
+
+</Step>
+
+<Step do={{"c": 2}}>
+
+### Forgive nothing
+
+A narrow street, held by just a few points. Move one of them and everything turns.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+The ringed points are the **support vectors**. Delete all the others, and the line would not move.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The answer depends only on **dot products** between points. So you may replace them by any similarity function you like: a **kernel**. It is as if the points were lifted into a space with infinitely many dimensions, where a flat cut separates them, and you never have to compute a single coordinate there.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\min_{w, b}\; \frac{1}{2}\lVert w \rVert^2 + C\sum_i \max\bigl(0,\; 1 - y_i(w^\top x_i + b)\bigr)
+$$
+
+- Width of the street: $2/\lVert w\rVert$. The second part is the **hinge loss**.
+- $C$ large: strict, narrow. $C$ small: forgiving, wide.
+- **Kernels:** linear $x^\top z$, polynomial $(x^\top z + 1)^d$, RBF $e^{-\gamma\lVert x - z\rVert^2}$.
+- RBF: large $\gamma$ means each point only reaches its close surroundings, so it overfits.
+- **Decision:** $\text{sign}\bigl(\sum_i \alpha_i y_i K(x_i, x) + b\bigr)$, only over the support vectors.
+- Scale first. Training costs between $n^2$ and $n^3$, so beyond about 100,000 rows use a linear one.
+
+</Tools>
+
+<Terms>
+
+<Note term="Margin">The distance from the line to the closest points.</Note>
+<Note term="Support vector">A point that holds the street in place.</Note>
+<Note term="Kernel trick">Using similarities instead of coordinates.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Scale all columns", "?Many columns, or very many rows? | Yes: use a linear kernel. Otherwise: RBF.", "Try C and γ on a log scale with cross-validation", "Fit. Keep only the support vectors.", "?Nearly every point is a support vector? | Yes: γ is too large, or the classes overlap", "New point: add up its similarity to each support vector"]}>
+
+```python
+import numpy as np
+from sklearn.datasets import make_moons
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.svm import SVC
+
+X, y = make_moons(400, noise=0.2, random_state=0)
+Xt, yt = make_moons(2000, noise=0.2, random_state=1)
+
+for kernel, gamma in (("linear", "scale"), ("rbf", 1), ("rbf", 200)):
+    m = make_pipeline(StandardScaler(), SVC(kernel=kernel, gamma=gamma)).fit(X, y)
+    print(f"{kernel:6} γ={gamma!s:5}: train {m.score(X, y):.1%}, new {m.score(Xt, yt):.1%},"
+          f" support vectors {m[-1].n_support_.sum()}")
+```
+
+```text
+linear γ=scale: train 88.0%, new 87.0%, support vectors 124
+rbf    γ=1    : train 95.2%, new 97.0%, support vectors 82
+rbf    γ=200  : train 99.5%, new 89.0%, support vectors 384
+```
+
+</Recipe>

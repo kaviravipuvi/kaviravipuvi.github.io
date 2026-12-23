@@ -1,0 +1,137 @@
+---
+title: "Linear discriminant analysis"
+ask: "From which side do the two flowers look most different?"
+summary: "PCA looks for the widest spread. LDA looks for the best separation. They are not the same direction."
+date: 2026-12-23
+remember:
+  - "LDA finds the direction that separates the classes best."
+  - "It needs labels, PCA does not."
+  - "At most one direction fewer than there are classes."
+example: "Dropped onto petal length alone, the two kinds of iris have a separation of 3.2. Turned by 60 degrees it is 5.0."
+source: "Ronald Fisher (1936), with exactly these iris flowers."
+questions:
+  - q: "What is the difference between PCA and LDA?"
+    a: "PCA is unsupervised and keeps the directions of greatest variance. LDA is supervised and keeps the directions that best separate the classes relative to their spread."
+  - q: "When does LDA beat logistic regression?"
+    a: "With little data and roughly normal classes, since it uses that information. With outliers or odd shapes, logistic regression is safer."
+tough:
+  - kind: Why
+    q: "You have **200 patients and 5,000 genes**. LDA fails with \"matrix is singular\". Someone adds a tiny number to the diagonal and gets **100%** accuracy on the training data.\n\nWhy did it fail? Is the 100% good news?"
+    hints:
+      - "What is the largest possible rank of $S_W$ here?"
+      - "With 5,000 directions and 200 points, how easy is it to separate any two groups?"
+      - "What if you shuffle the labels?"
+    a: "$S_W$ is 5,000 by 5,000 but built from 200 patients, so its rank is at most **198**. It cannot be inverted.\n\nIn 4,802 directions the patients of a group do not vary at all *within* the group. Along those, LDA sees spread zero and separation infinite. So it separates **anything**, including shuffled labels, with 100%. The 100% is no news at all.\n\n**Do:** shrink the covariance towards the diagonal (Ledoit-Wolf, `shrinkage='auto'`), or reduce to 20 or 30 components with PCA first, *inside* the folds. Judge by cross-validation, and run the same with **shuffled labels**: it must drop to 50%.\n\n**What a strong candidate adds:** ignoring all correlations (a diagonal covariance, which is naive Bayes) often beats full LDA here, because 12.5 million covariances cannot be estimated from 200 people. A wrong but simple assumption beats a right one you cannot estimate."
+---
+
+<Story fig="ml/turn">
+
+<Step do={{"a": 0}}>
+
+### Look from below
+
+Drop every flower onto the horizontal line, petal length. The two heaps overlap.
+
+</Step>
+
+<Step do={{"a": 60}}>
+
+### Turn
+
+Now both measurements work together. The heaps pull apart. This is the **best direction**.
+
+</Step>
+
+<Step do={{"a": 140}}>
+
+### A bad angle
+
+From here you cannot tell them apart at all, although nothing about the flowers has changed.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find the best angle by eye, then check the number.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+PCA **does not know the labels**. It may keep a wide direction that says nothing about your question, and throw away a narrow one that says everything. If you have labels and want to separate, use LDA. If you only want to describe, use PCA.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+Maximise the distance between the middles, compared with the spread inside:
+
+$$
+J(w) = \frac{(w^\top\mu_1 - w^\top\mu_2)^2}{w^\top S_W\,w} \quad\Rightarrow\quad w \propto S_W^{-1}(\mu_1 - \mu_2)
+$$
+
+- With $K$ classes you get at most $K - 1$ directions.
+- **As a classifier** it assumes a normal cloud with the *same* shape for each class. Then the border is a straight line.
+- **QDA:** each class has its own shape. The border is curved, and needs more data.
+- LDA, logistic regression and naive Bayes (Gaussian, equal spread) all give straight borders, and differ in what they assume.
+- "LDA" also stands for *latent Dirichlet allocation*, a topic model. Unrelated.
+
+| | PCA | LDA |
+|---|---|---|
+| Uses labels | no | yes |
+| Looks for | Most variance | Best separation |
+| Directions | As many as columns | Classes − 1 |
+
+</Tools>
+
+<Terms>
+
+<Note term="Within-class scatter">How spread out each group is, added up.</Note>
+<Note term="Between-class scatter">How far apart the middles are.</Note>
+<Note term="Shared covariance">All classes have the same shape.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Work out the middle of each class", "Add up the spread inside the classes: S_W", "Direction = inverse of S_W times the difference of the middles", "Drop all points onto that direction", "Put the limit halfway, shifted towards the rarer class"]}>
+
+```python
+import numpy as np
+from sklearn.datasets import load_iris
+
+d = load_iris()
+X, y = d.data[50:, 2:], d.target[50:] - 1                 # petals of versicolor and virginica
+Z = (X - X.mean(0)) / X.std(0)
+
+def separation(w):
+    a, b = Z[y == 0] @ w, Z[y == 1] @ w
+    return (a.mean() - b.mean()) ** 2 / (a.var(ddof=1) + b.var(ddof=1))
+
+A, B = Z[y == 0], Z[y == 1]
+S = np.cov(A.T) + np.cov(B.T)
+lda = np.linalg.solve(S, B.mean(0) - A.mean(0)); lda /= np.linalg.norm(lda)
+pca = np.linalg.eigh(np.cov(Z.T))[1][:, -1]
+for name, w in (("length only", np.array([1.0, 0])), ("PCA", pca), ("LDA", lda)):
+    print(f"{name:11} direction {abs(w).round(2)}  separation {separation(w):.2f}")
+
+s = Z @ lda; cut = (s[y == 0].mean() + s[y == 1].mean()) / 2
+print("correct with one straight cut:", f"{((s > cut) == y).mean():.0%}")
+```
+
+```text
+length only direction [1. 0.]  separation 3.18
+PCA         direction [0.71 0.71]  separation 4.91
+LDA         direction [0.5  0.87]  separation 5.03
+correct with one straight cut: 94%
+```
+
+</Recipe>

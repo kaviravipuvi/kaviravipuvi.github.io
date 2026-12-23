@@ -1,0 +1,141 @@
+---
+title: "Actor-critic, PPO and SAC"
+ask: "Why have two networks when one can act?"
+summary: "One acts. The other says how it went. And someone holds the reins."
+date: 2026-12-23
+remember:
+  - "The critic reduces noise, the actor chooses."
+  - "PPO limits how far the policy moves on the same data."
+  - "SAC reuses old data and rewards keeping options open."
+example: "PPO with a limit of 0.2: an action may become at most 20% more likely before the reward for going further stops."
+source: "PPO: Schulman and others (2017). SAC: Haarnoja and others (2018)."
+questions:
+  - q: "Why does PPO clip the ratio?"
+    a: "The data was collected by the old policy. If the new one moves too far, the estimate is unreliable, and a bad update can destroy the policy."
+  - q: "Why does SAC maximise entropy?"
+    a: "It keeps exploring, does not commit early to one of several good solutions, and becomes more robust to disturbances."
+tough:
+  - kind: Case
+    q: "You train SAC to control the **heating of a building**. The reward is −(energy cost) − (degrees too cold). It finds a clever policy: at 5:55 every morning it heats at full power, because comfort is only measured **from 6:00**.\n\nIs this a bug or a success? What else will it exploit, and how do you design the reward?"
+    hints:
+      - "Did it do what you asked?"
+      - "What costs of full power are missing from the reward?"
+      - "Which parts belong in the reward, and which should be hard limits?"
+    a: "It is a **success of the optimiser and a failure of the reward**. You said that 5:55 does not count and that a power peak is free.\n\n**What it will exploit next:** measuring points (heat the room with the sensor), gaps in the simulator, times nobody checks, wear of the pump, the peak charge on the monthly bill, noise at night.\n\n**Design:**\n- Put the **real bill** in: energy at the hourly price *and* the peak charge. Then 5:55 at full power is expensive.\n- Comfort for all rooms, smooth in time, with a soft edge.\n- Wear: a cost for each start.\n- **Safety is not a reward.** Water temperature and minimum run time are hard limits outside the agent, which it cannot trade away.\n- Test against a simple rule and an MPC on the same weather.\n\n**What a strong candidate adds:** before you train, ask: \"what is the *silliest* policy with a high score?\" and compute its reward by hand. Then watch the first weeks with the agent only advising, while the old controller stays in charge."
+---
+
+<Story fig="ml/critic">
+
+<Step do={{"adv": "yes", "e": 0.2, "r": 1}}>
+
+### The action was good
+
+The **critic** says: better than expected. The **actor** should do this more often. We start at ratio 1: old and new policy are the same.
+
+</Step>
+
+<Step do={{"adv": "yes", "e": 0.2, "r": 1.2}}>
+
+### A step
+
+The action is now 20% more likely. That is the edge of the gold zone.
+
+</Step>
+
+<Step do={{"adv": "yes", "e": 0.2, "r": 1.6}}>
+
+### Greedy step
+
+Further out the line is **flat**. No more reward for going on, because the data came from the *old* policy and says little about a very different one.
+
+</Step>
+
+<Step do={{"adv": "no", "e": 0.2, "r": 0.7}}>
+
+### The action was bad
+
+The same, mirrored. Make it rarer, but not too fast.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+A wide limit learns fast and can fall off a cliff. A narrow one is slow and safe.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+In supervised learning, a bad step gives a bad model, and the data stays good. Here a bad step gives a **bad actor, who then collects bad data**, and may never recover. That is why the best-known methods are all about *not changing too much at once*.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**PPO** (on-policy, simple, robust):
+
+$$
+L = \mathbb{E}\bigl[\min\bigl(r_t A_t,\; \mathrm{clip}(r_t, 1 - \epsilon, 1 + \epsilon)\,A_t\bigr)\bigr], \qquad r_t = \frac{\pi_{\text{new}}(a \mid s)}{\pi_{\text{old}}(a \mid s)}
+$$
+
+**GAE:** $A_t = \sum_l (\gamma\lambda)^l\,\delta_{t+l}$ with $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$. $\lambda$ mixes the critic's guess (0) and the real result (1).
+
+**SAC** (off-policy, needs fewer samples): maximise reward **plus entropy**, $\;\sum r + \alpha H(\pi)$. Two critics, take the lower one. $\alpha$ tunes itself.
+
+| | PPO | SAC |
+|---|---|---|
+| Data | Used once, many simulators | Replay buffer |
+| Actions | Any | Continuous |
+| Use for | Games, language models | Robots, heating, energy |
+
+</Tools>
+
+<Terms>
+
+<Note term="Actor">The policy network. It decides.</Note>
+<Note term="Critic">The value network. It judges.</Note>
+<Note term="Entropy">How undecided the policy is.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["The actor plays for a while. Store everything, with the chance of each action.", "The critic judges every state", "Advantage = what really happened − what the critic expected", "Move the actor towards good actions, clipped at ±20%", "Move the critic towards the real returns", "?Used this data about 10 times? | No: go back to step 4", "Throw it away and go back to step 1"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+mu, log_s, v = 2.0, 0.0, 0.0                              # actor (mean, spread) and critic
+reward = lambda a: 10 - (a - 7) ** 2 / 2.5
+logp = lambda a, m, ls: -0.5 * ((a - m) / np.exp(ls)) ** 2 - ls
+
+for it in range(1, 41):
+    a = mu + np.exp(log_s) * rng.normal(size=256)         # play with the current policy
+    R = reward(a); old = logp(a, mu, log_s)
+    A = R - v; A = (A - A.mean()) / (A.std() + 1e-8)
+    for _ in range(10):                                   # reuse the data ten times
+        ratio = np.exp(logp(a, mu, log_s) - old)
+        active = np.where(A > 0, ratio < 1.2, ratio > 0.8)   # flat outside the clip
+        s = np.exp(log_s); g = active * ratio * A
+        mu += 0.1 * (g * (a - mu)).mean()
+        log_s += 0.02 * ((g * (((a - mu) / s) ** 2 - 1)).mean() + 0.3)   # entropy bonus
+        v += 0.1 * (R.mean() - v)
+    if it in (1, 10, 40): print(f"round {it:>2}: aims at {mu:.2f} ± {np.exp(log_s):.2f}, reward {R.mean():.1f}")
+```
+
+```text
+round  1: aims at 2.28 ± 1.03, reward -0.4
+round 10: aims at 5.00 ± 1.19, reward 7.1
+round 40: aims at 7.00 ± 0.13, reward 10.0
+```
+
+</Recipe>

@@ -1,0 +1,124 @@
+---
+title: "Monte Carlo methods"
+ask: "Can you find π by throwing darts blindfolded?"
+summary: "When a sum is too hard, throw random points and count."
+date: 2026-12-23
+remember:
+  - "Replace a hard average by the average of random samples."
+  - "The error falls with the square root of the number of samples."
+  - "It works in any number of dimensions."
+example: "3,910 of 5,000 darts land inside the quarter circle, which gives 3.128 for π."
+source: "Stanisław Ulam and John von Neumann, Los Alamos, 1940s. Named after the casino."
+questions:
+  - q: "How many more samples do you need for half the error?"
+    a: "Four times as many, because the error falls with one over the square root of n."
+  - q: "What does MCMC solve?"
+    a: "Drawing from a distribution whose normalising constant is unknown, as in Bayesian posteriors. It only needs ratios of probabilities."
+tough:
+  - kind: Maths
+    q: "You must estimate the chance of a loss that happens **once in 10,000** cases. You want a relative error of about 10%.\n\nHow many plain simulations do you need? What does importance sampling change?"
+    hints:
+      - "The count of hits among $n$ runs has a variance of about $np$."
+      - "Relative error $\\approx 1/\\sqrt{np}$."
+      - "Set it to 0.1."
+    a: "With $p = 10^{-4}$ the relative error is $\\sqrt{\\frac{1-p}{np}} \\approx \\frac{1}{\\sqrt{np}}$. For 10% you need $np = 100$ hits, so **a million runs**.\n\nIf one run takes a second, that is 12 days. And 99.99% of the runs only confirm that nothing happened.\n\n**Importance sampling** makes the loss common, say half of the runs, and corrects each with its weight. Then a few thousand runs can be enough.\n\n**What a strong candidate adds:** it can fail silently. If you push in the wrong direction, a few runs get enormous weights and the estimate looks calm but is wrong. Always report the effective sample size, $\\frac{(\\sum w)^2}{\\sum w^2}$."
+---
+
+<Story fig="stats/darts">
+
+<Step do={{"n": 100}}>
+
+### Throw a hundred
+
+The share inside the circle is its area. Times 4, that is about π.
+
+</Step>
+
+<Step do={{"n": 1000, "ms": 1500}}>
+
+### A thousand
+
+Better, but not by much.
+
+</Step>
+
+<Step do={{"n": 5000, "ms": 2500}}>
+
+### Five thousand
+
+The estimate creeps closer. The error falls with $1/\sqrt n$: **one more digit costs 100 times more darts**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Watch the curve on the right. It wobbles less and less, but never stops.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Why use something so slow? Because the error does **not depend on the number of dimensions**. A grid with 10 points per axis needs $10^{100}$ points in 100 dimensions. Random points do not care. So the prices of complex contracts, the paths of light in films and Bayesian models are all computed this way.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\mathbb{E}[f(X)] \approx \frac{1}{n}\sum_{i=1}^n f(x_i), \qquad \text{error} \approx \frac{\sigma_f}{\sqrt n}
+$$
+
+**Get more from the same number of points:**
+
+- **Importance sampling:** draw more where it matters, then correct with the weight $p/q$.
+- **Antithetic:** use $z$ and $-z$. **Control variate:** subtract something similar whose average you know.
+- **MCMC** (Metropolis): wander through a distribution you only know up to a constant. Accept a step with chance $\min(1, p_{\text{new}}/p_{\text{old}})$.
+- **Quasi-random** points (Sobol) fill space evenly: error near $1/n$ in few dimensions.
+
+</Tools>
+
+<Terms>
+
+<Note term="Sampling">Drawing random cases from a distribution.</Note>
+<Note term="Burn-in">The first steps of a chain, which are thrown away.</Note>
+<Note term="Variance reduction">Tricks for a smaller error with the same work.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write the question as an average", "Draw random cases from the right distribution", "Work out the value for each case, then average", "Error = standard deviation / √n", "?Is the error small enough? | No: draw more, or use a smarter way to draw"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+for n in (100, 10_000, 1_000_000):
+    x, y = rng.random((2, n))
+    print(f"{n:>9} darts: {4 * (x**2 + y**2 < 1).mean():.4f}")
+
+# A rare event: P(Z > 5) = 0.000000287. Shift the darts to where it happens.
+n = 100_000
+z = rng.normal(size=n)
+plain = (z > 5).mean()
+s = z + 5
+smart = ((s > 5) * np.exp(-5 * s + 12.5)).mean()
+print("plain:", plain, "| shifted:", f"{smart:.3g}")
+```
+
+```text
+      100 darts: 2.7200
+    10000 darts: 3.1448
+  1000000 darts: 3.1414
+plain: 0.0 | shifted: 2.83e-07
+```
+
+</Recipe>

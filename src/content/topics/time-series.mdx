@@ -1,0 +1,137 @@
+---
+title: "Time series"
+ask: "How do you forecast something that remembers?"
+summary: "Look at how today depends on yesterday. Then let the echo run on."
+date: 2026-12-23
+remember:
+  - "Check for stationarity first, and take differences if needed."
+  - "The ACF and PACF show how the past matters."
+  - "Always compare with a naive forecast, and test forward in time."
+example: "With memory 0.8, the echo of a shock halves every 3.1 days."
+source: "George Box and Gwilym Jenkins, Time Series Analysis (1970)."
+questions:
+  - q: "What is stationarity and why does it matter?"
+    a: "The statistical properties do not change over time. Without it, averages and correlations estimated from the past do not describe the future, and regressions between trending series look strong by accident."
+  - q: "How do you cross-validate a time series?"
+    a: "Train on the past, test on the next block, move forward, repeat. Leave a gap if labels or features overlap in time."
+tough:
+  - kind: Why
+    q: "You regress **ice cream sales in Delhi** on the **number of Bollywood films so far**, both measured monthly over 20 years. R² is 0.92 and p < 0.0001.\n\nWhy is the p-value worthless? Name two checks that reveal it and the right way to test for a relation."
+    hints:
+      - "What do both series do over 20 years?"
+      - "What do the residuals look like? What does the p-value assume about them?"
+      - "What happens if you compare the monthly changes instead?"
+    a: "Both simply **grow**. Any two trending series correlate strongly. The p-value assumes independent errors, but here each residual is almost equal to the last one. So you do not have 240 independent observations but perhaps three or four. The standard error is far too small.\n\nEven two independent **random walks**, with no trend, \"correlate\" significantly at 5% in most cases when they are long. That is *spurious regression* (Granger and Newbold, 1974).\n\n**Checks:** plot the residuals over time: long waves instead of noise. The Durbin-Watson statistic is near 0 instead of 2. A rule of thumb: be suspicious when R² is larger than Durbin-Watson.\n\n**Right:** compare the *changes* from month to month, after removing the season. If the levels should move together for a reason, test for cointegration.\n\n**What a strong candidate adds:** in machine learning the same thing shows up as a feature that is really a clock, such as an ever-growing customer number. It looks wonderful in a random split and is useless next year. A walk-forward test exposes it."
+---
+
+<Story fig="stats/echo">
+
+<Step do={{"p": 0, "seed": 4}}>
+
+### No memory
+
+Each day is a fresh draw. Nothing to forecast but the average. The gold bars stay in the grey band.
+
+</Step>
+
+<Step do={{"p": 0.8, "seed": 4}}>
+
+### Some memory
+
+Good days follow good days. The bars fade slowly: each day keeps 80% of the last.
+
+</Step>
+
+<Step do={{"p": -0.8, "seed": 4}}>
+
+### Negative memory
+
+Up, down, up, down. Like a shop that orders too much, then too little.
+
+</Step>
+
+<Step do={{"p": 1, "seed": 4}}>
+
+### Total memory
+
+A **random walk**. It never comes home. Now correlations between two such series are usually nonsense.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Try to recognise φ from the bars alone.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Before any clever model, beat these two: "**tomorrow is like today**" and "**tomorrow is like the same day last week**". A shocking number of published models do not. Then test by walking forward in time. A random split lets the model see the future.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\text{AR}(1):\; x_t = c + \phi x_{t-1} + \epsilon_t \qquad\quad \text{MA}(1):\; x_t = \mu + \epsilon_t + \theta\epsilon_{t-1}
+$$
+
+- **Stationary:** mean, spread and echo do not change over time. Most methods need it. Get there with differences, logs, and by removing the season.
+- **ARIMA(p, d, q):** $p$ lags, $d$ differences, $q$ past errors. **SARIMAX** adds seasons and outside inputs.
+- **Read the bars:** the ACF cuts off after $q$ (MA). The PACF cuts off after $p$ (AR).
+- **Tests:** ADF (guess: random walk), KPSS (guess: stationary), Ljung-Box (is anything left in the errors?).
+- **Other tools:** exponential smoothing (ETS), gradient boosting with lag features, deep models for thousands of series.
+- **Judge with** MASE: your error divided by that of the naive forecast. Below 1 is good.
+
+</Tools>
+
+<Terms>
+
+<Note term="Autocorrelation">Correlation of a series with its own past.</Note>
+<Note term="Unit root">φ = 1. Shocks never fade.</Note>
+<Note term="Seasonality">A pattern with a fixed period.</Note>
+<Note term="Lag">How many steps back.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Plot it. Look for trend, season, jumps and gaps.", "Set up the naive forecast as the one to beat", "?Is it stationary? | No: take the log, difference, or remove the season", "Look at the ACF and PACF and pick a few simple models", "Fit, and check that the errors contain no pattern", "Test by walking forward. Compare the MASE.", "?Better than naive? | No: use the naive one"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+n = 24 * 120                                               # 120 days, hourly demand
+hour = np.arange(n) % 24
+noise = np.zeros(n)
+for t in range(1, n):
+    noise[t] = 0.9 * noise[t - 1] + rng.normal(0, 1)
+y = 50 + 10 * np.sin((hour - 9) / 24 * 2 * np.pi) + noise
+
+def features(t):                                           # known at time t − 1
+    return np.column_stack([np.ones(len(t)), y[t - 1], y[t - 24], y[t - 25]])
+
+train, test = np.arange(25, n - 240), np.arange(n - 240, n)
+w = np.linalg.lstsq(features(train), y[train], rcond=None)[0]
+mae = lambda f: abs(y[test] - f).mean().round(2)
+print("same as the last hour:", mae(y[test - 1]))
+print("same as yesterday:    ", mae(y[test - 24]))
+print("small regression:     ", mae(features(test) @ w))
+```
+
+```text
+same as the last hour: 1.68
+same as yesterday:     1.66
+small regression:      0.93
+```
+
+</Recipe>

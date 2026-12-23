@@ -1,0 +1,127 @@
+---
+title: "Choosing a statistical test"
+ask: "Which test do I use?"
+summary: "Three questions lead you there: what do you measure, how many groups, and are they paired?"
+date: 2026-12-23
+remember:
+  - "Every test compares the result with what luck would produce."
+  - "Paired data needs a paired test. It is often far stronger."
+  - "In doubt, use a permutation test."
+example: "Two groups of 40 people and an effect of 0.8 standard deviations: a t-test notices it 95% of the time."
+questions:
+  - q: "When do you use t instead of z?"
+    a: "When the standard deviation is estimated from the data. With more than about 30 values the difference is small."
+  - q: "Why is Welch's t-test a better default than Student's?"
+    a: "It does not assume equal variances, and it loses almost nothing when they are equal."
+tough:
+  - kind: Why
+    q: "Two colleagues compare a new model with the old one on the **same 10 datasets**. One runs an ordinary two-sample t-test: p = 0.6. The other runs a paired test: p = 0.01.\n\nWho is right, and where does the difference come from?"
+    hints:
+      - "Datasets differ a lot in difficulty. Which test sees that as noise?"
+      - "The variance of a difference is $\\sigma_1^2 + \\sigma_2^2 - 2\\rho\\sigma_1\\sigma_2$."
+      - "What if $\\rho = 0.98$?"
+    a: "The **paired** one. Both models did well on the easy datasets and badly on the hard ones. The unpaired test counts this huge difference **between datasets** as noise. The paired test takes the difference on each dataset, and the difficulty cancels.\n\nWith equal spreads: $\\mathrm{Var}(\\text{difference}) = 2\\sigma^2(1 - \\rho)$. With $\\rho = 0.98$ that is 50 times smaller than $2\\sigma^2$, so the standard error is 7 times smaller.\n\n**What a strong candidate adds:** with ten datasets, one dataset can decide the result, so also use the Wilcoxon signed-rank test, and show all ten differences. And pairing only works if it was planned: matching rows afterwards, by whatever gives the smallest p, is cheating."
+---
+
+<Story fig="stats/power">
+
+<Step do={{"n": 40, "d": 0, "a": 5}}>
+
+### The common skeleton
+
+Every test asks: "**how far is my result from what luck would give, measured in standard errors?**" The grey curve is luck.
+
+</Step>
+
+<Step do={{"n": 40, "d": 0.8, "a": 5}}>
+
+### A real effect
+
+The coloured curve is what you see if the effect is real. Beyond the gold line you say "that is not luck".
+
+</Step>
+
+<Step do={{"n": 10, "d": 0.8, "a": 5}}>
+
+### Which curve is it?
+
+With few data, luck has fatter tails: the **t** curve. Counts follow **chi-square**. Ratios of variances follow **F**. Only the curve changes, the idea does not.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Shrink the effect until the curves overlap. No test can separate them then.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Nearly all classical tests are **one linear regression** in different clothes. A t-test is a regression with a 0/1 column. ANOVA has several. Once you see that, there is little to memorise. And when nothing fits, **shuffle the labels** and see how often luck does as well as you did.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| You compare | Data | Test |
+|---|---|---|
+| One average with a number | Numbers | One-sample t |
+| Two groups | Numbers | Welch's t |
+| Before and after, same people | Numbers | Paired t |
+| Three or more groups | Numbers | ANOVA |
+| Two groups, odd shapes | Ranks | Mann-Whitney |
+| Yes/no in two groups | Counts | Two-proportion z, chi-square |
+| Tiny counts | Counts | Fisher's exact |
+| Two categories related? | Table of counts | Chi-square |
+| Does it follow this distribution? | Numbers | Kolmogorov-Smirnov, Shapiro |
+
+$$
+t = \frac{\bar x_1 - \bar x_2}{\sqrt{s_1^2/n_1 + s_2^2/n_2}}, \qquad \chi^2 = \sum \frac{(\text{seen} - \text{expected})^2}{\text{expected}}
+$$
+
+</Tools>
+
+<Terms>
+
+<Note term="Test statistic">The result, measured in standard errors.</Note>
+<Note term="Degrees of freedom">How many independent pieces of information are left.</Note>
+<Note term="Permutation test">Shuffle the labels to see what luck can do.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["?Is the outcome a number? | No: it is counts. Use chi-square or Fisher.", "?Are the same people measured twice? | Yes: paired test", "?More than two groups? | Yes: ANOVA, then compare pairs with a correction", "?Few data with odd shapes? | Yes: ranks or permutation", "Otherwise: Welch's t-test", "Report the effect with its interval, not only the p-value"]}>
+
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(1)
+before = rng.normal(100, 15, 20)                   # 20 people, very different
+after = before - 4 + rng.normal(0, 5, 20)          # each one drops by about 4
+
+print("wrong, unpaired: p =", stats.ttest_ind(before, after, equal_var=False).pvalue.round(3))
+print("right, paired:   p =", stats.ttest_rel(before, after).pvalue.round(4))
+
+# The same by shuffling: flip the sign of each person's change at random
+d = after - before
+luck = (rng.choice([-1, 1], (100_000, 20)) * d).mean(1)
+print("permutation:     p =", (abs(luck) >= abs(d.mean())).mean().round(4))
+```
+
+```text
+wrong, unpaired: p = 0.147
+right, paired:   p = 0.0063
+permutation:     p = 0.0056
+```
+
+</Recipe>

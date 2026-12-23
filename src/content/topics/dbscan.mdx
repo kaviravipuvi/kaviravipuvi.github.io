@@ -1,0 +1,124 @@
+---
+title: "DBSCAN"
+ask: "How do you find a group shaped like a moon?"
+summary: "Do not look for middles. Look for crowds, and walk from neighbour to neighbour."
+date: 2026-12-23
+remember:
+  - "Groups are dense areas, separated by empty ones."
+  - "It finds the number of groups and marks noise."
+  - "One reach for all fails when densities differ."
+example: "With a reach of 0.25 it finds both moons and calls 9 scattered points noise."
+source: "Ester, Kriegel, Sander and Xu (1996)."
+questions:
+  - q: "How does DBSCAN decide that a point is noise?"
+    a: "It has fewer than min_samples neighbours within ε and is not within ε of any core point."
+  - q: "Why does DBSCAN struggle in high dimensions?"
+    a: "Distances become nearly equal, so no ε separates dense from sparse areas. Reduce the dimensions first."
+tough:
+  - kind: Case
+    q: "You have **two million GPS points** from delivery scooters and want to find places where they stop. DBSCAN with 50 metres finds one giant group covering **the whole city centre**.\n\nWhy? How do you repair it?"
+    hints:
+      - "Which points are recorded while riding?"
+      - "In a city, is there a chain of points no more than 50 m apart along every road?"
+      - "What tells a stop from a ride, besides the place?"
+    a: "Riding points along the roads form **chains** less than 50 m apart. DBSCAN walks along them and joins every stop. This is the bridge problem.\n\n**Repair:**\n1. **Use time:** first reduce each scooter's track to stops: stretches of at least 3 minutes within 40 metres. That leaves maybe 30,000 stops, and throws away the bridges.\n2. Cluster the *stops*, with HDBSCAN, because the centre is dense and the suburbs are not.\n3. Use real distance on the globe (haversine), not degrees: one degree of longitude is shorter in the north.\n\n**What a strong candidate adds:** `min_samples` now has a meaning, \"at least 10 stops\", which you can discuss with the business. Count different *scooters*, not points, or one scooter parked overnight becomes an important place. And stops are where people live: round and aggregate before sharing the map."
+---
+
+<Story fig="ml/dense">
+
+<Step do={{"e": 0.1, "m": 5}}>
+
+### Too short a reach
+
+Hardly anyone has five neighbours within reach. Groups fall to pieces.
+
+</Step>
+
+<Step do={{"e": 0.25, "m": 5}}>
+
+### The right reach
+
+Start in a crowd, add everyone within reach, and continue from them. Both moons appear, **whatever their shape**.
+
+</Step>
+
+<Step do={{"e": 0.4, "m": 5}}>
+
+### Too long
+
+Now one bridge is enough to join everything.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+The grey points belong to nobody. That is an answer, not a failure.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+k-means forces everybody into a group. DBSCAN may say "**this one belongs nowhere**". For fraud, GPS tracks or sensor data that is often the most valuable output. The weakness: one reach for the whole map, although cities are crowded and villages are not. HDBSCAN fixes that.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Core point:** at least `min_samples` points within distance ε.
+- **Border point:** within reach of a core point, but not core itself.
+- **Noise:** everything else.
+- **Choosing ε:** draw the distance to the $k$-th neighbour for all points, sorted. Take the bend.
+- `min_samples`: about 2 × the number of columns.
+- **Cost** about $n\log n$ with an index in few dimensions.
+
+| | k-means | DBSCAN |
+|---|---|---|
+| Number of groups | You choose | Found |
+| Shape | Round | Any |
+| Outliers | Forced in | Marked |
+| Different densities | Fine | Trouble (use HDBSCAN) |
+
+</Tools>
+
+<Terms>
+
+<Note term="Density-reachable">Connected by a chain of core points.</Note>
+<Note term="ε">The reach of a point.</Note>
+<Note term="HDBSCAN">Tries all reaches and keeps the stable groups.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Pick a point nobody has visited", "?Has it enough neighbours within reach? | No: call it noise for now. Next point.", "Start a new group with it and all its neighbours", "For each new member with enough neighbours: add theirs too", "?Did the group grow? | Yes: go back to step 4", "?Any unvisited points? | Yes: go back to step 1"]}>
+
+```python
+import numpy as np
+from sklearn.cluster import DBSCAN, KMeans
+from sklearn.datasets import make_moons
+from sklearn.metrics import adjusted_rand_score
+
+rng = np.random.default_rng(0)
+X, y = make_moons(300, noise=0.06, random_state=0)
+X = np.vstack([X, rng.uniform([-1.5, -1], [2.5, 1.5], (20, 2))])
+
+found = DBSCAN(eps=0.2, min_samples=5).fit_predict(X)
+print("groups:", found.max() + 1, "| noise points:", (found == -1).sum())
+print("agreement with the truth: DBSCAN", round(adjusted_rand_score(y, found[:300]), 2),
+      "| k-means", round(adjusted_rand_score(y, KMeans(2, n_init=10, random_state=0).fit_predict(X)[:300]), 2))
+```
+
+```text
+groups: 2 | noise points: 12
+agreement with the truth: DBSCAN 0.99 | k-means 0.22
+```
+
+</Recipe>

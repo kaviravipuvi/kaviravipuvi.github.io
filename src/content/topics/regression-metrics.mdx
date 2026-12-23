@@ -1,0 +1,123 @@
+---
+title: "Regression metrics and R²"
+ask: "How wrong is the forecast?"
+summary: "MAE, RMSE and R² answer different questions. Choose the one that hurts like reality does."
+date: 2026-12-23
+remember:
+  - "MAE treats errors equally, RMSE punishes large ones."
+  - "R² is the share of variance explained, compared with predicting the average."
+  - "Squared error predicts the mean, absolute error the median."
+example: "Eight days: MAE 0.35, RMSE 0.47, R² 0.98. One day off by 10 makes it 2.15, 3.28 and 0.66."
+questions:
+  - q: "Can R² be negative?"
+    a: "Yes, on new data, or without an intercept. The model is then worse than always predicting the average."
+  - q: "R² is 0.95. Is the model good?"
+    a: "Not necessarily. Trends alone give a high R², it may leak, and it says nothing about whether the error is small enough for the job. Compare with a naive baseline."
+tough:
+  - kind: Case
+    q: "A bakery loses **₹30** for each loaf it is short, and **₹10** for each loaf left over. Your model predicts the **average** demand with a very good RMSE.\n\nWhy does the bakery still lose money? What should you predict?"
+    hints:
+      - "If it bakes the average, how often is it short?"
+      - "Bake one more loaf: with what chance is it sold?"
+      - "Stop when the expected gain equals the expected loss: $30(1 - q) = 10q$."
+    a: "Baking the average runs out on about half of all days, and being short is **three times** as expensive as a leftover.\n\nBake one more loaf as long as $30 \\cdot P(\\text{sold}) > 10 \\cdot P(\\text{left over})$. The balance is at\n\n$$q = \\frac{30}{30 + 10} = 0.75$$\n\nSo predict the **75% quantile** of demand. Train with the pinball loss at $q = 0.75$, with gradient boosting or quantile regression.\n\n**What a strong candidate adds:** judge it by money: replay the last 90 days and add up the losses. And beware of the data: on days when the bread ran out, sales were *lower* than demand. A model trained on sales learns to bake too little, sells out, and learns to bake even less."
+---
+
+<Story fig="stats/errors">
+
+<Step do={{"o": 0, "m": "the fitted line"}}>
+
+### The errors
+
+Red lines are the errors. The red squares are what **RMSE** adds up. **MAE** adds the lengths.
+
+</Step>
+
+<Step do={{"o": 0, "m": "always the average"}}>
+
+### The lazy forecast
+
+Always predict the average. That gives **R² = 0**. R² asks: how much of those squares did my model remove?
+
+</Step>
+
+<Step do={{"o": 10, "m": "the fitted line"}}>
+
+### One bad day
+
+One point goes wrong. Its square is bigger than all the others together. RMSE explodes, MAE grows less, and the **line itself** is pulled over.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which measure would you want for a hospital? And for a shop?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The measure you train on decides **what your model predicts**. Squared error gives the *mean*, absolute error the *median*. For lopsided data these are far apart. So a sales model trained on MAE will predict too little in total, every single month, and nobody will find the bug.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Measure | Formula | Good to know |
+|---|---|---|
+| MAE | mean of absolute errors | Same unit. Calm with outliers. |
+| RMSE | $\sqrt{\text{mean}(e^2)}$ | Same unit. Large errors count more. |
+| MAPE | mean of $\lvert e / y \rvert$ | Breaks near 0. Favours low forecasts. |
+| MASE | MAE / MAE of a naive forecast | Below 1 beats naive |
+| Pinball | $\max(q e, (q - 1)e)$ | For quantiles |
+
+$$
+R^2 = 1 - \frac{\sum (y - \hat y)^2}{\sum (y - \bar y)^2}
+$$
+
+- On training data, R² can only rise when you add columns. **Adjusted R²** charges for each one: $1 - (1 - R^2)\frac{n - 1}{n - p - 1}$.
+- On new data R² can be **negative**: worse than the average.
+
+</Tools>
+
+<Terms>
+
+<Note term="Residual">True value minus prediction.</Note>
+<Note term="Baseline">The simplest forecast you must beat.</Note>
+<Note term="Bias of a forecast">The average error. Is it always too high or too low?</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Predict data the model has not seen", "Work out the errors: truth minus prediction", "Compute MAE and RMSE, and the same for a naive forecast", "?Is RMSE much larger than MAE? | Yes: a few errors are huge. Look at them.", "Plot the errors against time and against the prediction", "?Is there a pattern? | Yes: the model is missing something"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+sales = rng.lognormal(3, 1, 100_000)                    # lopsided, as sales are
+
+guesses = np.linspace(1, 80, 791)
+best_square = guesses[[((sales - g) ** 2).mean() for g in guesses].index(min(((sales - g) ** 2).mean() for g in guesses))]
+best_abs = guesses[np.argmin([abs(sales - g).mean() for g in guesses])]
+print(f"best single guess: squared error {best_square:.1f}, absolute error {best_abs:.1f}")
+print(f"mean {sales.mean():.1f}, median {np.median(sales):.1f}")
+print(f"stock ordered with the median covers {best_abs / sales.mean():.0%} of total demand")
+```
+
+```text
+best single guess: squared error 33.1, absolute error 20.0
+mean 33.1, median 20.0
+stock ordered with the median covers 60% of total demand
+```
+
+</Recipe>

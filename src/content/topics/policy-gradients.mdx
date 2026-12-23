@@ -1,0 +1,147 @@
+---
+title: "Policy gradients"
+ask: "Can you learn to throw without knowing why it went well?"
+summary: "Try something. If it went better than usual, do it a bit more often."
+date: 2026-12-23
+remember:
+  - "Make actions that did better than expected more likely."
+  - "A baseline cuts the noise and leaves the direction unchanged."
+  - "It works with continuous actions and any reward, but needs many samples."
+example: "From aiming at 2 m, 400 throws bring the aim to 6.9 m. The target is at 7 m."
+source: "Ronald Williams, REINFORCE (1992)."
+questions:
+  - q: "Why does the baseline not bias the gradient?"
+    a: "The expected gradient of the log-probability is zero, so subtracting anything that does not depend on the action changes only the variance."
+  - q: "When do you prefer policy gradients to Q-learning?"
+    a: "With continuous or very many actions, when random behaviour is useful, and when data from simulation is cheap. Q-learning uses old data and needs fewer samples."
+tough:
+  - kind: Maths
+    q: "A policy chooses between **A** (reward 101) and **B** (reward 99), each with 50%. The policy is $\\pi(A) = \\sigma(\\theta)$ with $\\theta = 0$.\n\nWork out the gradient estimate for a single sample, with and without the baseline 100. Compare the average and the spread."
+    hints:
+      - "$\\frac{d}{d\\theta}\\ln\\pi(A) = 1 - \\sigma(\\theta)$ and $\\frac{d}{d\\theta}\\ln\\pi(B) = -\\sigma(\\theta)$."
+      - "At $\\theta = 0$ these are $+0.5$ and $-0.5$."
+      - "Multiply by the reward."
+    a: "**Without:** A gives $101 \\times 0.5 = 50.5$, B gives $99 \\times (-0.5) = -49.5$. Average **0.5**, spread **50**.\n\n**With baseline 100:** A gives $1 \\times 0.5 = 0.5$, B gives $-1 \\times -0.5 = 0.5$. Average **0.5**, spread **0**.\n\nThe same direction, but the first needs about $(50/0.5)^2 = 10{,}000$ samples just to be sure of the sign. The second needs **one**.\n\n**What a strong candidate adds:** with both rewards positive and no baseline, *whatever you try* becomes more likely. The agent may lock onto B only because it tried B first. That is why language models are trained with rewards normalised within each batch, or against the average of several answers to the same question."
+---
+
+<Story fig="ml/pole">
+
+<Step do={{"n": 0, "base": "yes", "lr": 0.2}}>
+
+### Never thrown before
+
+The curve shows where the ball will probably land. The target is far to the right.
+
+</Step>
+
+<Step do={{"n": 100, "base": "yes", "lr": 0.2, "ms": 2000}}>
+
+### A hundred throws
+
+After each throw: **better than usual?** Then make this kind of throw more likely. The curve wanders towards the target.
+
+</Step>
+
+<Step do={{"n": 400, "base": "yes", "lr": 0.2, "ms": 2500}}>
+
+### Four hundred
+
+It aims well, and the curve has become narrow. It has stopped experimenting **by itself**.
+
+</Step>
+
+<Step do={{"n": 400, "base": "no", "lr": 0.2}}>
+
+### Without "than usual"
+
+Every score counts as praise, even a poor one. It gets confident too early, in the wrong place.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Raise the learning rate and see what happens.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Nobody told it the slope of the score. It only needs to know how to make its own action **more likely**, and that it can compute. So the reward may be anything: a game won, a human's thumbs up, a compiled program. That is why language models are trained with this method.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\nabla_\theta J = \mathbb{E}\Bigl[\sum_t \nabla_\theta \ln \pi_\theta(a_t \mid s_t)\,\bigl(G_t - b(s_t)\bigr)\Bigr]
+$$
+
+- $G_t$: reward from here on. $b$: the **baseline**, what you expected. It removes noise without changing the average.
+- **Advantage** $A = Q - V$: how much better than usual was this action?
+- **Continuous actions:** the network returns the mean and spread of a bell curve.
+- **On-policy:** data from the old policy is no longer valid. So it needs many samples.
+- **Entropy bonus:** a small reward for staying curious.
+
+<Maths title="The log trick">
+
+$$
+\nabla_\theta\,\mathbb{E}_{a \sim \pi}[R(a)] = \int R(a)\,\nabla\pi(a)\,da = \int R(a)\,\pi(a)\,\nabla\ln\pi(a)\,da = \mathbb{E}\bigl[R\,\nabla\ln\pi(a)\bigr]
+$$
+
+A constant can be subtracted, since $\mathbb{E}[\nabla\ln\pi] = \nabla\int\pi\,da = \nabla 1 = 0$.
+
+</Maths>
+
+</Tools>
+
+<Terms>
+
+<Note term="Stochastic policy">Chances for each action instead of one fixed choice.</Note>
+<Note term="Baseline">The usual result, subtracted to reduce noise.</Note>
+<Note term="Trajectory">One whole game from start to end.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Play a few whole games with the current policy", "For each step, add up the rewards from there on", "Subtract what you usually get from that state", "Better than usual: raise the chance of the action. Worse: lower it.", "Throw the data away", "?Still improving? | Yes: go back to step 1"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+reward = lambda a: 10 - (a - 7) ** 2 / 2.5
+
+def gradient_noise(baseline, n=100_000, m=5.0, s=1.0):
+    a = m + s * rng.normal(size=n)
+    g = (reward(a) - baseline) * (a - m) / s**2
+    return g.mean(), g.std()
+
+expected = 10 - ((5 - 7) ** 2 + 1) / 2.5
+for name, b in (("no baseline", 0), ("minus the average", expected)):
+    mean, sd = gradient_noise(b)
+    print(f"{name:17}: gradient {mean:.2f}, noise {sd:.1f}")
+
+m, avg = 2.0, 0.0
+for step in range(400):
+    a = m + rng.normal()
+    m += 0.05 * np.clip(reward(a) - avg, -10, 10) * (a - m)
+    avg += 0.1 * (reward(a) - avg)
+print("aims at", round(m, 1), "after 400 throws (target 7)")
+```
+
+```text
+no baseline      : gradient 1.60, noise 7.6
+minus the average: gradient 1.61, noise 2.6
+aims at 7.0 after 400 throws (target 7)
+```
+
+</Recipe>

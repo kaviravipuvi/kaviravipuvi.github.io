@@ -1,0 +1,135 @@
+---
+title: "Gaussian processes"
+ask: "Which experiment should I run next?"
+summary: "Draw a curve that knows where it is unsure. Then measure there."
+date: 2026-12-23
+remember:
+  - "It predicts a value and an honest uncertainty."
+  - "The kernel encodes what kind of curve you expect."
+  - "Exact, but costs n cubed."
+example: "With two measurements the model is most unsure in the gap between them, give or take 3.16."
+questions:
+  - q: "What does the length scale do?"
+    a: "It sets how quickly the function may vary. Too short and it only knows the measured points. Too long and it is falsely certain between them."
+  - q: "Why use a Gaussian process for Bayesian optimisation?"
+    a: "It gives both a prediction and an uncertainty from few points, so you can weigh trying the unknown against using the best known region."
+tough:
+  - kind: Case
+    q: "You use a Gaussian process to choose settings of a **chemical plant**. The best predicted point lies in a corner where nobody has ever run it. The model says: high yield, high uncertainty.\n\nYour colleague says \"that is exactly what the method is for\". What do you say?"
+    hints:
+      - "What does the uncertainty of the model cover? What does it not cover?"
+      - "Is a bad result here just a lost day?"
+      - "How would you change the rule for choosing?"
+    a: "The band covers uncertainty **within the model**: a smooth function with this kernel. It does not know about a runaway reaction, a sudden jump in pressure or a blocked pipe. Far from the data, the \"high yield\" is mostly the prior talking.\n\nAnd the costs are not equal. In tuning software a bad try costs an hour. Here it can hurt people.\n\n**Change the rule:**\n- Model the safety quantities (temperature, pressure) with their own process. Only allow points where the *worst case* of the band is inside the limits (safe Bayesian optimisation).\n- Take small steps outwards from known ground, so each run informs the next.\n- Put in what is known: energy balance, limits from the lab.\n- An engineer approves each run.\n\n**What a strong candidate adds:** a sensible model would have a prior mean that *falls* outside the known region, so that unknown corners look poor until proven otherwise. The default prior mean of \"average\" is an optimistic assumption that nobody chose on purpose."
+---
+
+<Story fig="ml/process">
+
+<Step do={{"n": 2, "l": 1.2}}>
+
+### Two measurements
+
+Close to a measurement the band is **narrow**. Far away it opens. The model knows what it does not know.
+
+</Step>
+
+<Step do={{"n": 4, "l": 1.2}}>
+
+### Four
+
+Every measurement ties the band down. The guess follows the truth.
+
+</Step>
+
+<Step do={{"n": 8, "l": 1.2}}>
+
+### Eight
+
+The truth lies inside nearly everywhere. The gold point tells you where the next one pays most.
+
+</Step>
+
+<Step do={{"n": 4, "l": 0.4}}>
+
+### Reach
+
+A short reach: each point only speaks for its close surroundings.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+A long reach is confident far from the data. Is that justified?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A neural network gives you a number even where it has never been. A Gaussian process says "**I have no idea here**". That is why it is used when each measurement is expensive: drug mixtures, battery cells, machine settings, and the tuning of other models.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+Any set of points has a joint normal distribution, with a kernel as covariance:
+
+$$
+\mu_* = k_*^\top (K + \sigma^2 I)^{-1} y, \qquad \sigma_*^2 = k_{**} - k_*^\top (K + \sigma^2 I)^{-1} k_*
+$$
+
+- **Kernel** = what you believe: RBF (smooth), Matérn (rougher), periodic, linear. You may add and multiply them.
+- **Settings** by maximising the marginal likelihood, which balances fit and simplicity by itself.
+- **Cost** $n^3$: fine up to a few thousand points. Beyond that: inducing points.
+- **Next experiment:** expected improvement, or $\mu + \kappa\sigma$ (upper confidence bound).
+- The mean alone is **kernel ridge regression**.
+
+</Tools>
+
+<Terms>
+
+<Note term="Prior over functions">What curves look like before any data.</Note>
+<Note term="Length scale">How far the influence of one point reaches.</Note>
+<Note term="Acquisition">The rule for choosing the next point.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Choose a kernel and measure a few spread-out points", "Set length, height and noise by maximum marginal likelihood", "Work out mean and uncertainty everywhere", "Find the point with the largest expected improvement", "Measure there and add it to the data", "?Money or time left? | Yes: go back to step 2"]}>
+
+```python
+import numpy as np
+
+def kernel(a, b, reach=1.0):
+    return np.exp(-(a[:, None] - b) ** 2 / (2 * reach**2))
+
+secret = lambda x: np.sin(1.5 * x) + 0.4 * x - 0.06 * x**2       # costs a day to measure
+grid = np.linspace(0, 10, 501)
+x = np.array([1.0, 9.0]); y = secret(x)
+
+for day in range(1, 9):
+    K = kernel(x, x) + 1e-6 * np.eye(len(x))
+    ks = kernel(grid, x)
+    mean = ks @ np.linalg.solve(K, y)
+    var = 1 - (ks * np.linalg.solve(K, ks.T).T).sum(1)
+    pick = grid[np.argmax(mean + 2 * np.sqrt(np.maximum(var, 0)))]
+    x, y = np.append(x, pick), np.append(y, secret(pick))
+
+print("tried:", x.round(1))
+print(f"best found {y.max():.3f} at {x[y.argmax()]:.2f} | true best {secret(grid).max():.3f} at {grid[secret(grid).argmax()]:.2f}")
+```
+
+```text
+tried: [1.  9.  2.1 0.  5.6 4.5 6.8 5.1 1.4 5.2]
+best found 1.459 at 5.10 | true best 1.460 at 5.14
+```
+
+</Recipe>

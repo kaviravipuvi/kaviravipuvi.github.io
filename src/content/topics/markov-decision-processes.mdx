@@ -1,0 +1,151 @@
+---
+title: "Markov decision processes"
+ask: "How good is it to be here?"
+summary: "As good as the best place you can go next, minus a little for waiting."
+date: 2026-12-23
+remember:
+  - "The value of a state is the best next reward plus the discounted value after it."
+  - "Repeating the Bellman update always converges for γ below 1."
+  - "γ sets how far ahead the agent looks."
+example: "With patience 0.9, a field one step from the goal is worth 1.00, and two steps away 0.90."
+source: "Richard Bellman (1957)."
+questions:
+  - q: "Why do we need the discount factor?"
+    a: "It keeps endless sums finite, makes value iteration converge, and expresses that later rewards are worth less or are less certain."
+  - q: "What does the Markov property require?"
+    a: "That the present state contains all that matters for the future. If not, add history to the state."
+tough:
+  - kind: Maths
+    q: "A machine earns **₹100 a day**. Each day it breaks with a chance of **2%** and is then worth nothing. A repair service for **₹10 a day** cuts that to 1%. Use a discount of $\\gamma = 0.99$ a day.\n\nIs the service worth it? What if you only care about the next week?"
+    hints:
+      - "$V = r + \\gamma(1 - p)V$."
+      - "Solve for $V$ in both cases."
+      - "$V = \\frac{r}{1 - \\gamma(1 - p)}$."
+    a: "**Without:** $V = \\frac{100}{1 - 0.99 \\times 0.98} = \\frac{100}{0.0298} =$ **₹3,356**.\n\n**With:** $V = \\frac{90}{1 - 0.99 \\times 0.99} = \\frac{90}{0.0199} =$ **₹4,523**.\n\nWorth it: 35% more.\n\n**Only one week:** it costs ₹10 a day and saves on average 1% a day of what is left of the week. Over 7 days without: about $100 \\times 7 \\times 0.94$, with: about $90 \\times 7 \\times 0.97$. So **not** worth it.\n\n**What a strong candidate adds:** the answer flipped because of the *horizon*, not because of the machine. A manager who is judged by the quarter acts as if $\\gamma$ were small. In reinforcement learning, a discount that is too low gives you an agent that never does maintenance, and people then blame the algorithm."
+---
+
+<Story fig="ml/maze">
+
+<Step do={{"k": 0, "g": 0.9, "slip": 0}}>
+
+### Nobody knows anything
+
+A goal worth +1, a pit worth −1, and walls. All fields say 0.
+
+</Step>
+
+<Step do={{"k": 3, "g": 0.9, "slip": 0}}>
+
+### News of the goal spreads
+
+Next to the goal is worth 1. One further is worth 0.9 of that. Each round the news travels **one step**.
+
+</Step>
+
+<Step do={{"k": 30, "g": 0.9, "slip": 0, "ms": 2500}}>
+
+### Everybody knows
+
+Every field knows its worth, and the arrows simply point uphill. That is the best plan.
+
+</Step>
+
+<Step do={{"k": 30, "g": 0.9, "slip": 0.3}}>
+
+### A slippery floor
+
+Sometimes you slide sideways. Look at the field next to the pit: the arrows now **keep away** from it, even if that is longer.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+With little patience, far fields are worth almost nothing.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Bellman's idea: do not plan the whole journey. If you know how good each *next* place is, one step of thinking is enough. This turns an endless problem into a small equation that you **repeat until nothing changes**. Q-learning is the same equation without a map.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**MDP:** states $S$, actions $A$, chances $P(s' \mid s, a)$, reward $R$, discount $\gamma$.
+
+$$
+V^*(s) = \max_a \sum_{s'} P(s' \mid s, a)\,\bigl[R(s, a, s') + \gamma V^*(s')\bigr]
+$$
+
+- **Value iteration:** apply this again and again. The error shrinks by $\gamma$ each round.
+- **Policy iteration:** judge the plan, improve the plan, repeat. Fewer rounds, each more expensive.
+- $V(s)$: how good is this place. $Q(s, a)$: how good is this action here.
+- **Horizon:** $\gamma$ looks about $1/(1 - \gamma)$ steps ahead.
+- **POMDP:** you cannot see the state fully. Use the history or a belief.
+
+</Tools>
+
+<Terms>
+
+<Note term="State">Everything you need to decide.</Note>
+<Note term="Policy">A rule that says what to do in each state.</Note>
+<Note term="Discount factor">How much a reward loses by coming one step later.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Give every state the value 0", "For every state and action: reward + γ · average value of what comes next", "New value = the best of the actions", "?Did any value change by more than a tiny amount? | Yes: go back to step 2", "Plan: in each state take the action with the best value"]}>
+
+```python
+import numpy as np
+
+H, W, goal, pit, walls = 4, 6, (0, 5), (1, 5), {(1, 2), (2, 2), (2, 3)}
+moves = {"→": (0, 1), "↓": (1, 0), "←": (0, -1), "↑": (-1, 0)}
+order = list(moves)
+
+def solve(gamma=0.9, slip=0.0):
+    V = np.zeros((H, W))
+    def after(r, c, m):
+        a, b = r + moves[m][0], c + moves[m][1]
+        if not (0 <= a < H and 0 <= b < W) or (a, b) in walls: a, b = r, c
+        return 1.0 if (a, b) == goal else -1.0 if (a, b) == pit else gamma * V[a, b]
+    def q(r, c, i):
+        return (1 - slip) * after(r, c, order[i]) + slip / 2 * (after(r, c, order[(i + 1) % 4]) + after(r, c, order[i - 1]))
+    for rounds in range(1, 1000):
+        new = np.array([[0 if (r, c) in walls | {goal, pit} else max(q(r, c, i) for i in range(4))
+                         for c in range(W)] for r in range(H)])
+        done = abs(new - V).max() < 1e-6; V = new
+        if done: break
+    plan = [["#" if (r, c) in walls else "G" if (r, c) == goal else "x" if (r, c) == pit
+             else order[int(np.argmax([q(r, c, i) for i in range(4)]))] for c in range(W)] for r in range(H)]
+    return rounds, plan
+
+for slip in (0, 0.3):
+    rounds, plan = solve(slip=slip)
+    print(f"slip {slip}: {rounds} rounds"); print("\n".join(" ".join(row) for row in plan))
+```
+
+```text
+slip 0: 9 rounds
+→ → → → → G
+→ ↑ # → ↑ x
+→ ↑ # # ↑ ←
+→ → → → ↑ ←
+slip 0.3: 47 rounds
+→ → → → → G
+↑ ↑ # ↑ ← x
+↑ ↑ # # ↑ ↓
+↑ ↑ → → ↑ ←
+```
+
+</Recipe>

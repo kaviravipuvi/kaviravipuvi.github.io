@@ -1,0 +1,139 @@
+---
+title: "Design of experiments"
+ask: "How do you bake the best cake in only four tries?"
+summary: "Do not change one thing at a time. Change everything at once, but in the right pattern."
+date: 2026-12-23
+remember:
+  - "Change several settings together in a planned pattern."
+  - "Only factorial designs reveal interactions."
+  - "Randomise, repeat, block."
+example: "Hot helps a short bake and ruins a long one. Four cakes at the corners show it. One-at-a-time testing does not."
+source: "Ronald Fisher, The Design of Experiments (1935). His opening example is a lady tasting tea."
+questions:
+  - q: "Why is one-factor-at-a-time testing bad?"
+    a: "It needs more runs for the same precision and cannot see interactions, so it can miss the best combination entirely."
+  - q: "What is confounding in a fractional factorial?"
+    a: "With fewer runs, some effects always change together and cannot be separated. You choose the design so that main effects are only mixed with high-order interactions, which are usually tiny."
+tough:
+  - kind: Case
+    q: "A factory has **7 settings** that may affect the number of faulty chips. One run costs a day. You have **two weeks**.\n\nDesign the experiment. What will you *not* be able to know, and how do you deal with it?"
+    hints:
+      - "A full design needs $2^7$ runs."
+      - "With 8 runs you can estimate the average and 7 main effects."
+      - "What are these main effects mixed with? How can 8 more runs help?"
+    a: "A full design needs 128 days. Use a **fractional factorial $2^{7-4}$: 8 runs**. Each setting is high in 4 runs and low in 4, and any two are balanced against each other.\n\n**What you cannot know:** each main effect is mixed with pairs of interactions (resolution III). \"Setting 1 matters\" could really be \"settings 2 and 4 together\".\n\n**Plan for two weeks:**\n- Days 1 to 8: the 8 runs, in random order, blocked by shift or wafer batch.\n- Then two or three settings will stand out. Usually few matter.\n- Days 9 to 12: the **fold-over runs** or a full $2^2$ on the two important ones, to separate them from the interactions.\n- Days 13 and 14: confirm the best setting twice.\n\n**What a strong candidate adds:** include the current setting as a centre point, so you can see curvature and drift over the days. Choose levels wide enough to see an effect but safe for the machine. And count *faults per wafer*, not \"good or bad wafer\": it holds far more information per day."
+---
+
+<Story fig="stats/factorial">
+
+<Step do={{"t": 1, "m": 1, "i": 0}}>
+
+### One at a time
+
+Try hot: better. Try longer: better. So hot **and** long must be best. With parallel lines, that is true.
+
+</Step>
+
+<Step do={{"t": 1, "m": 1, "i": -2}}>
+
+### But the oven disagrees
+
+Hot and long burns the cake. The two settings **work together**: an interaction. The lines are not parallel.
+
+</Step>
+
+<Step do={{"t": 0, "m": 0, "i": 3}}>
+
+### They need each other
+
+Here neither one alone does anything on average. Only the right combination matters. One-at-a-time testing would report "no effect".
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find a case in which hot is better for a short bake and worse for a long one.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Every cake is used **twice**: once to judge the temperature, once to judge the time. So four cakes give you two comparisons with two against two, plus the interaction. One at a time would need six cakes for the same precision, and would still miss it. More questions, fewer runs.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Fisher's three rules**
+
+1. **Randomise** the order. It protects against everything you did not think of.
+2. **Repeat.** Otherwise you cannot tell an effect from noise.
+3. **Block** what you know and cannot change: compare within one day, one batch, one oven.
+
+| Design | Runs for $k$ settings | Use |
+|---|---|---|
+| Full factorial $2^k$ | 4, 8, 16, … | Few settings, all interactions |
+| Fractional $2^{k-p}$ | Half, a quarter, … | Screening. Some effects get mixed up. |
+| Plackett-Burman | 12 for up to 11 | Fast screening |
+| Response surface (central composite) | A few more | Finding the top of a curve |
+| Latin square | $n^2$ | Two things to block |
+| Latin hypercube, Bayesian optimisation | As you like | Computer models |
+
+- **Main effect** $= \bar y_{\text{high}} - \bar y_{\text{low}}$
+- **Interaction** $= \frac{1}{2}\left[(\text{effect of A at B high}) - (\text{effect of A at B low})\right]$
+
+</Tools>
+
+<Terms>
+
+<Note term="Factor">A setting you change on purpose.</Note>
+<Note term="Level">A value of that setting.</Note>
+<Note term="Block">Runs that are alike, compared among themselves.</Note>
+<Note term="Aliasing">Two effects that cannot be told apart in a reduced design.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down the question and the one thing you will measure", "List the settings and pick a low and a high level for each", "?More than five settings? | Yes: start with a fractional design to find the important ones", "Shuffle the order, block by day or batch, and repeat the centre point", "Run all of them, then work out main effects and interactions", "?Does the centre point lie off the plane? | Yes: it curves. Add points and fit a surface.", "Move to the best corner, repeat there, and confirm"]}>
+
+```python
+import numpy as np
+from itertools import product
+
+rng = np.random.default_rng(0)
+def taste(heat, time, sugar):                         # the truth, unknown to the baker
+    return 5 + 0.5 * heat + 0.5 * time - 1.0 * heat * time + 0.1 * sugar + rng.normal(0, 0.2)
+
+runs = np.array(list(product([-1, 1], repeat=3)) * 2)  # 8 corners, each baked twice
+rng.shuffle(runs)
+y = np.array([taste(*r) for r in runs])
+
+h, t, s = runs.T
+X = np.column_stack([np.ones(16), h, t, s, h * t, h * s, t * s])
+w = np.linalg.lstsq(X, y, rcond=None)[0]
+for name, v in zip(["average", "heat", "time", "sugar", "heat × time", "heat × sugar", "time × sugar"], w):
+    print(f"{name:13} {v:+.2f}")
+print("best corner:", runs[(X @ w).argmax()][:2], "(heat, time)")
+```
+
+```text
+average       +4.98
+heat          +0.57
+time          +0.51
+sugar         +0.09
+heat × time   -0.95
+heat × sugar  -0.01
+time × sugar  -0.05
+best corner: [ 1 -1] (heat, time)
+```
+
+</Recipe>

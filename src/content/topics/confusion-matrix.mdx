@@ -1,0 +1,133 @@
+---
+title: "The confusion matrix"
+ask: "The model is 76% accurate. Is that good?"
+summary: "Accuracy hides which mistakes you make. Four boxes show them."
+date: 2026-12-23
+remember:
+  - "Four numbers describe every yes-or-no classifier: TP, FP, FN, TN."
+  - "Precision looks at the alarms, recall at the ill people."
+  - "The limit is a decision about costs, not a property of the model."
+example: "100 patients, 30 ill. With the limit at 0.5 there are 40 alarms: 23 right, 17 false. 7 ill people are missed."
+questions:
+  - q: "What is the difference between precision and specificity?"
+    a: "Precision: of those flagged, how many are right. Specificity: of the healthy, how many are left alone. Precision depends on how common the condition is, specificity does not."
+  - q: "When is accuracy misleading?"
+    a: "When classes are unbalanced or mistakes cost differently. Always predicting the common class can look very accurate."
+tough:
+  - kind: Maths
+    q: "A test finds **90%** of cases (recall) and is right about **95%** of healthy people (specificity).\n\nWhat is its precision if 1% of people are ill? If 20% are? In which setting would you use it?"
+    hints:
+      - "Take 10,000 people."
+      - "At 1%: 100 ill, 9,900 healthy."
+      - "True alarms 90. False alarms 5% of 9,900."
+    a: "**1% ill:** 90 true alarms, 495 false ones. Precision $= 90/585 =$ **15%**.\n\n**20% ill:** 1,800 true, 400 false. Precision $= 1800/2200 =$ **82%**.\n\nThe same test. Only the people changed. So use it on people who already have symptoms, or as a first step before a more exact test.\n\n**What a strong candidate adds:** this is why a model that shone on a balanced training set disappoints in production. If you trained at 50:50 and the real share is 1%, precision collapses while recall and specificity stay the same. Ask for the real prevalence before you quote a precision."
+---
+
+<Story fig="stats/confusion">
+
+<Step do={{"t": 0.5}}>
+
+### Each dot is a patient
+
+The model gives a score. Right of the gold line it says "ill". Red dots on the right are caught: **true positives**. Red dots on the left are missed: **false negatives**.
+
+</Step>
+
+<Step do={{"t": 0.3}}>
+
+### Be careful
+
+Move the line left. Nobody ill is missed, but there are 42 **false positives**: healthy people sent for more tests.
+
+</Step>
+
+<Step do={{"t": 0.7}}>
+
+### Be strict
+
+Now nearly every alarm is right, but 19 of 30 ill people go home unwarned.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+There is no best place without asking: **what does each mistake cost?**
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+With 1% ill people, a model that always says "healthy" is 99% accurate and useless. So first compare with that. Then remember: the model gives a **score**, and the line is **your decision**. Moving it is free. Retraining is not.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+|  | Really ill | Really healthy |
+|---|---|---|
+| **Said ill** | TP | FP (type I) |
+| **Said healthy** | FN (type II) | TN |
+
+| Name | Formula | Question |
+|---|---|---|
+| Accuracy | (TP + TN) / all | How often right? |
+| Precision (PPV) | TP / (TP + FP) | Can I trust an alarm? |
+| Recall (sensitivity, TPR) | TP / (TP + FN) | How many did I find? |
+| Specificity (TNR) | TN / (TN + FP) | How many healthy are left alone? |
+| F1 | 2PR / (P + R) | Both together |
+| MCC | $\frac{TP \cdot TN - FP \cdot FN}{\sqrt{(TP+FP)(TP+FN)(TN+FP)(TN+FN)}}$ | One fair number for rare classes |
+
+- **Best limit** if a miss costs $c_{FN}$ and a false alarm $c_{FP}$: say yes above $\;p = \dfrac{c_{FP}}{c_{FP} + c_{FN}}$, when the scores are honest chances.
+- **Several classes:** *macro* averages the classes equally, *micro* counts every row equally.
+
+</Tools>
+
+<Terms>
+
+<Note term="True positive">Said yes, and it was yes.</Note>
+<Note term="False positive">A false alarm.</Note>
+<Note term="False negative">A miss.</Note>
+<Note term="Prevalence">The share of real positives in the data.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Get a score for each case the model has not seen", "Choose a limit", "Count TP, FP, FN and TN", "?Is the positive class rare? | Yes: ignore accuracy. Use precision, recall or MCC.", "Put a price on a miss and on a false alarm", "Move the limit to where the total cost is lowest"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+ill = np.arange(10_000) < 500                              # 5% are ill
+chance = 1 / (1 + np.exp(-(rng.normal(size=10_000) + 2.5 * ill - 4.2)))
+
+def boxes(limit):
+    said = chance >= limit
+    return (said & ill).sum(), (said & ~ill).sum(), (~said & ill).sum(), (~said & ~ill).sum()
+
+for limit in (0.5, 0.1):
+    tp, fp, fn, tn = boxes(limit)
+    print(f"limit {limit}: TP {tp} FP {fp} FN {fn} TN {tn} | accuracy {(tp + tn) / 1e4:.1%}"
+          f"  precision {tp / (tp + fp):.0%}  recall {tp / (tp + fn):.0%}")
+
+cost = lambda t: boxes(t)[1] * 1 + boxes(t)[2] * 20        # a miss is 20 times worse
+grid = np.linspace(0.01, 0.99, 99)
+print("cheapest limit:", grid[np.argmin([cost(t) for t in grid])].round(2), "| theory 1/21 =", round(1 / 21, 2))
+```
+
+```text
+limit 0.5: TP 19 FP 0 FN 481 TN 9500 | accuracy 95.2%  precision 100%  recall 4%
+limit 0.1: TP 340 FP 211 FN 160 TN 9289 | accuracy 96.3%  precision 62%  recall 68%
+cheapest limit: 0.04 | theory 1/21 = 0.05
+```
+
+</Recipe>

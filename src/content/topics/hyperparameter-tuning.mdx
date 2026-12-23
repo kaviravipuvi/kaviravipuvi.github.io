@@ -1,0 +1,127 @@
+---
+title: "Tuning hyperparameters"
+ask: "You have nine tries. Where do you look?"
+summary: "A neat grid wastes most of them. Throwing darts is better. Learning from each throw is better still."
+date: 2026-12-23
+remember:
+  - "Random search beats a grid when few settings matter."
+  - "Search learning rates and penalties on a log scale."
+  - "The winner's validation score is biased. Test once on fresh data."
+example: "Nine attempts on a grid test only three learning rates. Nine random ones test nine."
+questions:
+  - q: "Why is random search better than grid search?"
+    a: "Usually only one or two settings matter. A grid repeats the same few values of them, while random search tries a new value every time."
+  - q: "How does Bayesian optimisation work?"
+    a: "It fits a model of score against settings, with uncertainty, and picks the next try where the expected improvement is largest."
+tough:
+  - kind: Why
+    q: "You tuned 500 settings and the best reached **0.86** on validation. On the test set it gets **0.81**. The default settings reach 0.80 on both.\n\nWhat happened? Was the tuning worthless? How could you have predicted the drop?"
+    hints:
+      - "How noisy is one validation score?"
+      - "What is the expected maximum of 500 noisy scores?"
+      - "About 3 standard deviations above the mean."
+    a: "The best of 500 is chosen **because** it was good, and part of that is luck. If the noise of one score is 0.018, the best of 500 equal settings lies about $3.0 \\times 0.018 = 0.055$ above the truth. So nearly the whole rise from 0.80 to 0.86 can be luck.\n\nWorthless? It gained perhaps 0.01. Whether that is real depends on the test set's own noise.\n\n**You can predict it:** train the default setting with 10 seeds or folds and measure the spread. Multiply by $\\sqrt{2\\ln 500} \\approx 3.5$ for an upper bound.\n\n**What a strong candidate adds:** use repeated folds to cut the noise first, and pick the *simplest* setting within one standard error of the best. And do not go back to tune again after seeing the 0.81, or the test set becomes a second validation set."
+---
+
+<Story fig="stats/search">
+
+<Step do={{"v": "grid", "n": 9}}>
+
+### A tidy grid
+
+Nine runs. But one setting hardly matters, so three of them say the same thing. You tested only **three** learning rates.
+
+</Step>
+
+<Step do={{"v": "random", "n": 9}}>
+
+### Random
+
+Nine runs, **nine** learning rates. One of them lands near the gold stripe. Bergstra and Bengio showed this in 2012.
+
+</Step>
+
+<Step do={{"v": "learning from results", "n": 9, "ms": 2000}}>
+
+### Learn as you go
+
+Each try starts from what the others found, first exploring, then refining.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Slide the attempts one by one and compare how fast each way gets there.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The biggest gain is not from the search. It is from knowing **which knob matters**. For boosting: the learning rate with early stopping, then depth. For networks: the learning rate, always first. Search on a **log scale**: the step from 0.001 to 0.01 is as big as from 0.1 to 1.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Method | Idea | When |
+|---|---|---|
+| Grid | All combinations | One or two settings |
+| Random | Draw from ranges | A strong default |
+| Bayesian (TPE, Gaussian process) | A model of the score chooses the next try | Expensive runs |
+| Successive halving, Hyperband | Start many, stop the worst early | Training shows progress |
+| Population based | Copy the winners and change them a bit | Large networks |
+
+- Random search: the chance to hit the best 5% at least once in 60 tries is $1 - 0.95^{60} = 95\%$.
+- Always compare on the **same folds** and the same seed.
+- Tuning is training. The best validation score is **too good**. Keep a test set that you touch once.
+
+</Tools>
+
+<Terms>
+
+<Note term="Hyperparameter">A setting you choose, not one the model learns.</Note>
+<Note term="Early stopping">Stop when the validation score no longer improves.</Note>
+<Note term="Acquisition function">The rule that weighs trying the unknown against using the known.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Set up a baseline with default settings", "Choose the two or three settings that matter, with wide ranges", "Try 20 to 60 random points, stop bad ones early", "?Is the best at the edge of a range? | Yes: widen the range", "Refine around the best, or hand over to Bayesian search", "Test the winner once on untouched data"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def score(log_lr, drop, best):                       # the learning rate matters, dropout hardly
+    return np.exp(-((log_lr - best) ** 2) / 0.05) * (0.95 + 0.1 * drop)
+
+lr, drop = np.meshgrid([-3.3, -2, -0.7], [0, 0.25, 0.5])
+grid, rand = [], []
+for _ in range(5000):                                # 5,000 problems, each with its own best rate
+    best = rng.uniform(-4, 0)
+    grid.append(score(lr, drop, best).max())
+    rand.append(score(rng.uniform(-4, 0, 9), rng.uniform(0, 0.5, 9), best).max())
+print(f"average best score: grid of 9 {np.mean(grid):.2f} | random 9 {np.mean(rand):.2f}")
+print(f"60 random tries hit the best 5%: {1 - 0.95**60:.0%}")
+
+# Why the winner's score is too good: 100 settings that are all equally good
+val = 0.80 + 0.02 * rng.normal(size=(5000, 100))
+print("true 0.80, best validation score:", val.max(1).mean().round(3))
+```
+
+```text
+average best score: grid of 9 0.30 | random 9 0.54
+60 random tries hit the best 5%: 95%
+true 0.80, best validation score: 0.85
+```
+
+</Recipe>
