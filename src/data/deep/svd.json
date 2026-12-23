@@ -1,0 +1,117 @@
+{
+"problem": "A photo with 1,000 × 1,000 points: a million numbers. But the sky is nearly the same everywhere, and a wall repeats itself row by row. So much of it is **saying the same thing twice**. How do you find what is really there?\n\nEigenvectors? They exist only for square matrices, and not always. One wants something that works for *every* table: photos, ratings, texts. And it does: every matrix is a turn, a stretch, and another turn.",
+"hand": {
+"title": "$A = \\begin{pmatrix} 3 & 0 \\\\ 4 & 5 \\end{pmatrix}$.",
+"rows": [
+[
+"$A^\\top A$.",
+"$\\begin{pmatrix} 25 & 20 \\\\ 20 & 25 \\end{pmatrix}$",
+"Symmetric, so it has perpendicular eigenvectors."
+],
+[
+"Eigenvalues.",
+"$45$ and $5$",
+"Directions $(1, 1)/\\sqrt2$ and $(1, -1)/\\sqrt2$."
+],
+[
+"Stretches: the roots.",
+"$\\sigma_1 = 6.708,\\; \\sigma_2 = 2.236$",
+""
+],
+[
+"Where does the first arrow go? $Av_1$.",
+"$(3, 9)/\\sqrt 2$, length $6.708$ → $u_1 = (1, 3)/\\sqrt{10}$",
+""
+],
+[
+"Best picture with one layer: $\\sigma_1u_1v_1^\\top$.",
+"$\\begin{pmatrix} 1.5 & 1.5 \\\\ 4.5 & 4.5 \\end{pmatrix}$",
+""
+],
+[
+"Share of the energy.",
+"$45/50 = 90\\%$",
+"Error: exactly $\\sigma_2 = 2.236$."
+]
+]
+},
+"derive": {
+"title": "Why does it exist for every matrix?",
+"rows": [
+[
+"$$A^\\top A \\text{ is symmetric}, \\; x^\\top A^\\top A x = \\lVert Ax\\rVert^2 \\ge 0$$",
+"So it has perpendicular eigenvectors $v_i$ with values $\\ge 0$. Call them $\\sigma_i^2$."
+],
+[
+"$$(Av_i) \\cdot (Av_j) = v_i^\\top A^\\top Av_j = \\sigma_j^2\\,v_i^\\top v_j = 0$$",
+"Now the wonder: after the move they are **still** perpendicular."
+],
+[
+"$$Av_i = \\sigma_iu_i$$",
+"Call the new directions $u_i$. The length is $\\sigma_i$."
+],
+[
+"$$AV = U\\Sigma \\Rightarrow A = U\\Sigma V^\\top$$",
+"Turn, stretch, turn. Finished."
+],
+[
+"$$A_k = \\sum_{i \\le k}\\sigma_iu_iv_i^\\top$$",
+"And cut off after k terms, this is the *best possible* approximation of rank k (Eckart-Young)."
+]
+]
+},
+"plot": "A picture of 64 × 64 points, rebuilt from 1, 4 and 12 layers. The strengths fall quickly, because pictures repeat themselves.",
+"breaks": [
+[
+"Missing values as 0",
+"It learns the zeros",
+"Fit only the known entries (matrix factorisation)"
+],
+[
+"Huge matrix",
+"$mn^2$ steps",
+"Randomised SVD for the first k"
+],
+[
+"Photo in practice",
+"JPEG is better: it works in small blocks and knows the eye",
+"SVD to understand, JPEG to send"
+],
+[
+"Rows with very different size",
+"The largest one wins",
+"Centre and scale"
+]
+],
+"beliefs": [
+[
+"The layers show real things (house, sky).",
+"They are perpendicular patterns that add and cancel. Rarely does one correspond to an object."
+],
+[
+"SVD and PCA are different methods.",
+"PCA is the SVD of the centred table."
+]
+],
+"work": {
+"code": "import numpy as np\nfrom sklearn.datasets import load_digits\nfrom sklearn.utils.extmath import randomized_svd\nX = load_digits().data; m = X.mean(0); U, s, V = np.linalg.svd(X - m, full_matrices=False)\nfor k in (5, 15, 30):\n    E = np.linalg.norm(X - m - U[:, :k] * s[:k] @ V[:k]) / np.linalg.norm(X - m)\n    print(f\"{k:>2} layers: {k * (len(X) + 64 + 1) / X.size:.0%} of the memory, relative error {E:.0%}\")\nrng = np.random.default_rng(0); N = X - m + rng.normal(0, 4, X.shape); U, s, V = np.linalg.svd(N, full_matrices=False)          # add strong noise\ne = [np.sqrt(np.mean((U[:, :k] * s[:k] @ V[:k] - X + m)**2)) for k in range(1, 65)]\nprint(f\"noise 4.0 per pixel; keeping {np.argmin(e) + 1} layers leaves an error of only {min(e):.1f}\")\nprint(\"fast version agrees:\", np.allclose(randomized_svd(X - m, 5, random_state=0)[1], np.linalg.svd(X - m, compute_uv=False)[:5], rtol=1e-3))",
+"out": " 5 layers: 8% of the memory, relative error 67%\n15 layers: 24% of the memory, relative error 41%\n30 layers: 49% of the memory, relative error 20%\nnoise 4.0 per pixel; keeping 14 layers leaves an error of only 2.7\nfast version agrees: True"
+},
+"say": {
+"text": "The singular value decomposition writes any matrix as rotation, stretch, rotation. The singular values are the stretches, sorted by size. Cutting off after the first k gives the best approximation of rank k, which is the basis for compression, noise removal, recommendations and PCA.\n\nIt also answers most questions about a matrix: the rank is the number of non-zero singular values, the condition number is the ratio of largest to smallest, and the pseudoinverse solves least squares even with dependent columns.",
+"more": [
+[
+"How is it related to eigenvalues?",
+"The squared singular values are the eigenvalues of $A^\\top A$, and V holds its eigenvectors."
+],
+[
+"How do you compute it for a huge matrix?",
+"Randomised SVD: multiply by a few random vectors, which catches the main directions, then a small exact SVD."
+],
+[
+"Where is it in language models?",
+"LoRA is a low-rank matrix. Early word vectors were a truncated SVD of co-occurrence counts."
+]
+]
+}
+}

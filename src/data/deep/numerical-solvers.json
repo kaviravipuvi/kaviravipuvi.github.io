@@ -1,0 +1,116 @@
+{
+"problem": "The planet moves in a circle. You compute: speed × time step, new place, new direction, next step. After one round it is **farther out** than before. After ten rounds it has flown out of the solar system. Your computer calculated without a mistake. The *method* cheats, a little bit at each step, always in the same direction.\n\nSmaller steps? Helps, but slowly: ten times the work for one more digit. The better idea: before you go, have a quick look at **what the slope will be on the way**.",
+"hand": {
+"title": "$y' = y$, start 1, one step of $h = 0.5$. Exact: $e^{0.5} = 1.64872$.",
+"rows": [
+[
+"Euler: slope at the start.",
+"$1 + 0.5 \\times 1 = 1.5$",
+"Error 0.149."
+],
+[
+"Midpoint: go half a step, look at the slope there.",
+"$1 + 0.25 = 1.25$; $\\;1 + 0.5 \\times 1.25 = 1.625$",
+"Error 0.024."
+],
+[
+"RK4: four slopes.",
+"$1,\\; 1.25,\\; 1.3125,\\; 1.65625$",
+"Start, middle, middle again, end."
+],
+[
+"Weighted mean 1 : 2 : 2 : 1.",
+"$\\dfrac{1 + 2.5 + 2.625 + 1.65625}{6} = 1.29688$",
+""
+],
+[
+"Step.",
+"$1.64844$",
+"Error 0.0003. Four times the work, 500 times better."
+],
+[
+"Halve h: how does the error fall?",
+"Euler ÷2, midpoint ÷4, RK4 ÷16",
+""
+]
+]
+},
+"derive": {
+"title": "Why does looking at the middle help so much?",
+"rows": [
+[
+"$$y(t + h) = y + hy' + \\tfrac{h^2}{2}y'' + \\dots$$",
+"The truth, by Taylor."
+],
+[
+"$$\\text{Euler}: y + hf \\;\\Rightarrow\\; \\text{error } \\tfrac{h^2}{2}y''$$",
+"Leaves out the curvature."
+],
+[
+"$$f\\bigl(y + \\tfrac h2f\\bigr) \\approx y' + \\tfrac h2y''$$",
+"The slope in the middle contains exactly half of the missing curvature ..."
+],
+[
+"$$y + h\\,f(\\text{middle}) = y + hy' + \\tfrac{h^2}{2}y''$$",
+"... and so it comes out right, without ever computing a second derivative."
+],
+[
+"$$\\text{per step } h^{p+1}, \\; T/h \\text{ steps} \\Rightarrow \\text{total } h^p$$",
+"The *order* of a method: RK4 has p = 4."
+]
+]
+},
+"breaks": [
+[
+"Fast and slow processes together (stiff)",
+"Explodes unless h is tiny",
+"Implicit: BDF, Radau"
+],
+[
+"Energy must be kept over years",
+"Slowly drifts away",
+"Symplectic: leapfrog"
+],
+[
+"A bounce, a switch",
+"Accuracy collapses",
+"Stop exactly at the event"
+],
+[
+"Tolerance $10^{-3}$ by default",
+"Looks fine, is off",
+"Tighten it and compare"
+]
+],
+"beliefs": [
+[
+"Smaller steps are always more exact.",
+"Until rounding takes over. And for stiff problems you pay for stability, not for accuracy."
+],
+[
+"RK4 is the best.",
+"For everyday use an adaptive pair (RK45) is better: it chooses the step by itself."
+]
+],
+"work": {
+"code": "import numpy as np, time\nfrom scipy.integrate import solve_ivp\ndef chem(t, y): a, b, c = y; return [-.04 * a + 1e4 * b * c, .04 * a - 1e4 * b * c - 3e7 * b**2, 3e7 * b**2]      # Robertson: speeds differ by 10⁹\nfor m, end in ((\"RK45\", 40), (\"Radau\", 40), (\"Radau\", 1e6)):\n    s = solve_ivp(chem, (0, end), [1, 0, 0], method=m, rtol=1e-6, atol=1e-10); print(f\"{m:5} up to t = {end:.0e}: {s.nfev:>6,} evaluations, a = {s.y[0, -1]:.4f}\")\ndef orbit(step, n=20000, h=.05):\n    x, v = np.array([1., 0]), np.array([0, 1.])\n    for _ in range(n): x, v = step(x, v, h)\n    return .5 * v @ v - 1 / np.linalg.norm(x)\ng = lambda x: -x / np.linalg.norm(x)**3\ndef leap(x, v, h): v = v + h / 2 * g(x); x = x + h * v; return x, v + h / 2 * g(x)\nprint(f\"energy after 160 rounds (true −0.5): Euler {orbit(lambda x, v, h: (x + h * v, v + h * g(x))):.3f}, leapfrog {orbit(leap):.4f}\")",
+"out": "RK45  up to t = 4e+01: 242,066 evaluations, a = 0.7158\nRadau up to t = 4e+01:    647 evaluations, a = 0.7158\nRadau up to t = 1e+06:  1,823 evaluations, a = 0.0020\nenergy after 160 rounds (true −0.5): Euler -0.070, leapfrog -0.5000"
+},
+"say": {
+"text": "Numerical solvers move forward in small steps. Euler uses the slope at the start and has an error proportional to the step size. Runge-Kutta samples the slope at several places within the step, so that errors cancel up to fourth order. In practice I use an adaptive method that estimates its own error and adjusts the step.\n\nIf a problem is stiff, with very fast and very slow parts, explicit methods need tiny steps to remain stable, and I switch to an implicit one. For long simulations of mechanical systems I use a symplectic method that keeps the energy bounded.",
+"more": [
+[
+"How does step size control work?",
+"Two methods of different order share the same evaluations. The difference estimates the error."
+],
+[
+"What does implicit mean?",
+"The slope is taken at the *end* of the step, so an equation must be solved at each step. In return it is stable for large steps."
+],
+[
+"How do you recognise stiffness?",
+"An explicit solver takes very many steps although the solution looks smooth."
+]
+]
+}
+}
