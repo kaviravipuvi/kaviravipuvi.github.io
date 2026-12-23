@@ -1,15 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
 import { md } from '../lib/md';
-import { getTough, getTree } from '../lib/content';
-const all = await getTough();
-const subjects = (await getTree()).map((t) => ({ ...t, list: all.filter((q) => q.trail[0].id === t.id) })).filter((t) => t.list.length);
+import { getTests } from '../lib/content';
+const tests = await getTests();
 const kinds: any = { Maths: 'Maths', Why: 'Explain why', Case: 'Case study' };
 ---
-<Base title="Tough questions" description="Hard interview questions, and how you did on each one.">
+<Base title="Tests" description="One test for each section, and how you did.">
   <div class="wrap">
-    <h1>Tough questions</h1>
-    <p class="lede read">Written to the level of a hard final round. Each one opens on its lesson, with three hints before the solution.</p>
+    <h1>Tests</h1>
+    <p class="lede">Read a whole section first. Then take its test, where the questions are mixed and nothing tells you which topic they come from.</p>
     <p class="tally" data-tally aria-live="polite"></p>
     <div class="bar" data-bar aria-hidden="true"></div>
     <div class="btn-row filter" role="group" aria-label="Show">
@@ -19,14 +18,15 @@ const kinds: any = { Maths: 'Maths', Why: 'Explain why', Case: 'Case study' };
       <button class="btn plain" type="button" data-show="missed">Not solved</button>
       <button class="btn plain" type="button" data-show="solved">Solved alone</button>
     </div>
-    {subjects.map((s) => (
-      <section data-subject={s.id} data-group>
-        <h2 class="subject-name">{s.title}</h2>
-        <ul class="track">
-          {s.list.map((q) => (
+    {tests.map(({ node, lessons, quick, tough }) => (
+      <section data-subject={node.trail[0]?.id ?? node.id} data-group data-tough-count={tough.length}>
+        <h2><a href={`/test/${node.id}/`}>{node.title}</a></h2>
+        <p class="muted">{lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'}, {tough.length ? `${tough.length} tough and ` : ''}{quick.length} quick questions</p>
+        <ul class="track pair">
+          {tough.map((q: any) => (
             <li data-row={q.id}>
-              <a href={`/topics/${q.lesson.id}/#tough`} set:html={md(q.q.split('\n\n')[0]).replace(/<\/?p>/g, '')} />
-              <span class="small muted">{q.lesson.data.title}, {kinds[q.kind].toLowerCase()}. <b data-state></b></span>
+              <a href={`/test/${node.id}/#${q.id}`} set:html={md(q.q.split('\n\n')[0]).replace(/<\/?p>/g, '')} />
+              <span class="small muted">{kinds[q.kind]}. <b data-state></b></span>
             </li>
           ))}
         </ul>
@@ -34,7 +34,7 @@ const kinds: any = { Maths: 'Maths', Why: 'Explain why', Case: 'Case study' };
     ))}
     <p data-empty hidden>Nothing here.</p>
     <h2>Move your progress</h2>
-    <p class="read">Progress is saved only in this browser. To continue on another device, save a backup here and open it there.</p>
+    <p class="muted">Progress is saved only in this browser. To continue on another device, save a backup here and open it there.</p>
     <div class="btn-row">
       <button class="btn plain" type="button" data-save>Save a backup</button>
       <label class="btn plain">Open a backup<input type="file" accept="application/json" data-open hidden /></label>
@@ -56,9 +56,9 @@ const kinds: any = { Maths: 'Maths', Why: 'Explain why', Case: 'Case study' };
       r.querySelector('[data-state]')!.textContent = e ? label(e) + '.' : 'Not tried yet.';
       r.hidden = !!show && show !== k; seen += +!r.hidden;
     });
-    document.querySelectorAll<HTMLElement>('[data-group]').forEach((g) => { g.hidden = !g.querySelector('[data-row]:not([hidden])'); });
+    document.querySelectorAll<HTMLElement>('[data-group]').forEach((g) => { g.hidden = !!show && !g.querySelector('[data-row]:not([hidden])'); });
     $('[data-empty]').hidden = seen > 0;
-    $('[data-tally]').textContent = `${n.solved} of ${rows.length} solved alone. ${n.hints} needed help. ${n.missed} not solved yet.`;
+    $('[data-tally]').textContent = `${n.solved} of ${rows.length} tough questions solved alone. ${n.hints} needed help. ${n.missed} not solved yet.`;
     $('[data-bar]').innerHTML = ['solved', 'hints', 'missed'].map((k) => `<i class="${k}" style="flex:${n[k]}"></i>`).join('') + `<i style="flex:${rows.length - n.solved - n.hints - n.missed}"></i>`;
   };
   document.querySelectorAll<HTMLElement>('[data-show]').forEach((b) => b.addEventListener('click', () => { show = b.dataset.show!; document.querySelectorAll('[data-show]').forEach((o) => o.classList.toggle('plain', o !== b)); paint(); }));

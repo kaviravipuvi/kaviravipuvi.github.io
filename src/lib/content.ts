@@ -50,9 +50,22 @@ export async function getQuestions() {
   return [...lessons, ...essays];
 }
 
-/** Every tough question, in sidebar order. The id is what progress is saved under. */
-export const getTough = async () => allLessons(await getTree()).flatMap(({ lesson, trail }) =>
-  lesson.data.tough.map((t: any, i: number) => ({ ...t, id: `${lesson.id}-${i + 1}`, n: i + 1, lesson, trail })));
+/** Sections that end with a test: the highest topics that hold lessons directly. */
+const sections = (nodes: Node[]): Node[] => nodes.flatMap((n) => (n.lessons.length ? [n] : sections(n.groups)));
+const shuffleKey = (t: string) => [...t].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+
+/** One test per section. Questions are mixed, always in the same order, so nothing gives the topic away. */
+export async function getTests() {
+  return sections(await getTree()).map((node) => {
+    const all = allLessons([node]);
+    const mix = (list: any[]) => list.sort((a, b) => shuffleKey(a.id) - shuffleKey(b.id));
+    return {
+      node, lessons: all,
+      quick: mix(all.flatMap(({ lesson }) => lesson.data.questions.map((x: any, i: number) => ({ ...x, id: `${lesson.id}-q${i + 1}`, lesson })))),
+      tough: mix(all.flatMap(({ lesson }) => lesson.data.tough.map((x: any, i: number) => ({ ...x, id: `${lesson.id}-${i + 1}`, lesson })))),
+    };
+  });
+}
 
 export const formatDate = (d: Date) =>
   d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });

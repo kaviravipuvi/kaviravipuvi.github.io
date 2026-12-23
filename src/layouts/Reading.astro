@@ -1,49 +1,43 @@
 ---
 import Base from './Base.astro';
-import Tough from '../components/Tough.astro';
-import { formatDate } from '../lib/content';
+import { formatDate, getTests } from '../lib/content';
 const { data, id, trail, back, prev, next } = Astro.props;
-// A lesson with an opening question is a story lesson: a drawing on top, then a figure that follows the scroll.
+// Lessons with an opening question have a drawing on top and a figure that follows the steps.
+const test = id && (await getTests()).find((t) => t.lessons.some((l) => l.lesson.id === id));
+const last = test && test.lessons.at(-1)!.lesson.id === id;
 const heroes = import.meta.glob('../components/heroes/*.astro', { eager: true }) as any;
 const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
 ---
-<Base title={data.title} description={data.summary} trail={trail} current={id} light={!!data.ask}>
-  <article data-pagefind-body>
-    {Hero && <div class="hero" data-pagefind-ignore><Hero /></div>}
-    <div class:list={['wrap', { wide: data.ask }]}>
-      <nav class="trail" aria-label="Breadcrumb" data-pagefind-ignore>
-        {trail ? trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>) : <a href={back.href}>{back.label}</a>}
-      </nav>
-      {data.ask ? <Fragment><p class="topic" data-pagefind-meta="title">{data.title}</p><h1>{data.ask}</h1></Fragment> : <h1>{data.title}</h1>}
-      <p class="lede read">{data.summary}</p>
-      <div class="prose"><slot /></div>
-      {data.remember?.length > 0 && (
-        <section class="remember read">
-          <h2>Remember this</h2>
-          <ul>{data.remember.map((r: string) => <li>{r}</li>)}</ul>
-          {data.example && !data.ask && <p><b>Example:</b> {data.example}</p>}
-        </section>
-      )}
-      {data.tough?.length > 0 && <Tough id={id} list={data.tough} />}
-      <div class="read">
-        {!data.ask && data.questions.length > 0 && (
-          <section class="checks">
-            <h2>Can you answer these?</h2>
-            {data.questions.map(({ q, a }: any) => <details class="check"><summary>{q}</summary><p>{a}</p></details>)}
-          </section>
-        )}
-        {data.source && <p class="small muted source"><b>Where this example comes from:</b> {data.source}</p>}
-        <div class="finish" data-pagefind-ignore>
-          {id && <button class="btn" type="button" data-mark={id}>Mark as learned</button>}
-          <span class="small muted">{data.draft ? 'Draft, not published' : `Written ${formatDate(data.date)}`}</span>
-        </div>
-        {(prev || next) && (
-          <nav class="pager" aria-label="Lessons" data-pagefind-ignore>
-            {prev ? <a href={prev.href}><span>Previous</span>{prev.title}</a> : <i />}
-            {next && <a class="next" href={next.href}><span>Next</span>{next.title}</a>}
-          </nav>
-        )}
+<Base title={data.title} description={data.summary} trail={trail} current={id}>
+  <article class="wrap" data-pagefind-body>
+    <nav class="trail" aria-label="Breadcrumb" data-pagefind-ignore>
+      {trail ? trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>) : <a href={back.href}>{back.label}</a>}
+    </nav>
+    <header class="top-row">
+      <div>
+        {data.ask && <p class="topic" data-pagefind-meta="title">{data.title}</p>}
+        <h1>{data.ask ?? data.title}</h1>
+        <p class="lede">{data.summary}</p>
       </div>
+      {Hero && <div class="hero" data-pagefind-ignore><Hero /></div>}
+    </header>
+    <div class:list={['prose', { 'bench plain-lesson': id && !data.ask, read: !id }]}><slot /></div>
+    {data.remember?.length > 0 && (
+      <section class="remember">
+        <h2>Remember this</h2>
+        <ul>{data.remember.map((r: string) => <li>{r}</li>)}</ul>
+        {data.example && !data.ask && <p><b>Example:</b> {data.example}</p>}
+      </section>
+    )}
+    {data.source && <p class="small muted source"><b>Where this example comes from:</b> {data.source}</p>}
+    <div class="finish" data-pagefind-ignore>
+      {id ? <button class="btn" type="button" data-mark={id}>Mark as learned</button> : <span class="muted">{data.draft ? 'Draft, not published' : formatDate(data.date)}</span>}
+      {(prev || next) && (
+        <nav class="pager" aria-label="Lessons">
+          {prev && <a href={prev.href}>Previous: {prev.title}</a>}
+          {last ? <a href={`/test/${test.node.id}/`}>Next: the {test.node.title} test</a> : next && <a href={next.href}>Next: {next.title}</a>}
+        </nav>
+      )}
     </div>
   </article>
 </Base>

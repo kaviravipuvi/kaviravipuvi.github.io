@@ -1,10 +1,6 @@
-// Shared helpers for interactive figures. Figures sit on a dark panel.
-const bright = getComputedStyle(document.body).getPropertyValue('--bright').trim() || '#6fe3a8';
-// "main" is the bright colour of the subject the page belongs to.
-// Older lessons draw on a dark panel, story lessons draw on paper.
-const paper = document.body.dataset.fig === 'light';
-const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim();
-export const C = paper ? { main: accent, gold: '#b87d0b', ink: '#1a1f21', muted: '#5e6763', line: '#e3e0d6', red: '#c0482e', blue: '#2456a6', purple: '#6a3fa0', grey: '#a3a9a1', panel: '#fbfaf6' } : { main: bright, gold: '#f5bd4f', ink: '#eef3ef', muted: '#a9b8b1', line: '#3d4b4f', red: '#ff7566', blue: '#7db4ff', purple: '#c6a5ff', grey: '#7f8d88', panel: '#11191c' };
+// Shared helpers for interactive figures.
+// "main" is the colour of the subject the page belongs to.
+export const C = { main: getComputedStyle(document.body).getPropertyValue('--accent').trim(), gold: '#c98f12', ink: '#17191a', muted: '#666c70', line: '#e4e4df', red: '#c0482e', blue: '#2456a6', purple: '#6a3fa0', grey: '#a3a9a1', pale: '#d5d7d1', panel: '#fafaf8' };
 export const SET = [C.main, C.gold, C.blue, C.red, C.purple];
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -12,7 +8,7 @@ export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const figure = (name, setup) =>
   document.querySelectorAll(`[data-fig="${name}"]`).forEach((el) => setup(el, (s) => el.querySelector(s)));
 
-/** Follow the scroll: fn gets the `do` settings of the step being read. */
+/** Follow the steps: fn gets the `do` settings of the step that is open. */
 export const story = (el, fn) => el.addEventListener('step', (e) => fn(e.detail));
 /** Run fn(0..1, eased) over ms. Starting a new one on the same key stops the old one. */
 const running = {};

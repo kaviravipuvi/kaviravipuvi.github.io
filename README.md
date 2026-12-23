@@ -7,16 +7,16 @@ A crash course in one place: one example per topic, a figure you can play with, 
 1. Copy `src/content/topics/_template.mdx` to a new file in the same folder, such as `kalman-filter.mdx`. The file name becomes the web address.
 2. Add that name to `src/data/tree.ts`, where you want it in the sidebar. Names that start with `~` are topics still to come, so replace that line.
 3. Use **one** example for the whole lesson: tell it, show it in a figure, explain it, then put the formula inside `<Maths>`.
-4. Fill in `remember`, `example`, `source` and `questions`. They feed the Revise and Interview pages.
+4. Fill in `remember`, `example`, `source` and `questions`. The questions do not show on the lesson. They feed the Revise and Interview pages and the test of the section.
 5. Delete `draft: true` and commit.
 
 Put text that contains a colon in quotes.
 
 ## Story lessons
 
-A lesson with an `ask:` line is a story lesson, such as `pid.mdx`. It has a drawing on top (`src/components/heroes/<lesson>.astro`), then `<Story fig="Pid">` with `<Step do={{ ... }}>` blocks. The figure stays in view and acts out each step. The last step has `free: 1`, which shows the controls.
+A lesson with an `ask:` line is a story lesson, such as `pid.mdx`. It has a drawing on top (`src/components/heroes/<lesson>.astro`), then `<Story fig="Pid">` with `<Step do={{ ... }}>` blocks. One step is open at a time, and the figure acts it out when the reader presses Next. The last step has `free: 1`, which shows the controls.
 
-`tough:` holds the hard questions. Each has a `kind` (Maths, Why or Case), a question `q`, exactly three `hints` and a full solution `a`. Check every number before publishing. Progress is saved in the reader's browser.
+`tough:` holds the hard questions. They show up mixed in the section's test (`src/pages/test/`), so each one must make sense without the lesson. Each has a `kind` (Maths, Why or Case), a question `q`, exactly three `hints` and a full solution `a`. Check every number before publishing. Progress is saved in the reader's browser.
 
 ## Figures
 

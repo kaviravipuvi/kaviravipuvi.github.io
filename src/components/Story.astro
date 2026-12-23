@@ -1,34 +1,44 @@
 ---
-// The figure stays in view and acts out each <Step> as you scroll past it.
+// The figure on the left acts out the step that is open on the right. Nothing depends on scrolling.
 const { fig } = Astro.props;
 const files = import.meta.glob('./figures/*.astro', { eager: true }) as any;
 const Fig = files[`./figures/${fig}.astro`].default;
 ---
-<div class="story" data-story>
-  <div class="stage"><Fig /></div>
-  <div class="steps"><slot /></div>
+<div class="bench story" data-story>
+  <Fig />
+  <div class="steps">
+    <slot />
+    <div class="btn-row step-nav" hidden>
+      <button class="btn" type="button" data-next>Next</button>
+      <button class="btn plain" type="button" data-back>Back</button>
+    </div>
+  </div>
 </div>
 <script>
   document.querySelectorAll<HTMLElement>('[data-story]').forEach((el) => {
-    const fig = el.querySelector('.figure')!, steps = [...el.querySelectorAll<HTMLElement>('.step')];
+    const fig = el.querySelector('.figure')!, box = el.querySelector('.steps')!, steps = [...el.querySelectorAll<HTMLElement>('.step')];
+    const next = el.querySelector<HTMLButtonElement>('[data-next]')!, back = el.querySelector<HTMLButtonElement>('[data-back]')!;
     let now = -1;
     const go = (i: number) => {
-      if (i === now) return;
       now = i;
       const act = JSON.parse(steps[i].dataset.do!);
-      steps.forEach((s, k) => s.classList.toggle('on', k === i));
+      steps.forEach((s, k) => { s.classList.toggle('on', k === i); s.querySelector('button')!.setAttribute('aria-expanded', String(k === i)); });
       fig.classList.toggle('free', !!act.free);
       fig.dispatchEvent(new CustomEvent('step', { detail: act }));
+      back.disabled = i === 0;
+      next.textContent = i === steps.length - 1 ? 'Start again' : 'Next';
     };
-    // The step crossing the reading line is the current one. On a phone the figure covers the top.
-    const pick = () => {
-      const line = innerHeight * (matchMedia('(max-width: 61.99rem)').matches ? 0.78 : 0.55);
-      let i = 0;
-      steps.forEach((s, k) => { if (s.getBoundingClientRect().top < line) i = k; });
-      go(i);
-    };
-    addEventListener('scroll', pick, { passive: true });
-    addEventListener('resize', pick);
-    requestAnimationFrame(pick);
+    // Turn each step title into a button, and put the words under it.
+    steps.forEach((s, i) => {
+      const h = s.querySelector('h3')!, b = document.createElement('button'), say = document.createElement('div');
+      b.type = 'button'; b.append(...h.childNodes); h.append(b);
+      say.className = 'say'; say.append(...[...h.parentElement!.children].filter((c) => c !== h)); h.after(say);
+      b.addEventListener('click', () => go(i));
+    });
+    box.classList.add('live');
+    el.querySelector<HTMLElement>('.step-nav')!.hidden = false;
+    next.addEventListener('click', () => go((now + 1) % steps.length));
+    back.addEventListener('click', () => go(Math.max(0, now - 1)));
+    requestAnimationFrame(() => go(0));
   });
 </script>
