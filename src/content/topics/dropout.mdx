@@ -1,0 +1,136 @@
+---
+title: "Dropout and other regularisation"
+ask: "Can forgetting make a network smarter?"
+summary: "Switch off half of the neurons at random, so that none can rely on its neighbour."
+date: 2026-12-23
+remember:
+  - "Dropout silences random neurons in each training step."
+  - "It acts like averaging many networks."
+  - "Switch it off when you use the model."
+example: "With half switched off, only 7 of 16 hidden neurons work in this step. In the next step it will be others."
+source: "Srivastava, Hinton and others (2014)."
+questions:
+  - q: "Why is the training loss higher than the validation loss with dropout?"
+    a: "Dropout is on in training and off in validation. The training loss is measured with a crippled network."
+  - q: "Why divide by 1 − p?"
+    a: "So the expected input to the next layer is the same in training and in use, when all neurons are present."
+tough:
+  - kind: Maths
+    q: "A neuron's input is the sum of $n$ signals, each with mean $\\mu$ and variance $\\sigma^2$. You use dropout with $p = 0.5$ and scaling by 2.\n\nShow that the mean is unchanged. What happens to the variance? Why can this clash with batch norm?"
+    hints:
+      - "The mask $m$ is 0 or 2, each with 50%."
+      - "$\\mathbb{E}[m] = 1$, $\\mathbb{E}[m^2] = 2$."
+      - "$\\mathrm{Var}(mx) = \\mathbb{E}[m^2]\\mathbb{E}[x^2] - \\mu^2$."
+    a: "Mean: $\\mathbb{E}[mx] = 1 \\cdot \\mu$. Unchanged.\n\nVariance per signal: $2(\\sigma^2 + \\mu^2) - \\mu^2 = 2\\sigma^2 + \\mu^2$, instead of $\\sigma^2$. More than double.\n\n**The clash:** a batch norm *after* the dropout stores the large training variance. In use, dropout is off and the true variance is less than half. The layer divides by the wrong number, and all later layers get signals of the wrong size. This \"variance shift\" can cost accuracy.\n\n**What a strong candidate adds:** put dropout **after** the last batch norm, or drop whole channels or layers (stochastic depth) instead. In transformers the clash is absent, since layer norm computes its numbers fresh for each token."
+---
+
+<Story fig="deep/drop">
+
+<Step do={{"p": 0, "seed": 1}}>
+
+### All present
+
+Every neuron can lean on every other. Some become specialists that only work together, on exactly this data.
+
+</Step>
+
+<Step do={{"p": 0.5, "seed": 1}}>
+
+### Half of them out
+
+In this step, a random half is silent. The others must cope.
+
+</Step>
+
+<Step do={{"p": 0.5, "seed": 7}}>
+
+### Next step, others
+
+A different half. So every neuron has to be **useful on its own**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Press through some steps. Too much dropout, and hardly a path is left.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+You are training a **huge crowd of networks at once**, all sharing weights: one for each pattern of silent neurons. At the end you use them all, which acts like averaging them. It is bagging, for the price of one model.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Training:** keep each neuron with chance $1 - p$, multiply the survivors by $\frac{1}{1-p}$. **Use:** keep all.
+- Typical: 0.5 in wide dense layers, 0.1 in transformers, little or none in convolutions.
+
+**Other ways to prevent overfitting, roughly by value:**
+
+| Way | Idea |
+|---|---|
+| More data | Always the best |
+| Augmentation | Flip, crop, recolour, mix two pictures |
+| Early stopping | Stop when validation gets worse |
+| Weight decay | Keep the weights small |
+| Label smoothing | Do not aim for 100% certainty |
+| Smaller model | Often forgotten |
+
+- **MC dropout:** leave it on while predicting, repeat 30 times. The spread is a cheap estimate of doubt.
+
+</Tools>
+
+<Terms>
+
+<Note term="Inverted dropout">Scaling up during training, so nothing changes in use.</Note>
+<Note term="Co-adaptation">Neurons that only work as a team.</Note>
+<Note term="Label smoothing">0.9 instead of 1 for the right class.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Draw a random mask: 1 with chance 1 − p, otherwise 0", "Multiply the layer's output by the mask and by 1/(1 − p)", "Continue forward and backward as usual", "?Training finished? | No: draw a new mask for the next step", "In use: no mask"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 60
+X = rng.normal(size=(n, 20)); w = np.zeros(20); w[:3] = [2, -1, 1]
+y = X @ w + rng.normal(0, 1.5, n)
+Xt = rng.normal(size=(4000, 20)); yt = Xt @ w
+
+def train(p, steps=4000, hidden=100):
+    r = np.random.default_rng(1)
+    A, B = r.normal(0, .3, (20, hidden)), r.normal(0, .1, hidden)
+    for _ in range(steps):
+        H = np.maximum(X @ A, 0)
+        M = (r.random(H.shape) > p) / (1 - p)
+        e = (H * M) @ B - y
+        gB = (H * M).T @ e / n
+        gA = X.T @ ((e[:, None] * M * B) * (H > 0)) / n
+        A -= 0.02 * gA; B -= 0.02 * gB
+    f = lambda Z: np.maximum(Z @ A, 0) @ B
+    return ((f(X) - y) ** 2).mean(), ((f(Xt) - yt) ** 2).mean()
+
+for p in (0.0, 0.5):
+    a, b = train(p); print(f"dropout {p}: error on training data {a:.2f}, on new data {b:.2f}")
+```
+
+```text
+dropout 0.0: error on training data 0.00, on new data 2.68
+dropout 0.5: error on training data 0.08, on new data 2.09
+```
+
+</Recipe>

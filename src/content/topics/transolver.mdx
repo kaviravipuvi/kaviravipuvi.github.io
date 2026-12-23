@@ -1,0 +1,148 @@
+---
+title: "Transolver"
+ask: "How do you run attention over a million mesh points?"
+summary: "Do not compare points. Sort them into a few groups that behave alike, and compare the groups."
+date: 2026-12-23
+remember:
+  - "Points are softly sorted into a few learned slices."
+  - "Attention runs between slice tokens, not between points."
+  - "Cost grows linearly with the mesh, and the reach is global."
+example: "32,000 points in 4 groups need about 8,000 times less work than all pairs."
+source: "Wu, Luo, Wang, Wang and Long, Transolver (ICML 2024). Later: Transolver++ (2025) for million-point meshes."
+questions:
+  - q: "How does Transolver reach linear cost?"
+    a: "Attention is computed only among a small fixed number of slice tokens. Going from points to tokens and back costs points times slices."
+  - q: "Why group by physical state and not by position?"
+    a: "Distant areas can behave alike, and neighbours can differ sharply, as on both sides of a separation line. Grouping by state captures the relations that matter with few tokens."
+tough:
+  - kind: Why
+    q: "Transolver predicts the pressure on a car very well **on average**. But at a thin **edge on the rear spoiler**, where the pressure jumps, it is smooth and wrong. Drag is off by 3%.\n\nWhich step causes it? What do you add, and why not simply use more slices?"
+    hints:
+      - "What does step 4 do: how much individual information does a point get back?"
+      - "Two neighbours on both sides of the edge have similar features. What are their slice weights?"
+      - "What do graph networks do well?"
+    a: "After the attention, every point gets a **mix of $M$ averages**. Two neighbours with nearly the same features get nearly the same mix. A jump over 2 mm is averaged away: slicing is a *low-pass filter*, and the only individual part is the skip connection with a small point-wise network.\n\n**More slices** help a little, but the edge is 0.1% of the points. Nothing makes a slice specialise in it, because the loss hardly notices. In practice, many slices even become alike.\n\n**Add:**\n- **A local branch:** a few rounds of message passing or a neighbourhood convolution next to the slices.\n- **Better features:** distance to edges, curvature, surface normals. Then the two sides *do* differ.\n- **Loss:** more weight where the pressure changes fast, and directly on drag.\n- Sharper slice weights (lower temperature), which Transolver++ uses.\n\n**What a strong candidate adds:** first ask whether the *truth* is right there. If the solver's mesh is coarse at that edge, or its turbulence model is poor there, you are chasing noise. Compare with a finer simulation before you change the network."
+---
+
+<Story fig="deep/slices">
+
+<Step do={{"m": 4, "n": 32000}}>
+
+### The trouble with pairs
+
+A car's surface as 32,000 points. Attention between all pairs is **a billion** pairs in each layer.
+
+</Step>
+
+<Step do={{"m": 4, "n": 32000}}>
+
+### Group by physics
+
+The front is under pressure. Over the roof the air is fast. Behind there is a wake. Points in the same **state** belong together, even if they are far apart.
+
+</Step>
+
+<Step do={{"m": 8, "n": 32000}}>
+
+### More groups
+
+The groups are not given. The network **learns** them, softly: a point may belong 70% to one and 30% to another.
+
+</Step>
+
+<Step do={{"m": 8, "n": 100000, "ms": 1500}}>
+
+### A larger mesh
+
+Three times the points, three times the work. Not nine times.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+The work grows with points × groups.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A MeshGraphNet thinks like a mesh: neighbour to neighbour. Transolver thinks like an engineer looking at a photo: "here is the stagnation point, here it separates". The mesh is only how we happened to **cut up** the space. The physics underneath has just a few regions. So attend to those.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Physics-Attention** in each layer:
+
+1. **Slice weights:** $\;w_{ij} = \mathrm{softmax}_j\bigl(\text{Linear}(x_i)\bigr)$, point $i$ in slice $j$.
+2. **Tokens:** $\;z_j = \dfrac{\sum_i w_{ij}\,x_i}{\sum_i w_{ij}}$, the weighted average of each slice.
+3. **Attention** among the $M$ tokens only: cost $M^2$.
+4. **Back:** $\;x'_i = \sum_j w_{ij}\,z'_j$
+
+- Total cost $O(NM + M^2)$ instead of $O(N^2)$. Typically $M$ = 32 to 64.
+- No mesh edges are needed: it works on grids, meshes and plain points.
+- **Global** in a single layer, unlike message passing.
+
+| | MeshGraphNet | FNO | Transolver |
+|---|---|---|---|
+| Needs | Mesh edges | Regular grid | Points |
+| Reach of a layer | One edge | Everything | Everything |
+| Cost | Edges | $N\log N$ | $N M$ |
+| Weak at | Large bodies | Odd shapes | Fine local detail |
+
+</Tools>
+
+<Terms>
+
+<Note term="Slice">A learned group of points in a similar state.</Note>
+<Note term="Physics-aware token">The summary of a slice.</Note>
+<Note term="Soft assignment">Belonging to several groups by shares.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Give each point its features: position, distance to the surface, normal direction, inflow", "Compute how much each point belongs to each slice", "Average the points of each slice into one token", "Let the tokens attend to each other", "Hand the result back to the points with the same weights", "?All layers done? | No: go back to step 2. The slices may change.", "Read pressure and wall stress at every point"]}>
+
+```python
+import numpy as np, time
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+d, M = 32, 16
+Ws, Q, K, V = rng.normal(size=(d, M)), *(rng.normal(size=(3, d, d)) / np.sqrt(d))
+
+def full(x):
+    return softmax((x @ Q) @ (x @ K).T / np.sqrt(d)) @ (x @ V)
+
+def physics_attention(x):
+    w = softmax(x @ Ws)                                   # points × slices
+    z = (w.T @ x) / w.sum(0)[:, None]                     # one token per slice
+    z = softmax((z @ Q) @ (z @ K).T / np.sqrt(d)) @ (z @ V)
+    return w @ z                                          # back to the points
+
+x = rng.normal(size=(6000, d))
+times = []
+for f in (full, physics_attention):
+    t = time.perf_counter(); f(x); times.append(time.perf_counter() - t)
+print("over 20 times faster on 6,000 points:", times[0] > 20 * times[1])
+order = rng.permutation(6000)
+print("order of the points does not matter:", np.allclose(physics_attention(x)[order], physics_attention(x[order])))
+print("pairs: full", 6000**2, "| slices", 6000 * M * 2 + M**2)
+```
+
+```text
+over 20 times faster on 6,000 points: True
+order of the points does not matter: True
+pairs: full 36000000 | slices 192256
+```
+
+</Recipe>

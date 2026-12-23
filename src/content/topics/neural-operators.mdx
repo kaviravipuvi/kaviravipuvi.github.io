@@ -1,0 +1,131 @@
+---
+title: "Neural operators"
+ask: "Can one network solve a whole family of equations?"
+summary: "Do not learn one answer. Learn the rule that turns any question into its answer."
+date: 2026-12-23
+remember:
+  - "Learn the map from input field to solution field."
+  - "The Fourier layer mixes globally by scaling a few waves."
+  - "Trained on one grid, usable on another."
+example: "Eleven waves describe this field exactly, on a grid with 32 points as well as with 128."
+source: "DeepONet: Lu and others (2019). Fourier neural operator: Li and others (2020)."
+questions:
+  - q: "How does a neural operator differ from a PINN?"
+    a: "A PINN solves one case from the equation. An operator learns from many solved cases and then answers new ones instantly."
+  - q: "Why keep only the low modes?"
+    a: "Smooth solutions have little energy in high waves, it saves parameters, and it makes the layer independent of the grid. The local path and the bend bring fine details back."
+tough:
+  - kind: Why
+    q: "Your operator predicts the flow **one second ahead** with an error of 1%. You feed its output back in to get 100 seconds. After 40 steps the picture is **garbage**, although 1% × 40 = 40% at worst.\n\nWhy does it break down so completely? Name three countermeasures."
+    hints:
+      - "Are errors simply added?"
+      - "What does step 2 get as input? Has the network ever seen such input?"
+      - "Which waves does the network neglect?"
+    a: "Errors are not added but **multiplied**: if a small error grows by 10% per step, after 40 steps it is $1.1^{40} = 45$ times larger. And the input of step 2 is slightly unphysical, something the training never contained. So the error of step 2 is larger than 1%, and so on. Small high-frequency errors that the model ignores pile up, since nothing removes them.\n\n**Countermeasures:**\n1. **Train on rollouts:** let it run 4 to 10 steps in training and compare all of them.\n2. **Add noise to the inputs** in training, so it learns to pull back towards physical states.\n3. **Take larger steps:** predict 10 seconds at once, so 10 steps instead of 100.\n\nAlso: enforce conservation of mass or energy, or correct with a solver now and then.\n\n**What a strong candidate adds:** for chaotic flows no method can keep the exact picture. Ask instead for the right **statistics**: spectrum, average drag, frequency of eddies. A model may be useless as a forecast and excellent for that."
+---
+
+<Story fig="deep/modes">
+
+<Step do={{"m": 3, "n": 32}}>
+
+### A field is a sum of waves
+
+The grey curve could be a temperature or a wind speed. Three waves give the rough shape.
+
+</Step>
+
+<Step do={{"m": 11, "n": 32}}>
+
+### Eleven waves
+
+Now it fits exactly. The gold bars are the **strengths** of the waves. The network works on these, not on the points.
+
+</Step>
+
+<Step do={{"m": 11, "n": 128}}>
+
+### A finer grid
+
+Four times as many points, and the same bars. So a network that learned on a coarse grid **can be used on a fine one**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+How many waves do you need before the eye is happy?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+An ordinary network maps numbers to numbers: change the grid and it is useless. An operator maps a **function to a function**. Train it once on many solved cases, and each new case takes milliseconds. Weather models of this kind make a 10-day forecast in about a minute.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**One Fourier layer:**
+
+$$
+v_{l+1}(x) = \sigma\Bigl( W v_l(x) + \mathcal{F}^{-1}\bigl( R_l \cdot \mathcal{F}(v_l) \bigr)(x) \Bigr)
+$$
+
+1. FFT. 2. Keep the lowest $k$ waves and multiply each by a learned matrix $R$. 3. Back again. 4. Add a local path $W$, and bend.
+
+- **Global in one layer:** every point influences every other. Cost $n\log n$.
+- **DeepONet:** one network reads the input function (branch), one reads the place (trunk): $\;G(u)(y) = \sum_k b_k(u)\,t_k(y)$.
+- **Needs regular grids.** For odd shapes: Geo-FNO, graph networks, Transolver.
+- **Weak points:** sharp fronts, shapes and conditions beyond the training range, errors that add up over many time steps.
+
+</Tools>
+
+<Terms>
+
+<Note term="Operator">A rule from functions to functions.</Note>
+<Note term="Mode">One wave with its own frequency.</Note>
+<Note term="Discretisation invariant">Works on any grid.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Solve a few hundred to a few thousand cases with a trusted solver", "Read the input field on a grid", "Fourier transform, multiply the low waves by learned matrices, transform back", "Add the local path and the bend. Repeat for 4 layers.", "Compare with the solver's answer and train", "?New case outside the training range? | Yes: do not trust it, ask the solver", "New case: one pass, milliseconds"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def field(n, coef):                                   # random smooth starting temperature on a ring
+    x = np.arange(n) / n
+    return sum(a * np.cos(2 * np.pi * k * x) + b * np.sin(2 * np.pi * k * x) for k, (a, b) in enumerate(coef, 1))
+
+def heat(u, t=0.01):                                  # the trusted solver
+    k = np.fft.rfftfreq(u.shape[-1], 1 / u.shape[-1])
+    return np.fft.irfft(np.fft.rfft(u) * np.exp(-(2 * np.pi * k) ** 2 * t), u.shape[-1])
+
+cases = rng.normal(size=(200, 6, 2)) / np.arange(1, 7)[:, None]
+U = np.array([field(32, c) for c in cases]); Y = heat(U)
+
+A, B = np.fft.rfft(U)[:, :8], np.fft.rfft(Y)[:, :8]   # learn one number per wave: least squares
+R = (np.conj(A) * B).sum(0) / ((abs(A) ** 2).sum(0) + 1e-9)
+
+for n in (32, 256):                                   # never trained on 256 points
+    u = field(n, rng.normal(size=(6, 2)) / np.arange(1, 7)[:, None])
+    v = np.fft.rfft(u); v[:8] *= R; v[8:] = 0
+    print(f"grid {n:>3}: relative error {np.linalg.norm(np.fft.irfft(v, n) - heat(u)) / np.linalg.norm(heat(u)):.1e}")
+```
+
+```text
+grid  32: relative error 1.1e-14
+grid 256: relative error 1.1e-14
+```
+
+</Recipe>

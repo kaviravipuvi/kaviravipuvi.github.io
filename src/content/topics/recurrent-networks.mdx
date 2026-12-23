@@ -1,0 +1,139 @@
+---
+title: "Recurrent networks and LSTM"
+ask: "\"The keys to the old cabinet ...\" is or are?"
+summary: "Read word by word, and carry a memory along. The trouble is what the memory forgets."
+date: 2026-12-23
+remember:
+  - "An RNN carries a hidden state from step to step."
+  - "Plain RNNs forget because gradients vanish over time."
+  - "LSTM gates and an additive memory keep information longer."
+example: "Five words later a plain network has 9% of the clue \"keys\" left. An LSTM has 82%."
+source: "Hochreiter and Schmidhuber (1997)."
+questions:
+  - q: "How does an LSTM avoid vanishing gradients?"
+    a: "The cell state is updated by adding, and the slope from one step to the next is the forget gate. When that is close to 1, the gradient passes nearly unchanged."
+  - q: "Why did transformers replace RNNs?"
+    a: "They look at all positions at once, so they train in parallel and connect distant words directly instead of through many steps."
+tough:
+  - kind: Case
+    q: "You forecast the **heat demand of a building** every 15 minutes. An LSTM with 5 million weights gets an error of 4.1%. A gradient boosting model with lags gets **3.9%** in a hundredth of the time.\n\nAre you surprised? When would you choose the sequence model? What do you deliver?"
+    hints:
+      - "How many independent days are in two years of data?"
+      - "What does the building's demand depend on? How far back?"
+      - "What changes if you have 5,000 buildings?"
+    a: "**Not surprising.** Two years are 70,000 rows but only 730 days, strongly related. The demand depends on a few known things: outside temperature, hour, weekday, and the last few hours, because the building stores heat. If you hand these to a tree model as columns, there is little left to discover. 5 million weights mostly learn noise.\n\n**A sequence model pays off with:** thousands of buildings trained together, raw signals at high rate, long and irregular patterns, or when you need many steps ahead jointly.\n\n**Deliver** the boosting model, with quantiles, because operators need to know the *worst case*. Compare with the naive \"same as yesterday, corrected for temperature\".\n\n**What a strong candidate adds:** the weather *forecast* is an input, so train with stored forecasts, not with the weather that really came. Otherwise both models look better offline than they are. That mistake often matters more than the choice of model."
+---
+
+<Story fig="deep/memory">
+
+<Step do={{"t": 2, "kind": "plain RNN"}}>
+
+### The second word
+
+The network reads one word at a time. At "keys" it notes: plural. That note sits in its **memory**.
+
+</Step>
+
+<Step do={{"t": 7, "kind": "plain RNN", "ms": 2500}}>
+
+### Five words later
+
+Every new word overwrites a part. At "are" only 9% is left. It might guess "is", because of "cabinet".
+
+</Step>
+
+<Step do={{"t": 7, "kind": "LSTM", "ms": 2500}}>
+
+### A memory with gates
+
+An LSTM has little doors. "**Keep** this, ignore that." The clue survives.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Compare the two, word by word.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The LSTM's memory line is an **addition**, not a multiplication: old memory times a gate, plus something new. It is the same trick as in residual networks, eighteen years earlier, and through time instead of depth. Transformers then asked: why pass it along at all, if you can look back directly?
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Plain:** $h_t = \tanh(W x_t + U h_{t-1})$
+
+**LSTM:**
+
+$$
+f = \sigma(\cdot),\; i = \sigma(\cdot),\; o = \sigma(\cdot), \qquad c_t = f \odot c_{t-1} + i \odot \tilde c_t, \qquad h_t = o \odot \tanh(c_t)
+$$
+
+- **Forget** gate $f$, **input** gate $i$, **output** gate $o$. All see $x_t$ and $h_{t-1}$.
+- **GRU:** two gates, no separate memory. Fewer numbers, similar results.
+- **Backpropagation through time:** unroll and use the chain rule. Vanishing if $\lVert U\rVert < 1$, exploding if above. Clip against exploding.
+- **Slow to train:** word 100 must wait for word 99.
+- **Still useful:** streams, small devices, signals. State-space models such as **Mamba** are modern relatives.
+
+</Tools>
+
+<Terms>
+
+<Note term="Hidden state">The memory passed from step to step.</Note>
+<Note term="Gate">A number between 0 and 1 that lets something through.</Note>
+<Note term="Sequence to sequence">One network reads, another writes.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with an empty memory", "Read the next item", "Forget gate: how much of the old memory stays?", "Input gate: how much of the new goes in?", "Update the memory, then compute the output from it", "?More items? | Yes: go back to step 2"]}>
+
+```python
+import numpy as np
+
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+def lstm_step(x, h, c, W):
+    f, i, o, new = np.split(W @ np.r_[x, h, 1], 4)
+    c = sig(f) * c + sig(i) * np.tanh(new)
+    return sig(o) * np.tanh(c), c
+
+rng = np.random.default_rng(0)
+n = 16
+W = rng.normal(0, 0.1, (4 * n, 1 + n + 1))
+W[:n, -1] = 3                                             # start with the forget gate open
+U = rng.normal(0, 0.8 / np.sqrt(n), (n, n))
+
+def influence(kind, steps, eps=1e-5):                     # does the first input still matter?
+    out = []
+    for first in (1.0, 1.0 + eps):
+        h, c = np.zeros(n), np.zeros(n)
+        for t in range(steps):
+            x = np.array([first if t == 0 else 0.0])
+            if kind == "LSTM": h, c = lstm_step(x, h, c, W)
+            else: h = np.tanh(np.ones(n) * x + U @ h)
+        out.append(h)
+    return np.linalg.norm(out[1] - out[0]) / eps
+
+for kind in ("plain", "LSTM"):
+    print(f"{kind:5}: {influence(kind, 50) / influence(kind, 1):.1%} of the influence is left after 50 steps")
+```
+
+```text
+plain: 0.6% of the influence is left after 50 steps
+LSTM : 51.3% of the influence is left after 50 steps
+```
+
+</Recipe>

@@ -1,0 +1,135 @@
+---
+title: "Fine-tuning and LoRA"
+ask: "How do you teach a giant something new on one GPU?"
+summary: "Do not touch the giant. Put a small correction next to it."
+date: 2026-12-23
+remember:
+  - "LoRA trains two thin matrices and freezes the rest."
+  - "Fine-tune for behaviour, retrieve for facts."
+  - "Quality of examples matters more than their number."
+example: "A matrix with 16.8 million numbers gets a correction with 65,536: 0.39%."
+source: "LoRA: Hu and others (2021). QLoRA: Dettmers and others (2023)."
+questions:
+  - q: "When do you fine-tune instead of using RAG?"
+    a: "To change behaviour: style, format, a special skill, or a smaller and cheaper model. Use RAG for facts, above all when they change or need a source."
+  - q: "Why does LoRA start with B = 0?"
+    a: "Then the correction is zero and training starts exactly at the original model. If both were zero, neither would ever get a gradient."
+tough:
+  - kind: Case
+    q: "A company fine-tunes a model on **20,000 internal FAQ pairs** so that it \"knows\" its products. Now it answers in the right tone, but it **invents prices** and product names, more than before.\n\nWhy did it get worse? What should they have done?"
+    hints:
+      - "What did the model learn from 20,000 confident answers with facts it did not know?"
+      - "What happens when a price changes?"
+      - "Which part of the job is behaviour, and which is knowledge?"
+    a: "The model learned a **behaviour**: \"when asked about a product, name a precise price with confidence\". It did not reliably learn the prices themselves; single facts seen a few times hardly stick. So it now fills the gaps fluently. Studies show that fine-tuning on facts the model does not know increases inventions.\n\nAnd next month the prices are wrong anyway.\n\n**Better:**\n- **Knowledge through retrieval:** products and prices from the database at the moment of the question, with the source.\n- **Fine-tune only the behaviour:** examples *with* retrieved text in the prompt, where the answer uses only that text. Include cases where the text lacks the answer and the right reply is \"I do not have that information\".\n- Prices: let it call a function, do not let it write numbers from memory.\n\n**What a strong candidate adds:** measure two numbers separately: how often the answer is *right*, and how often it is *supported by the text*. And check that the tuned model did not lose other abilities, for example following the instruction to refuse."
+---
+
+<Story fig="llm/lora">
+
+<Step do={{"r": 8, "d": 4096}}>
+
+### The big matrix is frozen
+
+Grey never changes. We learn only two thin strips, B and A. Their product is a full-size **correction**.
+
+</Step>
+
+<Step do={{"r": 1, "d": 4096}}>
+
+### Thinner
+
+Rank 1: one column times one row. Enough for a change of tone.
+
+</Step>
+
+<Step do={{"r": 64, "d": 4096}}>
+
+### Thicker
+
+More room for new things, more memory, more danger of overfitting.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Larger models need a *smaller* share.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Why does so little suffice? Because fine-tuning changes the model in only **a few directions**. The model can already do almost everything. You just turn it towards your task. A LoRA is a file of a few megabytes, so one giant can wear a hundred hats, one for each customer.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+W' = W + \frac{\alpha}{r}\,B A, \qquad B \in \mathbb{R}^{d \times r},\; A \in \mathbb{R}^{r \times d}
+$$
+
+- $B$ starts at zero, so at first nothing changes. Typical: $r$ = 8 to 64.
+- **QLoRA:** the frozen part in 4 bits. A 70B model can be tuned on two 24 GB cards.
+- **Merge** B·A into W at the end, and there is no extra cost in use.
+
+| You want | Try first |
+|---|---|
+| New facts that change | Retrieval, not fine-tuning |
+| A format or a tone | Prompt with examples, then LoRA |
+| A narrow task, cheap and fast | Fine-tune a small model |
+| A new language or field | More pretraining, then fine-tuning |
+
+- **Data:** 500 excellent examples beat 50,000 mediocre ones.
+- **Loss only on the answer**, not on the question.
+
+</Tools>
+
+<Terms>
+
+<Note term="Instruction tuning">Training on pairs of request and good answer.</Note>
+<Note term="Adapter">A small trainable part next to frozen weights.</Note>
+<Note term="Catastrophic forgetting">Learning the new and losing the old.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Try a good prompt with examples first", "?Good enough? | Yes: stop here", "Collect 500 to 5,000 excellent examples, and keep 100 for testing", "Freeze the model and add A (random) and B (zero) to the attention and feed-forward matrices", "Train for 1 to 3 passes with a small learning rate", "?Better on the test, and nothing old broken? | No: improve the examples", "Merge or load the adapter when needed"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+d, n = 64, 4000
+W = rng.normal(0, d ** -0.5, (d, d))                              # the frozen giant
+change = rng.normal(size=(d, 2)) @ rng.normal(size=(2, d)) * 0.05  # the new task: a change of rank 2
+X = rng.normal(size=(n, d)); Y = X @ (W + change).T
+
+def tune(r, steps=1500):
+    A, B = rng.normal(0, 0.1, (r, d)), np.zeros((d, r))
+    for _ in range(steps):
+        E = X @ (W + B @ A).T - Y                                 # W itself never changes
+        G = E.T @ X / n
+        B, A = B - 0.05 * G @ A.T, A - 0.05 * B.T @ G
+    return ((X @ (W + B @ A).T - Y) ** 2).mean()
+
+start = ((X @ W.T - Y) ** 2).mean()
+for r in (1, 2, 8):
+    print(f"rank {r}: {2 * d * r:>4} of {d * d} numbers trained, error left {tune(r) / start:.1%}")
+```
+
+```text
+rank 1:  128 of 4096 numbers trained, error left 33.3%
+rank 2:  256 of 4096 numbers trained, error left 0.0%
+rank 8: 1024 of 4096 numbers trained, error left 0.0%
+```
+
+</Recipe>

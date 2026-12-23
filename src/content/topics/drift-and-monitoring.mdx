@@ -1,0 +1,131 @@
+---
+title: "Drift and monitoring"
+ask: "Your model was 89% right. A year later it is 41%. Nobody touched it."
+summary: "Exactly. The world moved, and the model stayed."
+date: 2026-12-23
+remember:
+  - "Data drift changes the inputs, concept drift changes the rules."
+  - "Input alarms cannot see concept drift. You need true results."
+  - "Release step by step, and keep a way back."
+example: "When the rules change, accuracy falls from 89% to 41% while the inputs look completely normal."
+questions:
+  - q: "What is the difference between data drift and concept drift?"
+    a: "In data drift the inputs change but the relation to the target stays. In concept drift the same input now leads to a different result."
+  - q: "What do you monitor if the true labels come only after 90 days?"
+    a: "Data quality and input drift, the distribution of predictions, early proxies such as late first payments, and a small sample that is labelled quickly by people."
+tough:
+  - kind: Case
+    q: "At 9:00 the fraud model suddenly flags **0.1%** of payments instead of 1%. All servers are green. The data team says: \"No drift alarm. PSI of all columns is below 0.05.\"\n\nWhat are your first three checks? How can the PSI be fine?"
+    hints:
+      - "What changed at 9:00? Models do not change by themselves."
+      - "How is PSI computed when a column is missing for a few rows, or when the *relation between* columns changes?"
+      - "Over which window is PSI computed?"
+    a: "A sudden jump is hardly ever the world. It is a **release or a broken pipe**.\n\n**Checks:**\n1. *What was deployed* between 8:30 and 9:00: model, features, threshold, a service upstream?\n2. *Take 20 payments* from 8:50 and 9:10 and recompute the score by hand from the stored inputs. Same model, same input, other result?\n3. *Look at the most important features* as they arrive at the model, not as they are in the warehouse. Is one stuck at 0 or at a default value?\n\n**Why PSI is fine:** it is computed once a night over 24 hours, so an hour hardly shows. Or it looks at the warehouse while the live path is broken. Or each column alone is normal, but they no longer belong together: the amount in rupees, the average of the customer in paise.\n\n**First of all:** switch back to the last version, then search. Payments are running unprotected.\n\n**What a strong candidate adds:** set an alarm on the **rate of the output** itself, minute by minute. It is the cheapest and best alarm, and it would have rung at 9:01. And find the payments between 9:00 and the fix, and score them again."
+---
+
+<Story fig="llm/drift">
+
+<Step do={{"m": 0, "k": "the customers"}}>
+
+### On launch day
+
+Grey: the customers in the training data. The model is right in 89% of cases.
+
+</Step>
+
+<Step do={{"m": 12, "k": "the customers", "ms": 2000}}>
+
+### Other customers
+
+Younger people arrive. The model has seen few of them. Accuracy falls to 74%, and the **alarm on the inputs** goes off.
+
+</Step>
+
+<Step do={{"m": 12, "k": "the rules", "ms": 2000}}>
+
+### Other behaviour
+
+Now the *same* customers behave differently. The red curve has moved away from the dashed one. Accuracy 41%, and **no input alarm**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which of the two would your current dashboard catch?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Watching the inputs is easy, and it catches the *less* dangerous half. The dangerous half, a changed relation between input and result, shows only when you **compare predictions with the truth**. So the most important question of monitoring is: how soon do we learn what really happened, and can we learn it sooner?
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Name | What changes | Seen by |
+|---|---|---|
+| Data drift (covariate shift) | $P(x)$ | Comparing inputs |
+| Concept drift | $P(y \mid x)$ | Only with true results |
+| Label shift | $P(y)$ | Share of predictions |
+| Broken pipe | A unit, a missing column | Simple checks |
+
+- **PSI** $= \sum (p_i - q_i)\ln\dfrac{p_i}{q_i}$. Above 0.1 look, above 0.25 act.
+- **KS test** for single columns. With a million rows *everything* is significant, so use the size of the change.
+- **A model as detector:** train one to tell old from new rows. AUC near 0.5 means no drift.
+
+**Watch, from bottom to top:** servers, data quality, inputs, predictions, results, money.
+
+- **Retrain** on a schedule, on an alarm, or continuously. Always compare the new model with the old one **before** switching.
+- **Release:** shadow mode, then 1%, 10%, 100%. With a button to go back.
+
+</Tools>
+
+<Terms>
+
+<Note term="Reference window">The period you compare with.</Note>
+<Note term="Proxy metric">Something you know sooner than the truth.</Note>
+<Note term="Shadow mode">The new model runs along, but nobody uses its answers.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Store a reference: inputs, predictions and results of a good period", "Every day: check for missing values, ranges and units", "Compare inputs and predictions with the reference", "?PSI above 0.25? | Yes: find out why before you retrain", "As soon as true results arrive: compare with the forecast quality", "?Clearly worse? | Yes: retrain on recent data and test against the old model", "Release step by step"]}>
+
+```python
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+rng = np.random.default_rng(0)
+def customers(mean, border, n=20000):
+    age = rng.normal(mean, 8, n)
+    return age[:, None], rng.random(n) < 1 / (1 + np.exp(-(age - border) / 5))
+
+def psi(a, b, bins=10):
+    edges = np.quantile(a, np.linspace(0, 1, bins + 1)); edges[[0, -1]] = -np.inf, np.inf
+    p, q = (np.maximum(np.histogram(v, edges)[0] / len(v), 1e-4) for v in (a, b))
+    return ((p - q) * np.log(p / q)).sum()
+
+X, y = customers(54, 40); model = LogisticRegression().fit(X, y)
+for name, mean, border in (("launch", 54, 40), ("younger customers", 39, 40), ("new habits", 54, 58)):
+    Z, t = customers(mean, border)
+    print(f"{name:18}: right {model.score(Z, t):.0%} | PSI of age {psi(X[:, 0], Z[:, 0]):.2f}"
+          f" | share predicted yes {model.predict(Z).mean():.0%}")
+```
+
+```text
+launch            : right 90% | PSI of age 0.00 | share predicted yes 96%
+younger customers : right 75% | PSI of age 3.00 | share predicted yes 46%
+new habits        : right 40% | PSI of age 0.00 | share predicted yes 96%
+```
+
+</Recipe>

@@ -1,0 +1,132 @@
+---
+title: "Generative adversarial networks"
+ask: "How do you train a forger?"
+summary: "Hire a detective. They make each other better."
+date: 2026-12-23
+remember:
+  - "Generator and discriminator play against each other."
+  - "At balance the discriminator says one half everywhere."
+  - "Sharp and fast, but unstable to train."
+example: "After 60 rounds the fakes lie on top of the real data, and the detective can only guess."
+source: "Ian Goodfellow and others (2014)."
+questions:
+  - q: "What is mode collapse?"
+    a: "The generator finds a few outputs that fool the discriminator and produces only those, so variety is lost."
+  - q: "Why is the original generator loss changed in practice?"
+    a: "Early on the discriminator wins easily and ln(1 − D) is flat, so the generator gets no gradient. Maximising ln D gives a strong signal."
+tough:
+  - kind: Maths
+    q: "Show that for a fixed generator the best discriminator is $D^*(x) = \\dfrac{p(x)}{p(x) + q(x)}$.\n\nWhat is the value of the game when $q = p$? What do you conclude if your discriminator loss settles at **1.386**?"
+    hints:
+      - "For each $x$ maximise $p\\ln D + q\\ln(1 - D)$."
+      - "Set the derivative to zero."
+      - "At $D = \\frac12$ both terms are $\\ln\\frac12$."
+    a: "For a fixed $x$: derivative $\\frac{p}{D} - \\frac{q}{1 - D} = 0$ gives $D = \\frac{p}{p + q}$. The second derivative is negative, so it is a maximum.\n\nWith $q = p$: $D = \\frac12$ and the value is $\\ln\\frac12 + \\ln\\frac12 = -2\\ln 2 =$ **−1.386**. So the discriminator's loss (the negative) is 1.386.\n\nIf your loss settles there, *either* the fakes are perfect, *or* the discriminator has learned nothing at all and always says one half. The number alone cannot tell.\n\n**What a strong candidate adds:** so never judge a GAN by its losses. Look at samples, FID, and precision and recall for generative models. The value equals $2\\,JS(p \\| q) - 2\\ln 2$, and the Jensen-Shannon distance is **constant** when the two do not overlap, which gives no gradient. That observation led to the Wasserstein GAN."
+---
+
+<Story fig="deep/forger">
+
+<Step do={{"n": 0}}>
+
+### Two beginners
+
+Gold: the real thing. The forger's work is in quite a different place. The detective tells them apart easily.
+
+</Step>
+
+<Step do={{"n": 15, "ms": 1800}}>
+
+### The detective points the way
+
+The red curve says where things look real. The forger moves **towards higher red**.
+
+</Step>
+
+<Step do={{"n": 60, "ms": 3000}}>
+
+### A draw
+
+The fakes match. The red curve is flat at 50%. The detective has nothing to go on.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Go back and forth. Note how the two sides overshoot.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The forger **never sees a real picture**. He only hears from the detective whether he was caught. This was the first method to make sharp faces, because it never averages. But the two must stay equally strong. If one wins outright, learning stops. Diffusion models are slower and much calmer, so they took over most of the field.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\min_G \max_D\; \mathbb{E}_{x}\bigl[\ln D(x)\bigr] + \mathbb{E}_z\bigl[\ln(1 - D(G(z)))\bigr]
+$$
+
+- Best detective: $\;D^*(x) = \dfrac{p_{\text{data}}(x)}{p_{\text{data}}(x) + p_G(x)}$. At the optimum it is $\frac{1}{2}$ everywhere.
+- **In practice** the forger maximises $\ln D(G(z))$: stronger gradients at the start.
+
+| Trouble | Remedy |
+|---|---|
+| Mode collapse: always the same picture | Minibatch statistics, unrolled steps |
+| Detective too strong | Wasserstein loss with gradient penalty, spectral norm |
+| Going in circles | Different learning rates, averaged weights |
+
+- **Conditional GAN**, pix2pix, CycleGAN (without pairs), StyleGAN (faces).
+- **Judge:** FID, the distance between features of real and fake pictures. Lower is better.
+- **Today:** used where speed counts: one step, upscaling, voices.
+
+</Tools>
+
+<Terms>
+
+<Note term="Generator">Turns noise into samples.</Note>
+<Note term="Discriminator">Says real or fake.</Note>
+<Note term="Mode collapse">The generator makes only a few kinds.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Draw noise and let the generator make fakes", "Train the discriminator: real is 1, fake is 0", "Draw new noise, and train the generator so that the discriminator says 1", "?Is one side winning clearly? | Yes: slow it down, or change the loss", "?Do fakes look good and varied (FID)? | No: go back to step 1"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+real = lambda n: rng.normal(4.0, 1.25, n)
+sig = lambda z: 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+feats = lambda x: np.stack([np.ones_like(x), x, x**2 / 10])
+
+a, b, w = 1.0, 0.0, np.zeros(3)                    # fakes = a·z + b, detective = w · features
+history = []
+for step in range(1, 20001):
+    x, z = real(128), rng.normal(size=128)
+    f = a * z + b
+    for _ in range(3):
+        w += 0.03 * ((feats(x) * (1 - sig(w @ feats(x)))).mean(1) - (feats(f) * sig(w @ feats(f))).mean(1)) - 0.0003 * w
+    g = (1 - sig(w @ feats(f))) * (w[1] + w[2] * f / 5)
+    a += 0.005 * (g * z).mean(); b += 0.005 * g.mean()
+    if step > 10000: history.append((abs(a), b, sig(w @ feats(real(500))).mean()))
+A, B, D = np.mean(history, 0)
+print(f"real data: 4.00 ± 1.25 | fakes: {B:.2f} ± {A:.2f} | detective says 'real': {D:.0%}")
+```
+
+```text
+real data: 4.00 ± 1.25 | fakes: 4.00 ± 1.25 | detective says 'real': 50%
+```
+
+</Recipe>

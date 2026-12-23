@@ -1,0 +1,130 @@
+---
+title: "Optimisers: SGD, momentum, Adam"
+ask: "Same valley, three hikers. Who arrives first?"
+summary: "One only sees the slope. One has momentum. One adjusts the step for each direction."
+date: 2026-12-23
+remember:
+  - "Momentum averages gradients and rolls through small dips."
+  - "Adam scales each weight's step by its own gradient size."
+  - "Default: AdamW with warm-up and cosine decay."
+example: "After 60 steps plain descent is stuck in a dip at a loss of 0.56. Momentum and Adam have reached −0.22 and −0.21."
+source: "Momentum: Polyak (1964). Adam: Kingma and Ba (2015). AdamW: Loshchilov and Hutter (2019)."
+questions:
+  - q: "What is the difference between Adam and AdamW?"
+    a: "In Adam an L2 penalty goes through the gradient and is rescaled, so weights with large gradients decay less. AdamW shrinks all weights by the same factor."
+  - q: "Why warm up the learning rate?"
+    a: "At the start gradients are large and Adam's averages are unreliable. Small first steps prevent damage that is hard to undo."
+tough:
+  - kind: Maths
+    q: "With momentum $\\beta = 0.9$ and a **constant** gradient $g$, how large does the step become in the end? A colleague switches from plain SGD to momentum 0.9 and keeps the learning rate. The loss explodes. Why?\n\nHow many past gradients does the average roughly cover?"
+    hints:
+      - "$v = g + 0.9g + 0.81g + \\dots$"
+      - "Geometric series."
+      - "$\\frac{1}{1 - \\beta}$."
+    a: "$v \\to \\frac{g}{1 - 0.9} = 10g$. In a steady direction momentum steps are **ten times** larger. Keeping the learning rate means multiplying it by 10. Divide it by 10 when switching, or use the form $v \\leftarrow \\beta v + (1 - \\beta)g$.\n\nIt remembers about $\\frac{1}{1-\\beta} = 10$ steps. With 0.99 it is 100.\n\n**What a strong candidate adds:** in directions where the gradient flips sign each step, the sum becomes $\\frac{g}{1 + \\beta} \\approx 0.53g$: smaller. So momentum speeds up along the valley and damps the bouncing across it. For Adam, $\\beta_2 = 0.999$ means the size estimate looks back 1,000 steps, so after a sudden jump in gradient size its steps are wrong for a while."
+---
+
+<Story fig="deep/race">
+
+<Step do={{"n": 0, "lr": 0.3}}>
+
+### Ready
+
+A long narrow valley with small dips in its floor. All start at the same place.
+
+</Step>
+
+<Step do={{"n": 20, "lr": 0.3, "ms": 2000}}>
+
+### Plain
+
+Plain descent goes down fast, then crawls. In the first dip its slope is zero, so it **stops**.
+
+</Step>
+
+<Step do={{"n": 60, "lr": 0.3, "ms": 3500}}>
+
+### Momentum
+
+The gold one is a heavy ball. It keeps some of its speed and rolls **through** the dip. Adam also gives each direction its own step size.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Raise the learning rate. Who gets nervous first?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Adam divides by the usual size of the gradient. So its step is about the learning rate, **whatever the units**. That is why it works at once on almost anything. The price: for image networks, well-tuned SGD with momentum often ends in a slightly better place.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Momentum:** $\;v \leftarrow \beta v + g, \quad w \leftarrow w - \eta v$
+
+**Adam:**
+
+$$
+m \leftarrow \beta_1 m + (1 - \beta_1)g, \quad v \leftarrow \beta_2 v + (1 - \beta_2)g^2, \quad w \leftarrow w - \eta\,\frac{m/(1 - \beta_1^t)}{\sqrt{v/(1 - \beta_2^t)} + \epsilon}
+$$
+
+- **AdamW:** weight decay is applied directly to the weights, not through the gradient. The default for transformers.
+- **Batch size:** a larger one gives less noise. Rule of thumb: raise the learning rate with it.
+- **Schedule:** warm up for a few hundred steps, then a cosine down to near zero.
+- **Clip** the gradient's length, for example at 1.
+
+</Tools>
+
+<Terms>
+
+<Note term="Mini-batch">A few examples used for one step.</Note>
+<Note term="Epoch">One pass over all data.</Note>
+<Note term="Warm-up">Starting with small steps.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take a mini-batch and compute the gradient", "Update the running mean of the gradient (direction)", "Update the running mean of its square (size)", "Correct both for starting at zero", "Step = learning rate · mean / √square, plus weight decay", "?Loss explodes? | Yes: lower the learning rate, clip, warm up longer", "Next batch, following the schedule"]}>
+
+```python
+import numpy as np
+
+curvature = np.array([1.0, 1000.0])                  # one direction 1,000 times steeper
+grad = lambda w: curvature * w
+
+def run(rule, lr, steps=500):
+    w, m, v = np.array([1.0, 1.0]), np.zeros(2), np.zeros(2)
+    for t in range(1, steps + 1):
+        g = grad(w)
+        if rule == "sgd": w = w - lr * g
+        elif rule == "momentum": m = 0.95 * m + g; w = w - lr * m
+        else:
+            m, v = 0.9 * m + 0.1 * g, 0.999 * v + 0.001 * g**2
+            decay = 0.5 * (1 + np.cos(np.pi * t / steps))
+            w = w - lr * decay * (m / (1 - 0.9**t)) / (np.sqrt(v / (1 - 0.999**t)) + 1e-8)
+    return 0.5 * (curvature * w**2).sum()
+
+for rule, lr in (("sgd", 0.0019), ("momentum", 0.0019), ("adam", 0.02)):
+    print(f"{rule:8}: loss {run(rule, lr):.1e}")
+```
+
+```text
+sgd     : loss 7.5e-02
+momentum: loss 5.3e-09
+adam    : loss 9.4e-14
+```
+
+</Recipe>

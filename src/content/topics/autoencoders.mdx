@@ -1,0 +1,126 @@
+---
+title: "Autoencoders and VAEs"
+ask: "How few numbers describe a face?"
+summary: "Squeeze it through a narrow door, and learn to unfold it on the other side."
+date: 2026-12-23
+remember:
+  - "Encode into few numbers, decode, compare with the original."
+  - "The KL term makes the space smooth and without gaps."
+  - "Reparametrisation lets gradients pass through sampling."
+example: "Two knobs change a whole drawn face: its width and eyes, and its smile."
+source: "The variational autoencoder: Kingma and Welling (2013)."
+questions:
+  - q: "Why are VAE pictures often blurry?"
+    a: "When several pictures fit the same code, squared error is lowest for their average, and an average of sharp pictures is blurry."
+  - q: "What is the reparametrisation trick for?"
+    a: "You cannot differentiate through drawing a random number. Writing z = μ + σ·ε moves the chance into ε, so μ and σ get gradients."
+tough:
+  - kind: Case
+    q: "You train an autoencoder on **healthy** machine sounds. A large copying error should mean a fault. In tests it finds loud faults, but it copies one serious fault, a slow **periodic knocking**, almost perfectly.\n\nHow can it copy what it has never seen? What do you try?"
+    hints:
+      - "What did it learn: these sounds, or how to copy in general?"
+      - "How large is the bottleneck?"
+      - "Is the error averaged over the whole clip?"
+    a: "With a wide bottleneck it learned a general way to **copy**, not what healthy sounds are. A soft periodic pattern is simple, so it passes easily. And averaged over a clip of 10 seconds, short errors at each knock vanish.\n\n**Try:**\n1. **Narrow** the bottleneck, or use a VAE and add the KL part to the score: \"is this code usual?\"\n2. **Predict instead of copying:** hide the next half second and guess it from what came before. Knocking is then a surprise.\n3. Look at the **largest** error in short windows and in each frequency band, not at the average.\n4. Give it the right view: the spectrum of the envelope shows a knocking period directly. That is standard for bearings.\n\n**What a strong candidate adds:** collect every real fault, even 20, and keep them only for **testing**. Without them you are choosing settings blind. And compare with the simple rule \"energy in the band around the bearing frequency\". It is often hard to beat, and the technician understands it."
+---
+
+<Story fig="deep/latent">
+
+<Step do={{"a": 0, "b": 0, "kl": "yes (VAE)"}}>
+
+### Two numbers
+
+An **encoder** turns the picture into two numbers, a point on the left. A **decoder** draws the picture from them. Both learn by comparing copy and original.
+
+</Step>
+
+<Step do={{"a": 1.4, "b": 1.4, "kl": "yes (VAE)"}}>
+
+### Turn a knob
+
+Move the point and the face changes **smoothly**. The network has found what varies between faces.
+
+</Step>
+
+<Step do={{"a": 0, "b": 0, "kl": "no (plain autoencoder)"}}>
+
+### Without order
+
+A plain autoencoder puts its faces anywhere, with holes between them. In a hole, the decoder has never been. It draws nonsense.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Walk through the space, with and without order.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A plain autoencoder is a good **compressor** but a bad **inventor**. The VAE forces the codes into one round, gap-free cloud. Then any random point gives something sensible. Latent diffusion models, which paint most AI pictures, work inside exactly such a space, because it is much smaller than the pixels.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+L = \underbrace{\lVert x - \hat x \rVert^2}_{\text{good copy}} + \beta\,\underbrace{KL\bigl(q(z \mid x)\,\|\,N(0, I)\bigr)}_{\text{orderly codes}}
+$$
+
+- The encoder returns a mean and a spread. **Reparametrisation:** $z = \mu + \sigma\epsilon$, so gradients can pass through the chance.
+- $KL = \frac{1}{2}\sum(\mu^2 + \sigma^2 - \ln\sigma^2 - 1)$
+- A **linear** autoencoder finds the same space as PCA.
+- **Denoising** autoencoder: repair damaged inputs. **Masked** autoencoder: fill in hidden patches.
+- **VQ-VAE:** codes from a fixed list, so a picture becomes tokens.
+- **Uses:** compression, anomaly detection (large copying error), pretraining.
+
+</Tools>
+
+<Terms>
+
+<Note term="Latent space">The space of the short codes.</Note>
+<Note term="Bottleneck">The narrow layer in the middle.</Note>
+<Note term="Posterior collapse">The decoder ignores the code.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Encoder: from the picture to a mean and a spread", "Draw ε and compute the code z = μ + σ·ε", "Decoder: from the code back to a picture", "Loss = copying error + KL", "Backpropagate through both", "?Finished training? | No: next batch", "To create: draw z from a normal distribution and decode it"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+t = rng.uniform(0, 1, (2000, 2))                        # two hidden causes
+mix = rng.normal(size=(2, 30))
+X = np.tanh(t @ mix) + rng.normal(0, 0.02, (2000, 30)); X -= X.mean(0)
+
+def autoencoder(k, steps=3000):                         # linear, trained by gradient descent
+    E, D = rng.normal(0, .1, (30, k)), rng.normal(0, .1, (k, 30))
+    for _ in range(steps):
+        Z = X @ E; R = Z @ D - X
+        E, D = E - 0.05 * X.T @ R @ D.T / 2000, D - 0.05 * Z.T @ R / 2000
+    return ((X @ E @ D - X) ** 2).sum() / (X**2).sum()
+
+s = np.linalg.svd(X, compute_uv=False) ** 2
+for k in (1, 2, 3):
+    print(f"{k} numbers: lost {autoencoder(k):.2%} | PCA loses {1 - s[:k].sum() / s.sum():.2%}")
+```
+
+```text
+1 numbers: lost 24.60% | PCA loses 24.59%
+2 numbers: lost 2.45% | PCA loses 2.45%
+3 numbers: lost 1.81% | PCA loses 1.18%
+```
+
+</Recipe>

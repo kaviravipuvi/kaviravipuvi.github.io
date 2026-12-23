@@ -1,0 +1,164 @@
+---
+title: "The transformer"
+ask: "What is inside ChatGPT?"
+summary: "One simple block, repeated many times. Words talk, then each word thinks."
+date: 2026-12-23
+remember:
+  - "A block is attention plus a feed-forward network, each with a shortcut and a norm."
+  - "Attention mixes between words, the FFN works on each word."
+  - "About 12·L·d² parameters."
+example: "12 blocks with a width of 768 give about 123 million numbers to learn, the size of GPT-2 small."
+source: "Vaswani and others (2017)."
+questions:
+  - q: "Where do most parameters of a transformer sit?"
+    a: "In the feed-forward networks, about two thirds. Attention has about a third, embeddings a small share in large models."
+  - q: "Why can a transformer be trained in parallel, unlike an RNN?"
+    a: "All positions are computed at once. With the causal mask, one pass gives a prediction and a loss for every position."
+tough:
+  - kind: Maths
+    q: "A model has $L = 32$ blocks, width $d = 4096$, and a vocabulary of 32,000.\n\nEstimate the number of parameters, the memory at 16 bits, and the memory needed to **train** it with Adam. Does training fit on a GPU with 80 GB?"
+    hints:
+      - "$12Ld^2$."
+      - "Two bytes per number."
+      - "Adam keeps two extra numbers for each weight, usually in 32 bits. And there is the gradient."
+    a: "$12 \\times 32 \\times 4096^2 = 6.44$ billion, plus $2 \\times 32000 \\times 4096 = 0.26$ billion: about **6.7 billion**. That is Llama 2 7B (6.7 with its slightly different FFN).\n\nAt 16 bits: **13.4 GB**. It fits easily for *use*.\n\n**Training** in mixed precision, per weight: 4 bytes master copy + 4 + 4 for Adam + 2 for the working copy + 2 for the gradient = 16 bytes: **107 GB**, before any activations. It does **not** fit on 80 GB.\n\n**What a strong candidate adds:** options: spread the optimiser over several GPUs (ZeRO, FSDP), 8-bit Adam, gradient checkpointing for the activations, or train only a LoRA: about 0.2% of the weights, so the optimiser needs 0.2 GB and it fits even on 24 GB with the base model in 4 bits."
+---
+
+<Story fig="llm/stack">
+
+<Step do={{"k": 0, "L": 12, "d": 768}}>
+
+### Words become lists
+
+Each token becomes 768 numbers, with its position.
+
+</Step>
+
+<Step do={{"k": 1, "L": 12, "d": 768}}>
+
+### The words talk
+
+**Attention:** every word collects what it needs from the others.
+
+</Step>
+
+<Step do={{"k": 2, "L": 12, "d": 768}}>
+
+### Keep what you had
+
+The result is **added** to the word, not put in its place. The red line is the shortcut.
+
+</Step>
+
+<Step do={{"k": 3, "L": 12, "d": 768}}>
+
+### Each word thinks alone
+
+A small network, the same for each word. Two thirds of all numbers sit here, and much of the **knowledge**.
+
+</Step>
+
+<Step do={{"k": 5, "L": 12, "d": 768}}>
+
+### Repeat
+
+Stack the block 12 times, or 80. That is all there is.
+
+</Step>
+
+<Step do={{"k": 6, "L": 96, "d": 12288, "ms": 1500}}>
+
+### The next word
+
+The last list becomes chances for the next word. With 96 blocks and a width of 12,288 you get about 175 billion numbers: GPT-3.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Double the width and see what happens to the size. Then double the number of blocks.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Picture a **river** that flows from bottom to top, one lane for each word. Each block reads from the river and adds a note. Nothing is erased. Attention moves notes between lanes, the small networks work within a lane. This picture, the *residual stream*, explains more than any formula.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+x \leftarrow x + \mathrm{Attention}(\mathrm{Norm}(x)), \qquad x \leftarrow x + \mathrm{FFN}(\mathrm{Norm}(x))
+$$
+
+- **FFN:** $W_2\,\phi(W_1 x)$ with an inner width of $4d$, or SwiGLU with about $\frac{8}{3}d$.
+- **Size:** about $12 L d^2$ (attention $4d^2$, FFN $8d^2$ per block) plus vocabulary × $d$.
+- **Work** for $n$ words: $O(n^2 d)$ for attention, $O(n d^2)$ for the FFN.
+
+| Family | Sees | Good for |
+|---|---|---|
+| Encoder (BERT) | Both directions | Sorting, search, embeddings |
+| Decoder (GPT, Llama) | Only backwards | Writing |
+| Encoder-decoder (T5) | Reads, then writes | Translation, summaries |
+
+- **Modern changes since 2017:** norm before the layer, RMSNorm, RoPE, SwiGLU, grouped-query attention, no bias terms, often experts instead of one FFN.
+
+</Tools>
+
+<Terms>
+
+<Note term="Residual stream">The running sum that all blocks read and write.</Note>
+<Note term="Feed-forward network">The part where each word is processed alone.</Note>
+<Note term="Unembedding">From the last list back to words.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the text into tokens and look up their vectors", "Normalise, attend, add", "Normalise, feed-forward, add", "?All blocks done? | No: go back to step 2", "Normalise once more, compare with every word in the vocabulary, softmax", "Training: compare with the true next word. Writing: pick one and append it."]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+norm = lambda x: x / np.sqrt((x**2).mean(-1, keepdims=True) + 1e-6)
+
+class Block:
+    def __init__(s, d, h):
+        s.h = h; s.A = rng.normal(0, .02, (4, d, d)); s.W1 = rng.normal(0, .02, (d, 4 * d)); s.W2 = rng.normal(0, .02, (4 * d, d))
+    def __call__(s, x):
+        n, d = x.shape; z = norm(x)
+        q, k, v = (((z @ s.A[i]).reshape(n, s.h, -1)).transpose(1, 0, 2) for i in range(3))
+        a = q @ k.transpose(0, 2, 1) / np.sqrt(d / s.h) + np.triu(np.full((n, n), -np.inf), 1)
+        x = x + (softmax(a) @ v).transpose(1, 0, 2).reshape(n, d) @ s.A[3]      # words talk
+        return x + np.maximum(norm(x) @ s.W1, 0) @ s.W2                          # each word thinks
+
+vocab, d, L = 1000, 64, 4
+E, P, blocks = rng.normal(0, .02, (vocab, d)), rng.normal(0, .02, (128, d)), [Block(d, 4) for _ in range(L)]
+def model(tokens):
+    x = E[tokens] + P[:len(tokens)]
+    for b in blocks: x = b(x)
+    return softmax(norm(x) @ E.T)                                                # chances for the next word
+
+p = model(np.array([5, 42, 7, 300]))
+print("output:", p.shape, "| parameters:", E.size + P.size + sum(b.A.size + b.W1.size + b.W2.size for b in blocks))
+gpt2 = 12 * 12 * 768**2 + 50257 * 768 + 1024 * 768
+print(f"GPT-2 small by the rule of thumb: {gpt2 / 1e6:.0f} million (official 124)")
+```
+
+```text
+output: (4, 1000) | parameters: 268800
+GPT-2 small by the rule of thumb: 124 million (official 124)
+```
+
+</Recipe>

@@ -1,0 +1,139 @@
+---
+title: "Quantisation and compression"
+ask: "Can a weight do with 16 values instead of 65,536?"
+summary: "Mostly yes. What breaks it is one giant among them."
+date: 2026-12-23
+remember:
+  - "Fewer bits per weight: less memory and faster reading."
+  - "Outliers ruin a shared scale, so use one per group."
+  - "Always test on your own task. Averages hide damage."
+example: "7 billion weights: 14 GB at 16 bits, 3.5 GB at 4 bits. The rounding error is 14.7% of a typical weight."
+source: "LLM.int8: Dettmers and others (2022), GPTQ: Frantar and others (2022), AWQ: Lin and others (2023)."
+questions:
+  - q: "Why does a 4-bit model also generate faster?"
+    a: "Generating each token requires reading all weights from memory, and that is the bottleneck. A quarter of the bytes means up to four times the speed."
+  - q: "What is distillation?"
+    a: "Training a small model on the output probabilities of a large one. These carry more information than plain right answers, such as which wrong answers are nearly right."
+tough:
+  - kind: Case
+    q: "A 4-bit version of your model scores **0.3 points lower** on the usual benchmarks. You ship it. A week later the **Hindi** users complain, and the JSON output breaks in 3% of cases instead of 0.1%.\n\nHow could the benchmarks miss it? What do you do now, and next time?"
+    hints:
+      - "What does an average over questions in English show?"
+      - "Which tokens are \"almost certain\" in JSON, and how many are there in one answer?"
+      - "Rare languages: how strongly is the model's knowledge of them anchored?"
+    a: "**Averages hide the edges.** Rounding adds a little noise everywhere. Where the model was sure, nothing changes. Where it was unsure, answers flip. Hindi is rarer in training, so its margins are smaller.\n\n**JSON:** an answer needs perhaps 300 tokens that are *all* right. If the chance of a slip rises from 0.0003% to 0.01% per token, whole answers fail in 3% instead of 0.1%. A multiple-choice benchmark looks at **one** token.\n\n**Now:** switch back for affected users. Use constrained decoding, so that broken JSON is impossible. Calibrate again with Hindi and JSON in the calibration texts: many methods protect only what they saw there. Keep the most sensitive layers at 8 bits.\n\n**Next time:** a test set by user group and by task, with long answers. Compare the two models **answer by answer**: what share *changed*? 0.3 points on average can mean that 8% got better and 8.3% got worse.\n\n**What a strong candidate adds:** send 1% of real traffic to both versions silently and compare, before anyone notices."
+---
+
+<Story fig="llm/bits">
+
+<Step do={{"b": 8, "o": 1, "per": "one for all"}}>
+
+### Eight bits
+
+The gold marks are the values we can store. 256 of them: you cannot see the difference.
+
+</Step>
+
+<Step do={{"b": 4, "o": 1, "per": "one for all"}}>
+
+### Four bits
+
+Only 16 marks. Each weight moves to the nearest one. A quarter of the memory, and the model hardly notices.
+
+</Step>
+
+<Step do={{"b": 4, "o": 12, "per": "one for all"}}>
+
+### One giant weight
+
+A single weight of 12 stretches the ruler. Now nearly all others fall onto the **same mark**: zero.
+
+</Step>
+
+<Step do={{"b": 4, "o": 12, "per": "one per group"}}>
+
+### A ruler for each group
+
+Give each small group its own scale. The giant only hurts its own group.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Go down to 2 bits. Where does it hurt?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Why does it help **speed**, not only memory? Because writing text means reading all weights from memory again for every word. Four times smaller, up to four times faster. Rounding errors are random and mostly cancel in sums over thousands of weights. The rare giants do not cancel, so all good methods are about protecting them.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+q = \mathrm{round}\!\left(\frac{w}{s}\right), \quad \hat w = s\,q, \quad s = \frac{\max\lvert w\rvert}{2^{b-1} - 1}
+$$
+
+| Way | Idea |
+|---|---|
+| Per group | One scale for every 32 to 128 weights |
+| GPTQ | Round one weight, let the others make up for it |
+| AWQ | Protect the weights that see large inputs |
+| QAT | Pretend to round already during training |
+| KV cache at 4 to 8 bits | Longer chats |
+
+- **Other ways to shrink:** *distillation* (a small model imitates the chances of a large one), *pruning* (remove weights, heads or layers).
+- **Formats:** FP16, BF16 (same range as FP32), FP8, INT8, INT4, GGUF for laptops.
+- **Rule of thumb:** a larger model at 4 bits beats a smaller one at 16 bits in the same memory.
+
+</Tools>
+
+<Terms>
+
+<Note term="Scale">The step between two storable values.</Note>
+<Note term="Outlier">A weight or activation far larger than the rest.</Note>
+<Note term="Distillation">Learning from the soft answers of a bigger model.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Collect a few hundred typical texts for calibration", "Split each weight matrix into small groups", "For each group: scale = largest value / steps", "Round every weight to the nearest step", "?Do important inputs come out wrong? | Yes: protect those weights (AWQ) or correct the others (GPTQ)", "Compare on your own test questions, not only on perplexity"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+W = rng.normal(0, 0.02, (512, 512)); W[rng.random(W.shape) < 0.0005] *= 40        # a few giants
+x = rng.normal(size=(1000, 512))
+
+def quantise(W, bits, group):
+    V = W.reshape(-1, group) if group else W.reshape(1, -1)
+    s = abs(V).max(1, keepdims=True) / (2 ** (bits - 1) - 1)
+    return (np.round(V / s) * s).reshape(W.shape)
+
+y = x @ W
+for bits, group, name in ((8, 0, "one scale"), (4, 0, "one scale"), (4, 32, "scale per 32")):
+    e = np.linalg.norm(x @ quantise(W, bits, group) - y) / np.linalg.norm(y)
+    print(f"{bits} bits, {name:12}: output error {e:.1%}")
+print("7 billion weights at 4 bits plus a 16-bit scale per 32:", round(7e9 * (4 + 16 / 32) / 8 / 1e9, 1), "GB")
+```
+
+```text
+8 bits, one scale   : output error 19.9%
+4 bits, one scale   : output error 70.7%
+4 bits, scale per 32: output error 10.1%
+7 billion weights at 4 bits plus a 16-bit scale per 32: 3.9 GB
+```
+
+</Recipe>

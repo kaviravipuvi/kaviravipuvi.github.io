@@ -1,0 +1,132 @@
+---
+title: "Physics-informed neural networks"
+ask: "Can three measurements be enough?"
+summary: "Yes, if you also know the law. Then the law is worth more than data."
+date: 2026-12-23
+remember:
+  - "The loss contains the differential equation itself."
+  - "No mesh and few data, but slow and hard to balance."
+  - "Best for inverse problems and scattered measurements."
+example: "Three temperature readings in the first 2.2 minutes. With the cooling law, the network is right for all 10 minutes."
+source: "Raissi, Perdikaris and Karniadakis (2019)."
+questions:
+  - q: "When would you not use a PINN?"
+    a: "For a well-known equation on a fixed shape. A finite element solver is faster, more exact and comes with error estimates."
+  - q: "How does a PINN find an unknown constant?"
+    a: "The constant is a trainable parameter in the law's residual. It is learned together with the network by fitting data and law at once."
+tough:
+  - kind: Case
+    q: "A team wants to replace a finite element solver with a PINN for the **temperature in a battery pack**. The solver takes 20 minutes per design. The PINN takes **5 hours to train**, for a single design.\n\nIs this a good idea? What would you propose for 2,000 designs? And where *would* a PINN help here?"
+    hints:
+      - "What does one trained PINN know about the next design?"
+      - "Which method learns from many solved designs?"
+      - "Which quantities in a real battery are unknown?"
+    a: "**No.** A PINN solves *one* case, 15 times slower and less exactly.\n\n**For 2,000 designs:** run the solver on 200 to 400 well-spread designs (one weekend on a small cluster) and train a **surrogate** on them: a neural operator, a MeshGraphNet, or a Gaussian process if the design has only about 10 numbers. It then answers in milliseconds. Check the best 20 candidates with the real solver.\n\n**Where a PINN helps:** the *inverse* problem. A real pack has 8 temperature sensors, and you want the heat produced in each cell and the contact resistance, which nobody can measure. Data, law and unknowns in one loss.\n\n**What a strong candidate adds:** count the whole cost: 300 runs × 20 minutes = 100 hours of computing. Below about 500 needed designs, just run the solver. And reduced-order models (project the solver onto a few modes) are a boring, fast and trustworthy alternative with error bounds."
+---
+
+<Story fig="deep/collocate">
+
+<Step do={{"n": 100, "phys": "no", "ms": 2000}}>
+
+### Only three points
+
+The network passes through all three measurements. After them it does what it likes, and that is **nonsense**.
+
+</Step>
+
+<Step do={{"n": 0, "phys": "yes"}}>
+
+### Tell it the law
+
+Newton's law: $\frac{dT}{dt} = -k(T - 20)$. The gold points are places where we **check the law**, without any measurement.
+
+</Step>
+
+<Step do={{"n": 100, "phys": "yes", "ms": 2500}}>
+
+### Now train
+
+It must fit the points **and** obey the law everywhere. Only one curve does both.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Train step by step, with and without the physics.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+A network can be differentiated **exactly** with respect to its input. So you can ask it: "what is your slope here?" and compare with the law. No mesh, no time steps. The law acts like an endless supply of free training data. This shines for **inverse** problems: when you have data but do not know a constant in the law.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+L = \underbrace{\frac{1}{N_d}\sum \lvert u_\theta(x_i) - u_i \rvert^2}_{\text{data}} + \lambda\,\underbrace{\frac{1}{N_f}\sum \lvert \mathcal{N}[u_\theta](x_j) \rvert^2}_{\text{law}} + \text{(edges, start)}
+$$
+
+- **Forward problem:** law known, find the solution. An ordinary solver is usually **faster and more exact**.
+- **Inverse problem:** find $k$ too. Make it a learnable number. Here PINNs are strong.
+- **Trouble:** balancing the terms, sharp fronts, fast waves, long times. Each new geometry needs new training.
+- **Helps:** build the edges into the network, Fourier features, more points where the error is large, growing the time window.
+
+</Tools>
+
+<Terms>
+
+<Note term="Collocation point">A place where the law is checked.</Note>
+<Note term="Residual">How far the law is violated.</Note>
+<Note term="Automatic differentiation">Exact slopes of a program.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Build a network that maps place and time to the quantity", "Pick points: with measurements, on the edges, and anywhere inside", "Compute the network's derivatives at the inside points", "Loss = data error + law violation + edge error", "?Does one term dominate? | Yes: change the weights", "Step with Adam, later L-BFGS, and draw new points"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+t_data = np.array([0, 1.0, 2.2]); T_data = 20 + 60 * np.exp(-0.45 * t_data)
+t_law = np.linspace(0, 10, 60)
+
+# One hidden layer with fixed random features: the output weights solve a linear problem
+w, b = rng.normal(0, 0.7, 80), rng.uniform(-3, 3, 80)
+phi = lambda t: np.tanh(np.outer(t, w) + b)
+dphi = lambda t: (1 - phi(t) ** 2) * w
+
+def fit(k, law):
+    rows, rhs = [phi(t_data) * 10], [(T_data - 20) * 10]
+    if law: rows.append(dphi(t_law) + k * phi(t_law)); rhs.append(np.zeros(60))     # u' + k·u = 0
+    A, y = np.vstack(rows), np.concatenate(rhs)
+    c = np.linalg.solve(A.T @ A + 1e-6 * np.eye(80), A.T @ y)
+    return c, ((A @ c - y) ** 2).sum()
+
+truth = lambda t: 20 + 60 * np.exp(-0.45 * t)
+for law in (False, True):
+    c, _ = fit(0.45, law)
+    print(f"law {law!s:5}: at 8 minutes {20 + (phi(np.array([8.0])) @ c)[0]:.1f} °C, true {truth(8.0):.1f} °C")
+
+ks = np.linspace(0.1, 1.0, 181)                       # now pretend that k is unknown
+print("found k =", ks[np.argmin([fit(k, True)[1] for k in ks])].round(3), "(true 0.45)")
+```
+
+```text
+law False: at 8 minutes 10.0 °C, true 21.6 °C
+law True : at 8 minutes 21.6 °C, true 21.6 °C
+found k = 0.45 (true 0.45)
+```
+
+</Recipe>

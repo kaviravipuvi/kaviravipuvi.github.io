@@ -1,0 +1,164 @@
+---
+title: "Sparse attention: windows, strides, coarse and fine"
+ask: "Must every word look at every other word?"
+summary: "No. Read the last page word by word, the earlier chapters as summaries, and open only the two that matter."
+date: 2026-12-23
+remember:
+  - "Most attention weights are close to zero, so skip them."
+  - "Fixed patterns are simple, learned ones choose by content."
+  - "Coarse to fine: summaries choose blocks, then read those in detail."
+example: "With 100,000 words, full attention compares 5 billion pairs in every layer."
+source: "Sparse Transformer: Child and others (2019). Longformer, BigBird (2020). Native Sparse Attention: DeepSeek (2025)."
+questions:
+  - q: "How can a sliding window pass on distant information?"
+    a: "Through layers. With window w, a word reaches L·w words back after L layers. In practice such information fades, so some full or global attention is mixed in."
+  - q: "Why must sparse attention be hardware-friendly?"
+    a: "GPUs are fast on contiguous blocks. Scattered entries need irregular memory access, which can cost more time than the skipped work saves."
+tough:
+  - kind: Case
+    q: "You must answer questions about **contracts of 300,000 tokens**. Model A uses a sliding window of 4,096 in all 48 layers. Model B has full attention in every sixth layer. Both claim \"supports 1 million tokens\".\n\nWhat do you expect? How do you test it, and what do you do if both fail?"
+    hints:
+      - "How far back can A reach in theory? And in practice?"
+      - "What does \"supports\" mean?"
+      - "Is attention the only tool?"
+    a: "**A:** in theory it reaches $48 \\times 4096 \\approx 197{,}000$ tokens back, not 300,000. In practice much less: at each hand-over the information competes with everything else, and exact numbers fade after two or three.\n\n**B:** any word can look directly at any other in 8 of the 48 layers. It has a real chance.\n\n\"Supports\" only means **it does not crash**.\n\n**Test:**\n- Hide a clause at 5%, 25%, 50%, 75% and 95% of the contract, and ask for it.\n- Then harder: questions that need *two* clauses, and definitions at the start that change a clause at the end.\n- With distractors: a similar clause that has been cancelled.\n- Plot the score against the length.\n\n**If both fail:** split the contract by clauses, build an index, retrieve the ten relevant ones *plus* the definitions they refer to, and give the model 10,000 tokens instead of 300,000. Cheaper, and you can show the source.\n\n**What a strong candidate adds:** the price: 300,000 tokens for each question adds up. With prefix caching the contract is read once and asked many times, which can turn the economics around."
+---
+
+<Story fig="llm/pattern">
+
+<Step do={{"p": "full (causal)"}}>
+
+### Everything
+
+Each row is a word looking back. Every square costs work. Double the text, **four times** the work.
+
+</Step>
+
+<Step do={{"p": "sliding window"}}>
+
+### Only the last few
+
+Cheap and simple. News from further back must travel through many layers, a window at a time.
+
+</Step>
+
+<Step do={{"p": "dilated (strided)"}}>
+
+### Every fourth word
+
+Reaches far, but with gaps.
+
+</Step>
+
+<Step do={{"p": "window + global words"}}>
+
+### A few words for all
+
+Some words may see everything and be seen by all: a **relay station**. Good for the question at the start of a long text.
+
+</Step>
+
+<Step do={{"p": "coarse blocks (compressed)"}}>
+
+### Coarse
+
+Near words one by one. Far away, one **summary for each block** of four.
+
+</Step>
+
+<Step do={{"p": "coarse to fine (NSA)"}}>
+
+### Coarse to fine
+
+First look at the summaries. Then open the few blocks that seem to matter and read them **word by word**. This is how you read a book.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which pattern would you choose for a computer program? For a novel?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Nearly all attention weights are almost zero anyway. The hard part is knowing **which ones, beforehand**. Fixed patterns guess. Learned ones look at a cheap summary first. The second hurdle is the hardware: chips love solid blocks and hate scattered squares, so every good method selects **whole blocks**.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Pattern | Work for $n$ words | Used in |
+|---|---|---|
+| Full | $n^2$ | Most models |
+| Sliding window $w$ | $n w$ | Mistral, some layers of Gemma |
+| Strided, dilated | $n\sqrt n$ | Sparse Transformer |
+| Window + global | $n(w + g)$ | Longformer |
+| Window + global + random | $n(w + g + r)$ | BigBird |
+| Axial | rows, then columns | Images, protein tables |
+| Learned: compress, select, window | about $n(n/b + k b + w)$ | NSA |
+| Learned: pick the top $k$ words | small index + $n k$ | DeepSeek Sparse Attention (V3.2) |
+
+**Native Sparse Attention**, three paths with a learned mixture:
+
+1. **Compressed** (coarse): one key and value for each block.
+2. **Selected** (fine): the best blocks by the coarse score, in full detail.
+3. **Sliding window:** the nearest words.
+
+- **Alternate:** many models use a window in most layers and full attention in every fourth to sixth.
+
+</Tools>
+
+<Terms>
+
+<Note term="Coarse-grained">One summary stands for a block of words.</Note>
+<Note term="Fine-grained">Each word by itself.</Note>
+<Note term="Global token">A word everyone may see.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the earlier text into blocks", "Make a summary key and value for each block", "Compare the query with the summaries (coarse)", "Open the best k blocks and attend to every word in them (fine)", "Attend to the nearest words (window)", "Mix the three results with learned weights", "?Is the text short? | Yes: use full attention, it is faster"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max()) / np.exp(a - a.max()).sum()
+n, d, block, top, window = 4096, 64, 32, 4, 64
+
+keys = rng.normal(size=(n, d)); values = rng.normal(size=(n, d))
+topic = rng.normal(size=d) * 1.2
+keys[1280:1312] += topic                                    # one paragraph is about the topic
+q = topic * 1.2                                             # and the last word asks about it
+
+def attend(idx): return softmax(keys[idx] @ q / np.sqrt(d)) @ values[idx]
+full = attend(np.arange(n))
+
+coarse = keys.reshape(-1, block, d).mean(1) @ q             # one score per block
+best = np.argsort(-coarse)[:top]
+fine = np.concatenate([np.arange(b * block, (b + 1) * block) for b in best])
+near = np.arange(n - window, n)
+
+similar = lambda a: a @ full / np.linalg.norm(a) / np.linalg.norm(full)
+for name, idx in (("window only", near), ("coarse to fine", np.union1d(fine, near))):
+    print(f"{name:15}: looks at {len(idx):>3} of {n} words, similarity to full attention {similar(attend(idx)):.2f}")
+print("blocks opened:", sorted(best.tolist()), "(the topic is in block 40)")
+```
+
+```text
+window only    : looks at  64 of 4096 words, similarity to full attention 0.02
+coarse to fine : looks at 192 of 4096 words, similarity to full attention 1.00
+blocks opened: [40, 47, 106, 122] (the topic is in block 40)
+```
+
+</Recipe>

@@ -1,0 +1,140 @@
+---
+title: "Decoding and sampling"
+ask: "Why does the same question get different answers?"
+summary: "The model gives chances. A small dice game picks the word."
+date: 2026-12-23
+remember:
+  - "Temperature sharpens or flattens the chances."
+  - "Top-p cuts the long tail of unlikely words."
+  - "Use low temperature for facts, higher for ideas."
+example: "\"The cat sat on the ...\". At temperature 0.2 it is nearly always \"mat\". At 2.5 even the moon gets a chance."
+questions:
+  - q: "What do temperature 0 and temperature 1 mean?"
+    a: "0 always takes the most likely word. 1 samples from the model's own probabilities."
+  - q: "Why does beam search work for translation but not for stories?"
+    a: "Translation has a narrow set of right answers, so the most probable sequence is good. Open text needs variety, and the most probable sequence is bland and repetitive."
+tough:
+  - kind: Maths
+    q: "A model solves a maths problem with a chance of **60%** in one try. You ask 5 times and take the majority. Assume that wrong answers are all different, or all the same.\n\nHow good is the majority in the worst case? When does this trick make things *worse*?"
+    hints:
+      - "Worst case: all wrong answers agree. Then it is a coin with 60%."
+      - "$P(\\ge 3 \\text{ of } 5)$."
+      - "What if the chance is 40%?"
+    a: "**Worst case**, all wrong answers agree: $P(X \\ge 3)$ with $n = 5$, $p = 0.6$: $0.3456 + 0.2592 + 0.0778 =$ **68%**.\n\nIf wrong answers are all different, two right ones already win: $1 - 0.4^5 - 5 \\times 0.6 \\times 0.4^4 = $ **91%**. Reality lies in between.\n\n**Worse** when the *same* mistake is likelier than the right answer: at $p = 0.4$ in the worst case it drops to 32%. The model is then \"consistently wrong\", and the majority makes it look certain.\n\n**What a strong candidate adds:** the samples are not independent. They share the same model and the same misreading of the question. So 40 samples bring little more than 10. Better: if you can *check* an answer (run the code, insert the number), take the first that passes. Then even $p = 0.2$ gives $1 - 0.8^{20} = 99\\%$ in 20 tries."
+---
+
+<Story fig="llm/sample">
+
+<Step do={{"T": 1, "k": 8, "p": 1}}>
+
+### Chances for the next word
+
+The model never says one word. It gives **every** word a chance.
+
+</Step>
+
+<Step do={{"T": 0.2, "k": 8, "p": 1}}>
+
+### Cold
+
+Low temperature exaggerates the differences. Safe, precise, a bit dull. Good for code and facts.
+
+</Step>
+
+<Step do={{"T": 2.5, "k": 8, "p": 1}}>
+
+### Hot
+
+High temperature flattens them. Surprising, and soon nonsense.
+
+</Step>
+
+<Step do={{"T": 1, "k": 8, "p": 0.9}}>
+
+### Cut the tail
+
+**Top-p:** keep the most likely words until they add up to 90%, and drop the rest. In a real vocabulary of 100,000 words, the many tiny chances together would otherwise ruin a text.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Combine a higher temperature with a tight top-p.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Always taking the likeliest word sounds best and writes worst: it **runs in circles**. Human text is not the most probable text. It keeps surprising a little. So sampling is not a flaw of the model. It is what makes the text sound like a person.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+p_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}
+$$
+
+| Way | Idea | For |
+|---|---|---|
+| Greedy, $T \to 0$ | Always the top word | Extraction, tests |
+| Top-k | Only the $k$ best | Simple |
+| Top-p (nucleus) | The smallest set with mass $p$ | Good default: $T$ = 0.7, $p$ = 0.9 |
+| Min-p | Everything above a share of the best | Higher temperatures |
+| Beam search | Follow several texts at once | Translation, speech |
+| Self-consistency | Ask 20 times, take the majority | Maths |
+| Constrained | Only words that fit a grammar | JSON, SQL |
+
+- **Repetition penalty** lowers words that have already appeared.
+- Even at $T = 0$ results can differ: rounding depends on which requests share a batch.
+
+</Tools>
+
+<Terms>
+
+<Note term="Logit">The raw score of a word before softmax.</Note>
+<Note term="Nucleus">The smallest group of words that holds most of the chance.</Note>
+<Note term="Greedy">Taking the best word each time.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Get the scores for every word in the vocabulary", "Apply rules: forbid what breaks the format, penalise repetition", "Divide by the temperature and take the softmax", "Sort, keep the top k, then keep until p is reached", "Rescale the rest to 100% and draw one word", "?Is it the end token? | No: append it and go back to step 1"]}>
+
+```python
+import numpy as np
+
+def sample(logits, T=1.0, k=0, p=1.0, rng=np.random.default_rng(0)):
+    if T == 0: return int(np.argmax(logits))
+    z = logits / T; q = np.exp(z - z.max()); q /= q.sum()
+    order = np.argsort(-q)
+    keep = np.cumsum(q[order]) - q[order] < p               # stop once p is reached
+    if k: keep[k:] = False
+    ids = order[keep]
+    return int(rng.choice(ids, p=q[ids] / q[ids].sum()))
+
+# A vocabulary of 50,000: 20 sensible words, the rest very unlikely
+rng = np.random.default_rng(1)
+logits = np.r_[rng.normal(10.6, 0.7, 20), rng.normal(0, 1, 49980)]
+for name, a in (("plain sampling", {}), ("top-p 0.9", {"p": 0.9}), ("top-k 20", {"k": 20}), ("T = 1.5", {"T": 1.5})):
+    bad = np.mean([sample(logits, rng=rng, **a) >= 20 for _ in range(1000)])
+    print(f"{name:15}: {bad:5.1%} nonsense words -> a clean text of 50 words: {(1 - bad) ** 50:.0%}")
+```
+
+```text
+plain sampling :  8.7% nonsense words -> a clean text of 50 words: 1%
+top-p 0.9      :  0.0% nonsense words -> a clean text of 50 words: 100%
+top-k 20       :  0.0% nonsense words -> a clean text of 50 words: 100%
+T = 1.5        : 71.9% nonsense words -> a clean text of 50 words: 0%
+```
+
+</Recipe>

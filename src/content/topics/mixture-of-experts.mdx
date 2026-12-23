@@ -1,0 +1,136 @@
+---
+title: "Mixture of experts"
+ask: "How can a model be huge and cheap at once?"
+summary: "Hire many specialists, and wake only two for each word."
+date: 2026-12-23
+remember:
+  - "Only a few experts compute for each word."
+  - "Total size sets knowledge and memory, active size sets speed."
+  - "The router needs a balancing term."
+example: "With two of eight experts awake, a word uses 25% of the numbers. All eight must sit in memory."
+source: "Shazeer and others (2017), Switch Transformer (2021), Mixtral (2024)."
+questions:
+  - q: "Which part of the transformer does MoE replace?"
+    a: "The feed-forward network in each block. Attention is shared by all words."
+  - q: "When is a mixture of experts a poor choice?"
+    a: "On one small GPU, since all experts must fit in memory, or with tiny batches, where few words share an expert and the hardware sits idle."
+tough:
+  - kind: Case
+    q: "You can run either a **dense model with 70 billion** numbers or a **mixture with 140 billion in total and 20 billion active**. Both have the same quality. You have (a) a laptop-like machine for one user, (b) a server cluster with thousands of users.\n\nWhich one, where, and why? What does the router do to your batches?"
+    hints:
+      - "Which number sets memory? Which sets computing per word?"
+      - "Which of the two is scarce in each case?"
+      - "If 8 words go to 8 different experts, how well is each expert's matrix product used?"
+    a: "**(b) Cluster: the mixture.** With thousands of users, computing per word is what costs. 20 against 70 billion active is about 3.5 times cheaper. The extra memory for 140 billion is shared by everyone.\n\n**(a) One user:** memory is scarce. At 4 bits: 70 GB against 35 GB. If it does not fit, the mixture is out. If it *does* fit, for example in a machine with 128 GB of slow shared memory, the mixture is much **faster**, because only 20 billion numbers must be read for each word.\n\n**Batches:** the router scatters words. With 8 users and 64 experts, most experts get one word or none, so the chip works on tiny pieces. With thousands of words in flight each expert gets a proper batch. So a mixture gets better the bigger the operation.\n\n**What a strong candidate adds:** the slowest expert decides the speed of the step. Watch the *busiest* one, not the average. And your users' language or domain may use the experts very unevenly, so measure with your own traffic."
+---
+
+<Story fig="llm/experts">
+
+<Step do={{"w": "def", "k": 2}}>
+
+### A word arrives
+
+The **router** looks at the word and picks two of eight experts. Only these compute.
+
+</Step>
+
+<Step do={{"w": "Paris", "k": 2}}>
+
+### Another word
+
+Other experts.
+
+</Step>
+
+<Step do={{"w": "violin", "k": 2}}>
+
+### And another
+
+Nobody named these experts "music" or "code". They formed during training, and often they specialise in less tidy things, such as punctuation.
+
+</Step>
+
+<Step do={{"w": "∫", "k": 8}}>
+
+### Ask everybody
+
+Then you have an ordinary large layer, and pay for all of it.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Compare the words. Do some share an expert?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Two kinds of size drift apart: how much the model **knows** (all numbers) and how much it **costs per word** (the active ones). DeepSeek-V3 has 671 billion numbers and uses 37 billion for a word. The price is memory, and a tricky router: if it falls in love with one expert, the others never learn.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+y = \sum_{i \in \text{top-}k} \frac{e^{g_i}}{\sum_{j \in \text{top-}k} e^{g_j}}\; E_i(x), \qquad g = W_r x
+$$
+
+- It replaces the **feed-forward** part. Attention stays as it is.
+- **Balance:** an extra loss that rewards even use, or a bias per expert that is nudged up or down.
+- **Fine-grained experts:** 64 or more small ones plus a shared one that is always awake (DeepSeek).
+- **Capacity:** each expert takes only so many words of a batch. The rest is dropped or passed on.
+- On several GPUs, words travel to their experts and back. That talk is the bottleneck.
+
+</Tools>
+
+<Terms>
+
+<Note term="Router">The small network that chooses experts.</Note>
+<Note term="Active parameters">Those used for one word.</Note>
+<Note term="Load balancing">Keeping all experts busy.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["The router scores all experts for this word", "Keep the best k, and turn their scores into weights", "Send the word to these experts", "Add their answers, weighted", "?Are some experts used far more than others? | Yes: raise the balancing term", "Next word"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+d, E, k = 32, 8, 2
+experts = rng.normal(0, d ** -0.5, (E, d, d)); R = rng.normal(0, 1, (d, E)); R[:, 0] *= 3     # expert 1 shouts
+
+def moe(x, bias):
+    g = x @ R + bias
+    top = np.argpartition(-g, k, axis=1)[:, :k]
+    w = softmax(np.take_along_axis(g, top, 1))
+    y = np.einsum("nk,nkd->nd", w, np.einsum("nd,nkdo->nko", x, experts[top]))
+    return y, np.bincount(top.ravel(), minlength=E) / top.size
+
+x, bias = rng.normal(size=(4000, d)), np.zeros(E)
+print("share of the work before:", moe(x, bias)[1].round(2))
+for _ in range(400):
+    bias -= 0.5 * (moe(x, bias)[1] - 1 / E) * E * 0.2       # nudge busy experts down
+print("after balancing:         ", moe(x, bias)[1].round(2))
+print(f"numbers used per word: {k / E:.0%}")
+```
+
+```text
+share of the work before: [0.21 0.1  0.1  0.12 0.11 0.13 0.1  0.12]
+after balancing:          [0.13 0.12 0.12 0.12 0.12 0.12 0.12 0.12]
+numbers used per word: 25%
+```
+
+</Recipe>

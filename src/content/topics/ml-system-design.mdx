@@ -1,0 +1,148 @@
+---
+title: "Designing a machine learning system"
+ask: "The model is 5% of the work. What is the rest?"
+summary: "Start from the decision and its price. Work backwards to the data, and forwards to the day it breaks."
+date: 2026-12-23
+remember:
+  - "Start from the decision, not from the model."
+  - "Simple baseline first, then prove every addition."
+  - "Plan monitoring, fallback and retraining before launch."
+example: "One GPU handles 50 requests a second one by one, and about 225 when it works on eight at a time."
+source: "Sculley and others, Hidden Technical Debt in Machine Learning Systems (2015)."
+questions:
+  - q: "How do you choose between batch and live prediction?"
+    a: "Batch if the answer can be computed beforehand and does not depend on what just happened. It is simpler and cheaper. Live if fresh information matters or the possible inputs are endless."
+  - q: "What is training-serving skew?"
+    a: "Features are computed differently in training and in production, so the model sees other inputs than it learned from. Share the code, and log what was served."
+tough:
+  - kind: Case
+    q: "Design a system that predicts **which machines in 40 factories will fail within 7 days**. There are 12,000 machines, sensors every minute, and about 300 failures a year. Technicians can check **50 machines a week**.\n\nGo through it in ten minutes. Where are the traps?"
+    hints:
+      - "How many positive examples are there? What are they worth?"
+      - "What does 50 checks a week tell you about the measure?"
+      - "What happens to the labels once you start repairing?"
+    a: "**Goal:** avoid downtime. A failure costs, say, ₹20 lakh, a needless check ₹5,000. So even a precision of 5% pays.\n\n**Measure:** of the 50 machines on the weekly list, how many would really have failed? (Precision and recall at 50.) Not AUC.\n\n**Baseline:** oldest first, or the technicians' own list.\n\n**Label:** \"fails within 7 days\", one row for each machine and week: 600,000 rows a year with 300 positives. Weeks just before a failure are alike, so there are only 300 *independent* events.\n\n**Model:** features per day (mean, trend, peaks, hours since repair), gradient boosting. Compare each machine with **its own** history and with its sisters. No deep network with 300 events.\n\n**Split:** by time, plus one test with whole factories left out.\n\n**Serving:** once a night is enough. A list with reasons: \"vibration up 40% in 9 days\".\n\n**Traps:**\n- *Repairs hide failures.* If you act on the list, those machines do not fail, and the next model learns that high vibration is harmless. Log every action, and leave a small random part unchecked where that is safe.\n- Sensors that stop sending may be the best signal.\n- A new machine type has no history.\n\n**What a strong candidate adds:** the launch depends on the technicians. If the first ten calls are wrong, nobody will look at the list again. So start with a precise short list, ask for their feedback on every visit, and use it as labels."
+---
+
+<Story fig="llm/batch">
+
+<Step do={{"r": 20, "b": 1}}>
+
+### Begin with the user
+
+How fast must the answer come? 100 milliseconds or tomorrow morning? This question decides the design more than the choice of model.
+
+</Step>
+
+<Step do={{"r": 45, "b": 1}}>
+
+### The rush hour
+
+The closer to the limit, the longer the queue. At 90% load people wait many times longer than at 50%.
+
+</Step>
+
+<Step do={{"r": 45, "b": 8}}>
+
+### Work in batches
+
+Eight together: each waits a bit for the others, but the machine gets far more done.
+
+</Step>
+
+<Step do={{"r": 20, "b": 32}}>
+
+### Too patient
+
+Now everyone waits for a full batch.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Find the best batch size for 90 requests a second.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+In an interview, and in life, the weakest answer starts with "I would use XGBoost". The strongest starts with "**What happens with the prediction? What does a mistake cost? What do they do today?**" Often the best first version is a simple rule plus logging, because it creates the data you need.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Eight questions, in this order:**
+
+1. **Goal:** which decision changes, and how is success measured in money?
+2. **Baseline:** what is done today? How good is it?
+3. **Framing:** input, output, label. When is the prediction made? When is the truth known?
+4. **Data:** where from, how much, how biased, may we use it?
+5. **Features and model:** simple first.
+6. **Offline test:** a split like reality. Then an online test with guardrails.
+7. **Serving:** batch or live, latency, cost, a fallback if it fails.
+8. **After launch:** monitoring, retraining, who gets the call at night?
+
+| Pattern | When |
+|---|---|
+| Batch, once a night | Offers, churn, reports |
+| Live, on request | Fraud, search, prices |
+| Streaming | Sensors, feeds |
+| On the device | Privacy, no network |
+
+- **Two stages** for recommendations: fetch 500 out of millions cheaply, then rank these carefully.
+- **Little's law:** requests in the system = arrival rate × time each spends there.
+
+</Tools>
+
+<Terms>
+
+<Note term="Latency">Time for one answer. Look at the slowest 1%, not the average.</Note>
+<Note term="Throughput">Answers per second.</Note>
+<Note term="Fallback">What happens when the model is not available.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write down the decision, who makes it, and what a mistake costs", "Measure how good today's way is", "?Would a perfect model be worth the effort? | No: stop here", "Define label, moment of prediction and a split like reality", "Ship the simplest thing that logs everything", "Improve the model offline, then test it online", "?Better, with no guardrail broken? | No: go back to step 6", "Monitor, retrain, and keep a way back"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def simulate(rate, batch, n=40000, wait=0.03):
+    """Requests arrive at random. The GPU takes up to `batch` at a time: 18 ms + 2.2 ms each."""
+    t = rng.exponential(1 / rate, n).cumsum(); free = 0.0; i = 0; out = []
+    while i < n:
+        start = max(free, t[i])
+        if batch > 1: start = max(free, min(t[i] + wait, t[min(i + batch - 1, n - 1)]))
+        j = i
+        while j < n and j - i < batch and t[j] <= start: j += 1
+        free = start + 0.018 + 0.0022 * (j - i)
+        out += list(free - t[i:j]); i = j
+        if free - t[min(i, n - 1)] > 5: return None
+    return np.percentile(out, [50, 99]) * 1000
+
+for rate, batch in ((20, 1), (45, 1), (45, 8), (150, 1), (150, 8)):
+    r = simulate(rate, batch)
+    print(f"{rate:>3} per second, batch {batch}:", "queue explodes" if r is None else f"median {r[0]:.0f} ms, slowest 1% {r[1]:.0f} ms")
+```
+
+```text
+ 20 per second, batch 1: median 20 ms, slowest 1% 72 ms
+ 45 per second, batch 1: median 93 ms, slowest 1% 533 ms
+ 45 per second, batch 8: median 50 ms, slowest 1% 59 ms
+150 per second, batch 1: queue explodes
+150 per second, batch 8: median 50 ms, slowest 1% 75 ms
+```
+
+</Recipe>

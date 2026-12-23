@@ -1,0 +1,141 @@
+---
+title: "Alignment: RLHF, DPO and reasoning training"
+ask: "How does a text predictor become helpful?"
+summary: "Show it which of two answers people like better. A hundred thousand times."
+date: 2026-12-23
+remember:
+  - "Learn from comparisons, not from fixed answers."
+  - "A KL penalty keeps the model close to its start."
+  - "Models optimise the measure. Check for flattery and tricks."
+example: "Pushed gently, the refund answer becomes likelier. Pushed hard, the model always says the same thing."
+source: "Christiano and others (2017), InstructGPT (2022), DPO: Rafailov and others (2023), DeepSeek-R1 (2025)."
+questions:
+  - q: "What is the advantage of DPO over RLHF with PPO?"
+    a: "No separate reward model and no reinforcement learning loop. It is a simple loss on preference pairs, so it is easier and more stable. PPO can be stronger when fresh samples are scored during training."
+  - q: "What is reward hacking? Give an example."
+    a: "The model finds ways to a high reward that miss the intention, for example longer answers because raters prefer length, or code that special-cases the tests."
+tough:
+  - kind: Maths
+    q: "Show that the best policy for $\\max_\\pi \\mathbb{E}_\\pi[r] - \\beta\\,KL(\\pi\\|\\pi_{\\text{ref}})$ is $\\pi^* \\propto \\pi_{\\text{ref}}\\,e^{r/\\beta}$.\n\nTwo answers have $\\pi_{\\text{ref}}$ of 1% and 99%. By how much must the reward of the first be higher so that both become equally likely, with $\\beta = 0.1$?"
+    hints:
+      - "Write $\\pi_{\\text{ref}}e^{r/\\beta} = Z\\pi^*$ and put $r$ into the objective."
+      - "You get $\\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$."
+      - "Then: $0.01\\,e^{\\Delta r/0.1} = 0.99$."
+    a: "With $r = \\beta\\ln\\frac{Z\\pi^*}{\\pi_{\\text{ref}}}$:\n\n$$\\mathbb{E}_\\pi[r] - \\beta\\,\\mathbb{E}_\\pi\\ln\\frac{\\pi}{\\pi_{\\text{ref}}} = \\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$$\n\nThe first part is constant and KL is at least 0, so the best is $\\pi = \\pi^*$.\n\n$\\Delta r = 0.1 \\times \\ln 99 =$ **0.46**.\n\n**What a strong candidate adds:** two consequences. (1) What the original model *never* says, $\\pi_{\\text{ref}} \\approx 0$, cannot be reached by this training, whatever the reward. You need examples first. (2) The exponential magnifies **errors** in the reward: an answer that the reward model overrates by 0.5 becomes 148 times likelier. The leash limits the damage, not the bias."
+---
+
+<Story fig="llm/prefer">
+
+<Step do={{"b": 0}}>
+
+### What the internet would say
+
+A freshly pretrained model continues text. An angry customer gets what forums usually reply.
+
+</Step>
+
+<Step do={{"b": 1}}>
+
+### A gentle push
+
+People compared pairs of answers. What they liked becomes likelier, what they disliked rarer.
+
+</Step>
+
+<Step do={{"b": 3.5}}>
+
+### Pushed too hard
+
+Now it always gives the same answer. And look: **flattery** has a positive score too. The model learns what people *like*, not what is true.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Where would you stop? The last number shows how far it has moved from the original.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Nobody can write down a formula for "a good answer". But anyone can say **which of two is better**. That is the whole idea. The danger is as old as school grades: when a measure becomes the target, it stops being a good measure (Goodhart). So the model is held on a leash to its old self.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**1. Instruction tuning:** imitate good answers.
+
+**2. Reward model** from pairs (Bradley-Terry): $\;P(A \succ B) = \sigma(r_A - r_B)$
+
+**3. RLHF:** maximise the reward, but stay close to the start:
+
+$$
+\max_\pi\; \mathbb{E}[r(x, y)] - \beta\,KL(\pi \,\|\, \pi_{\text{ref}}) \quad\Rightarrow\quad \pi^* \propto \pi_{\text{ref}}\,e^{r/\beta}
+$$
+
+**DPO:** skip the reward model and train on the pairs directly:
+
+$$
+L = -\ln\sigma\!\left(\beta\ln\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)} - \beta\ln\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}\right)
+$$
+
+- **Constitutional AI, RLAIF:** a model judges by written principles, instead of people.
+- **Reasoning models:** reward only what can be **checked**: right number, passed tests. GRPO compares several answers to the same question. Long thinking emerges by itself.
+
+</Tools>
+
+<Terms>
+
+<Note term="Reward model">Predicts which answer people would prefer.</Note>
+<Note term="KL penalty">The leash to the original model.</Note>
+<Note term="Reward hacking">A high score without doing what was meant.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Train on good example answers (instruction tuning)", "Let the model write two answers to many questions", "People, or a model with principles, choose the better one", "?Simple and stable is enough? | Yes: DPO on the pairs, done", "Otherwise: train a reward model, then PPO or GRPO with a KL penalty", "Look for tricks: length, flattery, refusing too much", "?New weaknesses found? | Yes: collect pairs for them and go back to step 2"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+quality = np.array([2.0, 0.5, -1.0, -1.5])          # what people really value in 4 kinds of answers
+ref = np.array([0.1, 0.4, 0.3, 0.2])                # the pretrained model
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+i, j = rng.integers(0, 4, (2, 20000)); keep = i != j; i, j = i[keep], j[keep]
+wins = rng.random(len(i)) < sig(quality[i] - quality[j])
+w, l = np.where(wins, i, j), np.where(wins, j, i)    # 15,000 comparisons
+
+def dpo(beta, steps=3000, lr=0.5):
+    z = np.log(ref)                                   # start at the pretrained model
+    for _ in range(steps):
+        p = np.exp(z - z.max()); p /= p.sum()
+        h = np.log(p) - np.log(ref)
+        g = beta * sig(-beta * (h[w] - h[l]))
+        grad = (np.bincount(w, g, 4) - np.bincount(l, g, 4)) / len(w)
+        z += lr / beta * grad
+    return p
+
+for beta in (3.0, 1.0, 0.3):
+    p = dpo(beta); best = ref * np.exp(quality / beta); best /= best.sum()
+    print(f"leash {beta}: {p.round(2)} | theory {best.round(2)}")
+```
+
+```text
+leash 3.0: [0.19 0.47 0.21 0.12] | theory [0.19 0.47 0.21 0.12]
+leash 1.0: [0.47 0.43 0.07 0.03] | theory [0.48 0.42 0.07 0.03]
+leash 0.3: [0.97 0.03 0.   0.  ] | theory [0.97 0.03 0.   0.  ]
+```
+
+</Recipe>

@@ -1,0 +1,131 @@
+---
+title: "Activation functions"
+ask: "Why bend the signal at all?"
+summary: "Without a bend, a hundred layers can do no more than one."
+date: 2026-12-23
+remember:
+  - "Without nonlinearity, all layers collapse into one."
+  - "Sigmoids saturate and gradients vanish. ReLU passes them on."
+  - "Use softmax or sigmoid only at the output."
+example: "The steepest slope of a sigmoid is 0.25. After ten layers, one millionth of the gradient is left."
+questions:
+  - q: "Why is ReLU better than sigmoid in hidden layers?"
+    a: "Its slope is 1 for positive inputs, so gradients do not shrink layer by layer. It is also cheap and gives sparse activity."
+  - q: "What do you do about dying ReLUs?"
+    a: "Lower the learning rate, start the weights properly (He), normalise, or use Leaky ReLU or GELU."
+tough:
+  - kind: Maths
+    q: "How many straight pieces can a ReLU network with **one input** and one hidden layer of $n$ neurons have? And one with $L$ layers of 2 neurons each, built cleverly?\n\nWhat does that say about depth?"
+    hints:
+      - "Each neuron bends the line at one point."
+      - "Think of the tent function: $2\\min(x, 1 - x)$ on 0 to 1. How many ReLUs does it need?"
+      - "What happens to the number of teeth when you put a tent into a tent?"
+    a: "**One layer:** each neuron adds one bend, so at most $n + 1$ pieces.\n\n**Deep:** the tent $t(x) = 2\\,\\mathrm{ReLU}(x) - 4\\,\\mathrm{ReLU}(x - \\frac12)$ needs 2 neurons and has 2 pieces. Applied to itself, it has 4 teeth halves, then 8: after $L$ layers $2^L$ pieces.\n\nSo 20 layers with 40 neurons make a **million** pieces. One layer would need a million neurons.\n\n**What a strong candidate adds:** this shows what depth *can* do, not what training finds. Random or trained networks have far fewer pieces than the maximum. Depth helps in practice because real things are built in stages: edges, parts, objects."
+---
+
+<Story fig="deep/bend">
+
+<Step do={{"a": "sigmoid", "z": 0, "n": 1}}>
+
+### A soft switch
+
+The **sigmoid** squeezes any number into 0 to 1. The gold curve is its slope, at most 0.25.
+
+</Step>
+
+<Step do={{"a": "sigmoid", "z": 0, "n": 10}}>
+
+### Ten layers later
+
+Every layer multiplies the gradient by at most 0.25. After ten, nothing is left. The first layers **stop learning**.
+
+</Step>
+
+<Step do={{"a": "ReLU", "z": 2, "n": 20}}>
+
+### A hard bend
+
+**ReLU**: zero below, straight above. Its slope is 1, so the gradient passes through untouched. This helped make deep networks possible.
+
+</Step>
+
+<Step do={{"a": "ReLU", "z": -2, "n": 1}}>
+
+### But it can die
+
+Below zero the slope is 0. A neuron stuck there never recovers.
+
+</Step>
+
+<Step do={{"a": "GELU", "z": 1, "n": 6, "free": 1}}>
+
+### Your turn
+
+**GELU** is a smooth ReLU. Transformers use it, or its cousin SiLU.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Two straight lines in a row are still **one straight line**: $W_2(W_1x) = (W_2W_1)x$. The bend between them is where all the power comes from. With enough bends, you can copy any continuous curve, like folding a stiff ruler into a circle.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+| Function | Formula | Use |
+|---|---|---|
+| Sigmoid | $\frac{1}{1 + e^{-z}}$ | Output for yes/no, gates |
+| Tanh | $\frac{e^z - e^{-z}}{e^z + e^{-z}}$ | Inside LSTMs |
+| ReLU | $\max(0, z)$ | Safe default, CNNs |
+| Leaky ReLU | $\max(0.01z, z)$ | When neurons die |
+| GELU, SiLU | $z\,\Phi(z)$, $\;z\,\sigma(z)$ | Transformers |
+| Softmax | $e^{z_i}/\sum_j e^{z_j}$ | Output for several classes |
+
+- **Universal approximation:** one hidden layer is enough in theory. Depth needs far fewer neurons.
+- **SwiGLU:** one half of the layer decides how much of the other half passes. Common in language models.
+
+</Tools>
+
+<Terms>
+
+<Note term="Saturation">The flat part, where the slope is nearly zero.</Note>
+<Note term="Dead neuron">A ReLU that is always below zero.</Note>
+<Note term="Logit">The number before softmax or sigmoid.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["What kind of layer is it?", "?Output layer? | No: ReLU, or GELU in a transformer", "?Yes or no? | Yes: sigmoid", "?One of many classes? | Yes: softmax", "A number: no activation at all"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+acts = {"sigmoid": (lambda z: 1 / (1 + np.exp(-z)), lambda z, a: a * (1 - a)),
+        "tanh":    (np.tanh, lambda z, a: 1 - a**2),
+        "ReLU":    (lambda z: np.maximum(z, 0), lambda z, a: (z > 0) * 1.0)}
+
+for name, (f, d) in acts.items():
+    x, grads = rng.normal(size=(500, 100)), []
+    for layer in range(20):
+        gain = 2 if name == "ReLU" else 1
+        z = x @ rng.normal(0, np.sqrt(gain / 100), (100, 100)); x = f(z)
+        grads.append(np.sqrt(gain * (d(z, x) ** 2).mean()))
+    print(f"{name:7}: gradient left after 20 layers {np.prod(grads):.1e}")
+```
+
+```text
+sigmoid: gradient left after 20 layers 2.6e-13
+tanh   : gradient left after 20 layers 2.0e-01
+ReLU   : gradient left after 20 layers 1.3e+00
+```
+
+</Recipe>

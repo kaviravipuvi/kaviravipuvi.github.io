@@ -1,0 +1,129 @@
+---
+title: "Evaluating language models"
+ask: "Model B solves 86%, model A 82%. Switch?"
+summary: "With 200 questions this can be pure luck. And are they your questions?"
+date: 2026-12-23
+remember:
+  - "Build your own test set from real cases."
+  - "Small differences need thousands of questions, or paired tests."
+  - "Check a judging model against people before you trust it."
+example: "82% against 86% on 200 questions is not significant. You need about 1,300 questions for each."
+questions:
+  - q: "How do you use a language model as a judge responsibly?"
+    a: "Give a clear rubric, swap the order of the two answers, ask for reasons before the score, measure its agreement with experts on a sample, and do not let a model judge its own family unchecked."
+  - q: "What is benchmark contamination?"
+    a: "Test questions, or close copies, were in the training data, so the score measures memory. Use fresh, private or changed questions to check."
+tough:
+  - kind: Why
+    q: "You let model X judge the answers of X and of Y. X wins 64%. You swap the order in which the answers are shown, and X wins only 52%. You shorten X's answers to the length of Y's, and X wins **45%**.\n\nWhat have you learned? How should the comparison have been set up?"
+    hints:
+      - "Name the biases one by one, with their size."
+      - "Which of them would a human judge share?"
+      - "What tells you whether the judge is any good at all?"
+    a: "- **Position:** 64% with X first, 52% after the swap. So being first was worth about 12 points. Averaged over both orders X has 58%.\n- **Length:** at equal length X falls to 45%. So most of the rest was *longer looks better*.\n- **Own style:** may still be in the 45%, since X judges its own family.\n\nYou have learned more about the **judge** than about the models.\n\n**Set up properly:**\n1. Both orders for every pair. Count a win only if it wins in both, otherwise a tie.\n2. A rubric with facts to tick off, not \"which is better?\". Report length separately.\n3. A third model as judge, or several.\n4. Let people judge 100 pairs. If the judge agrees with them no more often than they agree with each other, fine. If much less, stop.\n\n**What a strong candidate adds:** shorter is not automatically worse for *users*. Ask what the length is for. And do not optimise a prompt against such a judge for weeks: you would train your product to please the judge's quirks."
+---
+
+<Story fig="llm/judge">
+
+<Step do={{"a": 82, "b": 86, "n": 200}}>
+
+### Two scores
+
+The grey bars show how far each score can swing by chance. They overlap widely.
+
+</Step>
+
+<Step do={{"a": 82, "b": 86, "n": 1400, "ms": 1500}}>
+
+### More questions
+
+Now the gap is real. Most quarrels about "which model is better" are fought with far too few questions.
+
+</Step>
+
+<Step do={{"a": 70, "b": 90, "n": 100}}>
+
+### A big gap
+
+Large differences show up quickly.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+How many questions do you need to notice one percentage point?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Public leaderboards answer someone else's question, and the answers may have been in the training text. The most valuable thing a team can own is **200 of its own real cases with checked answers**. It takes a week to build. It outlives every model you will ever use.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Kinds of tests**
+
+| Way | Good | Bad |
+|---|---|---|
+| Exact match, unit tests | Objective | Only for checkable tasks |
+| Rubric by experts | Trustworthy | Slow, expensive |
+| Model as judge | Cheap, fast | Likes long answers, the first one, and its own style |
+| Pairs and Elo | Simple for people | Popular is not the same as correct |
+| Live A/B test | The truth | Needs traffic |
+
+- **For RAG:** was the right text found? Is the answer *supported* by it? Does it answer the question?
+- **For agents:** goal reached, steps, cost, damage done.
+- **Paired comparison:** same questions for both. Only count where they differ (McNemar): $\;z = \dfrac{b - c}{\sqrt{b + c}}$
+- **Known tests:** MMLU, GPQA (knowledge), SWE-bench (code), HumanEval, MMMU (pictures). They wear out: near the top they stop separating models.
+
+</Tools>
+
+<Terms>
+
+<Note term="Contamination">Test questions in the training text.</Note>
+<Note term="Hallucination">Fluent and unsupported.</Note>
+<Note term="Judge bias">Preferences of a judging model that have nothing to do with quality.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Collect 200 real cases, including the awkward ones", "Write down what a good answer must contain", "Run both models on the same cases", "Score: by code where possible, by a checked judge otherwise", "?Do judge and experts agree in 90% of a sample? | No: improve the rubric", "Compare in pairs: only the cases where they differ count", "?Is the gap larger than luck? | No: choose by price and speed", "Add every failure from production to the set"]}>
+
+```python
+import numpy as np
+from math import erfc, sqrt
+
+rng = np.random.default_rng(0)
+p_value = lambda z: erfc(abs(z) / sqrt(2))
+
+n = 400
+hard = rng.random(n)                                   # some questions are hard for everybody
+a = rng.random(n) < np.clip(1.38 - 1.1 * hard, 0.02, 0.99)
+b = np.where(a, rng.random(n) < 0.96, rng.random(n) < 0.35)     # B fixes some, breaks few
+
+pa, pb = a.mean(), b.mean()
+z = (pb - pa) / sqrt((pa * (1 - pa) + pb * (1 - pb)) / n)
+fixed, broken = (b & ~a).sum(), (a & ~b).sum()
+print(f"A {pa:.1%}, B {pb:.1%}")
+print(f"as two separate groups: p = {p_value(z):.3f}")
+print(f"as pairs ({fixed} fixed, {broken} broken): p = {p_value((fixed - broken) / sqrt(fixed + broken)):.0e}")
+```
+
+```text
+A 74.8%, B 83.2%
+as two separate groups: p = 0.003
+as pairs (39 fixed, 5 broken): p = 3e-07
+```
+
+</Recipe>

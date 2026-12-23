@@ -1,0 +1,138 @@
+---
+title: "Tokenisation"
+ask: "Why can a language model not count the r's in strawberry?"
+summary: "It never sees letters. It sees pieces, learned from what often appears together."
+date: 2026-12-23
+remember:
+  - "Text is cut into frequent pieces, not into words or letters."
+  - "BPE joins the most frequent pair again and again."
+  - "Rare words and scripts cost more tokens."
+example: "16 short words need 79 letters. After ten learned joins they need only 20 tokens."
+source: "Byte-pair encoding for language: Sennrich, Haddow and Birch (2016)."
+questions:
+  - q: "Why not use whole words?"
+    a: "The vocabulary would be endless, new and misspelt words would be unknown, and \"walk\" and \"walked\" would have nothing in common."
+  - q: "Why are models bad at arithmetic with long numbers?"
+    a: "Numbers are cut into pieces of uneven length, so digits of the same place do not line up. Some models therefore give every digit its own token."
+tough:
+  - kind: Case
+    q: "Your support bot serves customers in **English and Tamil**. Tamil conversations cost four times as much, are slower, and the bot forgets the beginning of long chats.\n\nAll three have one cause. What is it, and what can you do without training a new model?"
+    hints:
+      - "How many tokens does the same sentence need in Tamil?"
+      - "What are cost, speed and memory measured in?"
+      - "What could you shorten, and what could you translate?"
+    a: "The tokeniser saw little Tamil, so it cuts Tamil words into tiny pieces, sometimes single bytes. The same sentence may take 3 to 5 times more tokens. **Price, time and memory are all counted in tokens.**\n\n**Without new training:**\n- Measure it: tokens per sentence for the models you may use. Newer ones with vocabularies above 100,000 tokens are often far better for Indian languages.\n- Keep the long system instructions in English. Only answer in Tamil.\n- Summarise older parts of the chat.\n- For the search over your documents, store English text with multilingual embeddings.\n- Translating in, thinking in English and translating out can be cheaper, but tone and names suffer. Test it.\n\n**What a strong candidate adds:** check quality separately too. More pieces per word also mean the model has learned *less* about each word. Have a native speaker rate 200 real chats. A cheap model that is subtly rude in Tamil is no saving."
+---
+
+<Story fig="llm/pieces">
+
+<Step do={{"k": 0}}>
+
+### Start with letters
+
+Every letter is a token. Too many tokens, and each says little.
+
+</Step>
+
+<Step do={{"k": 2}}>
+
+### Join the most frequent pair
+
+"e" and "s" stand together 9 times. So they become **one piece**. Then "es" and "t".
+
+</Step>
+
+<Step do={{"k": 6, "ms": 1500}}>
+
+### Again and again
+
+Common endings and whole words appear by themselves. Nobody gave it a dictionary.
+
+</Step>
+
+<Step do={{"k": 10, "ms": 1200}}>
+
+### Ten joins
+
+Frequent words are now a single token. Rare words are still made of parts, so **no word is ever unknown**.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which joins would come first in a text in Tamil, or in Python?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The model gets "straw" and "berry" as two **numbers**. That there are three r's in them is not visible, only learned from hearsay. Many odd failures come from here: spelling, digits in long numbers, rhymes, and the higher price of languages that were rare in the tokeniser's training text.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **BPE:** join the most frequent pair, repeat until the vocabulary is full (30,000 to 200,000).
+- **WordPiece** (BERT): join where the likelihood gains most. **Unigram** (SentencePiece): start large and remove.
+- **Byte level:** start from 256 bytes. Any text, emoji or language works.
+- English: one token is about 4 letters or 0.75 words. Other scripts may need several times more.
+- **Special tokens:** start, end, padding, and the roles in a chat.
+- The vocabulary size sets the size of the first and last layer: vocabulary × width.
+
+</Tools>
+
+<Terms>
+
+<Note term="Token">One piece of text with its own number.</Note>
+<Note term="Vocabulary">The list of all tokens.</Note>
+<Note term="Merge rule">Which two pieces become one.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the text into bytes or letters", "Count all neighbouring pairs", "Join the most frequent pair everywhere, and note the rule", "?Is the vocabulary full? | No: go back to step 2", "New text: apply the rules in the same order", "Replace each piece by its number"]}>
+
+```python
+from collections import Counter
+
+words = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
+split = {w: list(w) for w in words}
+rules = []
+for _ in range(6):
+    pairs = Counter()
+    for w, n in words.items():
+        for pair in zip(split[w], split[w][1:]): pairs[pair] += n
+    best = max(pairs, key=pairs.get); rules.append(best)
+    for w, s in split.items():
+        i = 0
+        while i < len(s) - 1:
+            if (s[i], s[i + 1]) == best: s[i:i + 2] = ["".join(best)]
+            i += 1
+print("rules:", ["+".join(r) for r in rules])
+
+def encode(word):
+    s = list(word)
+    for a, b in rules:
+        i = 0
+        while i < len(s) - 1:
+            if (s[i], s[i + 1]) == (a, b): s[i:i + 2] = [a + b]
+            i += 1
+    return s
+print("a new word:", encode("lowest"))
+```
+
+```text
+rules: ['e+s', 'es+t', 'l+o', 'lo+w', 'n+e', 'ne+w']
+a new word: ['low', 'est']
+```
+
+</Recipe>

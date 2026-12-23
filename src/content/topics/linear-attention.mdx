@@ -1,0 +1,137 @@
+---
+title: "Linear attention and state-space models"
+ask: "Can attention be done without comparing all pairs?"
+summary: "Change the order of the multiplication, and the big table never appears."
+date: 2026-12-23
+remember:
+  - "Combine keys and values first, and the n × n table disappears."
+  - "Work and memory grow linearly, or not at all per new word."
+  - "A fixed-size memory loses exact details. Hybrids help."
+example: "100,000 words: 10 billion steps with ordinary attention, 0.026 billion with 128 features."
+source: "Katharopoulos and others (2020), Performer: Choromanski and others (2020), Mamba: Gu and Dao (2023)."
+questions:
+  - q: "Why can the order not be swapped with softmax?"
+    a: "Softmax is applied to the finished n × n table row by row, so the table must exist first. Without softmax, matrix products can be regrouped freely."
+  - q: "What is Mamba's main advantage and weakness?"
+    a: "It works through a sequence with linear cost and constant memory. Its fixed-size state makes exact recall of details from long ago harder than with attention."
+tough:
+  - kind: Maths
+    q: "A linear memory stores $m$ facts as $S = \\sum_i k_i v_i^\\top$, with random unit keys in $d$ dimensions and values ±1. You ask for fact $j$.\n\nWhat do you get back? For how many facts can you still read the sign correctly in 99% of cases?"
+    hints:
+      - "$k_j^\\top S = v_j + \\sum_{i \\ne j}(k_j \\cdot k_i)\\,v_i^\\top$."
+      - "Each $k_j \\cdot k_i$ has variance $1/d$."
+      - "The noise has variance $m/d$. The sign is wrong if the noise is beyond 1."
+    a: "You get $v_j$ **plus noise** with variance $(m - 1)/d$: crosstalk from all other facts.\n\nThe sign flips if a normal variable with spread $\\sqrt{m/d}$ is beyond 1 on the wrong side. For 1% errors: $\\frac{1}{\\sqrt{m/d}} = 2.33$, so $m = d/5.4 \\approx$ **0.18 d**.\n\nWith $d = 256$: about 47 facts. The memory does not fail suddenly, it gets hazy.\n\n**What a strong candidate adds:** softmax attention keeps all $m$ keys and makes the match *exponentially* sharper, so it can separate an enormous number of facts (the link to modern Hopfield networks). That is what you pay $n^2$ for. State-space models add a learned forget gate, so the capacity is spent on what matters, but the limit itself stays."
+---
+
+<Story fig="llm/scale">
+
+<Step do={{"n": 8, "r": 128}}>
+
+### Short texts
+
+At 8,000 words the difference is there, but nobody suffers.
+
+</Step>
+
+<Step do={{"n": 90, "r": 128, "ms": 2000}}>
+
+### Long texts
+
+Ordinary attention grows with the **square**. Linear attention grows in a straight line.
+
+</Step>
+
+<Step do={{"n": 90, "r": 128}}>
+
+### The trick
+
+Ordinary: first compare all queries with all keys, a table of $n \times n$, then use the values. Linear: first **combine keys and values** into one small table. Then each query only reads from that.
+
+</Step>
+
+<Step do={{"n": 90, "r": 512}}>
+
+### More features
+
+More features copy the real thing better, and cost more.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+From which length on would you bother?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+That small table is a **memory of fixed size**. It does not grow with the text. That is wonderful for speed, and it is the weakness too: 100,000 words must fit into the same space as 100. It remembers the gist and loses the exact phone number. Hybrids with a few ordinary attention layers get the best of both.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\underbrace{(\phi(Q)\,\phi(K)^\top)}_{n \times n}\,V \;=\; \phi(Q)\,\underbrace{(\phi(K)^\top V)}_{r \times d}
+$$
+
+- Softmax does not allow this swap. So replace it by a feature map $\phi$, such as $\mathrm{elu}(x) + 1$ or random features (Performer).
+- **As a recurrent network:** $S_t = S_{t-1} + \phi(k_t)v_t^\top$, then read $\phi(q_t)S_t$. Constant memory for each word.
+- **State-space models (Mamba):** $h_t = A_t h_{t-1} + B_t x_t$, where $A_t, B_t$ depend on the input. It learns what to keep and what to forget.
+- **Others:** RetNet, RWKV, gated linear attention, Kimi Linear, Qwen3-Next (hybrids).
+- **Linformer:** squeeze the keys and values from $n$ to $k$ rows.
+
+</Tools>
+
+<Terms>
+
+<Note term="Feature map">Changes vectors so that a simple dot product acts like the softmax.</Note>
+<Note term="State">The fixed-size memory.</Note>
+<Note term="Hybrid">Mostly linear layers, a few full ones.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Turn queries and keys into positive features φ", "Sum over all words: φ(key) times value, one small table S", "Sum over all words: φ(key), one vector z", "Answer for a word: φ(query)·S / φ(query)·z", "When writing: just add the new word to S and z", "?Must it quote exact details from far back? | Yes: add a few full attention layers"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+n, d = 3000, 32
+Q, K, V = rng.normal(size=(3, n, d))
+phi = lambda x: np.where(x > 0, x + 1, np.exp(np.minimum(x, 0)))           # elu + 1
+
+table = phi(Q) @ phi(K).T                                  # the big way: n × n
+big = table @ V / table.sum(1, keepdims=True)
+small = phi(Q) @ (phi(K).T @ V) / (phi(Q) @ phi(K).sum(0))[:, None]        # the small way
+print("same result:", np.allclose(big, small), "| numbers stored:", n * n, "against", d * d)
+
+# The weakness: can a fixed memory recall one exact item among many?
+for items in (10, 100, 1000):
+    keys = rng.normal(size=(items, 256)); keys /= np.linalg.norm(keys, axis=1, keepdims=True)
+    vals = rng.choice([-1, 1], (items, 64))
+    S = keys.T @ vals                                      # everything squeezed into 256 × 64
+    linear = (np.sign(keys @ S) == vals).mean()
+    a = np.exp(40 * keys @ keys.T); full = (np.sign(a @ vals) == vals).mean()
+    print(f"{items:>4} facts: linear memory recalls {linear:.0%}, full attention {full:.0%}")
+```
+
+```text
+same result: True | numbers stored: 9000000 against 1024
+  10 facts: linear memory recalls 100%, full attention 100%
+ 100 facts: linear memory recalls 95%, full attention 100%
+1000 facts: linear memory recalls 69%, full attention 100%
+```
+
+</Recipe>

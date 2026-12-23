@@ -1,0 +1,138 @@
+---
+title: "Diffusion models"
+ask: "How does pure noise become a picture?"
+summary: "Destroying a picture is easy. Learn to undo one tiny step of that, and repeat."
+date: 2026-12-23
+remember:
+  - "Add noise step by step, and learn to reverse one step."
+  - "The loss is a simple squared error on the noise."
+  - "Stable and varied, but needs many steps to draw a sample."
+example: "200 random points settle onto a spiral in 60 steps. Nobody told them where to go, only what a little less noise looks like."
+source: "Sohl-Dickstein and others (2015), Ho, Jain and Abbeel (DDPM, 2020), Rombach and others (latent diffusion, 2022)."
+questions:
+  - q: "Why are diffusion models easier to train than GANs?"
+    a: "They minimise one plain regression loss. There is no opponent, so no balance to keep and no mode collapse of the usual kind."
+  - q: "What does classifier-free guidance do?"
+    a: "It computes the noise estimate with and without the prompt and moves further in the direction of the difference. Higher guidance follows the text more but reduces variety."
+tough:
+  - kind: Why
+    q: "Someone suggests: \"Let us skip the 50 steps. The network can estimate the clean picture $x_0$ from pure noise in **one** step.\"\n\nWhat picture would come out? How do modern models still get down to 1 to 4 steps?"
+    hints:
+      - "What minimises the squared error if many pictures are possible?"
+      - "From pure noise, which pictures are possible?"
+      - "How curved is the road from noise to picture?"
+    a: "From pure noise **every** training picture is possible. The best guess in squared error is their average: a **grey-brown blur**. After a little cleaning, fewer pictures remain possible, the average gets sharper, and so on. The steps are needed because each decision narrows the choice.\n\n**How to need fewer:**\n- **Straighter roads** (flow matching, rectified flow): then one large step hardly leaves the road.\n- **Distillation:** a student learns to do in one step what the teacher does in two, then again.\n- **Consistency models:** every point on a road must lead to the same end.\n- Add a **detective** as in GANs, so that a blur is punished.\n\n**What a strong candidate adds:** there is a price: usually less variety, and less obedience to unusual prompts. Better *solvers* (DPM-Solver, Heun) bring 50 steps down to 10 or 20 with no new training, so try these first."
+---
+
+<Story fig="deep/denoise">
+
+<Step do={{"t": 0}}>
+
+### Noise
+
+200 random points. The grey spiral is what the training data looked like.
+
+</Step>
+
+<Step do={{"t": 25, "ms": 2000}}>
+
+### A bit cleaner
+
+At each step the network asks: "**which part of this is noise?**" and removes some of it. First the rough shape appears.
+
+</Step>
+
+<Step do={{"t": 48, "ms": 1800}}>
+
+### Finer
+
+The details come last.
+
+</Step>
+
+<Step do={{"t": 60, "ms": 1500}}>
+
+### Done
+
+New points that fit the pattern. None is a copy.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Slide back and forth. Backwards is easy: just add noise.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The training task is as simple as it gets: take a picture, add **known** noise, let the network guess the noise, compare. No forger, no detective, no game. All the magic lies in repeating a modest skill many times. And guessing the noise is the same as knowing the slope of the probability: "which way is more like a real picture?"
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Forward:** $\;x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1 - \bar\alpha_t}\,\epsilon$, straight to any step.
+
+$$
+L = \mathbb{E}\,\bigl\lVert \epsilon - \epsilon_\theta(x_t, t) \bigr\rVert^2
+$$
+
+- **Backward:** estimate $x_0$, go one step, add a little fresh noise (DDPM) or none (DDIM, 20 to 50 steps).
+- **Score:** $\nabla\ln p(x_t) = -\epsilon_\theta/\sqrt{1 - \bar\alpha_t}$
+- **Text guidance:** $\;\hat\epsilon = \epsilon_\varnothing + s\,(\epsilon_{\text{text}} - \epsilon_\varnothing)$. Larger $s$ follows the text more closely, with less variety.
+- **Latent diffusion:** work on the small code of an autoencoder, not on pixels.
+- **Network:** U-Net, or a transformer (DiT). **Flow matching:** learn a straight road from noise to data, so fewer steps.
+
+</Tools>
+
+<Terms>
+
+<Note term="Noise schedule">How much noise there is at each step.</Note>
+<Note term="Classifier-free guidance">Exaggerating the effect of the text.</Note>
+<Note term="Denoiser">The network that guesses the noise.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Training: take a picture and a random step t", "Add the matching amount of known noise", "Let the network guess the noise, and compare", "Creating: start with pure noise", "Guess the noise, remove a part of it, go to the next step", "?Is t zero? | No: go back to step 5", "Decode the result into pixels"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+T = 100
+abar = np.cos(np.linspace(0, 0.98, T + 1) * np.pi / 2) ** 2
+data = np.r_[rng.normal(-2, 0.2, 600), rng.normal(1.5, 0.4, 1400)]     # two humps
+
+def guess_noise(x, t):                       # the best possible denoiser for this data
+    a = abar[t]
+    w = -((x[:, None] - np.sqrt(a) * data) ** 2) / (2 * (1 - a))
+    w = np.exp(w - w.max(1, keepdims=True)); w /= w.sum(1, keepdims=True)
+    return (x - np.sqrt(a) * (w @ data)) / np.sqrt(1 - a)
+
+x = rng.normal(size=3000)                    # pure noise
+for t in range(T, 0, -1):
+    e = guess_noise(x, t)
+    clean = (x - np.sqrt(1 - abar[t]) * e) / np.sqrt(abar[t])
+    x = np.sqrt(abar[t - 1]) * clean + np.sqrt(1 - abar[t - 1]) * e
+
+for name, v in (("data", data), ("samples", x)):
+    print(f"{name:8}: {np.mean(v < 0):.0%} in the left hump, around {v[v < 0].mean():.2f}, right around {v[v > 0].mean():.2f}")
+```
+
+```text
+data    : 30% in the left hump, around -2.00, right around 1.49
+samples : 30% in the left hump, around -1.99, right around 1.47
+```
+
+</Recipe>

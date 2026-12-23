@@ -1,0 +1,149 @@
+---
+title: "Types of attention: self, cross, causal, multi-head"
+ask: "What do you look at when you read \"it\"?"
+summary: "Something different than when you read a verb. So give the model several pairs of eyes."
+date: 2026-12-23
+remember:
+  - "Several heads look for different things at once."
+  - "Causal attention hides later words. Cross-attention looks at another source."
+  - "Dividing by √d keeps the softmax soft."
+example: "One head links \"it\" to \"cat\". Another always looks at the word before. Each does one job."
+source: "Vaswani and others, Attention Is All You Need (2017)."
+questions:
+  - q: "What is the difference between self- and cross-attention?"
+    a: "In self-attention queries, keys and values come from the same sequence. In cross-attention the queries come from one sequence and keys and values from another."
+  - q: "Does multi-head attention cost more than single-head?"
+    a: "Hardly. Each head works in d/h dimensions, so the total work is about the same."
+tough:
+  - kind: Maths
+    q: "Query and key each have $d$ independent entries with mean 0 and variance 1.\n\nWhat are the mean and variance of $q \\cdot k$? With $d = 4096$ and no scaling, how sure is the softmax between two words? Why is that bad for learning?"
+    hints:
+      - "Each product $q_ik_i$ has mean 0 and variance 1."
+      - "The variance of the sum is $d$."
+      - "Two scores then typically differ by about $\\sqrt{2d}$."
+    a: "Mean 0, variance $d$, so a spread of $\\sqrt d = 64$.\n\nTwo scores differ by about $\\sqrt{2 \\times 4096} = 90$. So the softmax gives the larger one $1 - e^{-90}$: practically 1. It is a hard choice, made by random starting weights.\n\nThe slope of softmax is $p(1 - p) \\approx e^{-90}$: **zero**. The model can never learn that it chose wrongly. After dividing by $\\sqrt d$ the difference is about 1.4, and learning works.\n\n**What a strong candidate adds:** after training the vectors are no longer random and the scores can grow again. Some large models therefore normalise queries and keys as well (QK-norm). And at 16-bit precision, large scores are a common cause of NaN: subtract the maximum before the exponential."
+---
+
+<Story fig="llm/heads">
+
+<Step do={{"h": "who is “it”?", "i": 4, "mask": "no (GPT)"}}>
+
+### A head for "it"
+
+"The cat sat because it was very tired." This head has learned to look for **who is meant**.
+
+</Step>
+
+<Step do={{"h": "verb looks for its subject", "i": 5, "mask": "no (GPT)"}}>
+
+### A head for grammar
+
+Another head: the verb looks for its subject.
+
+</Step>
+
+<Step do={{"h": "previous word", "i": 5, "mask": "no (GPT)"}}>
+
+### A simple head
+
+This one always looks at the word before. Boring, and very useful.
+
+</Step>
+
+<Step do={{"h": "everything evenly", "i": 4, "mask": "yes (BERT)"}}>
+
+### May it look ahead?
+
+A model that **understands** text may see the whole sentence. A model that **writes** must not see the future.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Choose a word and a head.
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+One head can only make **one** weighted average. If it looks at two words at once, it mixes them up. Several heads can fetch several things and keep them apart. In real models a few heads have clear jobs, many have none that we can name, and you can often remove a third without harm.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\mathrm{head}_i = \mathrm{softmax}\!\left(\frac{Q_i K_i^\top}{\sqrt{d_k}} + M\right)V_i, \qquad \text{out} = [\mathrm{head}_1; \dots; \mathrm{head}_h]\,W^O
+$$
+
+| Kind | Query from | Key, value from | Used in |
+|---|---|---|---|
+| Self-attention | The text | The same text | Everywhere |
+| Causal (masked) | The text | Only earlier words | GPT, all writers |
+| Bidirectional | The text | The whole text | BERT, search |
+| Cross-attention | The text being written | Another source | Translation, text to image |
+| Multi-head | Split into $h$ parts of size $d/h$ | | Same cost as one big head |
+
+- **Mask $M$:** $-\infty$ where looking is forbidden, 0 elsewhere.
+- **Why $\sqrt{d_k}$:** dot products grow with the size. Without the division, softmax becomes nearly 0 or 1 and gradients vanish.
+- **Induction heads:** find where the current word appeared before, and copy what followed. A base of in-context learning.
+
+</Tools>
+
+<Terms>
+
+<Note term="Head">One independent attention pattern.</Note>
+<Note term="Causal mask">Hides the future.</Note>
+<Note term="Query, key, value">What I look for, what I offer, what I pass on.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Make a query, a key and a value for every word", "Cut each into h parts, one per head", "Scores = query · key / √d", "?Must the model not see the future? | Yes: set later words to −∞", "Softmax over each row, then the weighted sum of values", "Join the heads and mix them with one last matrix"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def softmax(a): e = np.exp(a - a.max(-1, keepdims=True)); return e / e.sum(-1, keepdims=True)
+
+class Attention:
+    def __init__(self, d, heads):
+        self.h, self.k = heads, d // heads
+        self.Q, self.K, self.V, self.O = rng.normal(0, d ** -0.5, (4, d, d))
+    def __call__(self, x, source=None, causal=False):
+        s = x if source is None else source                        # cross-attention if given
+        cut = lambda m: m.reshape(len(m), self.h, self.k).transpose(1, 0, 2)
+        q, k, v = cut(x @ self.Q), cut(s @ self.K), cut(s @ self.V)
+        a = q @ k.transpose(0, 2, 1) / np.sqrt(self.k)
+        if causal: a += np.triu(np.full((len(x), len(x)), -np.inf), 1)
+        return (softmax(a) @ v).transpose(1, 0, 2).reshape(len(x), -1) @ self.O
+
+att, x = Attention(64, 8), rng.normal(size=(6, 64))
+y = att(x, causal=True)
+x2 = x.copy(); x2[4:] = 0                                          # change the future
+print("words 1 to 4 do not notice:", np.allclose(y[:4], att(x2, causal=True)[:4]))
+print("cross-attention:", att(x, source=rng.normal(size=(10, 64))).shape)
+
+for d in (16, 1024):
+    s = rng.normal(size=(2000, d)) @ rng.normal(size=(d, 8))
+    print(f"size {d:>4}: largest weight without √d {softmax(s).max(1).mean():.2f}, with {softmax(s / d**.5).max(1).mean():.2f}")
+```
+
+```text
+words 1 to 4 do not notice: True
+cross-attention: (6, 64)
+size   16: largest weight without √d 0.75, with 0.36
+size 1024: largest weight without √d 0.97, with 0.36
+```
+
+</Recipe>
