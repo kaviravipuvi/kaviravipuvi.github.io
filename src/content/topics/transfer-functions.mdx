@@ -1,0 +1,138 @@
+---
+title: "Transfer functions"
+ask: "Why does a car float over cobbles and rock on long waves?"
+summary: "Every system treats slow and fast shaking differently. One curve tells you how."
+date: 2026-12-23
+remember:
+  - "A sine goes in, a sine of the same frequency comes out."
+  - "Poles in the left half-plane mean stable."
+  - "Feedback runs away when the loop has gain 1 and half a turn of delay."
+example: "At 1.2 waves a second the body moves 2.5 times as much as the road. At 3.5 it moves a tenth."
+source: "Åström and Murray, Feedback Systems (free online). The car is a simple model made for this page."
+questions:
+  - q: "What is a transfer function?"
+    a: "The ratio of output to input in the Laplace domain, with zero starting conditions, for a linear system that does not change over time."
+  - q: "Why does delay make feedback unstable?"
+    a: "The correction arrives late. If it is half a period late, it pushes in the wrong direction, so it adds to the error instead of removing it."
+tough:
+  - kind: Maths
+    q: "A motor turns voltage into angle with $G(s) = \\dfrac{1}{s(s+1)}$. You close the loop with gain $K$. On paper it is stable for **every** $K > 0$.\n\nIn the real machine it starts to swing at $K = 5$. A colleague says that the network adds 0.2 seconds of delay. Is that enough to explain it?"
+    hints:
+      - "At which $\\omega$ is $\\lvert KG\\rvert = 1$? Solve $\\omega\\sqrt{\\omega^2 + 1} = 5$."
+      - "The phase there is $-90° - \\arctan\\omega$."
+      - "A delay $\\tau$ takes away $\\omega\\tau$ radians."
+    a: "$\\omega^2(\\omega^2 + 1) = 25$ gives $\\omega^2 = 4.52$, so $\\omega = 2.13$.\n\nPhase: $-90° - 64.8° = -154.8°$. The margin is **25°**, or 0.44 radians.\n\nAllowed delay: $0.44/2.13 =$ **0.21 s**. With 0.2 s nothing is left. The colleague is right.\n\n**What a strong candidate adds:** on paper it was \"always stable\", but 25° was already poor: it would swing for a long time. With delay the only honest ways out are a slower loop ($K = 0.5$ stands more than 2 seconds), a D term that adds phase, or a model that predicts what the delay hides (Smith predictor, MPC)."
+---
+
+<Story fig="control/response">
+
+<Step do={{"f": 0.3, "z": 0.2}}>
+
+### Slow waves
+
+The body simply **follows** the road. One to one.
+
+</Step>
+
+<Step do={{"f": 1.2, "z": 0.2, "ms": 1800}}>
+
+### The wrong speed
+
+Now each push comes exactly when the body is ready for it. It moves **2.5 times** as much as the road. This is resonance.
+
+</Step>
+
+<Step do={{"f": 3.5, "z": 0.2, "ms": 1800}}>
+
+### Fast bumps
+
+The body is too heavy to follow. The road shakes, the passenger does not notice.
+
+</Step>
+
+<Step do={{"f": 1.2, "z": 0.7, "ms": 1200}}>
+
+### A better damper
+
+More damping takes away the peak.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Where is the peak when the damping is very small?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+Push a linear system with a sine wave and out comes a sine wave of the **same frequency**, only larger or smaller, and later. So two numbers for each frequency say everything. And calculus becomes school algebra: "differentiate" turns into "multiply by $s$".
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Laplace:** $\;\dfrac{d}{dt} \to s$, so for $\ddot y + 2\zeta\omega_0\dot y + \omega_0^2 y = \omega_0^2 u$:
+
+$$
+G(s) = \frac{Y(s)}{U(s)} = \frac{\omega_0^2}{s^2 + 2\zeta\omega_0 s + \omega_0^2}
+$$
+
+- **Frequency response:** put $s = i\omega$. Gain $\lvert G\rvert$, delay = the angle of $G$. A **Bode plot** draws both on log axes.
+- **Poles** (zeros of the bottom): left half of the plane = stable. **Zeros** (of the top): block a frequency.
+- **In a row:** multiply. **Feedback:** $\;T = \dfrac{CG}{1 + CG}$
+- **Margins:** how much more gain, or delay, until $CG = -1$ and the loop runs away. Aim for 45 to 60 degrees of phase margin.
+- A dead time $\tau$ costs $\omega\tau$ of phase and gives nothing back.
+
+</Tools>
+
+<Terms>
+
+<Note term="Pole">A value of s where the output blows up.</Note>
+<Note term="Bandwidth">Up to which frequency the system follows.</Note>
+<Note term="Phase margin">The spare delay before a loop starts to swing.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Write the equation of motion", "Replace each derivative by s", "Divide output by input: G(s)", "Find the poles", "?Is any pole on the right side? | Yes: it is unstable, add feedback first", "Put s = iω and read gain and delay for each frequency", "?Phase margin of the loop below 45°? | Yes: lower the gain or add a lead (D) term"]}>
+
+```python
+import numpy as np
+from scipy import signal
+
+w0, z = 2 * np.pi * 1.2, 0.2
+car = signal.TransferFunction([w0**2], [1, 2 * z * w0, w0**2])
+print("poles:", car.poles.round(2))
+for f in (0.3, 1.2, 3.5):
+    _, g = signal.freqresp(car, [2 * np.pi * f])
+    print(f"{f} per second: gain {abs(g[0]):.2f}, {-np.degrees(np.angle(g[0])):.0f}° late")
+
+# How much delay can a loop stand? G = 1/(s(s+1)), controller = K
+w = np.logspace(-2, 2, 200000)
+for K in (0.5, 5):
+    L = K / (1j * w * (1j * w + 1))
+    i = np.argmin(abs(abs(L) - 1))
+    margin = 180 + np.degrees(np.angle(L[i]))
+    print(f"K = {K}: phase margin {margin:.0f}°, survives a delay of {np.radians(margin) / w[i]:.2f} s")
+```
+
+```text
+poles: [-1.51+7.39j -1.51-7.39j]
+0.3 per second: gain 1.06, 6° late
+1.2 per second: gain 2.50, 90° late
+3.5 per second: gain 0.13, 171° late
+K = 0.5: phase margin 66°, survives a delay of 2.51 s
+K = 5: phase margin 25°, survives a delay of 0.21 s
+```
+
+</Recipe>

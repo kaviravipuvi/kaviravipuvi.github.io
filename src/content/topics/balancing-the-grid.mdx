@@ -1,0 +1,142 @@
+---
+title: "Balancing the grid"
+ask: "A power plant drops out. How long do you have?"
+summary: "Seconds. First heavy spinning steel buys time, then automatic reserves step in, then people."
+date: 2026-12-23
+remember:
+  - "Supply and demand must match every second, and frequency shows the gap."
+  - "Inertia buys time, primary stops the fall, secondary brings it back."
+  - "Less inertia needs faster reserves."
+example: "A loss of 1.5 GW in a 40 GW grid pulls 50 hertz down to 49.71 in 4 seconds, and nobody notices."
+source: "Kundur, Power System Stability and Control. A simplified model of one area, made for this page."
+questions:
+  - q: "Why does the frequency fall when a plant fails?"
+    a: "Demand stays the same, so the missing energy is drawn from the rotation of the remaining generators, and they slow down."
+  - q: "Why does primary control not bring the frequency back to 50 Hz?"
+    a: "It is proportional: it only gives power while there is a deviation. The integral action of secondary control removes the remaining error."
+tough:
+  - kind: Maths
+    q: "A grid carries **40 GW** and loses **2 GW**. The inertia constant is 5 s. Load is cut at 49 Hz. Primary reserve needs **6 seconds** before it gives anything at all.\n\nIs that fast enough? How much inertia would be needed? What changes on a sunny Sunday with a load of 25 GW and H = 2?"
+    hints:
+      - "$\\frac{df}{dt} = \\frac{50}{2H}\\cdot\\frac{\\Delta P}{S}$."
+      - "How long until 1 Hz is lost?"
+      - "On Sunday both $S$ and $H$ are smaller."
+    a: "$\\frac{50}{10} \\times \\frac{2}{40} = 0.25$ Hz per second. One hertz is gone after **4 seconds**. The reserve comes 2 seconds too late.\n\nNeeded: $\\frac{50}{2H} \\times 0.05 \\times 6 \\le 1$, so $H \\ge$ **7.5 s**.\n\n**Sunday:** $\\frac{50}{4} \\times \\frac{2}{25} = 1$ Hz per second. You have **one second**. No turbine can help. Only batteries, inverters with fast control, or automatic switching of large loads can.\n\n**What a strong candidate adds:** three ways out, with different bills: keep some spinning mass running (also as empty synchronous condensers), buy fast reserve, or limit the largest single unit, since the grid is built for its loss. On such Sundays operators sometimes pay a large plant to run *lower*. In reality loads also fall a little with the frequency and some reserves start earlier, which gives a small cushion."
+---
+
+<Story fig="control/frequency">
+
+<Step do={{"x": 1.5, "H": 6, "q": "no"}}>
+
+### Gone
+
+In an instant 1.5 GW are missing. The energy comes from the **rotating mass** of all other generators. They slow down, and so the frequency falls. Then reserves catch it.
+
+</Step>
+
+<Step do={{"x": 2.5, "H": 6, "q": "no", "ms": 1200}}>
+
+### A larger one
+
+Deeper, but still safe.
+
+</Step>
+
+<Step do={{"x": 2.5, "H": 2, "q": "no", "ms": 1500}}>
+
+### Less spinning steel
+
+Solar panels do not spin. With little inertia the same loss falls three times faster, and the reserves come **too late**. Below 49 hertz whole districts are cut off.
+
+</Step>
+
+<Step do={{"x": 2.5, "H": 2, "q": "yes"}}>
+
+### Batteries
+
+They react within a fraction of a second. Saved.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+How much inertia do you need for a loss of 3 GW without batteries?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+The frequency is the most honest message in the whole country. It is the **same in every socket**, and it says second by second whether there is too much or too little power. No central computer has to tell a power plant to help. It just looks at its own speed. That is a P controller. The slow return to 50 is the I.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\frac{df}{dt} = \frac{f_0}{2H}\cdot\frac{\Delta P}{S}, \qquad \Delta P_{\text{reserve}} = -K\,\Delta f
+$$
+
+| Step | Speed | Does what |
+|---|---|---|
+| Inertia | At once, by physics | Slows the fall |
+| Primary (FCR) | 1 to 30 s | Stops the fall (P) |
+| Secondary (aFRR) | 30 s to 5 min | Back to 50 Hz (I) |
+| Tertiary (mFRR) | From 15 min | Frees the reserves again |
+| Load shedding | Below about 49 Hz | Last defence |
+
+- **Imbalance price:** who caused the gap pays for it, often far more than the market price.
+- **Demand can help:** cooling, heat pumps, car chargers, pumps can wait 15 minutes.
+- **Grid-forming inverters** imitate a spinning mass.
+
+</Tools>
+
+<Terms>
+
+<Note term="Inertia constant H">For how many seconds the spinning energy could feed the full load.</Note>
+<Note term="RoCoF">How fast the frequency changes.</Note>
+<Note term="Reserve">Power that is paid to stand ready.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Measure the frequency", "?Close to 50 Hz? | Yes: do nothing", "Primary: every ready unit gives power in proportion to the deviation", "Secondary: a central controller adds up the error and calls reserves until it is zero", "Tertiary: replace the used reserves by cheaper power", "?Below 49 Hz? | Yes: cut off some customers to save the rest", "Afterwards: send the bill to whoever was out of balance"]}>
+
+```python
+import numpy as np
+
+def nadir(loss, H, battery=0.0, S=40.0, dt=0.01):
+    f = plant = fast = 0.0; low = 0.0
+    for _ in range(int(25 / dt)):
+        plant += dt / 6 * (np.clip(-15 * f, 0, 3) - plant)              # turbines need seconds
+        fast += dt / 0.3 * (np.clip(-10 * f, 0, battery) - fast)        # batteries do not
+        f += dt * 50 / (2 * H) * ((plant + fast - loss) / S - 0.03 * f)
+        low = min(low, f)
+    return 50 + low
+
+for H in (6, 4, 2):
+    print(f"H = {H} s: falls {2.5 / 40 * 50 / (2 * H):.2f} Hz in the first second, lowest {nadir(2.5, H):.2f} Hz")
+
+for H in (2, 1.5, 1):
+    need = next(b for b in np.arange(0, 3, 0.05) if nadir(2.5, H, b) >= 49.2)
+    print(f"H = {H} s: {need:.2f} GW of batteries keep it above 49.2 Hz")
+```
+
+```text
+H = 6 s: falls 0.26 Hz in the first second, lowest 49.38 Hz
+H = 4 s: falls 0.39 Hz in the first second, lowest 49.24 Hz
+H = 2 s: falls 0.78 Hz in the first second, lowest 48.98 Hz
+H = 2 s: 0.45 GW of batteries keep it above 49.2 Hz
+H = 1.5 s: 0.60 GW of batteries keep it above 49.2 Hz
+H = 1 s: 0.85 GW of batteries keep it above 49.2 Hz
+```
+
+</Recipe>

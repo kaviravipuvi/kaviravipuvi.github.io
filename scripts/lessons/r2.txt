@@ -1,0 +1,779 @@
+@@ matrices
+F Ask where (1, 0) lands: that is the first column
+F Ask where (0, 1) lands: that is the second column
+F To move any point: row times column, add up
+F? Two moves, one after the other? | Yes: multiply the matrices, the first move stands on the right
+```python
+import numpy as np
+
+turn = np.array([[0, -1], [1, 0]])                 # 90 degrees to the left
+stretch = np.array([[2, 0], [0, 1]])
+p = np.array([3, 1])
+
+print("turned:", turn @ p)
+print("first turn, then stretch:", stretch @ turn @ p)
+print("first stretch, then turn:", turn @ stretch @ p)
+
+def multiply(A, B):                                 # what @ does
+    return [[sum(A[i][k] * B[k][j] for k in range(len(B))) for j in range(len(B[0]))] for i in range(len(A))]
+print(multiply(turn.tolist(), stretch.tolist()))
+```
+@@ eigenvectors
+F Start with any arrow
+F Multiply it by the matrix
+F Shrink it back to length 1
+F? Did the direction change? | Yes: go back to step 2
+F The direction is the eigenvector, the stretch is the eigenvalue
+```python
+import numpy as np
+
+A = np.array([[2, 1], [1, 2.0]])
+v = np.array([1, 0.0])
+for step in range(1, 21):                          # power iteration
+    w = A @ v
+    stretch = v @ w
+    v = w / np.linalg.norm(w)
+    if step in (1, 3, 20): print(step, v.round(4), round(stretch, 4))
+
+print("all of them:", np.linalg.eigh(A)[0], "directions:", np.linalg.eigh(A)[1].T.round(2).tolist())
+```
+@@ derivatives
+F Pick a point and a small step h
+F Slope = (f(x + h) − f(x − h)) / 2h
+F Make h smaller
+F? Does the slope still change? | Yes: go back to step 3
+F Stop before h is so small that rounding takes over
+```python
+fallen = lambda t: 4.9 * t**2
+
+for h in (1, 0.1, 1e-5, 1e-15):
+    forward = (fallen(2 + h) - fallen(2)) / h
+    middle = (fallen(2 + h) - fallen(2 - h)) / (2 * h)
+    print(f"h = {h:<6}: forward {forward:.4f}, middle {middle:.4f}   (exact 19.6)")
+```
+@@ differential-equations
+F Write down how fast things change now
+F Take a small step: new = old + speed × time step
+F Repeat until the end
+F? Does half the step size give another answer? | Yes: use the smaller step, or a better method
+```python
+import numpy as np
+
+def euler(dt, minutes=20, T=90, room=22, k=0.06):
+    for _ in range(round(minutes / dt)):
+        T += -k * (T - room) * dt                  # faster cooling when hotter
+    return T
+
+exact = 22 + 68 * np.exp(-0.06 * 20)
+for dt in (5, 1, 0.1):
+    print(f"step {dt:>3} min: {euler(dt):.2f} °C (exact {exact:.2f})")
+print(f"drinkable at 60 °C after {np.log(68 / 38) / 0.06:.1f} minutes")
+```
+@@ probability
+F Describe one round as code
+F Repeat it many times
+F Share of successes = estimate of the chance
+F Error ≈ 0.5 / √n
+F? Too rough? | Yes: for half the error take four times as many rounds
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+heads = rng.random(10_000) < 0.5
+for n in (10, 100, 1000, 10_000):
+    print(f"{n:>6} tosses: {heads[:n].mean():.1%} heads, but {abs(heads[:n].sum() - n / 2):.0f} away from exactly half")
+
+# Simulation also answers what is hard to calculate: a run of 6 equal results in 100 tosses
+runs = 0
+for _ in range(5000):
+    t = rng.integers(0, 2, 100); same = 1; best = 1
+    for a, b in zip(t, t[1:]): same = same + 1 if a == b else 1; best = max(best, same)
+    runs += best >= 6
+print(f"a streak of 6 or more in 100 tosses: {runs / 5000:.0%}")
+```
+@@ distributions
+F? Yes or no, n times? | Yes: binomial
+F? Counting rare events in a period? | Yes: Poisson
+F? Waiting for the next event? | Yes: exponential
+F? The sum of many small effects? | Yes: normal
+F? The product of many small effects? | Yes: lognormal
+F Fit it, then compare with the data: histogram and Q-Q plot
+```python
+import numpy as np
+from scipy import stats
+
+deaths = np.array([0, 1, 2, 3, 4]); reports = np.array([109, 65, 22, 3, 1])     # Bortkiewicz, 1898
+rate = (deaths * reports).sum() / reports.sum()
+expected = 200 * stats.poisson.pmf(deaths, rate)
+print(f"average {rate} deaths per corps and year")
+for d, seen, e in zip(deaths, reports, expected): print(d, "deaths: seen", seen, "| Poisson says", round(e, 1))
+```
+@@ central-limit
+F Draw n values from any distribution with a finite spread
+F Take their average
+F Repeat many times and draw a histogram
+F? Does it look like a bell? | No: raise n, very skewed data needs more
+F Width of the bell = spread / √n
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+for n in (1, 2, 30):
+    means = rng.integers(1, 7, (100_000, n)).mean(1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    print(f"average of {n:>2} dice: spread {means.std():.3f} (theory {np.sqrt(35 / 12 / n):.3f}), 95% between {lo:.2f} and {hi:.2f}")
+
+heavy = rng.standard_cauchy((10_000, 1000)).mean(1)          # no finite spread: the rule fails
+print("average of 1,000 Cauchy values, middle half:", np.percentile(heavy, [25, 75]).round(1), "- no better than one value")
+```
+@@ confidence-intervals
+F Take a random sample
+F Mean and spread s
+F Standard error = s / √n
+F Interval = mean ± t × standard error
+F? Skewed data, or a strange quantity? | Yes: use the bootstrap instead
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(0)
+heights = rng.normal(172, 6.5, 25)
+se = heights.std(ddof=1) / 5
+print(f"{heights.mean():.1f} ± {stats.t.ppf(0.975, 24) * se:.1f} cm")
+
+boot = [rng.choice(heights, 25).mean() for _ in range(5000)]
+print("bootstrap:", np.percentile(boot, [2.5, 97.5]).round(1))
+
+hit = 0
+for _ in range(10_000):
+    x = rng.normal(172, 6.5, 25)
+    hit += abs(x.mean() - 172) < stats.t.ppf(0.975, 24) * x.std(ddof=1) / 5
+print(f"catches the truth in {hit / 100:.1f}% of studies")
+```
+@@ p-values
+F Assume that nothing is going on
+F Choose the number that would show an effect
+F Work out how it varies under pure chance: formula, or shuffle the labels
+F p = how often chance is at least as extreme as what you saw
+F? Is p below the limit you fixed beforehand? | No: not proven. That is not "no effect".
+F Report the size of the effect with its interval
+```python
+import numpy as np
+from math import comb
+
+for right in (4, 3):                                          # Fisher's tea: 8 cups, 4 with milk first
+    p = sum(comb(4, k) * comb(4, 4 - k) for k in range(right, 5)) / comb(8, 4)
+    print(f"{right} of 4 right: p = {p:.3f}")
+
+# The same idea for any data: shuffle the labels
+rng = np.random.default_rng(0)
+a, b = np.array([21, 25, 19, 28, 24, 30]), np.array([18, 20, 17, 22, 23, 16])
+seen, both = a.mean() - b.mean(), np.r_[a, b]
+chance = [(lambda s: s[:6].mean() - s[6:].mean())(rng.permutation(both)) for _ in range(20_000)]
+print(f"difference {seen:.1f}, p = {np.mean(np.abs(chance) >= seen):.3f}")
+```
+@@ correlation
+F Draw the scatter plot first
+F Subtract the averages, multiply pairs, divide by both spreads
+F? Curved but always rising? | Yes: use Spearman's rank correlation
+F? Does one point make the whole result? | Yes: report with and without it
+F Ask what third thing could drive both
+```python
+import numpy as np
+from scipy import stats
+
+x = np.array([10, 8, 13, 9, 11, 14, 6, 4, 12, 7, 5.])
+sets = {"cloud": [8.04, 6.95, 7.58, 8.81, 8.33, 9.96, 7.24, 4.26, 10.84, 4.82, 5.68],
+        "curve": [9.14, 8.14, 8.74, 8.77, 9.26, 8.10, 6.13, 3.10, 9.13, 7.26, 4.74],
+        "outlier": [7.46, 6.77, 12.74, 7.11, 7.81, 8.84, 6.08, 5.39, 8.15, 6.42, 5.73]}
+for name, y in sets.items():
+    print(f"{name:8}: Pearson {np.corrcoef(x, y)[0, 1]:.2f}, Spearman {stats.spearmanr(x, y)[0]:.2f}")
+
+rng = np.random.default_rng(0)
+heat = rng.normal(size=1000); ice, drown = heat + rng.normal(0, 0.7, (2, 1000))
+rest = lambda v: v - np.polyval(np.polyfit(heat, v, 1), heat)
+print(f"ice cream and drowning {np.corrcoef(ice, drown)[0, 1]:.2f}, at equal heat {np.corrcoef(rest(ice), rest(drown))[0, 1]:.2f}")
+```
+@@ bayes
+F Prior: how likely was it before?
+F Likelihood: how well does each story explain what you saw?
+F Multiply the two for every story
+F Divide by the sum of all
+F? Another piece of evidence? | Yes: the result becomes the new prior, go back to step 2
+```python
+def update(prior, found=0.90, false_alarm=0.09):
+    ill, healthy = prior * found, (1 - prior) * false_alarm
+    return ill / (ill + healthy)
+
+p = 0.01
+for test in (1, 2, 3):
+    p = update(p); print(f"after {test} positive tests: {p:.0%}")
+
+import numpy as np                                      # the same by counting people
+rng = np.random.default_rng(0)
+ill = rng.random(1_000_000) < 0.01
+positive = rng.random(1_000_000) < np.where(ill, 0.90, 0.09)
+print(f"counted: {ill[positive].mean():.1%} of the positives are ill")
+```
+@@ markov-chains
+F List the states
+F Write the chance of each move: one row for each state, each row adds to 1
+F? Where are we after n steps? | Multiply the start by the matrix n times
+F? Long-run shares? | Solve πP = π
+F? Chance to end in one of two places? | Solve one equation for each state
+```python
+import numpy as np
+
+def win(start, goal, stake, p=18 / 37):                       # solve h = p·h(up) + (1 − p)·h(down)
+    n = goal // stake
+    A, b = np.eye(n + 1), np.zeros(n + 1); b[n] = 1
+    for i in range(1, n): A[i, i + 1] -= p; A[i, i - 1] -= 1 - p
+    return np.linalg.solve(A, b)[start // stake]
+for stake in (500, 100, 10): print(f"stakes of ₹{stake}: {win(500, 1000, stake):.1%} to double")
+
+P = np.array([[0.9, 0.1], [0.5, 0.5]])                        # sunny, rainy
+print("long run:", np.linalg.matrix_power(P, 50)[0].round(3))
+```
+@@ overfitting
+F Split off data the model never sees
+F Fit models from simple to complex
+F Measure the error on both parts
+F? Training good, test bad? | Overfitting: more data, simpler model, or regularisation
+F? Both bad? | Underfitting: better features or a richer model
+F Choose the lowest error on the held-out part
+```python
+import numpy as np
+from numpy.polynomial import Polynomial
+
+rng = np.random.default_rng(3)
+truth = lambda x: np.sin(2 * x)
+x = np.linspace(0, 3, 10); y = truth(x) + rng.normal(0, 0.2, 10)
+X = np.linspace(0.05, 2.95, 200); Y = truth(X) + rng.normal(0, 0.2, 200)
+for degree in (1, 4, 9):
+    f = Polynomial.fit(x, y, degree)
+    print(f"degree {degree}: training error {np.sqrt(np.mean((f(x) - y)**2)):.2f}, new data {np.sqrt(np.mean((f(X) - Y)**2)):.2f}")
+```
+@@ precision-recall
+F Let the model give scores, not only yes and no
+F Choose a limit and count: right alarms, false alarms, misses
+F Precision = right alarms / all alarms
+F Recall = right alarms / all real cases
+F Write down what a miss and a false alarm cost
+F? Is there a limit with lower total cost? | Yes: take that one
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+spam = rng.random(5000) < 0.15
+score = np.clip(np.where(spam, rng.normal(0.70, 0.17, 5000), rng.normal(0.32, 0.17, 5000)), 0, 1)
+
+def report(limit):
+    flag = score > limit
+    hit, false, miss = (flag & spam).sum(), (flag & ~spam).sum(), (~flag & spam).sum()
+    return hit / max(hit + false, 1), hit / (hit + miss), (flag == spam).mean(), 10 * false + miss   # a lost real mail hurts 10 times more
+for t in (0.3, 0.5, 0.7, 1.0):
+    p, r, a, c = report(t); print(f"limit {t}: precision {p:.0%}, recall {r:.0%}, accuracy {a:.0%}, cost {c}")
+print("cheapest limit:", min(np.arange(0.3, 1, 0.01), key=lambda t: report(t)[3]).round(2))
+```
+@@ leakage
+F For each column ask: is this known at the moment of the prediction?
+F Split first, then compute averages, scaling and features on the training part only
+F? Does time matter? | Yes: train on the past, test on the future
+F? Several rows per person or machine? | Yes: keep each one entirely on one side
+F? Is the score too good to be true? | Yes: look at the strongest feature first
+```python
+import numpy as np
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.model_selection import cross_val_score, KFold, TimeSeriesSplit
+
+rng = np.random.default_rng(0)
+days = np.arange(600)[:, None]
+load = 50 + np.cumsum(rng.normal(0, 1, 600))                  # drifts slowly, like many real series
+model = KNeighborsRegressor(2)
+score = lambda cv: -cross_val_score(model, days, load, cv=cv, scoring="neg_mean_absolute_error").mean()
+print(f"random split: error {score(KFold(5, shuffle=True, random_state=0)):.1f}")
+print(f"past to future: error {score(TimeSeriesSplit(5)):.1f}")
+
+X, y = rng.normal(size=(100, 5000)), rng.integers(0, 2, 100)   # pure noise
+from sklearn.linear_model import LogisticRegression; from sklearn.pipeline import make_pipeline
+from sklearn.feature_selection import SelectKBest
+best = SelectKBest(k=20).fit_transform(X, y)
+print(f"noise, columns chosen before the split: {cross_val_score(LogisticRegression(), best, y).mean():.0%} right")
+print(f"noise, chosen inside each fold: {cross_val_score(make_pipeline(SelectKBest(k=20), LogisticRegression()), X, y).mean():.0%} right")
+```
+@@ linear-regression
+F Start with any line
+F Error of each point = line − truth
+F Move slope and height a little against the average error
+F? Does the error still fall? | Yes: go back to step 2
+F Or solve it in one go: w = (XᵀX)⁻¹Xᵀy
+F Look at what is left over: a pattern means the line is not enough
+```python
+import numpy as np
+
+mph = np.array([4,4,7,7,8,9,10,10,10,11,11,12,12,12,12,13,13,13,13,14,14,14,14,15,15,15,16,16,17,17,17,18,18,18,18,19,19,19,20,20,20,20,20,22,23,24,24,24,24,25])
+feet = np.array([2,10,4,22,16,10,18,26,34,17,28,14,20,24,28,26,34,34,46,26,36,60,80,20,26,54,32,40,32,40,50,42,56,76,84,36,46,68,32,48,52,56,64,66,54,70,92,93,120,85])
+x, y = mph * 1.609, feet * 0.3048                             # km/h and metres (Ezekiel, 1920s)
+
+X = np.c_[x, np.ones(50)]
+print("in one go:  ", np.linalg.solve(X.T @ X, X.T @ y).round(2))
+
+u = (x - x.mean()) / x.std(); w = b = 0.0                     # scaling makes the steps work
+for _ in range(200):
+    e = w * u + b - y
+    w, b = w - 0.1 * 2 * (e * u).mean(), b - 0.1 * 2 * e.mean()
+slope = w / x.std(); print("step by step:", round(slope, 2), round(b - slope * x.mean(), 2))
+print(f"at 30 km/h: {slope * 30 + b - slope * x.mean():.0f} m")
+```
+@@ logistic-regression
+F Score z = w·x + b
+F Squeeze it into a chance: 1 / (1 + e⁻ᶻ)
+F Error = chance − truth
+F Move the weights against error × input
+F? Does the log loss still fall? | Yes: go back to step 1
+F Choose the limit by the cost of mistakes, not always 0.5
+```python
+import numpy as np
+
+temp = np.array([66,70,69,68,67,72,73,70,57,63,70,78,67,53,67,75,70,81,76,79,75,76,58])       # °F, 23 flights
+damage = np.array([0,1,0,0,0,0,0,0,1,1,1,0,0,1,0,0,0,0,0,0,1,0,1])
+x = (temp - 32) / 1.8; u = (x - x.mean()) / x.std()
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+w = b = 0.0
+for _ in range(5000):
+    e = sig(w * u + b) - damage
+    w, b = w - 0.3 * (e * u).mean(), b - 0.3 * e.mean()
+risk = lambda c: sig(w * (c - x.mean()) / x.std() + b)
+for c in (25, 18, 10, -1): print(f"{c:>3} °C: {risk(c):.1%} chance of damage")
+print(f"each degree warmer multiplies the odds by {np.exp(w / x.std()):.2f}")
+```
+@@ decision-trees
+F Take all rows of this node
+F Try every column and every cut
+F Keep the cut that makes both sides purest (lowest Gini)
+F? Pure enough, too small or too deep? | Yes: make it a leaf with the majority
+F Otherwise do the same for the left and the right side
+```python
+import numpy as np
+from sklearn.datasets import load_iris
+
+X, y = load_iris(return_X_y=True); names = ["sepal length", "sepal width", "petal length", "petal width"]
+gini = lambda y: 1 - ((np.bincount(y) / len(y)) ** 2).sum()
+
+def grow(X, y, depth):
+    if depth == 0 or gini(y) == 0: return np.bincount(y).argmax()
+    best = min(((gini(y[l]) * l.mean() + gini(y[~l]) * (~l).mean(), j, c)
+                for j in range(X.shape[1]) for c in (np.unique(X[:, j])[1:] + np.unique(X[:, j])[:-1]) / 2
+                for l in [X[:, j] < c]))
+    _, j, c = best; l = X[:, j] < c
+    return j, c, grow(X[l], y[l], depth - 1), grow(X[~l], y[~l], depth - 1)
+
+def ask(t, x):
+    while isinstance(t, tuple): t = t[2] if x[t[0]] < t[1] else t[3]
+    return t
+tree = grow(X, y, 2)
+print(f"first question: {names[tree[0]]} < {tree[1]:.2f}, second: {names[tree[3][0]]} < {tree[3][1]:.2f}")
+print("right:", sum(ask(tree, a) == b for a, b in zip(X, y)), "of 150")
+```
+@@ bagging
+F Draw rows with replacement, as many as you have
+F Grow a deep tree on them, with a random choice of columns at each split
+F Repeat a few hundred times
+F Average the answers, or take a vote
+F Test each tree on the rows it never saw (out-of-bag)
+```python
+import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+
+rng = np.random.default_rng(0)
+f = lambda h: 50 + 15 * np.sin((h - 9) / 24 * 2 * np.pi)
+x = rng.uniform(0, 24, 150); y = f(x) + rng.normal(0, 5, 150); grid = np.linspace(1, 23, 200)
+
+trees, unseen = [], [[] for _ in x]
+for _ in range(200):
+    i = rng.integers(0, 150, 150)
+    t = DecisionTreeRegressor().fit(x[i, None], y[i]); trees.append(t.predict(grid[:, None]))
+    for j in set(range(150)) - set(i): unseen[j].append(t.predict([[x[j]]])[0])
+rms = lambda e: np.sqrt(np.mean(e**2))
+for n in (1, 10, 60, 200): print(f"{n:>3} trees: {rms(np.mean(trees[:n], 0) - f(grid)):.2f} away from the true curve")
+print(f"out-of-bag error {rms(np.array([np.mean(u) for u in unseen]) - y):.1f} (the noise alone is 5)")
+```
+@@ boosting
+F Start with the average
+F Work out what is still wrong
+F Fit a small tree to that
+F Add a small part of it (the learning rate)
+F? Does the error on unseen data still fall? | Yes: go back to step 2
+F Stop, and keep the best round
+```python
+import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+
+rng = np.random.default_rng(0)
+f = lambda h: 50 + 15 * np.sin((h - 9) / 24 * 2 * np.pi)
+make = lambda n: (lambda x: (x[:, None], f(x) + rng.normal(0, 5, n)))(rng.uniform(0, 24, n))
+X, y = make(150); V, v = make(1000)
+
+for rate in (1.0, 0.1):
+    p, q, errs = np.full(150, y.mean()), np.full(1000, y.mean()), []
+    for _ in range(300):
+        t = DecisionTreeRegressor(max_depth=2).fit(X, y - p)       # fit what is still wrong
+        p += rate * t.predict(X); q += rate * t.predict(V)
+        errs.append(np.sqrt(np.mean((q - v)**2)))
+    print(f"rate {rate}: best after {np.argmin(errs) + 1} trees with {min(errs):.2f}, after 300 trees {errs[-1]:.2f}")
+```
+@@ regularisation
+F Scale all columns to the same spread
+F Loss = error + λ × size of the weights
+F? Do you want to drop columns? | Yes: lasso, the sum of |w|. No: ridge, the sum of w²
+F Try many λ with cross-validation
+F Take the largest λ that is nearly as good as the best
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(60, 20)); X[:, 1] = X[:, 0] + rng.normal(0, 0.1, 60)      # two near copies
+true = np.r_[3, 0, 2, np.zeros(17)]; y = X @ true + rng.normal(0, 2, 60)
+
+ridge = lambda lam: np.linalg.solve(X.T @ X + lam * np.eye(20), X.T @ y)
+def lasso(lam, w=np.zeros(20)):
+    w = w.copy()
+    for _ in range(500):
+        for j in range(20):
+            r = X[:, j] @ (y - X @ w + X[:, j] * w[j])
+            w[j] = np.sign(r) * max(abs(r) - lam, 0) / (X[:, j] @ X[:, j])       # soft threshold
+    return w
+for name, w in (("none", ridge(0)), ("ridge", ridge(10)), ("lasso", lasso(15))):
+    print(f"{name:5}: first three {w[:3].round(1)}, zeros {(w == 0).sum():>2} of 20, distance to truth {np.linalg.norm(w - true):.1f}")
+```
+@@ k-means
+F Scale the columns
+F Place k centres, far apart (k-means++)
+F Give each point to its nearest centre
+F Move each centre to the middle of its points
+F? Did any point change its group? | Yes: go back to step 3
+F Run it several times and keep the tightest result
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+short, long_ = rng.normal([2.0, 55], [0.3, 6], (97, 2)), rng.normal([4.3, 80], [0.4, 6], (175, 2))
+X = np.vstack([short, long_])                              # drawn like Old Faithful: minutes, waiting time
+Z = (X - X.mean(0)) / X.std(0)
+
+def kmeans(Z, k):
+    c = Z[[rng.integers(len(Z))]]
+    while len(c) < k:                                      # next centre: likely far from the others
+        d = ((Z[:, None] - c) ** 2).sum(2).min(1); c = np.vstack([c, Z[rng.choice(len(Z), p=d / d.sum())]])
+    while True:
+        g = ((Z[:, None] - c) ** 2).sum(2).argmin(1)
+        new = np.array([Z[g == i].mean(0) for i in range(k)])
+        if np.allclose(new, c): return g, ((Z - c[g]) ** 2).sum()
+        c = new
+g, _ = kmeans(Z, 2)
+for i in range(2): print(f"group {i + 1}: {(g == i).sum()} eruptions, about {X[g == i].mean(0).round(1)}")
+print("spread inside the groups:", {k: round(min(kmeans(Z, k)[1] for _ in range(5))) for k in range(1, 6)})
+```
+@@ pca
+F Subtract the average of each column, scale if the units differ
+F Take the SVD, or the eigenvectors of the covariance
+F Sort the directions by spread
+F? How many to keep? | Until about 95% of the spread is covered
+F Project the data onto them
+```python
+import numpy as np
+from sklearn.datasets import load_iris
+
+X = load_iris().data
+P = X[:, 2:] - X[:, 2:].mean(0)                              # petal length and width
+U, s, V = np.linalg.svd(P, full_matrices=False)
+print("one direction keeps", f"{s[0]**2 / (s**2).sum():.1%}", "| direction", abs(V[0]).round(2))
+
+A = X - X.mean(0); U, s, V = np.linalg.svd(A, full_matrices=False)
+print("all four columns:", (s**2 / (s**2).sum()).round(3))
+back = U[:, :2] * s[:2] @ V[:2]
+print(f"rebuilt from two numbers: typical error {np.sqrt(((A - back)**2).mean()):.2f} cm")
+```
+@@ q-learning
+F Start with a table of zeros: one value for each state and action
+F In state s: mostly the best known action, sometimes a random one
+F Do it, and see the reward and the next state
+F Target = reward + γ × best value of the next state
+F Move the table value a bit towards the target
+F? End of the day? | No: go back to step 2
+F Repeat for many days, and explore less and less
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+price = [1, 1, 1, 1, 5, 5, 5, 5]                              # cheap until hour 4, then dear
+def step(h, t, cool):                                         # t = 0 (cold) to 7 (hot)
+    new = min(max(t + (-2 if cool else 1), 0), 7)
+    return new, -(price[h] * cool + (8 if new > 5 else 0))    # pay for power, and for a hot room
+
+Q = np.zeros((9, 8, 2))
+for day in range(20_000):
+    t, eps = 5, max(0.05, 1 - day / 8000)
+    for h in range(8):
+        a = rng.integers(2) if rng.random() < eps else int(Q[h, t].argmax())
+        new, r = step(h, t, a)
+        Q[h, t, a] += 0.1 * (r + Q[h + 1, new].max() - Q[h, t, a]); t = new
+
+def bill(policy):
+    t, total, acts = 5, 0, ""
+    for h in range(8): a = policy(h, t); t, r = step(h, t, a); total -= r; acts += "C" if a else "."
+    return acts, total
+print("learned:             ", bill(lambda h, t: int(Q[h, t].argmax())))
+print("only cool when needed:", bill(lambda h, t: int(t >= 5)))
+```
+@@ neural-networks
+F Forward: multiply by the weights, add the bias, bend, layer by layer
+F Compare with the truth: the loss
+F Backward: work out how each weight changes the loss
+F Move every weight a small step downhill
+F? Does the loss on unseen data still fall? | Yes: go back to step 1
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1.0]]); y = np.array([[0], [1], [1], [0.0]])     # XOR
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+def train(hidden, steps=5000, lr=0.5):
+    if hidden == 0:
+        w, b = np.zeros((2, 1)), 0.0
+        for _ in range(steps): e = sig(X @ w + b) - y; w -= lr * X.T @ e; b -= lr * e.sum()
+        return sig(X @ w + b)
+    W, b, V, c = rng.normal(size=(2, hidden)), np.zeros(hidden), rng.normal(size=(hidden, 1)), 0.0
+    for _ in range(steps):
+        h = np.tanh(X @ W + b); p = sig(h @ V + c)          # forward
+        e = p - y; back = e @ V.T * (1 - h**2)              # backward
+        V -= lr * h.T @ e; c -= lr * e.sum(); W -= lr * X.T @ back; b -= lr * back.sum(0)
+    return p
+print("one neuron:       ", train(0).ravel().round(2))
+print("4 hidden neurons: ", train(4).ravel().round(2), "  wanted: [0 1 1 0]")
+```
+@@ backpropagation
+F Forward: compute every value and keep it
+F Start at the end: the slope of the loss with respect to itself is 1
+F Go back one step: slope × local slope
+F? Does a value feed several places? | Yes: add their slopes
+F? Reached all weights? | No: go back to step 3
+F Check a few with a tiny nudge
+```python
+class Value:
+    """A number that remembers how it was made."""
+    def __init__(s, v, parents=()): s.v, s.parents, s.grad = v, parents, 0.0
+    def __add__(s, o): return Value(s.v + o.v, ((s, 1), (o, 1)))
+    def __mul__(s, o): return Value(s.v * o.v, ((s, o.v), (o, s.v)))
+    def backward(s):
+        order, seen = [], set()
+        def visit(n):
+            if id(n) not in seen: seen.add(id(n)); [visit(p) for p, _ in n.parents]; order.append(n)
+        visit(s); s.grad = 1.0
+        for n in reversed(order):
+            for p, local in n.parents: p.grad += n.grad * local      # the chain rule, and "add their slopes"
+
+def loss(w, b): e = w * Value(2) + b + Value(-6); return e * e, w, b    # guess = w·2 + b, truth 6
+L, w, b = loss(Value(1.0), Value(0.0)); L.backward()
+print("guess 2, loss", L.v, "| gradients", w.grad, b.grad)
+print("after one step:", (1 - 0.05 * w.grad) * 2 + (0 - 0.05 * b.grad))
+nudge = 1e-6; print("check by nudging:", round((loss(Value(1 + nudge), Value(0.0))[0].v - L.v) / nudge, 3))
+```
+@@ convolution
+F Lay the small filter on the top left corner
+F Multiply each pair, add up, write one number
+F Slide one step (the stride)
+F? End of the image? | No: go back to step 2
+F Do the same with many filters, bend, and shrink (pooling)
+```python
+import numpy as np
+
+img = np.zeros((6, 8)); img[:, 3:5] = 9                       # a bright vertical stroke
+def conv(img, k):
+    h, w = k.shape
+    return np.array([[(img[i:i + h, j:j + w] * k).sum() for j in range(img.shape[1] - w + 1)] for i in range(img.shape[0] - h + 1)])
+
+edge = np.array([[-1, 1]])
+print("one row of the image:", img[0].astype(int))
+print("after the filter:    ", conv(img, edge)[0].astype(int))
+print("shift the image, and the answer shifts too:", np.array_equal(conv(np.roll(img, 1, 1), edge)[:, 1:], conv(img, edge)[:, :-1]))
+
+size = lambda n, k, stride=1, pad=0: (n + 2 * pad - k) // stride + 1
+print("224 pixels, filter 7, stride 2, padding 3 ->", size(224, 7, 2, 3))
+print("numbers to learn: 64 filters of 3×3×64 =", 64 * (3 * 3 * 64 + 1), "| fully connected at 56×56:", f"{(56 * 56 * 64) ** 2:.1e}")
+```
+@@ next-word
+F Cut the text into tokens
+F Read all earlier tokens
+F Give every token in the vocabulary a chance
+F Pick one with the temperature
+F Append it
+F? Finished? | No: go back to step 2
+```python
+import numpy as np
+from collections import Counter, defaultdict
+
+text = ("she opened the window and looked at the garden . she opened the door and walked into the garden . "
+        "he opened the window and looked at the rain . the rain fell on the garden . ").split()
+def learn(n):                                                  # count what follows each group of n words
+    t = defaultdict(Counter)
+    for i in range(len(text) - n): t[tuple(text[i:i + n])][text[i + n]] += 1
+    return t
+
+two = learn(2)
+c = two["opened", "the"]; print("after 'opened the':", {w: round(k / sum(c.values()), 2) for w, k in c.items()})
+
+def write(table, start, T, rng, n=2):
+    out = list(start)
+    while out[-1] != "." and len(out) < 14:
+        c = table[tuple(out[-n:])]; w = np.array(list(c.values())) ** (1 / T)
+        out.append(str(rng.choice(list(c), p=w / w.sum())))
+    return " ".join(out)
+for T in (0.1, 1.5):
+    texts = {write(two, ("she", "opened"), T, np.random.default_rng(i)) for i in range(50)}
+    print(f"T = {T}: {len(texts)} different texts in 50 tries, such as: {sorted(texts)[0]}")
+```
+@@ attention
+F For each word make a query, a key and a value
+F Compare its query with all keys: dot products
+F Divide by √d and take the softmax: weights that add to 1
+F New word = weighted sum of the values
+F Do this in parallel with several heads
+```python
+import numpy as np
+
+words = ["animal", "street", "it"]
+#               alive, place, can be tired, can be wide
+K = np.array([[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 0, 0.0]])
+V = K                                                          # what each word passes on
+
+def attend(q, d=4):
+    s = K @ q / np.sqrt(d); w = np.exp(s - s.max()); w /= w.sum()
+    return w, w @ V
+for last, q in (("tired", [2, 0, 6, 0]), ("wide", [0, 2, 0, 6])):
+    w, new = attend(np.array(q, float))
+    print(f"...because it was too {last}: it looks at", dict(zip(words, w.round(2).tolist())), "| it is now", new.round(2))
+```
+@@ rag
+F Cut the documents into passages
+F Turn each passage into a vector and store it
+F Question comes in: turn it into a vector too
+F Fetch the closest passages, by words and by meaning
+F? Is anything close enough? | No: say "I do not know"
+F Put passages and question into the prompt: "answer only from this, with the source"
+F Check that the answer is supported by the passages
+```python
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+docs = {"Leave 4.2": "Parental leave: each parent may take 20 days of paid leave within the first year.",
+        "Leave 2.1": "Annual leave is 24 days. Unused days expire at the end of March.",
+        "Travel 1.3": "Flights under 4 hours are booked in economy class.",
+        "IT 7.0": "Passwords must have 12 characters and are changed once a year."}
+vec = TfidfVectorizer(stop_words="english").fit(docs.values())
+store = vec.transform(docs.values()).toarray()
+
+def search(question, k=2, floor=0.15):
+    s = store @ vec.transform([question]).toarray()[0]
+    return [(list(docs)[i], round(float(s[i]), 2)) for i in np.argsort(-s)[:k] if s[i] > floor]
+
+for q in ("How much parental leave do I get?", "Can I bring my dog to the office?"):
+    hits = search(q)
+    print(q, "->", hits or "nothing found, so answer: I do not know")
+hits = search("How much parental leave do I get?")
+print("\nPrompt:\nAnswer only from these passages and name the section.")
+for name, _ in hits: print(f"[{name}] {docs[name]}")
+```
+@@ pid
+F Measure, and compute the error e = target − measurement
+F P = Kp × e
+F? Is the motor at its limit? | Yes: do not add to the integral
+F I = I + Ki × e × dt
+F D = −Kd × change of the measurement / dt
+F Send P + I + D, cut to the limits
+F Wait for the next tick and go back to step 1
+```python
+def fly(Kp, Ki, Kd, target=6.0, limit=30, seconds=30, dt=0.01):
+    h = v = I = 0.0; top = 0
+    for _ in range(int(seconds / dt)):
+        e = target - h
+        u = Kp * e + I - Kd * v                               # D on the measurement: no kick
+        thrust = min(max(u, 0), limit)
+        if u == thrust: I += Ki * e * dt                       # no windup
+        v += (thrust - 9.8 - 0.3 * v) * dt; h = max(h + v * dt, 0)
+        if h == 0: v = max(v, 0)
+        top = max(top, h)
+    return f"ends at {h:.2f} m, highest {top:.2f} m, I carries {I:.1f}"
+
+print("P only: ", fly(4, 0, 0))
+print("P and D:", fly(8, 0, 4))
+print("PID:    ", fly(8, 4, 4))
+```
+@@ mpc
+F Measure the state
+F Get forecasts: price, weather, people
+F Find the best plan for the next N hours, within all limits
+F Do only the first step
+F Wait one step and go back to step 1
+```python
+import numpy as np
+from scipy.optimize import linprog
+
+price = np.array([1, 1, 1, 1, 1, 6, 6, 6, 6, 1, 1, 1.])
+out, leak, power, warm = 32, 0.1, 4, 26                        # outside °C, loss per hour, °C per hour at full power, limit
+
+def plan(T, h, N):                                             # u in 0..1: how hard to cool in each hour
+    p = price[h:h + N]; n = len(p); a = 1 - leak
+    M = np.array([[-power * a ** (i - j) if j <= i else 0 for j in range(n)] for i in range(n)])
+    free = np.array([a ** (i + 1) * T + out * (1 - a ** (i + 1)) for i in range(n)])
+    r = linprog(np.r_[p, np.full(n, 100)], np.block([[M, -np.eye(n)], [-M, np.zeros((n, n))]]),
+                np.r_[warm - free, free - 20], bounds=[(0, 1)] * n + [(0, None)] * n)   # never below 20 °C
+    return r.x[0]
+
+for N in (1, 3, 8):
+    T, bill, temps = 25.0, 0, []
+    for h in range(12):
+        u = plan(T, h, N); bill += u * price[h]; T += leak * (out - T) - power * u; temps.append(round(T))
+    print(f"sees {N} hours: pays {bill:.1f}, temperatures {temps}")
+```
+@@ merit-order
+F Collect all offers: amount and cost
+F Sort them from cheapest to dearest
+F Accept them in this order
+F? Is demand covered? | No: take the next one
+F The last accepted offer sets the price for all
+```python
+def clear(demand, offers):
+    left, price, runs = demand, 0, {}
+    for name, amount, cost in sorted(offers, key=lambda o: o[2]):
+        if left <= 0: break
+        runs[name] = min(amount, left); left -= runs[name]; price = cost
+    return price, runs
+
+plants = lambda wind: [("wind and solar", wind, 0), ("coal", 20, 70), ("gas", 25, 100), ("backup", 15, 180)]
+for wind in (30, 45, 65):
+    price, runs = clear(60, plants(wind))
+    profit = {n: runs[n] * (price - c) for n, _, c in plants(wind) if n in runs}
+    print(f"wind {wind} GW: price €{price}, running {runs}, earns above its cost {profit}")
+```
+@@ bond-prices
+F List every payment and its date
+F Divide each by (1 + yield) as often as years to wait
+F Add them up: the price
+F? Price known, yield wanted? | Try yields until the price fits
+F Duration = average waiting time, weighted by value. It tells how much the price moves
+```python
+from scipy.optimize import brentq
+
+def price(y, coupon=0.07, years=10, face=1000):
+    return sum(face * coupon / (1 + y) ** t for t in range(1, years + 1)) + face / (1 + y) ** years
+
+for y in (0.06, 0.07, 0.08): print(f"market asks {y:.0%}: worth ₹{price(y):.0f}")
+print(f"bought at ₹950: yield {brentq(lambda y: price(y) - 950, 0, 1):.2%}")
+
+up, down = price(0.08), price(0.06)
+print(f"modified duration {(down - up) / (2 * 0.01 * price(0.07)):.1f}: one point more costs about 7%")
+print("the loss is smaller than the gain (convexity):", round(1000 - up), "against", round(down - 1000))
+```

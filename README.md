@@ -40,3 +40,26 @@ Needs Node 22.12 or newer.
     npm run dev
 
 Search only works on the built site: `npm run build`, then `npm run preview`.
+
+## Write lessons in the short format
+
+Most lessons are written in `scripts/lessons/*.txt` and turned into pages with
+
+    python3 scripts/lessons.py scripts/lessons/l1.txt
+
+It runs every Python example and puts the real output on the page. Change the text file, not the page, or the next run overwrites your change. Needs numpy, scipy, scikit-learn, pandas, sympy, networkx and statsmodels.
+
+| Line starts with | Meaning |
+|---|---|
+| `@@ id \| Title` | A new lesson. The id is the address and goes into `src/data/tree.ts` |
+| `ask:` `sum:` `ex:` `src:` | Opening question, short answer, example, source |
+| `fig: llm/heads` | The figure `heads` in `src/figs/llm.js` |
+| `= Step \| k=2,ms=1500` | A step, with the slider values it moves to. `free` lets the reader play |
+| `!` `$` `*` `+` | What most people miss, tools, words to know, remember this |
+| `? question \|\| answer` | A quick question |
+| `T Maths` (or `Why`, `Case`), three `h`, one `a` | A tough question with its hints and solution |
+| `F step`, `F? question \| branch` | The flowchart, followed by a Python block |
+
+A block with only `!`, `$`, `*`, `T` or only `F` and Python is added to a lesson that already exists.
+
+A figure in `src/figs/` has a title `t`, sliders `s`, a legend `l` and `draw(values)`, which returns the drawing and one sentence about it. After adding one, run `python3 scripts/thumbs.py` with the preview running on port 4404 to make its small picture.

@@ -15,6 +15,14 @@ questions:
     a: It only finds a local optimum, so the result depends on the starting centres. Run it several times and keep the best, or use k-means++ to spread the starting centres out.
   - q: How do you choose k?
     a: Plot the within-cluster distance against k and look for the point where it stops falling quickly, or compare silhouette scores. Also ask whether the groups are useful.
+tough:
+  - kind: Maths
+    q: "Four points: (0, 0), (0, 1), (4, 0), (4, 1). Two groups. The starting centres are (2, 0) and (2, 1).\n\nWhere does k-means end? How far is that from the best answer? How bad can it get?"
+    hints:
+      - "Which points are nearest to (2, 0)?"
+      - "Do the centres move after that?"
+      - "Replace 4 by a width $w$."
+    a: "Bottom centre: the two bottom points. Their middle is again (2, 0). **Nothing moves.** It stops at once, with the groups \"bottom\" and \"top\".\n\n$J = 4 \\times 2^2 =$ **16**. The best is \"left\" and \"right\": $J = 4 \\times 0.5^2 =$ **1**.\n\nWith width $w$: $w^2$ against 1. As bad as you like. So \"it has converged\" says nothing about quality.\n\n**What a strong candidate adds:** k-means++ makes it unlikely: the second start is chosen with a chance proportional to the squared distance, so with $w = 4$ the neighbour 1 away is chosen in only $1/(1 + 16 + 17) = 3\\%$ of cases. Run it ten times and keep the smallest $J$. Then a different check: draw 80% of the data several times. If the groups change from draw to draw, they are not real."
 ---
 
 Old Faithful is a geyser in Yellowstone. Rangers recorded **272 eruptions**: how long each lasted, and how long people waited for the next one. Nobody said there were different kinds. Can a computer find them?
@@ -46,3 +54,64 @@ Each move can only lower $J$, so it always stops. But it may stop at a **local**
 Distances only make sense if the axes are comparable, so **scale your columns first**.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+k-means always finds k groups. **Even in pure noise.** It never says "there are none". And it sees the world as round balls of similar size, because that is all "nearest centre" can express. So groups are an idea to be checked, not a discovery.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Minimises** $J = \sum_i \lVert x_i - \mu_{c(i)}\rVert^2$. Each move lowers it, so it ends, perhaps in a poor place.
+- **k-means++:** choose starts far apart. Then at most about $8(\ln k + 2)$ times the best on average.
+- **How many?** Bend in the curve of J, silhouette, or better: which number can you *use*?
+- **Silhouette** $= \dfrac{b - a}{\max(a, b)}$, with a = distance to the own group, b = to the next one.
+- **Other shapes:** DBSCAN. **Ovals:** Gaussian mixtures. **Categories:** k-modes.
+
+</Tools>
+
+<Terms>
+
+<Note term="Centroid">The average point of a group.</Note>
+<Note term="Inertia">The total squared distance to the centres.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Scale the columns", "Place k centres, far apart (k-means++)", "Give each point to its nearest centre", "Move each centre to the middle of its points", "?Did any point change its group? | Yes: go back to step 3", "Run it several times and keep the tightest result"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+short, long_ = rng.normal([2.0, 55], [0.3, 6], (97, 2)), rng.normal([4.3, 80], [0.4, 6], (175, 2))
+X = np.vstack([short, long_])                              # drawn like Old Faithful: minutes, waiting time
+Z = (X - X.mean(0)) / X.std(0)
+
+def kmeans(Z, k):
+    c = Z[[rng.integers(len(Z))]]
+    while len(c) < k:                                      # next centre: likely far from the others
+        d = ((Z[:, None] - c) ** 2).sum(2).min(1); c = np.vstack([c, Z[rng.choice(len(Z), p=d / d.sum())]])
+    while True:
+        g = ((Z[:, None] - c) ** 2).sum(2).argmin(1)
+        new = np.array([Z[g == i].mean(0) for i in range(k)])
+        if np.allclose(new, c): return g, ((Z - c[g]) ** 2).sum()
+        c = new
+g, _ = kmeans(Z, 2)
+for i in range(2): print(f"group {i + 1}: {(g == i).sum()} eruptions, about {X[g == i].mean(0).round(1)}")
+print("spread inside the groups:", {k: round(min(kmeans(Z, k)[1] for _ in range(5))) for k in range(1, 6)})
+```
+
+```text
+group 1: 97 eruptions, about [ 2.  55.5]
+group 2: 175 eruptions, about [ 4.3 80.3]
+spread inside the groups: {1: 544, 2: 84, 3: 61, 4: 50, 5: 39}
+```
+
+</Recipe>

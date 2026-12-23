@@ -21,6 +21,14 @@ questions:
     a: Its update assumes the best next action, whatever the agent actually does next. So it can learn about the greedy policy while behaving differently, for example while exploring at random.
   - q: Why does an agent need to explore, and why is that hard in a real building?
     a: Without exploring it never finds out whether an untried action is better. In a real building a bad experiment means uncomfortable people or stressed equipment, so agents are usually trained in simulation first and limited by safety rules when deployed.
+tough:
+  - kind: Maths
+    q: "In some state there are **10 actions, all worth exactly 0**. After a few tries your estimates have random errors with a spread of 1.\n\nWhich value does Q-learning pass on to the state before? What happens over many steps? How do you repair it?"
+    hints:
+      - "It takes the *maximum* of ten noisy numbers."
+      - "The average maximum of 10 standard normal values is 1.54."
+      - "What if one estimate chooses the action and another one judges it?"
+    a: "It passes on the maximum: on average **+1.54** instead of 0. Not because the action is good, but because its error was the luckiest. This is **maximisation bias**.\n\nThe next state back takes a maximum again, over values that are already too high. With $\\gamma = 0.99$ the error builds up over many steps, and in deep networks values can grow far beyond anything possible.\n\n**Repair:** *Double Q-learning*. Two independent tables. One picks the action, the **other** says what it is worth. The luck of the first is not repeated in the second, so the average is 0.\n\n**What a strong candidate adds:** it is the same mistake as reporting the validation score of the best of 500 models. The bias is largest where the agent has tried little, which even helps it explore, but offline, with a fixed data set, it is deadly: the agent falls in love with actions nobody ever tried. Therefore conservative methods (CQL) push down values of unseen actions."
 ---
 
 A room heats up during the day. Electricity costs **three times more** from 17:00 to 21:00. An agent chooses every hour: cool, or do not cool. It pays for electricity, and it is fined when the room is uncomfortable. It starts knowing nothing.
@@ -54,3 +62,69 @@ It must also try actions it does not believe in. Here it picks at random 20% of 
 This room needs 816 scores. A real building needs far too many for a table, so a neural network estimates them instead. That is **deep** reinforcement learning.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+The agent never gets told what was right. It only hears "that cost 5", often long after the mistake. The trick is to **learn a guess from the next guess**: today's value is the reward plus what I think of tomorrow. Bit by bit, knowledge about the end creeps back to the beginning.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+Q(s, a) \leftarrow Q(s, a) + \alpha\Bigl[r + \gamma\max_{a'}Q(s', a') - Q(s, a)\Bigr]
+$$
+
+- **γ:** how much the future counts. It sees about $1/(1 - \gamma)$ steps ahead.
+- **ε:** how often it tries something random. Start high, end low.
+- **Off-policy:** it learns the best way while behaving otherwise. **SARSA** learns the way it really behaves, and is more careful near cliffs.
+- **DQN:** a network instead of the table, plus a memory of past steps and a slow copy as target.
+
+</Tools>
+
+<Terms>
+
+<Note term="TD error">Reward plus next guess minus old guess.</Note>
+<Note term="Exploration">Trying what may look worse.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with a table of zeros: one value for each state and action", "In state s: mostly the best known action, sometimes a random one", "Do it, and see the reward and the next state", "Target = reward + γ × best value of the next state", "Move the table value a bit towards the target", "?End of the day? | No: go back to step 2", "Repeat for many days, and explore less and less"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+price = [1, 1, 1, 1, 5, 5, 5, 5]                              # cheap until hour 4, then dear
+def step(h, t, cool):                                         # t = 0 (cold) to 7 (hot)
+    new = min(max(t + (-2 if cool else 1), 0), 7)
+    return new, -(price[h] * cool + (8 if new > 5 else 0))    # pay for power, and for a hot room
+
+Q = np.zeros((9, 8, 2))
+for day in range(20_000):
+    t, eps = 5, max(0.05, 1 - day / 8000)
+    for h in range(8):
+        a = rng.integers(2) if rng.random() < eps else int(Q[h, t].argmax())
+        new, r = step(h, t, a)
+        Q[h, t, a] += 0.1 * (r + Q[h + 1, new].max() - Q[h, t, a]); t = new
+
+def bill(policy):
+    t, total, acts = 5, 0, ""
+    for h in range(8): a = policy(h, t); t, r = step(h, t, a); total -= r; acts += "C" if a else "."
+    return acts, total
+print("learned:             ", bill(lambda h, t: int(Q[h, t].argmax())))
+print("only cool when needed:", bill(lambda h, t: int(t >= 5)))
+```
+
+```text
+learned:              ('C.CC....', 3)
+only cool when needed: ('C..C..C.', 7)
+```
+
+</Recipe>

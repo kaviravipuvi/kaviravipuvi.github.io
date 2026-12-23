@@ -1,0 +1,625 @@
+@@ graphs | Graphs
+ask: What if the links matter more than the things?
+sum: Friends, molecules, roads, bank transfers. A table cannot hold who is connected to whom. A graph can.
+fig: graphs/club
+ex: Zachary's karate club: 34 people and 78 friendships. The club broke in two, and the links almost predict who left.
+src: Wayne Zachary (1977). The order of this section follows Stanford's course CS224W, Machine Learning with Graphs, by Jure Leskovec. The words and figures are mine.
+= Dots and lines | v=friendships
+Each dot is a person, a **node**. Each line is a friendship, an **edge**. That is all a graph is.
+= Who is popular? | v=number of friends
+Count the lines at a node: its **degree**. The teacher has 16, the president 17. In real graphs a few nodes have most of the links.
+= The club breaks up | v=the split
+The two leaders argued, and people had to choose. Look at the colours: nearly everyone followed their friends.
+= Small world | v=distance from the teacher
+Nobody is more than 3 steps from the teacher. Real networks are nearly always this small.
+= Your turn | v=friendships,free
+Switch between the views. Can you spot the person you would ask to calm things down?
+! In a normal table, every row is on its own. In a graph, **your neighbours describe you**. A bank account that looks fine by itself looks very different when three of its neighbours are known fraud. Every method in this section is a way of using that.
+$
+| Task | Question | Example |
+|---|---|---|
+| Node | What is this node? | Is this account a fraud? |
+| Edge | Is there a link here? | Will she like this film? |
+| Graph | What is this whole thing? | Is this molecule toxic? |
+
+- **Adjacency matrix** $A$: $A_{ij} = 1$ if $i$ and $j$ are linked. Row sums give the degrees.
+- $(A^k)_{ij}$ counts the **walks** of length $k$ from $i$ to $j$.
+- Real graphs are sparse, so store the list of edges, not the matrix.
+- Nodes have **no order**. Any model must give the same answer if you renumber them.
+* Degree: How many edges touch a node.
+* Clustering coefficient: How many of my friends are friends with each other, as a share.
+* Homophily: Linked nodes tend to be alike.
+* Permutation invariant: The answer does not change when the nodes are renumbered.
++ A graph is nodes plus edges. Both can carry features.
++ Tasks come at three levels: node, edge and whole graph.
++ Nodes have no natural order, so models must not depend on one.
+? Why can you not feed an adjacency matrix into an ordinary neural network? || The size changes with the graph, and renumbering the nodes gives a different matrix for the same graph. The network would have to learn every ordering separately.
+? What does the matrix A squared tell you? || Entry i, j is the number of two-step walks from i to j. On the diagonal it gives the degree of each node.
+F List the edges as pairs
+F For each pair, note each as a neighbour of the other
+F Degree = number of neighbours
+F For distances: start at one node, visit its neighbours, then theirs
+F? Any new nodes left? | Yes: go one step further out
+```python
+import networkx as nx
+
+G = nx.karate_club_graph()
+degree = dict(G.degree())
+print(len(G), "people,", G.number_of_edges(), "friendships")
+print("most friends:", sorted(degree, key=degree.get)[-2:])
+
+steps = nx.single_source_shortest_path_length(G, 0)
+print("furthest from the teacher:", max(steps.values()))
+print("friends who know each other:", round(nx.average_clustering(G), 2))
+```
+T Maths
+On average, **your friends have more friends than you do**. That sounds impossible, but it is true in nearly every network.
+
+Prove it with the mean degree $\mu$ and the variance $\sigma^2$.
+h Pick a random **friend**. Is every person equally likely to be picked?
+h Someone with 10 friends is on 10 lists. So the chance of picking them grows with their degree.
+h The average is $\sum d_i \cdot \frac{d_i}{\sum d_j}$.
+a A random friend is picked with a chance in proportion to degree, so the average degree of a friend is
+
+$$\frac{\sum d_i^2}{\sum d_i} = \frac{\mu^2 + \sigma^2}{\mu} = \mu + \frac{\sigma^2}{\mu}$$
+
+That is larger than $\mu$ unless everybody has the same number of friends.
+
+**What a strong candidate adds:** it is useful. If you have few vaccines and do not know the network, ask random people to name a friend, and vaccinate **the friend**. You reach the well-connected people without mapping anything.
+
+@@ node-embeddings | Node embeddings
+ask: How do you turn a person into numbers?
+sum: Let a walker wander through the graph. People who are met on the same walks get similar numbers.
+fig: graphs/walk
+ex: A 60-step walk through the karate club meets 25 people. A walker who likes to stay close meets only 11.
+src: DeepWalk (Perozzi and others, 2014) and node2vec (Grover and Leskovec, 2016). Section follows Stanford CS224W, lecture 2.
+= Let a walker loose | mood=no preference,n=12
+At each person, pick one of their friends at random and go there. Write down the names, like words in a sentence.
+= A longer sentence | mood=no preference,n=60,ms=2500
+Do this many times from everywhere. People from the same circle keep turning up **near each other** in these sentences.
+= Stay close | mood=staying close,n=60,ms=1500
+A walker who keeps coming back paints a detailed picture of one corner.
+= Move away | mood=moving away,n=60,ms=1500
+A walker who avoids going back shows the wider community. **node2vec** lets you choose.
+= Your turn | free
+Same graph, different walkers, different idea of "similar".
+! This is **word2vec with people instead of words**. "You know a word by the company it keeps" works just as well for a customer, a protein or a shop. Whenever you have sequences of any kind, you can get embeddings.
+$
+Learn a vector $z_u$ for every node, so that nodes seen together score high:
+
+$$
+\max_z \sum_{u} \sum_{v \in N_R(u)} \log \frac{\exp(z_u^\top z_v)}{\sum_{n} \exp(z_u^\top z_n)}
+$$
+
+- The bottom sums over all nodes, which is slow. Use **negative sampling**: compare with a few random nodes.
+- **node2vec:** $p$ large means do not go straight back. $q$ small means move outwards.
+- It is the same as factorising a matrix built from walks. So it is SVD in disguise.
+
+**Three weak points:** a new node has no vector, the node's own features are ignored, and the number of parameters grows with the graph. Graph neural networks fix all three.
+* Embedding: A list of numbers that stands for a thing.
+* Shallow encoder: Just a lookup table: one learned vector per node.
+* Transductive: Only works for nodes seen in training.
++ Nodes that appear on the same short walks get similar vectors.
++ node2vec's p and q choose between a close-up and a wide view.
++ Shallow embeddings cannot handle new nodes or use features.
+? What is the difference between DeepWalk and node2vec? || DeepWalk uses plain random walks. node2vec biases them with two parameters: p controls going back, q controls moving outwards.
+? Why use negative sampling? || The softmax needs a sum over all nodes for every pair. Negative sampling replaces it with a few random nodes and a logistic loss.
+F Start several random walks from every node
+F Slide a window over each walk and collect pairs that occur close together
+F For each pair, also draw a few random nodes as negatives
+F Pull the pair together, push the negatives apart
+F? Has the loss stopped falling? | No: go back to step 1
+F Use the vectors in any model
+```python
+import numpy as np, networkx as nx
+
+rng = np.random.default_rng(0)
+G = nx.karate_club_graph()
+n, dim = len(G), 8
+Z = rng.normal(0, 0.1, (n, dim))
+sigmoid = lambda x: 1 / (1 + np.exp(-x))
+
+for epoch in range(60):
+    for start in range(n):
+        walk = [start]
+        for _ in range(10):
+            walk.append(rng.choice(list(G[walk[-1]])))
+        for i, u in enumerate(walk):
+            for v in walk[i + 1:i + 4]:                      # close on the walk
+                pairs = [(v, 1)] + [(k, 0) for k in rng.integers(0, n, 3)]
+                for w, target in pairs:
+                    g = 0.03 * (target - sigmoid(Z[u] @ Z[w]))
+                    Z[u], Z[w] = Z[u] + g * Z[w], Z[w] + g * Z[u]
+
+club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(n)])
+unit = Z / np.linalg.norm(Z, axis=1, keepdims=True)
+near = (unit @ unit.T - 9 * np.eye(n)).argmax(1)
+print(f"nearest neighbour is in the same group: {(club == club[near]).mean():.0%}")
+```
+T Case
+A payments company has embeddings from random walks on its transfer graph. They work well in tests. In production, **new accounts**, which are the riskiest, get no useful score.
+
+Explain why, and give a fix for today and one for next quarter.
+h Where does the vector of a node come from in a shallow method?
+h It is a row in a lookup table. A new account has no row.
+h Today: can you build a vector from the accounts it touches? Later: which model computes a vector instead of looking it up?
+a A shallow embedding is a **lookup table**. A new account has no row, and retraining takes hours, while fraud with new accounts is over in minutes. Your test set hid this because it was split at random, so every test account had been seen in training.
+
+- **Today:** give a new account the average vector of the accounts it has touched, plus simple features: age, device, first amounts. Fall back to rules when there are no links yet.
+- **Next quarter:** an *inductive* model such as GraphSAGE. It learns a **function** of features and neighbours, so it can score a node it has never seen.
+- **Fix the test:** split by time, and report new accounts separately.
+
+**What a strong candidate adds:** after each retraining the whole space may be rotated. Vectors from Monday and Tuesday cannot be compared, so anything downstream must be retrained, or the spaces aligned.
+
+@@ graph-neural-networks | Graph neural networks
+ask: How can a node learn from its neighbours?
+sum: Everyone tells their neighbours what they know. Then everyone updates. Repeat.
+fig: graphs/reach
+ex: In the karate club, person 17 hears from 3 people after one layer, 6 after two, and all 34 after five.
+src: Kipf and Welling, graph convolutional networks (2017). Section follows Stanford CS224W, lecture 3.
+= On your own | k=0
+Person 17 knows only their own features. With no graph, this is all a normal model ever sees.
+= One layer: ask your friends | k=1
+Each friend sends a **message**: their numbers. Average them, mix in your own, and pass the result through a small network.
+= Two layers: friends of friends | k=2
+Your friends have already listened to **their** friends. So now you hear from two steps away.
+= Three | k=3
+Eighteen of 34 people. The circle grows very fast.
+= Your turn | free
+With five layers everybody hears everybody. More layers mean **further**, not "more clever".
+! A convolution on a photo is a special case: a graph where every pixel has 8 neighbours in fixed places. A GNN is what is left when you **remove the grid**. The same small network is used at every node, so it works on graphs of any size, and on nodes it has never seen.
+$
+$$
+h_v^{(l+1)} = \sigma\!\left( W_l \sum_{u \in N(v)} \frac{h_u^{(l)}}{|N(v)|} + B_l\, h_v^{(l)} \right)
+$$
+
+- $h_v^{(0)}$ are the input features. $W_l$ and $B_l$ are shared by all nodes.
+- In matrix form (GCN): $H^{(l+1)} = \sigma\!\left(\tilde D^{-1/2}\tilde A\,\tilde D^{-1/2} H^{(l)} W_l\right)$ with $\tilde A = A + I$.
+- **Node task:** a classifier on $h_v$. **Edge task:** a score from $h_u$ and $h_v$. **Graph task:** add up all $h_v$ first.
+- The order of the neighbours must not matter, so use a sum, a mean or a maximum.
+* Message passing: Collect from the neighbours, then update.
+* Computation graph: The tree of nodes that feeds one prediction.
+* Inductive: Works on nodes and graphs not seen in training.
++ One layer: average the neighbours, mix with yourself, apply a small network.
++ K layers reach K steps away.
++ The weights are shared by all nodes, so it works on new graphs.
+? Why must the aggregation be permutation invariant? || Neighbours have no order. The result must be the same whichever way you list them, so we use a sum, mean or maximum.
+? How is a GNN different from a CNN? || A CNN has neighbours at fixed positions, so it can give each position its own weight. In a graph the number of neighbours varies and they have no order, so all share one weight.
+F Give every node its features
+F Every node collects the vectors of its neighbours
+F Average them, multiply by W. Multiply its own by B. Add.
+F Apply a nonlinearity
+F? Done K layers? | No: go back to step 2
+F Predict, compare with the known labels, and backpropagate
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+n = len(G)
+y = np.array([G.nodes[i]["club"] == "Officer" for i in range(n)], int)
+known = [0, 33]                                  # only the two leaders
+
+A = nx.to_numpy_array(G, weight=None) + np.eye(n)
+d = A.sum(1) ** -0.5
+A = d[:, None] * A * d                           # D^-1/2 A D^-1/2
+
+rng = np.random.default_rng(1)
+X = np.eye(n)                                    # no features: just an ID
+W1, W2 = rng.normal(0, 0.3, (n, 8)), rng.normal(0, 0.3, (8, 2))
+
+for step in range(300):
+    H = np.tanh(A @ X @ W1)                      # layer 1
+    S = A @ H @ W2                               # layer 2
+    p = np.exp(S) / np.exp(S).sum(1, keepdims=True)
+    g = np.zeros_like(p)
+    g[known] = p[known] - np.eye(2)[y[known]]
+    back = A @ g @ W2.T * (1 - H**2)
+    W2 -= 0.3 * (A @ H).T @ g
+    W1 -= 0.3 * (A @ X).T @ back
+
+print(f"2 labels given, {(p.argmax(1) == y).mean():.0%} of all 34 correct")
+```
+T Why
+On your graph, a GNN is **worse** than a plain network that ignores all the links. Nobody made a coding error.
+
+How can extra information hurt? What do you measure, and what do you change?
+h What does averaging your neighbours assume about them?
+h On a dating network or in a fraud network, are linked nodes alike?
+h Measure the share of edges that join the same class. Compare with chance.
+a A GNN **averages neighbours**, so it assumes linked nodes are alike (*homophily*). If opposites link, averaging washes out the signal. Fraudsters link to victims, not to each other. After one layer, both look like the same mixture.
+
+**Measure** the share of edges that join equal labels, and compare it with what you would get by chance.
+
+**Change:**
+- Keep the node's own vector **separate**: concatenate it with the neighbour average instead of mixing them.
+- Use 2-hop neighbours. A fraudster's victims' other contacts may be fraudsters.
+- Let messages be negative, or use a different weight for each type of edge.
+
+**What a strong candidate adds:** low homophily is not always bad. If "linked to opposites" is a **consistent** pattern, a GNN with separate self-weights can learn it perfectly. What really hurts is links that carry no pattern at all.
+
+@@ gnn-design | Designing a GNN
+ask: Why do deep graph networks go blind?
+sum: Average your neighbours thirty times and everybody becomes the same person.
+fig: graphs/smooth
+ex: Only the two leaders start with an opinion. After 3 layers, 33 of 34 people lean the right way. After 30, all are nearly identical.
+src: GraphSAGE (Hamilton and others, 2017) and GAT (Veličković and others, 2018). Section follows Stanford CS224W, lecture 4.
+= Two people have an opinion | k=0,skip=0
+The teacher says +1, the president says −1. Everybody else has no idea.
+= A few layers work wonders | k=3,skip=0
+After three rounds of averaging, 33 of 34 people lean towards the group they really joined. **Nobody trained anything.**
+= Too many | k=30,skip=0,ms=3000
+After 30 rounds everybody has almost the same number. This is **over-smoothing**.
+= Remember where you came from | k=30,skip=0.2
+Let every layer keep part of the **starting** value. Now even 30 layers stay sharp.
+= Your turn | free
+Look for the layer count where the groups are clearest without a skip.
+! In images, deep is good because each layer builds new features. In a graph, each layer mainly looks **further away**. So first ask how far the answer lies. If two steps are enough, use two layers, and make each layer stronger inside instead of adding more.
+$
+**Every GNN layer = message + aggregation.** The famous ones differ only here:
+
+| Layer | Message | Aggregation |
+|---|---|---|
+| GCN | $W h_u$ divided by degree | Sum |
+| GraphSAGE | $h_u$ | Mean, max or LSTM, then **concatenate** with $h_v$ |
+| GAT | $\alpha_{vu} W h_u$ | Sum with learned weights |
+
+Attention in GAT: $\;e_{vu} = a(Wh_v, Wh_u)$, and $\alpha_{vu} = \mathrm{softmax}_u(e_{vu})$
+
+**Making it work:** batch norm, dropout, PReLU, skip connections, and small networks (MLPs) before and after the graph layers.
+* Receptive field: All nodes that can influence one prediction.
+* Over-smoothing: Too many layers make all nodes look alike.
+* Over-squashing: Too much distant information forced through one small vector.
++ A layer is a message plus an aggregation.
++ GAT learns how much each neighbour counts.
++ Depth sets the distance. Too much depth makes all nodes the same.
+? What is over-smoothing? || With many layers the receptive fields of all nodes overlap almost completely, so their embeddings become nearly equal and no longer separate the classes.
+? How does GAT differ from GCN? || GCN weighs neighbours by a fixed number that depends on degree. GAT learns the weight from the features of both nodes with attention.
+F Measure how far apart related nodes are
+F Set the number of layers to a little more than that distance
+F Choose a layer: GCN to start, GAT if neighbours differ in importance
+F? Is the score too low? | Yes: add MLPs before and after, not more layers
+F? Do you need many layers? | Yes: add skip connections
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+A = nx.to_numpy_array(G, weight=None) + np.eye(34)
+A /= A.sum(1, keepdims=True)                     # average of me and my friends
+start = np.zeros(34); start[0], start[33] = 1, -1
+truth = np.array([1 if G.nodes[i]["club"] == "Mr. Hi" else -1 for i in range(34)])
+
+def spread(layers, keep):
+    x = start
+    for _ in range(layers):
+        x = (1 - keep) * A @ x + keep * start
+    return x
+
+for layers, keep in [(3, 0), (30, 0), (30, 0.2)]:
+    x = spread(layers, keep)
+    print(layers, "layers, keep", keep, "| gap", (x.max() - x.min()).round(3),
+          "| correct", (np.sign(x) == truth).sum())
+```
+T Maths
+A GNN layer replaces each node by the **average of its neighbours and itself**. The graph is connected.
+
+What do all values become after infinitely many layers? Does the start of a node with 17 friends count more than one with 1 friend?
+h The averaging matrix has rows that add up to 1. What is that in probability?
+h It is the transition matrix of a random walk. Repeating it leads to its stationary distribution.
+h For a walk with self-loops the stationary chance of node $i$ is proportional to $d_i + 1$.
+a The averaging matrix is the transition matrix of a **random walk** with self-loops. Its powers converge to the same row everywhere, so every node ends at the same value:
+
+$$x_\infty = \sum_i \pi_i\,x_i(0), \qquad \pi_i = \frac{d_i + 1}{\sum_j (d_j + 1)}$$
+
+So yes: 18 against 2, the popular node counts **9 times** more. In the karate club the sum is $2 \times 78 + 34 = 190$, so the final value is $\frac{17 - 18}{190} = -0.005$ for everybody.
+
+**What a strong candidate adds:** the speed is set by the second-largest eigenvalue. Tight communities mix slowly inside one another, so over-smoothing first merges people **within** a group, which is exactly the useful part. Stop there.
+
+@@ gnn-training | Training a GNN
+ask: How do you test a model that can see the answers?
+sum: In a graph the examples are connected. Hide the wrong ones and your score is a lie.
+fig: graphs/links
+ex: 78 friendships: 47 for training, 15 for validation, 16 for the test. Some training links carry messages, others must be guessed.
+src: Section follows Stanford CS224W, lecture 5.
+= The trap | v=the whole graph
+You want to predict missing friendships. If the model can see a link while it guesses that very link, the test is worthless.
+= Two jobs for a link | v=training
+Green links **carry messages**. Gold links are taken out and must be **guessed**. Red pairs are not friends: the model must learn to say no.
+= Validation | v=validation
+Now all training links may carry messages. Some new links are guessed.
+= Test, once | v=test
+In real life you would know the older links too. So they may be used here.
+= Your turn | v=training,free
+Go through the stages. Ask of every line: does the model see it, or guess it?
+! Most surprising GNN results are **leaks**. With ordinary data a random split is usually fine. In a graph, a training node and a test node may be neighbours and hear each other. If time exists in your data, split by time. If you need new graphs, hold out whole graphs.
+$
+**Change the graph the model sees (augmentation):**
+
+| Problem | Fix |
+|---|---|
+| No node features | Constant, ID, degree, cycle counts |
+| Graph too sparse | Add 2-hop edges, or a **virtual node** joined to all |
+| A node with a million neighbours | **Sample** a few at random each time |
+| Graph too large for the GPU | Neighbour sampling, or train on clusters |
+
+- **Whole-graph prediction:** global sum, mean or max. Or cluster the graph step by step (DiffPool).
+- **Link score:** $\hat y_{uv} = z_u^\top z_v$, trained with real links and random non-links.
+- **Measures:** ROC AUC, Hits@K, mean reciprocal rank.
+* Transductive split: One graph. The model sees all nodes but not all labels.
+* Inductive split: Test nodes or graphs are completely unseen.
+* Negative sampling: Picking pairs without a link as "no" examples.
++ For links, separate message edges from supervision edges.
++ Fix the graph first: features, virtual nodes, neighbour sampling.
++ The split must match how the model will be used.
+? Why do we need both message edges and supervision edges? || If a link carries messages while it is also the target, the model can read the answer. So the edges to be guessed are removed from message passing.
+? What does neighbour sampling do? || It uses a random handful of neighbours per layer instead of all. That limits memory and time for well-connected nodes, and in expectation the result is similar.
+F Sort the links by time, or shuffle if time does not matter
+F Split them: training, validation, test
+F Split the training links again: some carry messages, some are guessed
+F Draw equally many pairs without a link
+F Train. Choose settings on validation.
+F? Is a link used for messages also a target? | Yes: you have a leak. Remove it.
+```python
+import numpy as np, networkx as nx
+from sklearn.metrics import roc_auc_score
+
+G = nx.karate_club_graph()
+rng = np.random.default_rng(3)
+edges = rng.permutation(np.array(G.edges()))
+seen, hidden = edges[:62], edges[62:]
+fake = np.array([e for e in nx.non_edges(G)])
+fake = fake[rng.choice(len(fake), 200, replace=False)]
+
+def score(message_edges):
+    A = np.eye(34)
+    A[message_edges[:, 0], message_edges[:, 1]] = A[message_edges[:, 1], message_edges[:, 0]] = 1
+    A /= A.sum(1, keepdims=True)
+    Z = A @ A                                    # two layers, no weights
+    s = lambda e: (Z[e[:, 0]] * Z[e[:, 1]]).sum(1)
+    return roc_auc_score([1] * len(hidden) + [0] * 200, np.r_[s(hidden), s(fake)])
+
+print("leaky AUC: ", round(score(edges), 2))     # hidden links carry messages
+print("honest AUC:", round(score(seen), 2))
+```
+T Case
+Your friend-suggestion model has an AUC of **0.97** offline. In the live app, people click on almost nothing.
+
+List the likely reasons, most likely first, and say how you would check each.
+h How were the "no" examples chosen? How hard are they?
+h What does the live app rank: random pairs, or 500 candidates who are all friends of friends?
+h Could any hidden link have carried messages?
+a 1. **Easy negatives.** Two random people out of millions share nothing, so telling them apart from friends is trivial. The live app must rank **friends of friends**, where everyone looks plausible. Check: measure Hits@10 among 2-hop candidates.
+2. **Leakage.** Hidden links carried messages, or the split was random instead of by time, so future links helped. Check: rebuild the graph as it was on the prediction day.
+3. **Wrong goal.** It suggests people you already know and chose not to add, such as an ex or an old boss. Offline they count as wrong "no" answers.
+4. **Popularity.** The dot product favours people with thousands of links.
+
+**What a strong candidate adds:** offline you only see links formed **with the old system**. Run a small experiment online, and count accepted requests that lead to real conversations, not clicks.
+
+@@ gnn-theory | How powerful are GNNs?
+ask: Can a GNN tell a ring from two triangles?
+sum: No. And that one failure explains a whole branch of research.
+fig: graphs/wl
+ex: A ring of 6 nodes and two separate triangles. Every node has 2 neighbours, so an ordinary GNN sees no difference.
+src: Weisfeiler and Leman (1968). GIN: Xu and others (2019). Section follows Stanford CS224W, lecture 6.
+= A 1968 colouring game | pair=a path or a star,k=0,cyc=no
+Give every node the same colour. In each round, a node's new colour depends on its own colour and the **set of colours around it**.
+= One round | pair=a path or a star,k=1,cyc=no
+Ends, middles and the hub get different colours. The colour counts differ, so the graphs differ.
+= Now the hard pair | pair=one ring or two triangles,k=0,cyc=no
+A ring of six, or two triangles. Everybody has exactly two neighbours.
+= Stuck for ever | pair=one ring or two triangles,k=3,cyc=no
+Every node keeps the same colour, however many rounds. A GNN plays this same game, so **no GNN of this kind can win it**.
+= One extra clue | pair=one ring or two triangles,k=1,cyc=yes
+Tell each node how many triangles it is in, and it is solved at once.
+= Your turn | free
+Try the easy pair with triangle counts. They do not help there, and are not needed.
+! The limit is not training and not data. It is **what one node can see**: only the tree of messages that arrives, never whether two branches of it are the same person. So when a GNN fails, first ask: "could it possibly know?"
+$
+- A GNN is at most as powerful as the **WL test**.
+- It reaches that limit only if the aggregation is **injective**: different sets of neighbours must give different results.
+
+| Neighbours | Mean | Max | Sum |
+|---|---|---|---|
+| {1, 1} and {1, 1, 1} | same | same | **2 and 3** |
+| {1, 2} and {1, 1, 2, 2} | same | same | **3 and 6** |
+
+- So **sum** is the strongest of the three. With a small network it gives **GIN**:
+
+$$
+h_v \leftarrow \mathrm{MLP}\!\left((1 + \epsilon)\,h_v + \sum_{u \in N(v)} h_u\right)
+$$
+* Injective: Different inputs always give different outputs.
+* Multiset: A set where the same value may occur several times.
+* Isomorphic: The same graph with the names changed.
++ Ordinary GNNs can never beat the Weisfeiler-Leman test.
++ Sum keeps more information than mean or maximum.
++ GIN, sum plus an MLP, reaches the limit.
+? Why is sum more expressive than mean? || Mean only sees the proportions of neighbours, not how many there are. Sum with a suitable network can represent the whole multiset.
+? Name something an ordinary GNN cannot do. || Count triangles or other cycles, tell a 6-ring from two 3-rings, or separate two nodes with the same local surroundings but different places in the graph.
+F Give every node the same colour
+F New label = own colour + sorted list of neighbour colours
+F Give every different label a new colour
+F? Did the number of colours grow? | Yes: go back to step 2
+F Count the colours in both graphs
+F? Are the counts equal? | No: the graphs differ. Yes: maybe the same, the test cannot say.
+```python
+import networkx as nx
+from collections import Counter
+
+def colours(G, rounds=3, start=None):
+    c = start or {v: 0 for v in G}
+    for _ in range(rounds):
+        c = {v: hash((c[v], tuple(sorted(c[u] for u in G[v])))) for v in G}
+    return Counter(c.values())
+
+ring = nx.cycle_graph(6)
+two = nx.disjoint_union(nx.cycle_graph(3), nx.cycle_graph(3))
+
+print("told apart:", colours(ring) != colours(two))
+print("with triangle counts:",
+      colours(ring, start=nx.triangles(ring)) != colours(two, start=nx.triangles(two)))
+```
+T Why
+You predict the solubility of molecules. GIN uses **sum** and is the most powerful. Yet a colleague gets better results with **mean** on a different task, classifying papers by topic.
+
+How can the weaker aggregation win?
+h What does a mean forget? Is that information or noise here?
+h For a molecule, does the number of atoms matter? For a paper's topic, does the number of citations matter?
+h Think about what happens to a sum at a node with 10,000 neighbours.
+a "More powerful" means it **can** tell more things apart. It does not mean it should.
+
+- **Molecules:** two OH groups or three OH groups is a real chemical difference. The count matters. Sum wins.
+- **Papers:** the topic depends on the **mix** of the cited papers, not on how many there are. Mean throws away a nuisance, so it generalises better.
+
+There is also a practical reason. A sum over 10,000 neighbours is huge and destabilises training. A mean stays in range.
+
+**What a strong candidate adds:** choose by asking whether the target changes when you duplicate every neighbour. Or let the model decide: PNA uses mean, max, min and standard deviation together. The WL ranking only covers graphs with a few discrete features. With rich continuous features nearly all nodes differ already, and expressiveness is rarely the bottleneck.
+
+@@ graph-positions | Positions in a graph
+ask: How does a node know where it is?
+sum: Pluck the graph like a string. Its vibrations give every node an address.
+fig: graphs/waves
+ex: The slowest vibration of the karate club nearly separates the two groups, with no training at all.
+src: Position-aware GNNs: You and others (2019). Section follows Stanford CS224W, lecture 7.
+= Two corners of the same street | k=1
+Two nodes can have exactly the same surroundings and still be in **different places**. An ordinary GNN gives both the same numbers.
+= The slowest vibration | k=1
+Imagine the links are springs. In the slowest vibration, one half of the club goes up while the other goes down. **It finds the two groups.**
+= A bit faster | k=2
+The next one splits it differently. Together, the two numbers are like latitude and longitude.
+= Fast and fine | k=8
+Fast vibrations change sign between close friends. They show details.
+= Your turn | free
+More red lines means a higher eigenvalue. They count the same thing: how often friends disagree.
+! Sine waves of increasing speed give each word its position in a transformer. The eigenvectors of the Laplacian are **the sine waves of a graph**. On a simple line of nodes they really are sines. So this is the same idea, on any shape.
+$
+**Graph Laplacian:** $L = D - A$, where $D$ holds the degrees. For any numbers $x$ on the nodes:
+
+$$
+x^\top L x = \sum_{(u,v) \in E} (x_u - x_v)^2
+$$
+
+- Small eigenvalue: smooth, the big picture. Large: jumpy, details.
+- The number of zero eigenvalues is the number of **separate pieces** of the graph.
+- Trouble: if $v$ is an eigenvector, so is $-v$. The sign is random. Use sign flips in training or a sign-invariant network.
+
+**Other clues to add:** cycle counts, random-walk return chances (the diagonal of $A^k$ after normalising), or the distance to a few random **anchor** nodes (P-GNN).
+* Positional encoding: Extra numbers that say where a node is.
+* Structural encoding: Extra numbers that say what its surroundings look like.
+* Fiedler vector: The eigenvector of the second-smallest eigenvalue. It splits the graph.
++ Nodes with equal surroundings need extra information to be told apart.
++ Laplacian eigenvectors are the sine waves of a graph.
++ Their sign is arbitrary, so the model must not depend on it.
+? What does the Fiedler vector tell you? || It is the slowest non-constant vibration. Its signs split the graph into two parts with few links between them, which is the basis of spectral clustering.
+? What is the difference between positional and structural encodings? || Positional ones say where a node is, so near nodes get similar values. Structural ones say what its surroundings look like, so two distant nodes with the same role get similar values.
+F Build the degree matrix D and L = D − A
+F Find the eigenvectors with the smallest eigenvalues
+F Skip the first one. It is constant.
+F Give each node its entry in the next k vectors
+F Flip the signs at random in each training step
+F Add them to the node features and train as usual
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+L = nx.laplacian_matrix(G, weight=None).toarray().astype(float)
+values, vectors = np.linalg.eigh(L)
+print("eigenvalues:", values[:4].round(2))
+
+slow = vectors[:, 1]
+club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(34)])
+agree = ((slow > 0) == club).mean()
+print(f"sign matches the real split for {max(agree, 1 - agree):.0%} of people")
+```
+T Maths
+Prove that the Laplacian never has a negative eigenvalue. Then show that a graph in **3 separate pieces** has exactly three zero eigenvalues.
+h Use $x^\top L x = \sum (x_u - x_v)^2$.
+h If $Lx = \lambda x$, what is $x^\top L x$?
+h When is a sum of squares zero? What does that say about nodes that are linked?
+a If $Lx = \lambda x$ with $\lVert x\rVert = 1$, then $\lambda = x^\top L x = \sum_{(u,v)}(x_u - x_v)^2 \ge 0$. A sum of squares is never negative.
+
+$\lambda = 0$ needs $x_u = x_v$ on **every edge**, so $x$ is constant on each connected piece. With 3 pieces you can choose 3 constants freely. That is a 3-dimensional space, so there are exactly three zero eigenvalues.
+
+**What a strong candidate adds:** an eigenvalue just **above** zero means the graph is almost in two pieces: a bottleneck. That second eigenvalue also sets how fast information spreads, so it warns you about over-squashing in a GNN.
+
+@@ graph-transformers | Graph transformers
+ask: Why only listen to your neighbours?
+sum: Let everybody listen to everybody. But tell them how far away each one is.
+fig: graphs/bias
+ex: With no preference, 6% of attention goes to direct friends. With a strong preference, 86%.
+src: Graphormer (Ying and others, 2021). Section follows Stanford CS224W, lecture 8.
+= Everyone at once | b=0
+In a transformer every node hears every other node **in one layer**. But the friendships are ignored. It sees a bag of 34 people.
+= Prefer the close ones | b=1
+Subtract something for each step of distance. Now the graph is back, but distant people can still get through.
+= Close to a GNN | b=2.5
+With a strong preference, it is nearly an ordinary graph network. So one model covers both extremes, and **training** picks the point between them.
+= Your turn | free
+Where would you set it for a road map? And for a molecule where far-apart atoms interact?
+! A transformer **is** a graph network, on a graph where everyone is linked to everyone. Words in a sentence, patches of a photo, atoms in a molecule: the only thing that changes is how you tell it the structure. That is why graph ideas and language ideas keep merging.
+$
+Three choices define a graph transformer:
+
+| Part | In text | In a graph |
+|---|---|---|
+| Tokens | Words | Nodes, sometimes edges or whole patches |
+| Position | 1st, 2nd, 3rd | Laplacian eigenvectors, random walks, degree |
+| Attention | Plain | Add a bias for distance and edge type |
+
+$$
+\alpha_{ij} = \mathrm{softmax}_j\!\left(\frac{q_i^\top k_j}{\sqrt d} + b_{\text{dist}(i,j)}\right)
+$$
+
+- **Cost:** $n^2$. Fine for molecules, hopeless for a million users.
+- **GraphGPS:** a GNN layer and an attention layer side by side.
+- **PEARL:** gives nodes random IDs, runs a GNN several times and averages, so it needs no eigenvectors.
+* Attention bias: A number added to the score before the softmax.
+* Long-range dependency: The answer depends on nodes that are far apart.
+* Virtual node: A cheap version: one extra node, linked to all.
++ A transformer is message passing on a fully connected graph.
++ Without positional information it cannot see the graph at all.
++ It avoids over-squashing but costs n squared.
+? When would you choose a graph transformer over a GNN? || For small to medium graphs where distant nodes matter, such as molecules. On very large graphs, or where the answer is local, a GNN with sampling is cheaper and often as good.
+? How does a graph transformer know the graph? || Through the positional and structural encodings added to the nodes, and through biases for distance or edge type in the attention scores.
+F Turn every node into a token
+F Add its position: Laplacian vectors, random walks or degree
+F Work out scores between all pairs of tokens
+F Add a learned bias for the distance between the two
+F Softmax, take the weighted average, then a small network
+F? Done all layers? | No: go back to step 3
+F Predict
+```python
+import numpy as np, networkx as nx
+
+G = nx.karate_club_graph()
+steps = dict(nx.all_pairs_shortest_path_length(G))
+D = np.array([[steps[i][j] for j in range(34)] for i in range(34)])
+rng = np.random.default_rng(0)
+X = rng.normal(size=(34, 16))
+Q, K = rng.normal(size=(16, 16)) / 4, rng.normal(size=(16, 16)) / 4
+
+def attention(bias):
+    scores = (X @ Q) @ (X @ K).T / 4 - bias * D   # farther means lower
+    e = np.exp(scores - scores.max(1, keepdims=True))
+    return e / e.sum(1, keepdims=True)
+
+for bias in (0, 1, 2.5):
+    a = attention(bias)
+    print("bias", bias, "| attention on self and friends:", f"{a[D <= 1].sum() / 34:.0%}")
+```
+T Case
+You must flag suspicious accounts in a graph with **50 million accounts and 2 billion transfers**. A colleague wants a graph transformer, because "attention beats GNNs on every benchmark".
+
+What do you answer? What would you build?
+h How many pairs is $50\text{ million}^2$?
+h Which benchmarks? How large are the graphs there?
+h How far away is the evidence of fraud, usually? Can you give one account a small context of its own?
+a Full attention needs $(5\times10^7)^2 = 2.5\times 10^{15}$ pairs per layer. **Impossible.** The benchmarks he means are mostly molecules with 20 to 50 atoms.
+
+And it is not needed. Evidence of fraud usually sits **2 to 3 steps away**: shared devices, a chain of quick transfers.
+
+**Build:**
+1. A strong baseline first: gradient boosting on hand-made features, such as counts, amounts, and age of the counterparties.
+2. A GNN with **neighbour sampling** and edge features (amount, time), using only past transfers.
+3. If attention still appeals: sample a small neighbourhood, say 300 nodes, for each account, and run a transformer **inside it**. The cost then grows with the number of accounts, not its square.
+
+**What a strong candidate adds:** decide by precision at the number of alerts the team can handle, not by AUC. And plan for time: a transfer must be scored in milliseconds, so precompute the neighbourhoods.

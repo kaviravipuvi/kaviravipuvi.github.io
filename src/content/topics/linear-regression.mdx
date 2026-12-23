@@ -17,6 +17,14 @@ questions:
     a: "Too low and training takes very long. Too high and each step jumps past the best point, so the error bounces around or grows."
   - q: "What does R² mean?"
     a: "The share of the variation in the target that the model explains. It never falls when you add inputs, so use adjusted R² or validation error to compare models."
+tough:
+  - kind: Why
+    q: "A weight has a t-value of **1.5**: not significant. A colleague copies every row so that each appears **ten times**. Now $t = 4.7$, with three stars.\n\nWhat exactly happened in the formula? Nobody would do that, of course. Where does the very same thing happen in real projects every day?"
+    hints:
+      - "What does copying do to $X^\\top X$ and $X^\\top y$?"
+      - "The standard error shrinks with $\\sqrt{10}$."
+      - "When do rows carry no new information?"
+    a: "$X^\\top X$ and $X^\\top y$ both become ten times larger, so $\\hat w$ stays **the same**. But the variance $\\sigma^2(X^\\top X)^{-1}$ falls to a tenth, the standard error by $\\sqrt{10} = 3.16$, and $t = 1.5 \\times 3.16 = 4.7$.\n\nThe formula assumes that each row is **new, independent evidence**.\n\n**In real life:** ten visits by the same customer. Readings every second from one machine. Pupils in the same class. 24 hours of the same day. The rows are not identical, but nearly. A million rows may contain the information of 300.\n\n**What a strong candidate adds:** cluster the standard errors by customer, or use a mixed model, or simply average to one row per customer and see if the effect survives. Rule of thumb: with $m$ rows per group and correlation $\\rho$ inside, the effective number is $n/(1 + (m - 1)\\rho)$. With $m = 100$ and $\\rho = 0.1$: a tenth."
 ---
 
 In the 1920s, researchers measured **50 cars**: how fast each one was going, and how far it travelled before it stopped. Can we turn those 50 measurements into a rule?
@@ -56,3 +64,64 @@ w = \frac{\sum (x_i - \bar{x})(y_i - \bar{y})}{\sum (x_i - \bar{x})^2}, \qquad b
 $$
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+The line does not go through the points. It goes through the **averages**: for each speed, the average stopping distance. All the art is in what is left over. If the leftovers show a pattern, the line has not understood something.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\hat w = (X^\top X)^{-1}X^\top y, \qquad \mathrm{Var}(\hat w) = \sigma^2(X^\top X)^{-1}
+$$
+
+- **One input:** slope $= r\,\dfrac{s_y}{s_x}$
+- **Assumes:** a straight relation, independent errors, equal spread. Bell-shaped errors only for small samples.
+- **A coefficient:** the change in y for one more x, *all other columns held fixed*.
+- **Twins among the columns** make single weights wild, while the prediction stays fine.
+- **R²** never falls when you add a column. Use adjusted R² or new data.
+
+</Tools>
+
+<Terms>
+
+<Note term="Residual">Truth minus prediction.</Note>
+<Note term="Leverage">How strongly a point can pull the line.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with any line", "Error of each point = line − truth", "Move slope and height a little against the average error", "?Does the error still fall? | Yes: go back to step 2", "Or solve it in one go: w = (XᵀX)⁻¹Xᵀy", "Look at what is left over: a pattern means the line is not enough"]}>
+
+```python
+import numpy as np
+
+mph = np.array([4,4,7,7,8,9,10,10,10,11,11,12,12,12,12,13,13,13,13,14,14,14,14,15,15,15,16,16,17,17,17,18,18,18,18,19,19,19,20,20,20,20,20,22,23,24,24,24,24,25])
+feet = np.array([2,10,4,22,16,10,18,26,34,17,28,14,20,24,28,26,34,34,46,26,36,60,80,20,26,54,32,40,32,40,50,42,56,76,84,36,46,68,32,48,52,56,64,66,54,70,92,93,120,85])
+x, y = mph * 1.609, feet * 0.3048                             # km/h and metres (Ezekiel, 1920s)
+
+X = np.c_[x, np.ones(50)]
+print("in one go:  ", np.linalg.solve(X.T @ X, X.T @ y).round(2))
+
+u = (x - x.mean()) / x.std(); w = b = 0.0                     # scaling makes the steps work
+for _ in range(200):
+    e = w * u + b - y
+    w, b = w - 0.1 * 2 * (e * u).mean(), b - 0.1 * 2 * e.mean()
+slope = w / x.std(); print("step by step:", round(slope, 2), round(b - slope * x.mean(), 2))
+print(f"at 30 km/h: {slope * 30 + b - slope * x.mean():.0f} m")
+```
+
+```text
+in one go:   [ 0.74 -5.36]
+step by step: 0.74 -5.36
+at 30 km/h: 17 m
+```
+
+</Recipe>

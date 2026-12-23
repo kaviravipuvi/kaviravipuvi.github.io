@@ -15,6 +15,14 @@ questions:
     a: "In deep networks many small derivatives are multiplied together, so early layers get tiny gradients and learn very slowly. ReLU, residual connections, normalisation and careful initialisation help."
   - q: "Is backpropagation the same as gradient descent?"
     a: "No. Backpropagation computes the gradients. Gradient descent, or an optimiser such as Adam, uses them to update the weights."
+tough:
+  - kind: Maths
+    q: "A network has **10 million weights and one loss**. How many forward passes would you need to get all slopes by nudging? And with backpropagation?\n\nIt has 100 equal layers, and the stored values do not fit into memory. How do you save 80% of the memory for the price of about one more forward pass?"
+    hints:
+      - "One nudge per weight."
+      - "Do you have to keep the values of *every* layer?"
+      - "Keep every tenth and recompute the rest in blocks."
+    a: "**Nudging:** 10 million passes (20 million for the better middle formula). **Backpropagation:** about the work of **2 to 3**. At 0.1 seconds a pass: 12 days against 0.3 seconds. For *one* step.\n\n**Checkpointing:** keep only the values of layers 10, 20, ..., 100: 10 of them. On the way back recompute one block of 10 layers, use it and throw it away. At any time you hold at most $10 + 10 = 20$ instead of 100: **80% less**. Each layer is computed forward twice, so it costs one extra forward pass, about a third more time.\n\nIn general for $n$ layers: $2\\sqrt n$ instead of $n$.\n\n**What a strong candidate adds:** backpropagation wins because there is *one* output. If you have 3 inputs and a million outputs, as in some simulations, go forward: 3 passes instead of a million. For Hessian times vector, combine both: forward over reverse, without ever building the matrix."
 ---
 
 One neuron must learn the price of a taxi ride: **fare = rate × km + base**. A 2 km ride really costs 6. The neuron starts with rate 0.5 and base 1, so it guesses 2. Which number should change, and by how much?
@@ -60,3 +68,63 @@ $$
 The new guess is $1.3 \times 2 + 1.4 = 4$, and the loss drops from 16 to 4.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+The clever part is not the chain rule, it is **bookkeeping**. Walk back once, and each value tells its parents what it has just heard. That way the slopes of a billion weights cost about as much as two or three forward passes. Without this, there would be no deep learning.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Step back:** $\dfrac{\partial L}{\partial x} = \sum_{\text{children } y}\dfrac{\partial L}{\partial y}\,\dfrac{\partial y}{\partial x}$
+- **Layer** $y = Wx$: $\;\dfrac{\partial L}{\partial W} = \delta x^\top$, $\;\dfrac{\partial L}{\partial x} = W^\top\delta$
+- **Softmax with cross-entropy:** $\delta = p - y$. That simple.
+- **Reverse mode:** one pass per *output*. **Forward mode:** one pass per *input*.
+- **Memory:** all intermediate values must be kept until the way back.
+
+</Tools>
+
+<Terms>
+
+<Note term="Autograd">Software that records the steps and walks them back.</Note>
+<Note term="Local slope">How one small step changes its own output.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Forward: compute every value and keep it", "Start at the end: the slope of the loss with respect to itself is 1", "Go back one step: slope × local slope", "?Does a value feed several places? | Yes: add their slopes", "?Reached all weights? | No: go back to step 3", "Check a few with a tiny nudge"]}>
+
+```python
+class Value:
+    """A number that remembers how it was made."""
+    def __init__(s, v, parents=()): s.v, s.parents, s.grad = v, parents, 0.0
+    def __add__(s, o): return Value(s.v + o.v, ((s, 1), (o, 1)))
+    def __mul__(s, o): return Value(s.v * o.v, ((s, o.v), (o, s.v)))
+    def backward(s):
+        order, seen = [], set()
+        def visit(n):
+            if id(n) not in seen: seen.add(id(n)); [visit(p) for p, _ in n.parents]; order.append(n)
+        visit(s); s.grad = 1.0
+        for n in reversed(order):
+            for p, local in n.parents: p.grad += n.grad * local      # the chain rule, and "add their slopes"
+
+def loss(w, b): e = w * Value(2) + b + Value(-6); return e * e, w, b    # guess = w·2 + b, truth 6
+L, w, b = loss(Value(1.0), Value(0.0)); L.backward()
+print("guess 2, loss", L.v, "| gradients", w.grad, b.grad)
+print("after one step:", (1 - 0.05 * w.grad) * 2 + (0 - 0.05 * b.grad))
+nudge = 1e-6; print("check by nudging:", round((loss(Value(1 + nudge), Value(0.0))[0].v - L.v) / nudge, 3))
+```
+
+```text
+guess 2, loss 16.0 | gradients -16.0 -8.0
+after one step: 4.0
+check by nudging: -16.0
+```
+
+</Recipe>

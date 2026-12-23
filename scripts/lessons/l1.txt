@@ -1,0 +1,858 @@
+@@ tokenisation | Tokenisation
+ask: Why can a language model not count the r's in strawberry?
+sum: It never sees letters. It sees pieces, learned from what often appears together.
+fig: llm/pieces
+ex: 16 short words need 79 letters. After ten learned joins they need only 20 tokens.
+src: Byte-pair encoding for language: Sennrich, Haddow and Birch (2016).
+= Start with letters | k=0
+Every letter is a token. Too many tokens, and each says little.
+= Join the most frequent pair | k=2
+"e" and "s" stand together 9 times. So they become **one piece**. Then "es" and "t".
+= Again and again | k=6,ms=1500
+Common endings and whole words appear by themselves. Nobody gave it a dictionary.
+= Ten joins | k=10,ms=1200
+Frequent words are now a single token. Rare words are still made of parts, so **no word is ever unknown**.
+= Your turn | free
+Which joins would come first in a text in Tamil, or in Python?
+! The model gets "straw" and "berry" as two **numbers**. That there are three r's in them is not visible, only learned from hearsay. Many odd failures come from here: spelling, digits in long numbers, rhymes, and the higher price of languages that were rare in the tokeniser's training text.
+$
+- **BPE:** join the most frequent pair, repeat until the vocabulary is full (30,000 to 200,000).
+- **WordPiece** (BERT): join where the likelihood gains most. **Unigram** (SentencePiece): start large and remove.
+- **Byte level:** start from 256 bytes. Any text, emoji or language works.
+- English: one token is about 4 letters or 0.75 words. Other scripts may need several times more.
+- **Special tokens:** start, end, padding, and the roles in a chat.
+- The vocabulary size sets the size of the first and last layer: vocabulary × width.
+* Token: One piece of text with its own number.
+* Vocabulary: The list of all tokens.
+* Merge rule: Which two pieces become one.
++ Text is cut into frequent pieces, not into words or letters.
++ BPE joins the most frequent pair again and again.
++ Rare words and scripts cost more tokens.
+? Why not use whole words? || The vocabulary would be endless, new and misspelt words would be unknown, and "walk" and "walked" would have nothing in common.
+? Why are models bad at arithmetic with long numbers? || Numbers are cut into pieces of uneven length, so digits of the same place do not line up. Some models therefore give every digit its own token.
+F Cut the text into bytes or letters
+F Count all neighbouring pairs
+F Join the most frequent pair everywhere, and note the rule
+F? Is the vocabulary full? | No: go back to step 2
+F New text: apply the rules in the same order
+F Replace each piece by its number
+```python
+from collections import Counter
+
+words = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
+split = {w: list(w) for w in words}
+rules = []
+for _ in range(6):
+    pairs = Counter()
+    for w, n in words.items():
+        for pair in zip(split[w], split[w][1:]): pairs[pair] += n
+    best = max(pairs, key=pairs.get); rules.append(best)
+    for w, s in split.items():
+        i = 0
+        while i < len(s) - 1:
+            if (s[i], s[i + 1]) == best: s[i:i + 2] = ["".join(best)]
+            i += 1
+print("rules:", ["+".join(r) for r in rules])
+
+def encode(word):
+    s = list(word)
+    for a, b in rules:
+        i = 0
+        while i < len(s) - 1:
+            if (s[i], s[i + 1]) == (a, b): s[i:i + 2] = [a + b]
+            i += 1
+    return s
+print("a new word:", encode("lowest"))
+```
+T Case
+Your support bot serves customers in **English and Tamil**. Tamil conversations cost four times as much, are slower, and the bot forgets the beginning of long chats.
+
+All three have one cause. What is it, and what can you do without training a new model?
+h How many tokens does the same sentence need in Tamil?
+h What are cost, speed and memory measured in?
+h What could you shorten, and what could you translate?
+a The tokeniser saw little Tamil, so it cuts Tamil words into tiny pieces, sometimes single bytes. The same sentence may take 3 to 5 times more tokens. **Price, time and memory are all counted in tokens.**
+
+**Without new training:**
+- Measure it: tokens per sentence for the models you may use. Newer ones with vocabularies above 100,000 tokens are often far better for Indian languages.
+- Keep the long system instructions in English. Only answer in Tamil.
+- Summarise older parts of the chat.
+- For the search over your documents, store English text with multilingual embeddings.
+- Translating in, thinking in English and translating out can be cheaper, but tone and names suffer. Test it.
+
+**What a strong candidate adds:** check quality separately too. More pieces per word also mean the model has learned *less* about each word. Have a native speaker rate 200 real chats. A cheap model that is subtly rude in Tamil is no saving.
+
+@@ embeddings | Embeddings
+ask: How can a computer know that a queen is a kind of king?
+sum: Words that keep the same company end up in the same place.
+fig: llm/meaning
+ex: Take king, subtract man, add woman, and the nearest word is queen.
+src: word2vec: Mikolov and others (2013). GloVe: Pennington and others (2014).
+= A map of words | k=0,q=king
+Each word is a point. Fruit sits with fruit, vehicles with vehicles. Nobody sorted them. They were placed by the **sentences they appear in**.
+= A direction | k=1,q=king
+From "man" to "woman" is an arrow.
+= Move the arrow | k=2,q=king
+Put the same arrow at "king".
+= Look around | k=3,q=king
+The nearest word is **queen**. A direction carries meaning.
+= Your turn | free
+Try prince and boy. The same arrow works.
+! "You shall know a word by the company it keeps", said the linguist J. R. Firth in 1957. That one idea turns meaning into **geometry**. Now anything can be compared: documents, songs, products, customers. This picture is a drawing in two dimensions. Real ones have hundreds, and the famous sums work less neatly than the stories say.
+$
+**Skip-gram with negative sampling:** pull real neighbours together, push random words apart:
+
+$$
+\max\; \ln\sigma(u_c^\top v_w) + \sum_{k} \ln\sigma(-u_{n_k}^\top v_w)
+$$
+
+- **Static** (word2vec): one point per word. "Bank" is the river and the money.
+- **Contextual** (BERT, GPT): the point depends on the sentence.
+- **Sentence embeddings:** train with pairs that belong together (contrastive loss): $\;-\ln\dfrac{e^{\text{sim}(a, p)/\tau}}{\sum_n e^{\text{sim}(a, n)/\tau}}$
+- **Compare** with cosine similarity. **Search** millions with HNSW or IVF.
+- Never compare vectors from two different models.
+* Embedding: A thing as a point in space.
+* Contrastive learning: Pull pairs together, push others apart.
+* Hard negative: Something similar that is still wrong.
++ Words used in similar contexts get similar vectors.
++ Directions can carry meaning.
++ Modern embeddings depend on the whole sentence.
+? What is the difference between static and contextual embeddings? || Static ones give each word a single vector. Contextual ones compute it from the sentence, so different meanings get different vectors.
+? How are embeddings for search trained? || With pairs of question and matching text as positives and other texts as negatives, so that matching pairs end up closer than all others.
+F Collect text
+F Slide a window over it: each word with its neighbours is a pair
+F Draw a few random words as wrong pairs
+F Move real pairs closer, wrong pairs apart
+F? Any text left? | Yes: go back to step 2
+F Use: compare two things by the angle between their vectors
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+text = []
+for _ in range(3000):                                          # a tiny made-up language
+    who = rng.integers(2)
+    text += [["king", "man", "prince"][rng.integers(3)] if who else ["queen", "woman", "princess"][rng.integers(3)],
+             "he" if who else "she"]
+    w = text[-2]
+    text += ["wears", "crown"] if w in ("king", "queen") else ["walks", "home"] if w in ("man", "woman") else ["rides", "pony"]
+
+vocab = sorted(set(text)); ID = {w: i for i, w in enumerate(vocab)}
+C = np.zeros((len(vocab),) * 2)
+for i, w in enumerate(text):
+    for j in range(max(0, i - i % 4), min(len(text), i - i % 4 + 4)):
+        if i != j: C[ID[w], ID[text[j]]] += 1
+
+P = C / C.sum(); pmi = np.maximum(np.log((P + 1e-12) / (P.sum(1, keepdims=True) * P.sum(0))), 0)
+U, s, _ = np.linalg.svd(pmi); E = U[:, :5] * np.sqrt(s[:5])      # word2vec factorises nearly this
+
+v = E[ID["king"]] - E[ID["man"]] + E[ID["woman"]]
+cos = E @ v / (np.linalg.norm(E, axis=1) * np.linalg.norm(v) + 1e-9)
+print("king − man + woman =", [w for w in sorted(vocab, key=lambda w: -cos[ID[w]]) if w not in ("king", "man", "woman")][0])
+```
+T Case
+Your document search uses embeddings. The query "contracts that do **not** allow subletting" returns contracts that **do** allow it. "Error E-4017" returns pages about E-4071.
+
+Why are embeddings bad at exactly this? What do you build around them?
+h What are these two sentences *about*?
+h How many tokens differ between the two error codes?
+h Which old technique is good at exact words?
+a An embedding stores the **topic** in one point. "Allows subletting" and "does not allow subletting" are about the same thing and appear in the same places, so they lie side by side. A code such as E-4017 is a string of odd tokens with hardly any meaning, so similar-looking codes are neighbours.
+
+**Build around it:**
+1. **Hybrid search:** keyword search (BM25) for codes, names and numbers, plus embeddings for meaning. Merge the two lists (reciprocal rank fusion).
+2. **Re-rank** the best 50 with a cross-encoder that reads question and text *together*. It can see "not".
+3. **Extract facts** beforehand: a field `subletting: yes/no` per contract. Then it is a filter, not a search.
+
+**What a strong candidate adds:** collect 100 real queries with their right answers before changing anything, and sort them by type. Codes, negation, dates and "latest version" usually fail for *different* reasons, and one better embedding model fixes none of them.
+
+@@ multi-head-attention | Types of attention: self, cross, causal, multi-head
+ask: What do you look at when you read "it"?
+sum: Something different than when you read a verb. So give the model several pairs of eyes.
+fig: llm/heads
+ex: One head links "it" to "cat". Another always looks at the word before. Each does one job.
+src: Vaswani and others, Attention Is All You Need (2017).
+= A head for "it" | h=who is “it”?,i=4,mask=no (GPT)
+"The cat sat because it was very tired." This head has learned to look for **who is meant**.
+= A head for grammar | h=verb looks for its subject,i=5,mask=no (GPT)
+Another head: the verb looks for its subject.
+= A simple head | h=previous word,i=5,mask=no (GPT)
+This one always looks at the word before. Boring, and very useful.
+= May it look ahead? | h=everything evenly,i=4,mask=yes (BERT)
+A model that **understands** text may see the whole sentence. A model that **writes** must not see the future.
+= Your turn | free
+Choose a word and a head.
+! One head can only make **one** weighted average. If it looks at two words at once, it mixes them up. Several heads can fetch several things and keep them apart. In real models a few heads have clear jobs, many have none that we can name, and you can often remove a third without harm.
+$
+$$
+\mathrm{head}_i = \mathrm{softmax}\!\left(\frac{Q_i K_i^\top}{\sqrt{d_k}} + M\right)V_i, \qquad \text{out} = [\mathrm{head}_1; \dots; \mathrm{head}_h]\,W^O
+$$
+
+| Kind | Query from | Key, value from | Used in |
+|---|---|---|---|
+| Self-attention | The text | The same text | Everywhere |
+| Causal (masked) | The text | Only earlier words | GPT, all writers |
+| Bidirectional | The text | The whole text | BERT, search |
+| Cross-attention | The text being written | Another source | Translation, text to image |
+| Multi-head | Split into $h$ parts of size $d/h$ | | Same cost as one big head |
+
+- **Mask $M$:** $-\infty$ where looking is forbidden, 0 elsewhere.
+- **Why $\sqrt{d_k}$:** dot products grow with the size. Without the division, softmax becomes nearly 0 or 1 and gradients vanish.
+- **Induction heads:** find where the current word appeared before, and copy what followed. A base of in-context learning.
+* Head: One independent attention pattern.
+* Causal mask: Hides the future.
+* Query, key, value: What I look for, what I offer, what I pass on.
++ Several heads look for different things at once.
++ Causal attention hides later words. Cross-attention looks at another source.
++ Dividing by √d keeps the softmax soft.
+? What is the difference between self- and cross-attention? || In self-attention queries, keys and values come from the same sequence. In cross-attention the queries come from one sequence and keys and values from another.
+? Does multi-head attention cost more than single-head? || Hardly. Each head works in d/h dimensions, so the total work is about the same.
+F Make a query, a key and a value for every word
+F Cut each into h parts, one per head
+F Scores = query · key / √d
+F? Must the model not see the future? | Yes: set later words to −∞
+F Softmax over each row, then the weighted sum of values
+F Join the heads and mix them with one last matrix
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def softmax(a): e = np.exp(a - a.max(-1, keepdims=True)); return e / e.sum(-1, keepdims=True)
+
+class Attention:
+    def __init__(self, d, heads):
+        self.h, self.k = heads, d // heads
+        self.Q, self.K, self.V, self.O = rng.normal(0, d ** -0.5, (4, d, d))
+    def __call__(self, x, source=None, causal=False):
+        s = x if source is None else source                        # cross-attention if given
+        cut = lambda m: m.reshape(len(m), self.h, self.k).transpose(1, 0, 2)
+        q, k, v = cut(x @ self.Q), cut(s @ self.K), cut(s @ self.V)
+        a = q @ k.transpose(0, 2, 1) / np.sqrt(self.k)
+        if causal: a += np.triu(np.full((len(x), len(x)), -np.inf), 1)
+        return (softmax(a) @ v).transpose(1, 0, 2).reshape(len(x), -1) @ self.O
+
+att, x = Attention(64, 8), rng.normal(size=(6, 64))
+y = att(x, causal=True)
+x2 = x.copy(); x2[4:] = 0                                          # change the future
+print("words 1 to 4 do not notice:", np.allclose(y[:4], att(x2, causal=True)[:4]))
+print("cross-attention:", att(x, source=rng.normal(size=(10, 64))).shape)
+
+for d in (16, 1024):
+    s = rng.normal(size=(2000, d)) @ rng.normal(size=(d, 8))
+    print(f"size {d:>4}: largest weight without √d {softmax(s).max(1).mean():.2f}, with {softmax(s / d**.5).max(1).mean():.2f}")
+```
+T Maths
+Query and key each have $d$ independent entries with mean 0 and variance 1.
+
+What are the mean and variance of $q \cdot k$? With $d = 4096$ and no scaling, how sure is the softmax between two words? Why is that bad for learning?
+h Each product $q_ik_i$ has mean 0 and variance 1.
+h The variance of the sum is $d$.
+h Two scores then typically differ by about $\sqrt{2d}$.
+a Mean 0, variance $d$, so a spread of $\sqrt d = 64$.
+
+Two scores differ by about $\sqrt{2 \times 4096} = 90$. So the softmax gives the larger one $1 - e^{-90}$: practically 1. It is a hard choice, made by random starting weights.
+
+The slope of softmax is $p(1 - p) \approx e^{-90}$: **zero**. The model can never learn that it chose wrongly. After dividing by $\sqrt d$ the difference is about 1.4, and learning works.
+
+**What a strong candidate adds:** after training the vectors are no longer random and the scores can grow again. Some large models therefore normalise queries and keys as well (QK-norm). And at 16-bit precision, large scores are a common cause of NaN: subtract the maximum before the exponential.
+
+@@ positional-encoding | Positional encoding and RoPE
+ask: "Dog bites man" or "man bites dog"?
+sum: For attention both are the same bag of words. So each word must carry its place with it.
+fig: llm/rope
+ex: Shift two words together by 20 places, and every angle between them stays the same.
+src: Sinusoidal: Vaswani and others (2017). RoPE: Su and others (2021). ALiBi: Press and others (2021).
+= Four clocks | p=3,g=4
+Each word turns the hands of several clocks. One runs fast, one slow. Together they tell the position, like hours, minutes and seconds.
+= Move both | p=25,g=4,ms=1500
+Both words slide 22 places on. The hands turn, but the **angles between them stay the same**. The model feels only the distance.
+= Further apart | p=25,g=16,ms=1200
+Now the angles change. Fast clocks tell near distances apart, slow ones far distances.
+= Your turn | free
+When does the fast clock show the same angle again?
+! The dot product of two arrows depends only on the **angle between** them. So if you turn the query by its position and the key by its position, the score depends on the *difference*. No extra numbers to learn, nothing added to the words. Nearly all open language models use this.
+$
+**Sine and cosine (2017), added to the word:** $\;PE_{p,2i} = \sin\bigl(p/10000^{2i/d}\bigr)$
+
+**RoPE (rotary):** turn each pair of numbers by an angle that grows with position:
+
+$$
+\begin{pmatrix} x'_1 \\ x'_2 \end{pmatrix} = \begin{pmatrix} \cos p\theta & -\sin p\theta \\ \sin p\theta & \cos p\theta \end{pmatrix}\begin{pmatrix} x_1 \\ x_2 \end{pmatrix}, \qquad \langle R_p q, R_s k\rangle = \langle q, R_{s-p}k\rangle
+$$
+
+| Way | Note |
+|---|---|
+| Learned table | Cannot go beyond the trained length |
+| Sine and cosine | Fixed, added to the input |
+| RoPE | Relative, in queries and keys only |
+| ALiBi | Subtract a penalty for distance |
+
+- **Longer texts than trained:** slow the clocks down (position interpolation, NTK scaling, YaRN) and train a little more.
+* Absolute position: Counted from the start.
+* Relative position: Counted from the other word.
+* Permutation equivariant: Shuffle the input, and the output is shuffled the same way.
++ Attention alone does not know the order.
++ RoPE rotates queries and keys, so scores depend on the distance.
++ Several speeds cover near and far.
+? Why does attention need positional information? || Without it, attention treats the input as a set. Shuffling the words only shuffles the outputs, so word order would carry no meaning.
+? Why does RoPE act on queries and keys but not on values? || Position should influence who attends to whom. The content that is passed on should stay the same wherever it stands.
+F For each pair of numbers in query and key choose a speed θ
+F Angle = position × θ
+F Rotate the pair by that angle
+F Compute the attention scores as usual
+F? Is the text longer than in training? | Yes: slow down the speeds
+```python
+import numpy as np
+
+def rope(x, pos, base=10000):
+    d = x.shape[-1]
+    angle = pos * base ** (-np.arange(0, d, 2) / d)
+    c, s = np.cos(angle), np.sin(angle)
+    out = np.empty_like(x)
+    out[0::2] = x[0::2] * c - x[1::2] * s
+    out[1::2] = x[0::2] * s + x[1::2] * c
+    return out
+
+rng = np.random.default_rng(0)
+q, k = rng.normal(size=(2, 64))
+for a, b in ((3, 7), (103, 107), (3, 23)):
+    print(f"positions {a:>3} and {b:>3}: score {rope(q, a) @ rope(k, b):.4f}")
+print("length unchanged:", np.isclose(np.linalg.norm(rope(q, 999)), np.linalg.norm(q)))
+```
+T Why
+A model was trained on texts of up to **8,000 tokens**. You give it 32,000. With RoPE there is no table that ends, so the formula works. Yet the output turns to nonsense.
+
+Why? Why does "slowing the clocks by 4" help, and what does it cost?
+h Look at the slowest clocks. Which angles have they ever shown in training?
+h How far does a clock with $\theta = 1/10000$ turn in 8,000 steps?
+h If you slow all clocks by 4, what happens to neighbouring words?
+a Fast clocks have gone round many times, so they have shown every angle. **Slow clocks have not:** with $\theta = 10^{-4}$ the hand turned only 0.8 radians in 8,000 steps. At 32,000 it stands at 3.2, a region never seen, where the cosine even changes sign. Attention scores become arbitrary.
+
+**Slowing by 4** maps 32,000 to the known range 0 to 8,000. All angles are familiar again.
+
+**The cost:** neighbours are now only a quarter step apart on the fast clocks. "The word before" and "two words before" become hard to tell apart, so the text gets slightly sloppy.
+
+**What a strong candidate adds:** so YaRN and similar methods slow *only the slow clocks* and leave the fast ones. A short training on long texts repairs the rest. And check that the model really *uses* the length: test facts hidden in the middle, not only at the start and the end.
+
+@@ transformers | The transformer
+ask: What is inside ChatGPT?
+sum: One simple block, repeated many times. Words talk, then each word thinks.
+fig: llm/stack
+ex: 12 blocks with a width of 768 give about 123 million numbers to learn, the size of GPT-2 small.
+src: Vaswani and others (2017).
+= Words become lists | k=0,L=12,d=768
+Each token becomes 768 numbers, with its position.
+= The words talk | k=1,L=12,d=768
+**Attention:** every word collects what it needs from the others.
+= Keep what you had | k=2,L=12,d=768
+The result is **added** to the word, not put in its place. The red line is the shortcut.
+= Each word thinks alone | k=3,L=12,d=768
+A small network, the same for each word. Two thirds of all numbers sit here, and much of the **knowledge**.
+= Repeat | k=5,L=12,d=768
+Stack the block 12 times, or 80. That is all there is.
+= The next word | k=6,L=96,d=12288,ms=1500
+The last list becomes chances for the next word. With 96 blocks and a width of 12,288 you get about 175 billion numbers: GPT-3.
+= Your turn | free
+Double the width and see what happens to the size. Then double the number of blocks.
+! Picture a **river** that flows from bottom to top, one lane for each word. Each block reads from the river and adds a note. Nothing is erased. Attention moves notes between lanes, the small networks work within a lane. This picture, the *residual stream*, explains more than any formula.
+$
+$$
+x \leftarrow x + \mathrm{Attention}(\mathrm{Norm}(x)), \qquad x \leftarrow x + \mathrm{FFN}(\mathrm{Norm}(x))
+$$
+
+- **FFN:** $W_2\,\phi(W_1 x)$ with an inner width of $4d$, or SwiGLU with about $\frac{8}{3}d$.
+- **Size:** about $12 L d^2$ (attention $4d^2$, FFN $8d^2$ per block) plus vocabulary × $d$.
+- **Work** for $n$ words: $O(n^2 d)$ for attention, $O(n d^2)$ for the FFN.
+
+| Family | Sees | Good for |
+|---|---|---|
+| Encoder (BERT) | Both directions | Sorting, search, embeddings |
+| Decoder (GPT, Llama) | Only backwards | Writing |
+| Encoder-decoder (T5) | Reads, then writes | Translation, summaries |
+
+- **Modern changes since 2017:** norm before the layer, RMSNorm, RoPE, SwiGLU, grouped-query attention, no bias terms, often experts instead of one FFN.
+* Residual stream: The running sum that all blocks read and write.
+* Feed-forward network: The part where each word is processed alone.
+* Unembedding: From the last list back to words.
++ A block is attention plus a feed-forward network, each with a shortcut and a norm.
++ Attention mixes between words, the FFN works on each word.
++ About 12·L·d² parameters.
+? Where do most parameters of a transformer sit? || In the feed-forward networks, about two thirds. Attention has about a third, embeddings a small share in large models.
+? Why can a transformer be trained in parallel, unlike an RNN? || All positions are computed at once. With the causal mask, one pass gives a prediction and a loss for every position.
+F Cut the text into tokens and look up their vectors
+F Normalise, attend, add
+F Normalise, feed-forward, add
+F? All blocks done? | No: go back to step 2
+F Normalise once more, compare with every word in the vocabulary, softmax
+F Training: compare with the true next word. Writing: pick one and append it.
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+norm = lambda x: x / np.sqrt((x**2).mean(-1, keepdims=True) + 1e-6)
+
+class Block:
+    def __init__(s, d, h):
+        s.h = h; s.A = rng.normal(0, .02, (4, d, d)); s.W1 = rng.normal(0, .02, (d, 4 * d)); s.W2 = rng.normal(0, .02, (4 * d, d))
+    def __call__(s, x):
+        n, d = x.shape; z = norm(x)
+        q, k, v = (((z @ s.A[i]).reshape(n, s.h, -1)).transpose(1, 0, 2) for i in range(3))
+        a = q @ k.transpose(0, 2, 1) / np.sqrt(d / s.h) + np.triu(np.full((n, n), -np.inf), 1)
+        x = x + (softmax(a) @ v).transpose(1, 0, 2).reshape(n, d) @ s.A[3]      # words talk
+        return x + np.maximum(norm(x) @ s.W1, 0) @ s.W2                          # each word thinks
+
+vocab, d, L = 1000, 64, 4
+E, P, blocks = rng.normal(0, .02, (vocab, d)), rng.normal(0, .02, (128, d)), [Block(d, 4) for _ in range(L)]
+def model(tokens):
+    x = E[tokens] + P[:len(tokens)]
+    for b in blocks: x = b(x)
+    return softmax(norm(x) @ E.T)                                                # chances for the next word
+
+p = model(np.array([5, 42, 7, 300]))
+print("output:", p.shape, "| parameters:", E.size + P.size + sum(b.A.size + b.W1.size + b.W2.size for b in blocks))
+gpt2 = 12 * 12 * 768**2 + 50257 * 768 + 1024 * 768
+print(f"GPT-2 small by the rule of thumb: {gpt2 / 1e6:.0f} million (official 124)")
+```
+T Maths
+A model has $L = 32$ blocks, width $d = 4096$, and a vocabulary of 32,000.
+
+Estimate the number of parameters, the memory at 16 bits, and the memory needed to **train** it with Adam. Does training fit on a GPU with 80 GB?
+h $12Ld^2$.
+h Two bytes per number.
+h Adam keeps two extra numbers for each weight, usually in 32 bits. And there is the gradient.
+a $12 \times 32 \times 4096^2 = 6.44$ billion, plus $2 \times 32000 \times 4096 = 0.26$ billion: about **6.7 billion**. That is Llama 2 7B (6.7 with its slightly different FFN).
+
+At 16 bits: **13.4 GB**. It fits easily for *use*.
+
+**Training** in mixed precision, per weight: 4 bytes master copy + 4 + 4 for Adam + 2 for the working copy + 2 for the gradient = 16 bytes: **107 GB**, before any activations. It does **not** fit on 80 GB.
+
+**What a strong candidate adds:** options: spread the optimiser over several GPUs (ZeRO, FSDP), 8-bit Adam, gradient checkpointing for the activations, or train only a LoRA: about 0.2% of the weights, so the optimiser needs 0.2 GB and it fits even on 24 GB with the base model in 4 bits.
+
+@@ efficient-attention | KV cache, MQA, GQA and MLA
+ask: Why does a long chat get so expensive?
+sum: For every new word, the model looks at all earlier ones. So it must keep notes on them, and the notes fill the memory.
+fig: llm/cache
+ex: 32,000 words, 80 layers, width 8,192: 84 GB of notes. With grouped queries 21 GB.
+src: Multi-query: Shazeer (2019). Grouped-query: Ainslie and others (2023). Latent attention: DeepSeek-V2 (2024).
+= Notes for every word | v=multi-head,n=32
+Keys and values of old words never change. So **store** them, and compute only the new word. This is the KV cache. It is larger than you think: 84 GB for one chat.
+= Share the notes | v=multi-query,n=32
+All heads look with their own question, but into **one** notebook. Eight times smaller here. It costs a little quality.
+= The compromise | v=grouped-query,n=32
+Four heads share one notebook. Nearly as good as the original, a quarter of the memory. Most open models do this.
+= Compress the notes | v=latent (MLA),n=32
+Write one short summary per word, and **unfold** it when needed. Very small, and each head still has its own view.
+= Your turn | free
+Slide to 200,000 words. Which one would you like to pay for?
+! The queries are used once and thrown away. The keys and values are **kept for the whole chat**. So save on keys and values, not on queries. In practice reading this memory, not computing, decides how fast words come out.
+$
+**Cache size** $= 2 \times \text{layers} \times \text{KV heads} \times d_{\text{head}} \times \text{words} \times \text{bytes}$
+
+| | KV heads | Note |
+|---|---|---|
+| Multi-head (MHA) | $h$ | GPT-2, GPT-3 |
+| Grouped-query (GQA) | $g < h$ | Llama 3, Mistral, Qwen |
+| Multi-query (MQA) | 1 | PaLM, Falcon |
+| Latent (MLA) | compressed vector $c$ | DeepSeek V2, V3 |
+
+- **Two phases:** *prefill* reads the prompt in one go and is limited by computing. *Decode* writes word by word and is limited by memory.
+- **FlashAttention:** the same result, computed in blocks so that it stays in fast memory. Not an approximation.
+- **Paged attention** (vLLM): store the cache in small pages, so nothing is wasted.
+- **Prefix caching:** share the cache of a common system prompt.
+- **Speculative decoding:** a small model guesses 4 words, the big one checks all of them at once.
+* KV cache: Stored keys and values of all earlier words.
+* Prefill: Reading the prompt.
+* Decode: Writing, one word at a time.
++ Cache keys and values, compute only the new word.
++ GQA and MQA share them between heads, MLA compresses them.
++ Writing is limited by memory bandwidth, not by computing.
+? What does the KV cache save, and what does it cost? || Without it, each new word would recompute all earlier ones. With it, the work per word is linear, but memory grows with layers, heads and length.
+? Is FlashAttention an approximation? || No. It gives the exact result. It only orders the computation so that data stays in the fast memory close to the chip.
+F Prefill: run the whole prompt once, store K and V of every layer
+F New word: compute only its query, key and value
+F Append key and value to the cache
+F Attend: its query against all stored keys
+F Choose the next word
+F? Finished? | No: go back to step 2
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max()) / np.exp(a - a.max()).sum()
+d = 64; Q, K, V = rng.normal(0, d ** -0.5, (3, d, d))
+words = rng.normal(size=(200, d))
+
+def slow(x):                                               # recompute everything for the last word
+    k, v = x @ K, x @ V
+    return softmax((x[-1] @ Q) @ k.T / np.sqrt(d)) @ v
+
+keys, values, steps_slow, steps_fast, same = [], [], 0, 0, True
+for n in range(1, 201):
+    x = words[n - 1]
+    keys.append(x @ K); values.append(x @ V)               # only the new word
+    fast = softmax(x @ Q @ np.array(keys).T / np.sqrt(d)) @ np.array(values)
+    same &= np.allclose(fast, slow(words[:n]))
+    steps_slow += n; steps_fast += 1
+print("same result:", same, "| words processed:", steps_slow, "without cache,", steps_fast, "with")
+
+def gigabytes(layers, kv_heads, head, n, bytes_=2): return 2 * layers * kv_heads * head * n * bytes_ / 1e9
+for name, h in (("multi-head", 64), ("grouped", 8), ("multi-query", 1)):
+    print(f"{name:11}: {gigabytes(80, h, 128, 128_000):.0f} GB for 128,000 words")
+```
+T Case
+You serve a 70-billion model (80 layers, 8 KV heads of size 128, 16 bits) on GPUs with 640 GB in total. The weights take 140 GB. A typical chat has **8,000 tokens**.
+
+How many chats fit at once? Marketing wants 128,000 tokens. What does that do, and what can you offer?
+h Cache per token: $2 \times 80 \times 8 \times 128 \times 2$ bytes.
+h Times 8,000.
+h What is left after the weights?
+a Per token: $2 \times 80 \times 8 \times 128 \times 2 = 327{,}680$ bytes, so 0.33 MB. A chat with 8,000 tokens: **2.6 GB**.
+
+Free: 500 GB, minus about 10% for working space: 450 GB. So about **170 chats** at once.
+
+With 128,000 tokens: 42 GB each, so about **10 chats**. The same hardware, a seventeenth of the customers. Whoever sells long texts at a flat price sells at a loss.
+
+**Offer:**
+- Price by length, or a limit on how many long chats run at once.
+- Store the cache in 8 or 4 bits: 2 to 4 times more, with little loss.
+- Prefix caching: documents that many people ask about are read once.
+- Move sleeping chats to normal memory or disk.
+- Ask whether retrieval of the right 5 pages does the job better than all 300.
+
+**What a strong candidate adds:** reading 128,000 tokens also takes many seconds and blocks others. Split long prompts into chunks and mix them with ongoing chats, or run prefill and decode on separate machines.
+
+@@ sparse-attention | Sparse attention: windows, strides, coarse and fine
+ask: Must every word look at every other word?
+sum: No. Read the last page word by word, the earlier chapters as summaries, and open only the two that matter.
+fig: llm/pattern
+ex: With 100,000 words, full attention compares 5 billion pairs in every layer.
+src: Sparse Transformer: Child and others (2019). Longformer, BigBird (2020). Native Sparse Attention: DeepSeek (2025).
+= Everything | p=full (causal)
+Each row is a word looking back. Every square costs work. Double the text, **four times** the work.
+= Only the last few | p=sliding window
+Cheap and simple. News from further back must travel through many layers, a window at a time.
+= Every fourth word | p=dilated (strided)
+Reaches far, but with gaps.
+= A few words for all | p=window + global words
+Some words may see everything and be seen by all: a **relay station**. Good for the question at the start of a long text.
+= Coarse | p=coarse blocks (compressed)
+Near words one by one. Far away, one **summary for each block** of four.
+= Coarse to fine | p=coarse to fine (NSA)
+First look at the summaries. Then open the few blocks that seem to matter and read them **word by word**. This is how you read a book.
+= Your turn | free
+Which pattern would you choose for a computer program? For a novel?
+! Nearly all attention weights are almost zero anyway. The hard part is knowing **which ones, beforehand**. Fixed patterns guess. Learned ones look at a cheap summary first. The second hurdle is the hardware: chips love solid blocks and hate scattered squares, so every good method selects **whole blocks**.
+$
+| Pattern | Work for $n$ words | Used in |
+|---|---|---|
+| Full | $n^2$ | Most models |
+| Sliding window $w$ | $n w$ | Mistral, some layers of Gemma |
+| Strided, dilated | $n\sqrt n$ | Sparse Transformer |
+| Window + global | $n(w + g)$ | Longformer |
+| Window + global + random | $n(w + g + r)$ | BigBird |
+| Axial | rows, then columns | Images, protein tables |
+| Learned: compress, select, window | about $n(n/b + k b + w)$ | NSA |
+| Learned: pick the top $k$ words | small index + $n k$ | DeepSeek Sparse Attention (V3.2) |
+
+**Native Sparse Attention**, three paths with a learned mixture:
+
+1. **Compressed** (coarse): one key and value for each block.
+2. **Selected** (fine): the best blocks by the coarse score, in full detail.
+3. **Sliding window:** the nearest words.
+
+- **Alternate:** many models use a window in most layers and full attention in every fourth to sixth.
+* Coarse-grained: One summary stands for a block of words.
+* Fine-grained: Each word by itself.
+* Global token: A word everyone may see.
++ Most attention weights are close to zero, so skip them.
++ Fixed patterns are simple, learned ones choose by content.
++ Coarse to fine: summaries choose blocks, then read those in detail.
+? How can a sliding window pass on distant information? || Through layers. With window w, a word reaches L·w words back after L layers. In practice such information fades, so some full or global attention is mixed in.
+? Why must sparse attention be hardware-friendly? || GPUs are fast on contiguous blocks. Scattered entries need irregular memory access, which can cost more time than the skipped work saves.
+F Cut the earlier text into blocks
+F Make a summary key and value for each block
+F Compare the query with the summaries (coarse)
+F Open the best k blocks and attend to every word in them (fine)
+F Attend to the nearest words (window)
+F Mix the three results with learned weights
+F? Is the text short? | Yes: use full attention, it is faster
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max()) / np.exp(a - a.max()).sum()
+n, d, block, top, window = 4096, 64, 32, 4, 64
+
+keys = rng.normal(size=(n, d)); values = rng.normal(size=(n, d))
+topic = rng.normal(size=d) * 1.2
+keys[1280:1312] += topic                                    # one paragraph is about the topic
+q = topic * 1.2                                             # and the last word asks about it
+
+def attend(idx): return softmax(keys[idx] @ q / np.sqrt(d)) @ values[idx]
+full = attend(np.arange(n))
+
+coarse = keys.reshape(-1, block, d).mean(1) @ q             # one score per block
+best = np.argsort(-coarse)[:top]
+fine = np.concatenate([np.arange(b * block, (b + 1) * block) for b in best])
+near = np.arange(n - window, n)
+
+similar = lambda a: a @ full / np.linalg.norm(a) / np.linalg.norm(full)
+for name, idx in (("window only", near), ("coarse to fine", np.union1d(fine, near))):
+    print(f"{name:15}: looks at {len(idx):>3} of {n} words, similarity to full attention {similar(attend(idx)):.2f}")
+print("blocks opened:", sorted(best.tolist()), "(the topic is in block 40)")
+```
+T Case
+You must answer questions about **contracts of 300,000 tokens**. Model A uses a sliding window of 4,096 in all 48 layers. Model B has full attention in every sixth layer. Both claim "supports 1 million tokens".
+
+What do you expect? How do you test it, and what do you do if both fail?
+h How far back can A reach in theory? And in practice?
+h What does "supports" mean?
+h Is attention the only tool?
+a **A:** in theory it reaches $48 \times 4096 \approx 197{,}000$ tokens back, not 300,000. In practice much less: at each hand-over the information competes with everything else, and exact numbers fade after two or three.
+
+**B:** any word can look directly at any other in 8 of the 48 layers. It has a real chance.
+
+"Supports" only means **it does not crash**.
+
+**Test:**
+- Hide a clause at 5%, 25%, 50%, 75% and 95% of the contract, and ask for it.
+- Then harder: questions that need *two* clauses, and definitions at the start that change a clause at the end.
+- With distractors: a similar clause that has been cancelled.
+- Plot the score against the length.
+
+**If both fail:** split the contract by clauses, build an index, retrieve the ten relevant ones *plus* the definitions they refer to, and give the model 10,000 tokens instead of 300,000. Cheaper, and you can show the source.
+
+**What a strong candidate adds:** the price: 300,000 tokens for each question adds up. With prefix caching the contract is read once and asked many times, which can turn the economics around.
+
+@@ linear-attention | Linear attention and state-space models
+ask: Can attention be done without comparing all pairs?
+sum: Change the order of the multiplication, and the big table never appears.
+fig: llm/scale
+ex: 100,000 words: 10 billion steps with ordinary attention, 0.026 billion with 128 features.
+src: Katharopoulos and others (2020), Performer: Choromanski and others (2020), Mamba: Gu and Dao (2023).
+= Short texts | n=8,r=128
+At 8,000 words the difference is there, but nobody suffers.
+= Long texts | n=90,r=128,ms=2000
+Ordinary attention grows with the **square**. Linear attention grows in a straight line.
+= The trick | n=90,r=128
+Ordinary: first compare all queries with all keys, a table of $n \times n$, then use the values. Linear: first **combine keys and values** into one small table. Then each query only reads from that.
+= More features | n=90,r=512
+More features copy the real thing better, and cost more.
+= Your turn | free
+From which length on would you bother?
+! That small table is a **memory of fixed size**. It does not grow with the text. That is wonderful for speed, and it is the weakness too: 100,000 words must fit into the same space as 100. It remembers the gist and loses the exact phone number. Hybrids with a few ordinary attention layers get the best of both.
+$
+$$
+\underbrace{(\phi(Q)\,\phi(K)^\top)}_{n \times n}\,V \;=\; \phi(Q)\,\underbrace{(\phi(K)^\top V)}_{r \times d}
+$$
+
+- Softmax does not allow this swap. So replace it by a feature map $\phi$, such as $\mathrm{elu}(x) + 1$ or random features (Performer).
+- **As a recurrent network:** $S_t = S_{t-1} + \phi(k_t)v_t^\top$, then read $\phi(q_t)S_t$. Constant memory for each word.
+- **State-space models (Mamba):** $h_t = A_t h_{t-1} + B_t x_t$, where $A_t, B_t$ depend on the input. It learns what to keep and what to forget.
+- **Others:** RetNet, RWKV, gated linear attention, Kimi Linear, Qwen3-Next (hybrids).
+- **Linformer:** squeeze the keys and values from $n$ to $k$ rows.
+* Feature map: Changes vectors so that a simple dot product acts like the softmax.
+* State: The fixed-size memory.
+* Hybrid: Mostly linear layers, a few full ones.
++ Combine keys and values first, and the n × n table disappears.
++ Work and memory grow linearly, or not at all per new word.
++ A fixed-size memory loses exact details. Hybrids help.
+? Why can the order not be swapped with softmax? || Softmax is applied to the finished n × n table row by row, so the table must exist first. Without softmax, matrix products can be regrouped freely.
+? What is Mamba's main advantage and weakness? || It works through a sequence with linear cost and constant memory. Its fixed-size state makes exact recall of details from long ago harder than with attention.
+F Turn queries and keys into positive features φ
+F Sum over all words: φ(key) times value, one small table S
+F Sum over all words: φ(key), one vector z
+F Answer for a word: φ(query)·S / φ(query)·z
+F When writing: just add the new word to S and z
+F? Must it quote exact details from far back? | Yes: add a few full attention layers
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+n, d = 3000, 32
+Q, K, V = rng.normal(size=(3, n, d))
+phi = lambda x: np.where(x > 0, x + 1, np.exp(np.minimum(x, 0)))           # elu + 1
+
+table = phi(Q) @ phi(K).T                                  # the big way: n × n
+big = table @ V / table.sum(1, keepdims=True)
+small = phi(Q) @ (phi(K).T @ V) / (phi(Q) @ phi(K).sum(0))[:, None]        # the small way
+print("same result:", np.allclose(big, small), "| numbers stored:", n * n, "against", d * d)
+
+# The weakness: can a fixed memory recall one exact item among many?
+for items in (10, 100, 1000):
+    keys = rng.normal(size=(items, 256)); keys /= np.linalg.norm(keys, axis=1, keepdims=True)
+    vals = rng.choice([-1, 1], (items, 64))
+    S = keys.T @ vals                                      # everything squeezed into 256 × 64
+    linear = (np.sign(keys @ S) == vals).mean()
+    a = np.exp(40 * keys @ keys.T); full = (np.sign(a @ vals) == vals).mean()
+    print(f"{items:>4} facts: linear memory recalls {linear:.0%}, full attention {full:.0%}")
+```
+T Maths
+A linear memory stores $m$ facts as $S = \sum_i k_i v_i^\top$, with random unit keys in $d$ dimensions and values ±1. You ask for fact $j$.
+
+What do you get back? For how many facts can you still read the sign correctly in 99% of cases?
+h $k_j^\top S = v_j + \sum_{i \ne j}(k_j \cdot k_i)\,v_i^\top$.
+h Each $k_j \cdot k_i$ has variance $1/d$.
+h The noise has variance $m/d$. The sign is wrong if the noise is beyond 1.
+a You get $v_j$ **plus noise** with variance $(m - 1)/d$: crosstalk from all other facts.
+
+The sign flips if a normal variable with spread $\sqrt{m/d}$ is beyond 1 on the wrong side. For 1% errors: $\frac{1}{\sqrt{m/d}} = 2.33$, so $m = d/5.4 \approx$ **0.18 d**.
+
+With $d = 256$: about 47 facts. The memory does not fail suddenly, it gets hazy.
+
+**What a strong candidate adds:** softmax attention keeps all $m$ keys and makes the match *exponentially* sharper, so it can separate an enormous number of facts (the link to modern Hopfield networks). That is what you pay $n^2$ for. State-space models add a learned forget gate, so the capacity is spent on what matters, but the limit itself stays.
+
+@@ mixture-of-experts | Mixture of experts
+ask: How can a model be huge and cheap at once?
+sum: Hire many specialists, and wake only two for each word.
+fig: llm/experts
+ex: With two of eight experts awake, a word uses 25% of the numbers. All eight must sit in memory.
+src: Shazeer and others (2017), Switch Transformer (2021), Mixtral (2024).
+= A word arrives | w=def,k=2
+The **router** looks at the word and picks two of eight experts. Only these compute.
+= Another word | w=Paris,k=2
+Other experts.
+= And another | w=violin,k=2
+Nobody named these experts "music" or "code". They formed during training, and often they specialise in less tidy things, such as punctuation.
+= Ask everybody | w=∫,k=8
+Then you have an ordinary large layer, and pay for all of it.
+= Your turn | free
+Compare the words. Do some share an expert?
+! Two kinds of size drift apart: how much the model **knows** (all numbers) and how much it **costs per word** (the active ones). DeepSeek-V3 has 671 billion numbers and uses 37 billion for a word. The price is memory, and a tricky router: if it falls in love with one expert, the others never learn.
+$
+$$
+y = \sum_{i \in \text{top-}k} \frac{e^{g_i}}{\sum_{j \in \text{top-}k} e^{g_j}}\; E_i(x), \qquad g = W_r x
+$$
+
+- It replaces the **feed-forward** part. Attention stays as it is.
+- **Balance:** an extra loss that rewards even use, or a bias per expert that is nudged up or down.
+- **Fine-grained experts:** 64 or more small ones plus a shared one that is always awake (DeepSeek).
+- **Capacity:** each expert takes only so many words of a batch. The rest is dropped or passed on.
+- On several GPUs, words travel to their experts and back. That talk is the bottleneck.
+* Router: The small network that chooses experts.
+* Active parameters: Those used for one word.
+* Load balancing: Keeping all experts busy.
++ Only a few experts compute for each word.
++ Total size sets knowledge and memory, active size sets speed.
++ The router needs a balancing term.
+? Which part of the transformer does MoE replace? || The feed-forward network in each block. Attention is shared by all words.
+? When is a mixture of experts a poor choice? || On one small GPU, since all experts must fit in memory, or with tiny batches, where few words share an expert and the hardware sits idle.
+F The router scores all experts for this word
+F Keep the best k, and turn their scores into weights
+F Send the word to these experts
+F Add their answers, weighted
+F? Are some experts used far more than others? | Yes: raise the balancing term
+F Next word
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+d, E, k = 32, 8, 2
+experts = rng.normal(0, d ** -0.5, (E, d, d)); R = rng.normal(0, 1, (d, E)); R[:, 0] *= 3     # expert 1 shouts
+
+def moe(x, bias):
+    g = x @ R + bias
+    top = np.argpartition(-g, k, axis=1)[:, :k]
+    w = softmax(np.take_along_axis(g, top, 1))
+    y = np.einsum("nk,nkd->nd", w, np.einsum("nd,nkdo->nko", x, experts[top]))
+    return y, np.bincount(top.ravel(), minlength=E) / top.size
+
+x, bias = rng.normal(size=(4000, d)), np.zeros(E)
+print("share of the work before:", moe(x, bias)[1].round(2))
+for _ in range(400):
+    bias -= 0.5 * (moe(x, bias)[1] - 1 / E) * E * 0.2       # nudge busy experts down
+print("after balancing:         ", moe(x, bias)[1].round(2))
+print(f"numbers used per word: {k / E:.0%}")
+```
+T Case
+You can run either a **dense model with 70 billion** numbers or a **mixture with 140 billion in total and 20 billion active**. Both have the same quality. You have (a) a laptop-like machine for one user, (b) a server cluster with thousands of users.
+
+Which one, where, and why? What does the router do to your batches?
+h Which number sets memory? Which sets computing per word?
+h Which of the two is scarce in each case?
+h If 8 words go to 8 different experts, how well is each expert's matrix product used?
+a **(b) Cluster: the mixture.** With thousands of users, computing per word is what costs. 20 against 70 billion active is about 3.5 times cheaper. The extra memory for 140 billion is shared by everyone.
+
+**(a) One user:** memory is scarce. At 4 bits: 70 GB against 35 GB. If it does not fit, the mixture is out. If it *does* fit, for example in a machine with 128 GB of slow shared memory, the mixture is much **faster**, because only 20 billion numbers must be read for each word.
+
+**Batches:** the router scatters words. With 8 users and 64 experts, most experts get one word or none, so the chip works on tiny pieces. With thousands of words in flight each expert gets a proper batch. So a mixture gets better the bigger the operation.
+
+**What a strong candidate adds:** the slowest expert decides the speed of the step. Watch the *busiest* one, not the average. And your users' language or domain may use the experts very unevenly, so measure with your own traffic.
+
+@@ pretraining-and-scaling | Pretraining and scaling laws
+ask: You have 10 million dollars. Bigger model, or more text?
+sum: Both, in balance. About 20 pieces of text for each number in the model.
+fig: llm/laws
+ex: With a budget of 10²² steps, 10 billion numbers and 167 billion tokens are close to the best.
+src: Kaplan and others (2020). Chinchilla: Hoffmann and others (2022). The constants are from the corrected fit by Besiroglu and others (2024).
+= One budget, many choices | c=22,n=10
+Every point on the curve costs the same. Left: small model, endless text. Right: a giant that has read little. The best is **in between**.
+= The giant that read too little | c=23.5,n=11.25
+About the shape of GPT-3: 175 billion numbers, only 1.7 tokens for each. The same money in a smaller model would have been better.
+= A larger budget | c=25,n=11,ms=1500
+The best model grows, but slowly. Ten times the money buys about three times the size.
+= Your turn | free
+Follow the red ring while you raise the budget.
+! Loss falls in such a straight line on a log scale that you can **predict** a 50-million-dollar run from a dozen small ones. That regularity, more than any trick, started the race. But two warnings: it predicts the *loss*, not whether the model can do your task. And for models used by millions, people now train *far beyond* the balance, because a smaller model is cheaper to **run**.
+$
+**Task:** guess the next token. $\;L = -\frac{1}{n}\sum \ln p(x_t \mid x_{<t})$. **Perplexity** $= e^L$.
+
+$$
+L(N, D) = 1.82 + \frac{482}{N^{0.348}} + \frac{2085}{D^{0.366}}, \qquad C \approx 6ND
+$$
+
+- **Chinchilla:** best at about $D \approx 20N$. Both grow with $\sqrt C$.
+- 1.82 is what no model can beat: the surprise in the language itself.
+
+**The recipe:**
+
+1. Collect trillions of tokens. 2. Clean: remove duplicates, junk, private data, test questions. 3. Mix web, books, code, maths, languages. 4. Small runs to choose settings. 5. The big run, weeks on thousands of GPUs. 6. Watch loss spikes and broken machines.
+
+- **After that, new axes:** more *thinking time* at the answer, and reinforcement learning.
+* Self-supervised: The text itself supplies the answers.
+* Compute-optimal: The best split between model and data for a budget.
+* Emergence: A skill that seems to appear suddenly with size, often because of how it is measured.
++ Pretraining means predicting the next token on huge amounts of text.
++ Loss follows a power law in size and data.
++ For a fixed budget, about 20 tokens per parameter.
+? What did Chinchilla show? || Earlier large models were too big for the text they had read. For the same budget, a smaller model with more data was better, with about 20 tokens per parameter.
+? Why do companies train small models on far more than 20 tokens per parameter? || Training is paid once, using the model is paid with every word. A smaller, overtrained model saves more in use than it costs in training.
+F Fix the budget C
+F Train a few small models of different sizes and lengths
+F Fit the power law to their losses
+F Choose N and D with 6·N·D = C where the predicted loss is lowest
+F? Will the model be used a lot? | Yes: go smaller and train longer
+F Clean the data and start the big run
+F? Does the loss follow the forecast? | No: stop and find the bug
+```python
+import numpy as np
+
+loss = lambda N, D: 1.8172 + 482.01 / N**0.3478 + 2085.43 / D**0.3658
+
+for C in (1e22, 1e24, 1e26):
+    N = np.logspace(8, 14, 6000); D = C / (6 * N)
+    i = loss(N, D).argmin()
+    print(f"budget {C:.0e}: model {N[i] / 1e9:7.1f} billion, text {D[i] / 1e12:6.2f} trillion, "
+          f"{D[i] / N[i]:3.0f} tokens each, loss {loss(N[i], D[i]):.2f}")
+
+N, D = 175e9, 300e9                               # GPT-3
+C = 6 * N * D; n = np.logspace(9, 12, 3000)
+best = n[loss(n, C / (6 * n)).argmin()]
+print(f"GPT-3's budget: loss {loss(N, D):.2f}. With {best / 1e9:.0f} billion numbers it would be {loss(best, C / (6 * best)):.2f}")
+```
+T Maths
+A model with **70 billion** numbers is to be trained on **1.4 trillion** tokens. One GPU delivers $10^{15}$ steps a second at best and reaches 40% of that. It costs 2 dollars an hour.
+
+How many GPUs do you need for 30 days? What does it cost?
+h $C = 6ND$.
+h Useful steps per GPU and second: $4 \times 10^{14}$.
+h 30 days are $2.6 \times 10^6$ seconds.
+a $C = 6 \times 7\times10^{10} \times 1.4\times10^{12} = 5.9 \times 10^{23}$.
+
+One GPU in 30 days: $4\times10^{14} \times 2.6\times10^6 = 1.04 \times 10^{21}$. So $5.9\times10^{23}/1.04\times10^{21} \approx$ **570 GPUs**.
+
+Cost: $570 \times 720 \times 2 =$ **0.8 million dollars** for the final run.
+
+**What a strong candidate adds:** the final run is the smaller part. Failed runs, experiments, data work and people often cost several times more. And something breaks: with 570 GPUs expect a failure every few days, so save the state every hour. 40% is realistic; it depends on the network between the GPUs more than on the GPUs.

@@ -1,0 +1,862 @@
+@@ volatility-models | Volatility models
+ask: Why do wild days come together?
+sum: Nobody can predict the direction of tomorrow. Its size is a different matter.
+fig: finance/calm
+ex: With reaction 0.18 and memory 0.80, a shock fades slowly, by only 2% a day.
+src: Robert Engle (ARCH, 1982) and Tim Bollerslev (GARCH, 1986).
+= Every day alike | a=0,b=0,seed=5
+If volatility were constant, returns would look like this: an even grass lawn. **Real markets never do.**
+= Shocks echo | a=0.18,b=0.8,seed=5
+Now a big day makes the next days bigger too. Quiet months, then storms. This is **volatility clustering**.
+= Strong reaction, short memory | a=0.28,b=0.4,seed=5
+It jumps after each shock and forgets quickly.
+= Your turn | free
+Watch the kurtosis. Clustering alone creates fat tails, although every single day is drawn from a bell curve.
+! Returns are nearly unpredictable. **Their squares are not.** That is the most reliable forecast in all of finance. It does not tell you what to buy, but it tells you **how much**: halve your position when the expected shaking doubles.
+$
+**GARCH(1,1):**
+
+$$
+r_t = \sigma_t z_t, \qquad \sigma_t^2 = \omega + \alpha\,r_{t-1}^2 + \beta\,\sigma_{t-1}^2
+$$
+
+- Long-run variance: $\dfrac{\omega}{1 - \alpha - \beta}$. It needs $\alpha + \beta < 1$.
+- Half-life of a shock: $\dfrac{\ln 0.5}{\ln(\alpha + \beta)}$. For daily share returns $\alpha + \beta$ is often about 0.98, so roughly 34 days.
+- **EWMA** (RiskMetrics): $\sigma_t^2 = 0.94\,\sigma_{t-1}^2 + 0.06\,r_{t-1}^2$. No long-run level.
+- **GJR, EGARCH:** falls raise volatility more than rises do.
+- Better measurement: use the day's high and low, or 5-minute returns (realised volatility).
+* Kurtosis: How heavy the tails are. A bell curve has 3.
+* Persistence: α + β. Close to 1 means shocks last long.
+* Leverage effect: Volatility rises more after a fall than after a rise.
++ Large moves follow large moves, whatever their direction.
++ GARCH: tomorrow's variance is a mix of a base level, yesterday's shock and yesterday's variance.
++ Clustering alone produces fat tails.
+? Why do we model variance and not the return itself? || Returns have almost no autocorrelation, since any clear pattern would be traded away. Squared returns have strong, slow-fading autocorrelation, so variance can be forecast.
+? What does α + β close to 1 mean? || Shocks to volatility die out very slowly. At exactly 1 (IGARCH, or EWMA) they never do, and there is no long-run level.
+F Take daily returns and subtract their mean
+F Start with the overall variance
+F Each day: new variance = ω + α·(yesterday's return)² + β·(yesterday's variance)
+F Score: how likely were the returns under these variances?
+F? Can other values of ω, α, β score higher? | Yes: change them, go back to step 2
+F Forecast tomorrow, then further days fading to the long-run level
+```python
+import numpy as np
+from scipy.optimize import minimize
+
+rng = np.random.default_rng(4)
+def simulate(w, a, b, n=5000):
+    r, v = np.empty(n), w / (1 - a - b)
+    for t in range(n):
+        r[t] = np.sqrt(v) * rng.normal()
+        v = w + a * r[t]**2 + b * v
+    return r
+
+r = simulate(0.02, 0.10, 0.88)
+corr = lambda x: np.corrcoef(x[1:], x[:-1])[0, 1].round(2)
+print("today and tomorrow: returns", corr(r), "| squared returns", corr(r**2))
+
+def loss(p):
+    w, a, b = p
+    if w <= 0 or a < 0 or b < 0 or a + b >= 1: return 1e9
+    v, s = r.var(), 0.0
+    for x in r:
+        s += np.log(v) + x * x / v
+        v = w + a * x * x + b * v
+    return s
+
+w, a, b = minimize(loss, [0.05, 0.05, 0.9], method="Nelder-Mead").x
+print(f"found: alpha {a:.2f}, beta {b:.2f}, half-life {np.log(.5) / np.log(a + b):.0f} days")
+```
+T Maths
+A GARCH model has $\alpha = 0.10$, $\beta = 0.85$ and a long-run volatility of **1% a day**. Today the market **fell 5%**, while yesterday's forecast was 1%.
+
+What is the volatility forecast for tomorrow? And for 20 trading days from now?
+h Find $\omega$ from the long-run variance.
+h $\omega = 1 \times (1 - 0.95) = 0.05$, in units of (percent)².
+h The distance to the long-run variance shrinks by $\alpha + \beta$ each day.
+a $\omega = 0.05$. Tomorrow: $0.05 + 0.10 \times 25 + 0.85 \times 1 = 3.4$, so $\sqrt{3.4} =$ **1.84%**.
+
+After that the gap to 1 shrinks by 0.95 a day. Day 20 is 19 steps later: $1 + 2.4 \times 0.95^{19} = 1.906$, so **1.38%**.
+
+**What a strong candidate adds:** for an option with 20 days to go you need the **average** variance over these days, not the last one: $1 + 2.4 \times \frac{1 - 0.95^{20}}{20 \times 0.05} = 2.54$, so 1.59% a day. That is why short-dated options jump far more after a crash than long-dated ones: the shock fades before they end.
+
+@@ value-at-risk | Value at risk
+ask: How much can you lose on a bad day?
+sum: One number for the edge of the bad days. The next question is what happens beyond it.
+fig: finance/tail
+ex: With 1.5% volatility and a bell curve, the 99% value at risk is 3.49%. With fat tails, the average loss beyond the limit is 6.06%.
+= Draw the line | a=95,shape=bell curve
+Cut off the worst 5% of days. The edge of the red part is the **95% value at risk**.
+= Go further out | a=99,shape=bell curve
+At 99% the line moves to 3.49%. This is a day that should come about 2 or 3 times a year.
+= Real markets have fat tails | a=99,shape=fat tails
+Same volatility, different shape. The line moves only a little, to 3.93%. But look at what lies **behind** it: 6.06% on average instead of 4.01%.
+= Your turn | free
+Compare both shapes at 95%. Surprise: there the fat tail looks **safer**.
+! VaR tells you how often it gets bad, **not how bad**. Two books with the same VaR can have completely different disasters. Someone who is judged by VaR alone will sell crash insurance: a small steady income, a perfect VaR, and one day everything is gone.
+$
+**Three ways to get it:**
+
+| Way | How | Weak point |
+|---|---|---|
+| Formula | $\text{VaR} = z_\alpha\,\sigma\sqrt{t}\,V$ | Bell curve |
+| History | Take the 1% worst of the last 500 days | Only knows the past |
+| Monte Carlo | Simulate thousands of days | Only as good as the model |
+
+- $z_{95} = 1.645$ and $z_{99} = 2.326$
+- **Expected shortfall:** average loss on the days beyond VaR. Banks now use it at 97.5%.
+- **Back-test:** count the days beyond the line. At 99% you expect 2.5 in 250 days.
+- VaR can say that mixing two books **adds** risk. Expected shortfall never does.
+* Confidence level: The share of days on which you stay above the line.
+* Expected shortfall: Average loss on the worst days. Also CVaR.
+* Stress test: What if 2008 happened again tomorrow?
++ VaR is a quantile: losses exceed it only 1% or 5% of the time.
++ It says nothing about how large those losses are. Expected shortfall does.
++ Back-test by counting how often the line was crossed.
+? What is the main weakness of VaR? || It ignores the size of losses beyond the limit, so it can be gamed and it may punish diversification. Expected shortfall fixes both.
+? How do you scale a 1-day VaR to 10 days? || Multiply by √10, if returns are independent with constant volatility. After a shock, volatility is higher and fades, so the simple rule can be wrong in both directions.
+F Collect the daily results of today's portfolio, revalued on past days
+F Sort them from worst to best
+F VaR = the result at the 1% mark
+F Expected shortfall = average of everything worse
+F Next day: was the real loss beyond the line? Count it.
+F? Many more than 1% of days? | Yes: the model is too optimistic
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(0)
+days = 1_000_000
+bell = 1.5 * rng.normal(size=days)
+fat = 1.5 * stats.t.rvs(3, size=days, random_state=1) / np.sqrt(3)
+
+def risk(x, level):
+    cut = np.quantile(x, 1 - level)
+    return float(round(-cut, 2)), float(round(-x[x <= cut].mean(), 2))
+
+for name, x in (("bell curve", bell), ("fat tails ", fat)):
+    print(name, "| 95%:", risk(x, 0.95), "| 99%:", risk(x, 0.99), " (VaR, shortfall)")
+```
+T Maths
+Two bonds from different companies. Each loses **100 with a chance of 4%**, otherwise nothing, and they are independent.
+
+What is the 95% VaR of each bond? Of both together? What does that say about VaR?
+h For one bond: with 95% confidence, do you lose anything?
+h For both: what is the chance that at least one fails?
+h $1 - 0.96^2 = 7.84\%$.
+a **One bond:** the chance of a loss is 4%, less than 5%. So the 95% VaR is **0**.
+
+**Both:** the chance of at least one failure is 7.84%, more than 5%. So the VaR is **100**.
+
+VaR says: $0 + 0 = 100$. Diversifying made it look **riskier**. A manager with a VaR limit would put everything into one bond.
+
+**Expected shortfall** behaves. One bond: over the worst 5%, four fifths lose 100, so 80. Both: the worst 5% hold the 0.16% where both fail (200) and 4.84% with a loss of 100, so 103.2. And $103.2 < 160$.
+
+**What a strong candidate adds:** the property is called subadditivity. For bell curves VaR has it, so the problem hides in normal markets and shows up exactly for credit and options, where losses are rare and large.
+
+@@ portfolio-theory | Portfolio theory
+ask: Can two risky things be safer than one?
+sum: Yes, if they do not fall together. It is the only free lunch in finance.
+fig: finance/frontier
+ex: Bonds have 12% risk, shares 24%. A mix with a fifth in shares has only 11.2%, and earns more than bonds alone.
+src: Harry Markowitz (1952), William Sharpe (1964).
+= Two points | w=0,r=0.1
+Bonds: less risk, less return. Shares: more of both. Where do the mixtures lie?
+= Not on a straight line | w=20,r=0.1
+The curve bends **left**. A fifth in shares gives more return **and** less risk than bonds alone.
+= Moving exactly together | w=33,r=1
+With correlation 1 the bend is gone. No free lunch.
+= Moving exactly opposite | w=33,r=-1
+With correlation −1 the risk disappears at one point. You will never find this for sale.
+= Your turn | r=0.1,w=50,free
+The red line adds cash. It touches the curve at the best mix. **Everybody** should hold that same mix, and only differ in how much cash they add.
+! What matters is not how risky a thing is alone, but **how it moves with the rest**. A wild asset that is calm when everything else falls makes the whole safer. That is why people hold gold, and why "safe" shares that all depend on the same thing are not safe at all.
+$
+- Return: $\mu_p = w^\top \mu$. Risk: $\sigma_p^2 = w^\top \Sigma w$.
+- Lowest risk: $w \propto \Sigma^{-1}\mathbf 1$. Best mix with cash: $w \propto \Sigma^{-1}(\mu - r)$.
+- **Sharpe ratio** $= \dfrac{\mu_p - r}{\sigma_p}$: the slope of the red line.
+- With $n$ equal assets of correlation $\rho$: $\;\sigma_p^2 = \dfrac{\sigma^2}{n} + \rho\sigma^2\left(1 - \dfrac{1}{n}\right)$. The second part never goes away.
+- **Kelly:** to grow fastest, invest the share $f = (\mu - r)/\sigma^2$. Most people use half of that.
+- **Risk parity:** let each asset add the same risk.
+
+**In practice** the inputs are guesses, and the optimiser loves the largest errors. Use shrinkage, limits, or equal weights as a baseline.
+* Efficient frontier: The mixtures with the most return for each level of risk.
+* Systematic risk: The part that no mixture removes.
+* Tangency portfolio: The mix with the best Sharpe ratio.
++ Mixing helps whenever the correlation is below 1.
++ The best mix is the one where the line from cash just touches the curve.
++ Estimated returns are so noisy that simple weights are hard to beat.
+? Why does adding a riskier asset sometimes lower the total risk? || If its correlation is low enough, some of its moves cancel those of the rest. The total depends on covariances, not only on single risks.
+? Why does plain Markowitz optimisation fail in practice? || It needs expected returns, which are very uncertain. The optimiser puts the most weight where the errors are largest, so results are extreme and unstable.
+F Estimate the returns and the covariance matrix
+F Shrink both towards something simple
+F Solve for the weights with the best return for the risk
+F Add limits: no weight above 10%, small changes only
+F? Does it beat equal weights on new data? | No: use equal weights
+F Rebalance when the weights have drifted far enough
+```python
+import numpy as np
+
+mu = np.array([8.0, 14.0]); cash = 5.0
+S = np.array([[12**2, 0.1 * 12 * 24], [0.1 * 12 * 24, 24**2]])
+inv = np.linalg.inv(S)
+
+safest = inv @ np.ones(2); safest /= safest.sum()
+best = inv @ (mu - cash); best /= best.sum()
+for name, w in (("safest", safest), ("best with cash", best)):
+    r, s = w @ mu, np.sqrt(w @ S @ w)
+    print(f"{name}: shares {w[1]:.0%}, return {r:.1f}%, risk {s:.1f}%, Sharpe {(r - cash) / s:.2f}")
+
+# How much does averaging help when everything has correlation 0.3?
+for n in (1, 10, 100, 10_000):
+    print(n, "shares: risk", round(24 * np.sqrt(1 / n + 0.3 * (1 - 1 / n)), 1))
+```
+T Maths
+You find **5 strategies**, each with a Sharpe ratio of **0.5**, all independent. What is the Sharpe ratio of an equal mixture? What if every pair has a correlation of 0.3?
+
+How many such strategies would you need to reach 2.0 in each case?
+h Return adds up. How does risk add up?
+h Independent: return times $n$, risk times $\sqrt n$.
+h With correlation: risk² is $n + n(n-1)\rho$.
+a **Independent:** $0.5\sqrt 5 =$ **1.12**. For 2.0 you need $n = 16$.
+
+**Correlation 0.3:** $\dfrac{0.5\,n}{\sqrt{n + n(n-1)\rho}} = \dfrac{0.5 \times 5}{\sqrt{5 + 6}} =$ **0.75**.
+
+As $n$ grows it approaches $0.5/\sqrt{0.3} = 0.91$. So 2.0 is **impossible**, even with a million strategies.
+
+**What a strong candidate adds:** a new idea with a Sharpe of 0.3 and no correlation is worth more than a tenth copy of one with 0.5. And in a crisis correlations jump towards 1, because everyone sells everything at once, so the mixture is weakest just when you need it.
+
+@@ factor-models | Factor models, alpha and beta
+ask: Was it skill, or just a rising market?
+sum: Split every return into what the market gave and what is left.
+fig: finance/beta
+ex: A share with beta 1.3 falls about 13% when the market falls 10%.
+src: The CAPM is by Sharpe (1964) and Lintner (1965). The three-factor model is by Fama and French (1993).
+= Each dot is a month | b=1.3,a=0,e=3
+Market return across, share return up. The **slope** is beta: how strongly the share follows the market.
+= A calm share | b=0.4,a=0,e=3
+Electricity and soap have a low beta. People buy them in bad times too.
+= Mostly its own story | b=0.4,a=0,e=6
+The dots spread out. This part is the company's own luck. In a big portfolio it averages away, so nobody pays you for carrying it.
+= Alpha | b=1,a=1,e=3
+The line sits **higher**. One percent a month beyond what the market explains. That would be skill, if it is real.
+= Your turn | free
+With large noise, can you still see an alpha of 0.3 by eye? Neither can anyone else.
+! Most "skill" is **beta in disguise**. In a year when the market gains 20%, a fund with beta 1.3 gains 26% by doing nothing clever. Then you find more hidden factors: small companies, cheap ones, recent winners. Each time, some alpha turns out to be a known factor that you could buy for almost nothing.
+$
+$$
+r_i - r_f = \alpha_i + \beta_i\,(r_m - r_f) + \epsilon_i, \qquad \beta_i = \frac{\mathrm{Cov}(r_i, r_m)}{\mathrm{Var}(r_m)}
+$$
+
+- **CAPM:** in balance $\alpha = 0$. Only beta is rewarded.
+- **Fama-French:** market, size, value. Later also momentum, profitability, investment.
+- **Statistical factors:** PCA on the returns. The first component is nearly always "the market".
+- **Covariance with few numbers:** $\Sigma = B F B^\top + D$. For 500 shares and 10 factors: about 5,555 numbers instead of 125,250.
+- **Uses:** hedge a factor, explain a result, estimate risk.
+* Alpha: Return beyond what the factors explain.
+* Beta: How much a share moves with the market.
+* Idiosyncratic risk: The company's own part.
+* Information ratio: Alpha divided by its own risk.
++ Beta is the slope of a share's return against the market.
++ Only risk that cannot be diversified away should be rewarded.
++ Factor models make large covariance matrices stable.
+? What does a beta of zero mean? Is it free of risk? || Its return does not move with the market. It can still be very risky by itself. That risk can be diversified away, so according to CAPM it earns only the interest rate.
+? How would you test whether a fund has alpha? || Regress its excess returns on the known factors, after fees. Check the t-value of the intercept, allow for the fact that many funds were tested, and look at a period not used for selection.
+F Collect the returns of the share and of the factors
+F Subtract the interest rate from both
+F Fit a line: the slopes are the betas, the intercept is alpha
+F? Is alpha's t-value above about 3? | No: treat it as luck
+F Hedge: sell beta times the factor
+F Check later whether the alpha survived
+```python
+import numpy as np
+
+rng = np.random.default_rng(3)
+months = 120
+market = rng.normal(0.7, 4.2, months)
+value = rng.normal(0.3, 3.0, months)
+fund = 1.3 * market + 0.6 * value + rng.normal(0, 2, months)     # no skill at all
+
+def fit(*factors):
+    X = np.column_stack([np.ones(months), *factors])
+    w, *_ = np.linalg.lstsq(X, fund, rcond=None)
+    e = fund - X @ w
+    se = np.sqrt(e @ e / (months - X.shape[1]) * np.linalg.inv(X.T @ X).diagonal())
+    return w.round(2), (w / se)[0].round(1)
+
+print("average return:", fund.mean().round(2), "% a month. Looks clever!")
+print("market only:       alpha, beta =", *fit(market)[0], "| t of alpha", fit(market)[1])
+print("market and value:  alpha, betas =", *fit(market, value)[0], "| t of alpha", fit(market, value)[1])
+```
+T Case
+A fund shows **+18% a year for five years** with a volatility of only 6%. The manager says it has "no correlation with the market". He sells options on the index every month.
+
+What do you ask for, and what is your guess?
+h What does the profit of an option seller look like, month by month?
+h Correlation measures straight-line relations. What does the relation look like here?
+h Which month is missing from the five years?
+a **Guess:** he sells **crash insurance**. In 59 of 60 months he keeps the premium. In a crash he loses several years of profit in days. There was no crash in his sample, so the record shows only the income and none of the cost.
+
+Correlation is close to zero, because in normal months the result does not depend on the market. But in a **crash** the dependence is nearly perfect. It is a curved relation, and one straight line cannot show it.
+
+**Ask for:**
+- The positions, or at least the loss if the index falls 10%, 20%, 30% overnight.
+- A regression with an extra factor: the return of simply selling index options. His alpha will probably vanish.
+- Skew of the monthly returns, and results in February 2018 and March 2020.
+- How he reacts to margin calls.
+
+**What a strong candidate adds:** a Sharpe ratio of 3 with negative skew is a warning, not an achievement. And ask how many funds this firm started. The other four may have been closed quietly.
+
+@@ mean-reversion | Commodity prices and mean reversion
+ask: Why does the price of oil come back, when Apple's does not?
+sum: Expensive oil brings new wells. The price itself creates the force that pulls it home.
+fig: finance/revert
+ex: With a pull of 1 a year, half of any gap is gone after 0.69 years.
+src: The Ornstein-Uhlenbeck process (1930). Oldřich Vašíček used it for interest rates (1977), Eduardo Schwartz for commodities (1997).
+= No pull | k=0,s=0.8,j=0
+A random walk. It wanders and has no reason to return. Shares are roughly like this.
+= A pull | k=1,s=0.8,j=0
+Now the further from normal, the **stronger** the pull. High prices bring more supply and less demand.
+= Strong pull | k=3,s=0.8,j=0
+It hardly leaves the normal level. A long-term forecast is easy. A short-term one is not.
+= Electricity | k=3,s=0.6,j=5
+Power cannot be stored cheaply. When a plant fails on a cold evening, the price jumps many times over, and is back within hours.
+= Your turn | free
+Set a pull and read the half-life. It decides how long a trade must run.
+! For a random walk, uncertainty grows for ever. With a pull it **stops growing**. This changes everything: long options become cheaper, storage becomes a bet on the return, and "it has fallen, so it must rise" is **true** for power and nonsense for shares.
+$
+$$
+dX = \kappa(\theta - X)\,dt + \sigma\,dW
+$$
+
+- Expected path: $\theta + (X_0 - \theta)e^{-\kappa t}$. Half-life: $\ln 2/\kappa$.
+- Long-run spread: $\sigma/\sqrt{2\kappa}$.
+- **In discrete time** it is an AR(1): $X_{t+1} = c + \phi X_t + \epsilon$ with $\phi = e^{-\kappa\Delta t}$. So a regression finds $\kappa$.
+- **Power prices:** season + daily pattern + mean reversion + jumps. Prices may be negative, so do not take the log blindly.
+- **Tests:** Dickey-Fuller. The starting guess is "no pull".
+- **Pairs trading:** two prices wander, but their difference returns (cointegration).
+* Half-life: The time in which half the gap closes.
+* Spot price: The price for delivery now.
+* Convenience yield: The value of having the goods at hand.
+* Cointegration: Two wandering series with a stable difference.
++ Commodity prices are pulled back by supply and demand.
++ The uncertainty of a mean-reverting price levels off.
++ Electricity adds seasons, spikes and negative prices.
+? How do you estimate the speed of mean reversion? || Regress tomorrow's value, or the change, on today's value. For an AR(1) with coefficient φ per step, κ = −ln φ / Δt and the half-life is ln 2 / κ.
+? Why is electricity priced differently from oil? || It cannot be stored cheaply, so supply and demand must match every second. Prices spike, can be negative, and the futures price cannot be tied to the spot price by storage.
+F Remove the season and the daily pattern
+F Plot the change against the level
+F Fit a line: change = a − b · level
+F? Is b clearly above zero? | No: treat it as a random walk
+F Normal level = a/b, half-life = ln 2 / b
+F Mark the largest leftovers as jumps, take them out, and fit again
+```python
+import numpy as np
+
+rng = np.random.default_rng(2)
+kappa, level, sigma, dt = 12.0, 50.0, 60.0, 1 / 365      # per year, daily prices
+x = [95.0]
+for _ in range(3 * 365):
+    x.append(x[-1] + kappa * (level - x[-1]) * dt + sigma * np.sqrt(dt) * rng.normal())
+x = np.array(x)
+
+slope, intercept = np.polyfit(x[:-1], x[1:], 1)
+k = -np.log(slope) / dt
+print(f"normal level {intercept / (1 - slope):.1f}, half-life {np.log(2) / k * 365:.0f} days"
+      f" (true: {np.log(2) / kappa * 365:.0f})")
+
+walk = rng.normal(size=1096).cumsum()                   # no pull at all
+s = np.polyfit(walk[:-1], walk[1:], 1)[0]
+print(f"the same fit on a pure random walk still 'finds' a half-life of {np.log(.5) / np.log(s):.0f} days")
+```
+T Case
+You find that a regression on a price gives **φ = 0.97 a day**, with 250 days of data. A colleague wants to trade the return to the mean, with a half-life of 23 days.
+
+Why might there be no pull at all? How do you test it, and how do you size the trade?
+h What does the same regression give, on average, on a pure random walk with 250 days?
+h The estimate of φ is biased downwards, by roughly $5.3/n$ when the truth is 1.
+h Which table do you need, instead of the normal one?
+a Check the half-life: $\ln 2/(-\ln 0.97) = 22.8$ days. Correct. But is it real?
+
+On a **pure random walk** the fitted φ falls below 1 by about $5.3/250 = 0.021$ on average, so 0.98 is a typical result with **no pull whatsoever**. 0.97 is well within luck.
+
+**Test:** Dickey-Fuller. Its critical value is about −2.87 at the 5% level, not −1.65. Here the standard error is about $\sqrt{(1 - 0.97^2)/250} = 0.0154$, so $t = -0.03/0.0154 = -1.9$. **Not enough.**
+
+**Before trading:** find an economic reason for the pull (cost of production, storage). Use more years. Size it for the case that the pull is absent: a stop at a loss you can bear, because a mean-reversion trader without one buys all the way down.
+
+**What a strong candidate adds:** if you looked at 200 pairs and this was the best, the test must reflect that too. And a true half-life of 23 days with your cost of trading may leave nothing: compute the expected gain per trade first.
+
+@@ interest-rate-models | Interest rate models
+ask: How do you price something that depends on every future rate?
+sum: Let the rate wander, but tie it to a rubber band, and match today's curve.
+fig: finance/rates
+ex: From 2% today, with a normal level of 6% and a pull of 0.5, the average after 10 years is 6.0%, give or take 1.0.
+src: Vašíček (1977), Hull and White (1990), Heath, Jarrow and Morton (1992).
+= Many futures | k=0.5,s=1,r0=2
+Each line is one possible story of the central bank. They wander, but they are **pulled** towards normal.
+= Weak pull | k=0.05,s=1,r0=2
+The band spreads out for years. Long bonds become very uncertain.
+= Strong pull | k=2,s=1,r0=2
+The rate is soon back to normal. Now only the next year or two are interesting.
+= Your turn | free
+Start at 10%. Some paths go below zero. That was once called a flaw of the model. Then it happened.
+! A share is one number. The interest rate is **a whole curve**, and all points must move so that nobody gets free money. The striking result of Heath, Jarrow and Morton: once you choose the **volatilities**, the drift is no longer yours to choose. It follows.
+$
+**Vašíček:** $dr = \kappa(\theta - r)\,dt + \sigma\,dW$. Bond prices have a formula: $P(T) = A(T)\,e^{-B(T)\,r}$, $\;B(T) = \dfrac{1 - e^{-\kappa T}}{\kappa}$
+
+| Model | Idea |
+|---|---|
+| Vašíček | One pull, one volatility. Negative rates possible. |
+| CIR | Volatility $\sigma\sqrt r$. Stays positive. |
+| Hull-White | Normal level moves in time, so it **matches today's curve** |
+| HJM | Models the whole forward curve |
+| LMM, SABR | Used for caps and swaptions |
+
+**HJM drift** under risk-neutral chances: $\;\mu(t,T) = \sigma(t,T)\int_t^T \sigma(t,s)\,ds$
+
+- Price of anything: average of (payoff × $e^{-\int r\,dt}$) over many paths.
+* Short rate: The rate for the very next moment.
+* Cap: Pays when the rate goes above a level.
+* Swaption: The right to enter a swap.
+* Calibration: Choosing the settings so that known prices come out right.
++ Rates are pulled back to normal, unlike share prices.
++ A useful model must first reproduce today's curve.
++ In HJM the volatilities fix the drift.
+? Why is Hull-White preferred to Vašíček in practice? || Vašíček has too few settings to match today's yield curve, so even plain bonds get wrong prices. Hull-White lets the normal level change with time and fits the curve exactly.
+? How do you price a cap? || It is a string of calls on the interest rate, one for each period (caplets). Each is priced with Black's formula or by simulation, and they are added up.
+F Take today's yield curve and a few option prices from the market
+F Choose a model
+F Set its level so that the curve comes out exactly
+F Set pull and volatility so that the options come out as well as possible
+F Simulate many paths of the rate
+F On each path: payoff times discount. Average.
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+k, level, s, r0 = 0.5, 0.06, 0.01, 0.02
+
+def bond(T):                                          # the formula
+    B = (1 - np.exp(-k * T)) / k
+    A = (level - s**2 / (2 * k**2)) * (B - T) - s**2 * B**2 / (4 * k)
+    return np.exp(A - B * r0)
+
+steps, paths, T = 500, 40000, 5
+dt = T / steps
+r, total, cap = np.full(paths, r0), np.zeros(paths), np.zeros(paths)
+for i in range(steps):
+    total += r * dt
+    r = r + k * (level - r) * dt + s * np.sqrt(dt) * rng.normal(size=paths)
+discount = np.exp(-total)
+
+print("5-year bond, formula:   ", round(bond(5) * 100, 2))
+print("5-year bond, simulation:", round(discount.mean() * 100, 2))
+print("right to be paid the excess over 6% on 100, once:", round((discount * np.maximum(r - 0.06, 0)).mean() * 100, 3))
+```
+T Why
+Your model fits today's yield curve **perfectly**. A trader says: "Then it is right, so use it for this 10-year option on a swap."
+
+Why is a perfect fit to the curve no evidence at all? What must be checked?
+h How many free settings did the fit use?
+h Can two models with very different volatility give the same curve today?
+h What will you do every day after selling the option?
+a With a time-varying level there is one free setting for **every point of the curve**. It *always* fits, whether the model is good or nonsense. Two models with volatilities of 0.5% and 2% match the same curve and give option prices that differ several times.
+
+The curve tells you the **average** future. The option depends on the **spread** around it.
+
+**Check:**
+- Does it also match the prices of caps and swaptions with similar dates?
+- Are the settings stable from day to day? If they jump, so do your hedges.
+- **Hedge test:** sell the option in the past, hedge as the model says, and measure the leftover result. That is the test that counts.
+- Do curve moves look real? A one-factor model moves all rates together, so it cannot price a bet on the slope.
+
+**What a strong candidate adds:** hold back a reserve for the gap between plausible models that all fit the liquid prices. That gap is the honest measure of model risk.
+
+@@ counterparty-risk | Counterparty risk
+ask: You won the bet. What if they cannot pay?
+sum: A contract is only as good as the people on the other side.
+fig: finance/exposure
+ex: A five-year swap that is worth nothing today can still leave you with 1.40 crore at risk in the middle.
+= Worth zero today | m=0,s=2,c=10
+Two banks sign a swap. Nobody pays anything. But later it may become valuable **to you**, and then you depend on them.
+= The red line | m=0,s=3,c=10
+On average, over all futures, how much do they owe you? It grows, because more can happen, and then falls, because fewer payments are left.
+= Ask for collateral | m=0,s=3,c=2
+Whenever they owe more than 2, they hand over cash. The risk is cut off at the top.
+= Your turn | free
+Tilt the average up. Then you are lending them money without having written it down.
+! Counterparty risk is an **option you gave away for free**: if things go badly for them and well for you, they may walk away. In 2008 banks found that two thirds of their losses here came not from actual failures, but from the *price* of this option rising.
+$
+$$
+\text{CVA} = (1 - R)\sum_i \text{EE}(t_i)\; D(t_i)\;\bigl(\text{chance of failing between } t_{i-1} \text{ and } t_i\bigr)
+$$
+
+- $\text{EE}(t) = \mathbb{E}[\max(V_t, 0)]$ is the red line. $R$ is the share you recover, often taken as 40%.
+- Chance of failure from the market: hazard rate $\lambda \approx \dfrac{\text{CDS spread}}{1 - R}$
+- **Netting:** add up all deals with one bank before asking who owes whom.
+- **Collateral** (margin) every day. **Clearing house:** stands between both sides.
+- **Wrong-way risk:** they owe you most just when they are weakest.
+* Exposure: What you would lose if they failed now.
+* CVA: The price of the other side's possible failure.
+* Credit default swap: Insurance against a failure.
+* Netting set: Deals that are added up before settling.
++ A contract can become a loan to the other side.
++ CVA = loss share × expected exposure × chance of failure.
++ Netting, collateral and clearing reduce it.
+? What is wrong-way risk? || Your exposure grows when the counterparty gets weaker. Example: buying insurance on a bank from a similar bank, or an oil company that owes you when oil falls.
+? How does netting reduce risk? || If one deal is worth +10 and another −8 with the same bank, only 2 is at risk in a failure, instead of 10.
+F Simulate the value of all deals with one bank along many paths
+F Add them up where netting applies, subtract collateral
+F Keep only the positive part and average over the paths
+F Read the chance of failure from credit spreads
+F Multiply and add over time: that is the CVA
+F? Is it large? | Yes: ask for collateral, or buy protection
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+years, steps, paths = 5, 60, 50000
+t = np.linspace(0, years, steps + 1)
+W = np.c_[np.zeros(paths), rng.normal(0, np.sqrt(years / steps), (paths, steps)).cumsum(1)]
+value = 3.0 * W * (1 - t / years)                     # like a swap, in crore
+
+spread, recovery = 0.02, 0.4                          # the bank's credit spread: 2%
+alive = np.exp(-spread / (1 - recovery) * t)
+fail = alive[:-1] - alive[1:]
+discount = np.exp(-0.06 * t[1:])
+
+def cva(limit=np.inf):
+    exposure = np.clip(value, 0, limit).mean(0)[1:]
+    return exposure.max(), (1 - recovery) * (exposure * discount * fail).sum()
+
+for name, limit in (("no collateral", np.inf), ("collateral above 1 crore", 1.0)):
+    peak, price = cva(limit)
+    print(f"{name}: peak exposure {peak:.2f} crore, CVA {price * 100:.1f} lakh")
+```
+T Case
+An **airline** wants a 5-year contract that fixes its fuel price. If oil **falls**, the airline owes you money. Your colleague says: "Perfect, that is right-way risk. When oil is cheap, airlines do well."
+
+Is he correct? When is he not? How do you price it?
+h Why might oil fall? Name two very different reasons.
+h What happened to oil and to airlines in spring 2020?
+h Which joint simulation do you need?
+a He is right **if** oil falls because there is plenty of it. Then the airline saves on fuel, does well, and can pay.
+
+He is badly wrong if oil falls because **the world has stopped**. In 2008 and again in spring 2020, demand collapsed: oil fell, planes stayed on the ground, and airlines owed huge sums on fuel contracts just as their income vanished. That is **wrong-way** risk in the scenario that matters.
+
+**Pricing:** simulate oil and the airline's credit **together**, with a common "world economy" factor, and look at the worst 5% separately. With independence, CVA can be far too low.
+
+**Terms:** collateral when the airline's rating falls; a cap on the amount owed; sell them the right to buy (they pay up front, and never owe you) instead of a fixed price.
+
+**What a strong candidate adds:** collateral moves the problem. A margin call in a crisis may be what finally breaks the airline. A secured claim, for example on aircraft, may be worth more than a cash call that it cannot meet.
+
+@@ optimal-execution | Optimal execution
+ask: How do you sell a million shares without anyone noticing?
+sum: Too fast, and you push the price down. Too slow, and the price may run away.
+fig: finance/slice
+ex: Selling in a hurry with setting 3 costs 1.55 times the impact of an even pace, but leaves only 49% of the risk.
+src: Robert Almgren and Neil Chriss (2000). In MIT's course it is the example for the calculus of variations.
+= Slice evenly | k=0.1
+Spread it over the day. Each small sale moves the price only a little. This has the **lowest cost of impact**.
+= But the price moves | k=3
+While you wait, the market may fall. If you fear that, sell **more early on**.
+= Panic | k=6
+Nearly two thirds go in the first hour. Hardly any risk left, and a terrible price.
+= Your turn | free
+There is no right answer. There is only a right answer **for how much risk you can stand**.
+! You are not choosing a number, you are choosing a **whole curve**. That is what the calculus of variations does: it finds the best path instead of the best point. The same mathematics gives the path of light, the shape of a hanging chain, and the optimal charging of a battery.
+$
+Shares left $x(t)$, speed $v = -\dot x$. Minimise impact plus fear of risk:
+
+$$
+\min_x \int_0^T \left( \eta\,\dot x^2 + \lambda\sigma^2 x^2 \right) dt
+$$
+
+**Euler-Lagrange:** $\dfrac{\partial L}{\partial x} = \dfrac{d}{dt}\dfrac{\partial L}{\partial \dot x}$ gives $\ddot x = k^2 x$ with $k = \sqrt{\lambda\sigma^2/\eta}$. So
+
+$$
+x(t) = X\,\frac{\sinh k(T - t)}{\sinh kT}
+$$
+
+- $k \to 0$: an even pace. This is **TWAP**. Following the usual volume of the day is **VWAP**.
+- **Square-root rule:** impact $\approx \sigma\sqrt{Q/V}$, for a size $Q$ and daily volume $V$.
+- Temporary impact fades. Permanent impact stays, because your trade tells people something.
+* Implementation shortfall: The price when you decided, minus the average price you got.
+* TWAP, VWAP: Average price weighted by time, or by volume.
+* Functional: A rule that turns a whole curve into one number.
++ Fast selling costs impact, slow selling costs risk.
++ The best plan is a curve found with the calculus of variations.
++ Impact grows roughly with the square root of the order size.
+? What is implementation shortfall? || The difference between the price at the moment of decision and the average price actually received, including fees and the shares never sold.
+? Why does the square-root rule matter? || Doubling an order raises the cost per share by about 41%, not 100%, so large funds pay much more in total. It limits how big a strategy can become.
+F Decide how much risk you can stand
+F Estimate the volatility and the impact of a sale
+F k = √(risk aversion · volatility² / impact)
+F Plan the curve x(t) and cut it into 5-minute slices
+F In each slice, place limit orders. Switch to market orders if you fall behind.
+F? Has the volatility changed? | Yes: plan the rest again
+```python
+import numpy as np
+
+T, n = 6.0, 72                       # hours, 5-minute slices
+t = np.linspace(0, T, n + 1)
+
+def plan(k):
+    return np.sinh(k * (T - t) / T) / np.sinh(k)
+
+def cost(x):
+    v = -np.diff(x)
+    return (v**2).sum() * n, ((x[:-1] + x[1:]) / 2 @ np.r_[(x[:-1] + x[1:]) / 2]) / n * 3
+
+for k in (0.01, 3, 6):
+    impact, risk = cost(plan(k))
+    print(f"hurry {k}: impact x{impact:.2f}, risk {risk:.0%}, sold in the first hour {1 - plan(k)[12]:.0%}")
+
+# Square-root rule: sell 5% of a day's volume, with 2% daily volatility
+print("cost of 5% of daily volume:", round(0.02 * np.sqrt(0.05) * 1e4), "bp")
+```
+T Maths
+You must sell $X$ shares in time $T$ and **do not care about risk**. Impact costs $\eta v^2$ per unit of time at speed $v$.
+
+Prove that an even pace is best, without the calculus of variations. Then: a second trader sells twice as many shares in the same time. How much more does it cost him?
+h The average of $v$ is fixed. What about the average of $v^2$?
+h Use: the mean of squares is at least the square of the mean.
+h Put $v = X/T$ into the cost.
+a The average speed must be $X/T$. The cost is $\eta T$ times the average of $v^2$. Since the mean of squares is at least the square of the mean,
+
+$$\int_0^T \eta v^2\,dt \;\ge\; \eta T\left(\frac{X}{T}\right)^2 = \frac{\eta X^2}{T}$$
+
+with equality only for a constant speed.
+
+Twice the shares: $X^2$ becomes 4 times, so **four times** the total cost, and twice the cost per share.
+
+**What a strong candidate adds:** real impact is closer to a square root than a straight line in speed, so the total grows like $X^{1.5}$: about 2.8 times. And a perfectly even pace is easy to detect. Others see the pattern, trade ahead of you, and make it worse. So real algorithms add random timing and size.
+
+@@ backtesting | Systematic trading and back-tests
+ask: You tried 200 ideas and one is brilliant. Is it?
+sum: Toss 200 coins ten times each. One of them will look like a genius.
+fig: finance/luck
+ex: The best of 200 useless strategies shows a Sharpe ratio of 1.67 in the back-test. Afterwards it is 0.46, and its true value is 0.
+= One idea | n=1
+A pure coin flip. Left of the gold line is the past, on which you test. Right is the future.
+= Twenty ideas | n=20
+Pick the best of twenty. It climbs nicely. **You selected it because it climbed.**
+= Two hundred | n=200,ms=1500
+Now the best looks wonderful. Every single one is still a coin flip. The red part shows what real money sees.
+= Your turn | free
+Slide from 1 to 200. The past gets better and better. The future does not.
+! A back-test is not an experiment. It is a **search**, and searches find things. The honest question is never "how good is it?" but "**how good would the best of N useless ones have been?**" Keep a list of everything you tried. If you do not know N, you know nothing.
+$
+- **Luck from searching:** the best of $N$ useless strategies over $T$ years has a Sharpe ratio of about $\sqrt{2\ln N / T}$ (a little less for small $N$).
+- **Deflated Sharpe ratio:** subtract that before you judge.
+- A fair t-value: at least 3, not 2.
+
+**The usual sins:**
+
+| Sin | Example |
+|---|---|
+| Looking ahead | Using today's closing price to trade today |
+| Survivors only | Testing on companies that still exist |
+| No costs | Ignoring spread, impact, borrowing fees |
+| Tuning on the test | Trying again until it works |
+
+**Families of strategies:** trend following, mean reversion, carry, value, market making, relative value.
+* Walk-forward test: Fit on the past, test on the next piece, move on.
+* Survivorship bias: The dead ones are missing from the data.
+* Capacity: How much money a strategy can take before it stops working.
++ The best of many tries looks good by luck alone.
++ Count every attempt and correct for it.
++ Costs and look-ahead errors kill most back-tests.
+? What is look-ahead bias? || Using information in the test that was not known at that moment, such as revised figures, the day's closing price, or a normalisation computed over the whole period.
+? How do you guard against overfitting a back-test? || Start from an economic reason, keep few settings, record all trials, leave a final period untouched, add costs, and check that results do not collapse when settings change slightly.
+F Write down the reason why it should work, before testing
+F Fit on the first years, test on the next, move forward
+F Take off the spread, the impact and the fees
+F Write down how many versions you have tried
+F? Is it better than the luckiest of that many? | No: stop here
+F Trade small with real money, and compare with the test
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+years, days = 3, 252
+
+def best_of(n, repeats=300):
+    past = rng.normal(0, 1, (repeats, n, years * days))
+    sharpe = past.mean(2) / past.std(2) * np.sqrt(days)
+    return sharpe.max(1).mean()
+
+for n in (1, 20, 200):
+    rule = np.sqrt(2 * np.log(n) / years) if n > 1 else 0
+    print(f"best of {n:>3} useless strategies: Sharpe {best_of(n):.2f}  (rule of thumb {rule:.2f})")
+```
+T Case
+A junior shows you a strategy with a Sharpe ratio of **2.5** over 4 years. It trades 300 shares, **turns over the whole portfolio every day**, and earns 25% a year before costs with 10% volatility. Costs are 5 basis points per trade, one way.
+
+What is left? Which three questions do you ask next?
+h Turning over everything means selling all and buying all. How many trades is that a day?
+h Two times 5 basis points, 252 days.
+h Now compare that with 25%.
+a Selling everything and buying again: $2 \times 0.05\% = 0.10\%$ a day, times 252 days = **25.2% a year**. Return after costs: about **zero**. The Sharpe ratio is 0.
+
+**Then ask:**
+1. **How many versions did you try?** The best of 100 useless ones over 4 years already shows about $\sqrt{2\ln 100/4} = 1.5$.
+2. **At what moment do you know the signal, and at what price do you trade?** Using the close to compute the signal and also to trade at that close is the most common error.
+3. **What were the 300 shares, on which date were they chosen?** Today's index members are the survivors.
+
+**What a strong candidate adds:** the idea may still be worth something. Trade only when the expected gain is larger than the cost, hold for five days instead of one, and use limit orders. Turnover falls by 80%, and if the signal decays slowly, most of the return stays.
+
+@@ money-creation | How banks create money
+ask: Where does money come from?
+sum: Mostly from a bank typing a number into your account when you take a loan.
+fig: finance/loans
+ex: ₹100 of cash with 20% kept back can support up to ₹500 of deposits.
+src: The Bank of England explains it clearly in Money creation in the modern economy (2014).
+= A deposit | k=0,r=20
+You bring ₹100 to a bank. It keeps ₹20 and lends ₹80.
+= The loan is spent | k=1,r=20
+The borrower buys a scooter. The seller puts the ₹80 into **another** bank. You still have your 100. Now there are ₹180.
+= And again | k=6,r=20,ms=1500
+Each round is smaller. Nobody printed anything.
+= Keep back more | k=12,r=50
+With 50% kept back, it stops at ₹200.
+= Your turn | free
+The limit is always 100 divided by the share kept back.
+! This textbook story runs in the wrong order. A bank does not wait for deposits. When it grants you a loan, it **writes the deposit into your account at that moment**. Both sides appear together. And when you pay the loan back, that money **disappears**. What limits it is not cash, but good borrowers, the bank's own capital, and the interest rate.
+$
+- **Textbook limit:** deposits = cash / reserve share.
+- **What really limits lending:** *capital* rules, the risk of not being repaid, demand for loans, and the central bank's rate.
+- **Capital ratio** = own money / risk-weighted loans. It must stay above roughly 8 to 13%.
+
+**A bank in one table:**
+
+| Has | Owes |
+|---|---|
+| Loans 85 | Deposits 82 |
+| Cash 10 | Borrowed 10 |
+| Bonds 5 | **Capital 8** |
+
+- If 8% of the assets are lost, the capital is gone.
+- **Central bank:** creates reserves, sets the rate, lends in a crisis.
+* Reserves: Money that banks hold at the central bank.
+* Capital: The owners' own money. It takes the first loss.
+* Broad money: Cash plus bank deposits.
+* Quantitative easing: The central bank buys bonds with new reserves.
++ A loan creates a deposit, and paying it back destroys one.
++ Most money is bank deposits, not cash.
++ Capital and good borrowers limit lending, more than reserves do.
+? Do banks lend out deposits? || Not really. Granting a loan creates a new deposit in the borrower's account. The bank then has to make sure it has enough reserves and capital, and deposits are a cheap way to fund that.
+? What is the difference between capital and reserves? || Capital is the owners' money and absorbs losses. Reserves are cash at the central bank for paying out. A bank can have plenty of one and too little of the other.
+F Someone asks for a loan
+F? Will they probably pay it back, and does it pay enough interest? | No: refuse
+F? Is there enough capital for this risk? | No: refuse, or raise capital
+F Write the loan as something you own and the deposit as something you owe
+F The borrower spends it: reserves move to another bank
+F Repayment removes both the loan and the deposit
+```python
+bank = {"loans": 85, "cash": 10, "bonds": 5, "deposits": 82, "borrowed": 10, "capital": 8}
+
+def check(b):
+    assert b["loans"] + b["cash"] + b["bonds"] == b["deposits"] + b["borrowed"] + b["capital"]
+    return f"money in accounts {b['deposits']}, capital ratio {b['capital'] / b['loans']:.1%}"
+
+print("before:          ", check(bank))
+bank["loans"] += 10; bank["deposits"] += 10           # a new loan: both sides at once
+print("after a loan:    ", check(bank))
+bank["loans"] -= 4; bank["capital"] -= 4              # 4 are never paid back
+print("after bad debts: ", check(bank))
+print("textbook limit for 100 at 20%:", 100 / 0.20)
+```
+T Case
+A bank has **100** in assets, **6** of its own capital and a rule: capital must be at least **6%** of assets. It then loses **2** on bad loans.
+
+How many assets must it sell to meet the rule again? What happens if all banks do this at once?
+h After the loss: assets 98, capital 4.
+h Which size of assets fits a capital of 4?
+h Who buys, if every bank is selling?
+a After the loss: assets 98, capital 4, ratio 4.1%. With capital 4 it may hold only $4/0.06 = 66.7$. It must sell **31.3**, almost a third of everything, because of a loss of 2.
+
+That is leverage: a loss of 2% forces a cut of 32%.
+
+If **all banks** sell together, prices fall. That causes new losses, which force more sales. A small loss becomes a crisis, and firms that had nothing to do with it lose their credit lines.
+
+**What a strong candidate adds:** the other way out is raising 1.9 of new capital, but nobody wants to give money to a bank at that moment. So rules now ask for a **buffer** that is built up in good years and may be used in bad ones. A rule that has to hold on the worst day, with no buffer, makes the worst day worse.
+
+@@ bank-runs | Bank runs
+ask: Why can a healthy bank die in two days?
+sum: If you think others will take their money out, you should too. Then everybody is right.
+fig: finance/run
+ex: With cash for 20 of 100 savers, 5 nervous people are harmless. Fifteen start a run that takes all hundred.
+src: Douglas Diamond and Philip Dybvig (1983). Nobel Prize 2022.
+= A normal day | p=5,c=20,ins=no
+Five people want their money. The bank has cash for twenty. Nothing happens.
+= Fifteen | p=15,c=20,ins=no
+A rumour. A few more people come, others see the queue and join. Soon **all** want their money. The bank fails, although every loan is good.
+= More cash | p=15,c=60,ins=no
+With more cash there is no panic at all. But a bank that only holds cash earns nothing and lends nothing.
+= A promise | p=15,c=20,ins=yes
+The state guarantees the deposits. Nobody has a reason to run, so nobody does. The promise costs **nothing**, as long as it is believed.
+= Your turn | free
+Find the point where it tips. A tiny change decides between calm and collapse.
+! Both outcomes are **stable**. If everybody stays calm, staying calm is wise. If everybody runs, running is wise. No bad news is needed, only the belief that others will run. In 2023 Silicon Valley Bank faced withdrawals of 42 billion dollars in a day. The queue was on phones.
+$
+**Why banks are fragile:** they borrow short and lend long. Deposits can leave today. Loans come back in years.
+
+| Defence | How it works | Side effect |
+|---|---|---|
+| Deposit insurance | No reason to run | Less care in choosing a bank |
+| Lender of last resort | Lends against good loans | Who is still healthy? |
+| Liquidity rules | Cash for 30 days of stress | Less lending |
+| Capital rules | Losses hit the owners first | Dearer loans |
+
+**Illiquid or insolvent?** Illiquid: good loans, no cash. Insolvent: the loans are bad. Lend to the first, close the second. In a panic they look the same.
+* Liquidity: Having cash when it is needed.
+* Solvency: Owning more than you owe.
+* Fire sale: Selling fast at a bad price, which creates real losses.
+* Moral hazard: Taking more risk because someone else pays.
++ Banks turn short deposits into long loans, so they can always be run on.
++ A run can happen without any bad news: beliefs are enough.
++ Deposit insurance works because it removes the reason to run.
+? What is the difference between illiquid and insolvent? || Illiquid means good assets but not enough cash right now. Insolvent means assets are worth less than debts. The first needs a loan, the second a rescue or a closure.
+? What brought down Silicon Valley Bank in 2023? || It held long bonds that lost value when rates rose, and over 90% of its deposits were above the insurance limit. When it reported losses, customers who knew each other withdrew within hours.
+F Some savers ask for their money
+F The bank pays from its cash
+F? Is the cash enough? | Yes: the day ends quietly
+F Sell loans quickly, at a loss
+F Others hear of it and join
+F? Is there insurance or a central bank loan? | No: go back to step 2 with more people
+F The panic stops, or the bank is closed
+```python
+import numpy as np
+
+def day(nervous, cash, insured=False, people=100):
+    rng = np.random.default_rng(0)
+    limit = rng.uniform(0.10, 0.90, people)          # how long a queue each one tolerates
+    if insured: limit += 1
+    out = np.arange(people) < nervous
+    while True:
+        queue = out.mean()
+        fear = queue / max(cash, 1) * 40              # little cash makes a queue scarier
+        new = out | (fear > limit)
+        if (new == out).all(): break
+        out = new
+    return out.sum()
+
+for args in [(5, 60), (15, 60), (3, 20), (15, 20), (15, 20, True)]:
+    n = day(*args)
+    print(args, "->", n, "want money:", "fails" if n > args[1] else "survives")
+```
+T Why
+Someone proposes: "Limit withdrawals to 10% a day during a crisis. Then a bank run is impossible."
+
+Is this a good rule? Think about what happens **the day before** it applies.
+h When would you withdraw, if you knew that limits may come?
+h What does the announcement tell the savers?
+h Compare with a rule that is known in advance and starts automatically.
+a It stops a run that is **already going**, and buys time to sell loans in peace. Diamond and Dybvig show that a credible, known limit can even prevent the run: if you know that the bank stops paying before it must sell loans at a loss, waiting is safe.
+
+But as a **possible** measure it does harm. If people think limits *may* come, the best move is to get out before them. The rumour of a limit starts the run it was meant to stop. That happened with money market funds in March 2020: when a fund's cash came close to the level at which it could close its doors, withdrawals sped up.
+
+**What works:** make it automatic, known long in advance, and far from the point of panic. Or remove the reason to run: insurance.
+
+**What a strong candidate adds:** with a limit, real people cannot pay rent. So it has a cost even if the bank survives. And capital flows to other banks: a limit at one bank tells the savers of a similar bank what to expect.

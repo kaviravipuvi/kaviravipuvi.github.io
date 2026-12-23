@@ -13,6 +13,14 @@ questions:
     a: A bond's payments are fixed. When new bonds pay more, the old one must become cheaper until its return matches. In formula terms, the same payments are discounted at a higher rate, so they are worth less today.
   - q: What does a modified duration of 7 mean?
     a: If the yield rises by 1 percentage point, the bond's price falls by about 7%. It is an approximation that works best for small changes.
+tough:
+  - kind: Maths
+    q: "You own ₹1 crore of a **10-year** bond (7% coupon, yield 7%, modified duration 7.02). You protect yourself by selling **2-year** bonds short (duration 1.81).\n\nHow much must you sell? The next day long rates rise by 0.5 points and short rates *fall* by 0.5. What happens to your \"protected\" position?"
+    hints:
+      - "Both sides must lose the same for the same move."
+      - "$7.02 \\times 1$ crore $= 1.81 \\times x$."
+      - "Now treat each side separately. Watch the signs."
+    a: "Sell $7.02/1.81 =$ **3.88 crore** of the 2-year bond.\n\nIf all rates move together, you are safe. But now:\n\n- 10-year: $-7.02 \\times 0.5\\% \\times 1$ crore $= -3.5$ lakh.\n- 2-year: its price *rises* by $1.81 \\times 0.5\\%$, and you have sold it: $-3.5$ lakh.\n\nTogether **−7 lakh**. Twice the loss you would have had with **no protection at all**.\n\nDuration protects against **one** kind of move, a parallel shift. You had really placed a bet that the curve gets flatter.\n\n**What a strong candidate adds:** history (PCA of the curve) says that about 80 to 90% of moves are parallel, then tilt, then bend. Hedge several points of the curve separately (key-rate durations), with two or three instruments. And a leveraged 3.88 crore short position also has costs: borrowing the bonds, and margin calls on exactly the wrong day."
 ---
 
 You own a bond. It pays **₹70 every year for 10 years**, and then gives back ₹1,000. You paid ₹1,000 for it, so it yields 7%. Tomorrow, new bonds are sold that pay **8%**. What is yours worth now?
@@ -54,3 +62,63 @@ $$
 Here $D_{\text{mod}} = 7.02$, which predicts a fall of 7.0%. The real fall is 6.7%, because the curve bends. That difference is **convexity**.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+A bond is a **promise of fixed payments**. If new promises pay more, the old one must become cheaper until it is equally attractive. So price and interest move like the two ends of a seesaw. How long the seesaw is, is called duration.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+P = \sum_t \frac{C}{(1 + y)^t} + \frac{F}{(1 + y)^n}, \qquad \frac{\Delta P}{P} \approx -D\,\Delta y + \tfrac12\,\text{Conv}\,(\Delta y)^2
+$$
+
+- **D** (modified duration): percent lost per point of interest. Longer and lower coupon means larger.
+- **Zero-coupon bond:** duration in years = its remaining life (Macaulay).
+- **Convexity:** gains are larger than losses. A gift, and it has its price.
+- **DV01:** loss in money for 0.01 points.
+- **Risky borrower:** yield = safe rate + credit spread.
+
+</Tools>
+
+<Terms>
+
+<Note term="Yield">The interest at which all payments are worth today's price.</Note>
+<Note term="Coupon">The fixed yearly payment.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["List every payment and its date", "Divide each by (1 + yield) as often as years to wait", "Add them up: the price", "?Price known, yield wanted? | Try yields until the price fits", "Duration = average waiting time, weighted by value. It tells how much the price moves"]}>
+
+```python
+from scipy.optimize import brentq
+
+def price(y, coupon=0.07, years=10, face=1000):
+    return sum(face * coupon / (1 + y) ** t for t in range(1, years + 1)) + face / (1 + y) ** years
+
+for y in (0.06, 0.07, 0.08): print(f"market asks {y:.0%}: worth ₹{price(y):.0f}")
+print(f"bought at ₹950: yield {brentq(lambda y: price(y) - 950, 0, 1):.2%}")
+
+up, down = price(0.08), price(0.06)
+print(f"modified duration {(down - up) / (2 * 0.01 * price(0.07)):.1f}: one point more costs about 7%")
+print("the loss is smaller than the gain (convexity):", round(1000 - up), "against", round(down - 1000))
+```
+
+```text
+market asks 6%: worth ₹1074
+market asks 7%: worth ₹1000
+market asks 8%: worth ₹933
+bought at ₹950: yield 7.74%
+modified duration 7.0: one point more costs about 7%
+the loss is smaller than the gain (convexity): 67 against 74
+```
+
+</Recipe>

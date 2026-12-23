@@ -15,6 +15,14 @@ questions:
     a: "It shrinks the feature map, for example by keeping the largest value in each small block. That saves computation and makes the network less sensitive to small shifts."
   - q: "What are padding and stride?"
     a: "Padding adds a border so the output keeps its size and edges are used fully. Stride is how far the filter moves each step. A larger stride gives a smaller output."
+tough:
+  - kind: Maths
+    q: "You use only 3×3 filters with stride 1. How many layers until a neuron sees an object of **200 pixels**?\n\nNow you halve the size after every second layer (2×2 pooling, stride 2). How many convolution layers now? And why are three 3×3 layers better than one 7×7?"
+    hints:
+      - "Without strides each layer adds 2 pixels."
+      - "After each pooling the next layers count double."
+      - "Go step by step: 5, 6, 14, 16, 32, 36, ..."
+    a: "**Without pooling:** $1 + 2L \\ge 200$, so **100 layers**.\n\n**With pooling:** after two layers 5, pool 6, two layers 14, pool 16, then 32, 36, 68, 76, 140, 156. The **11th** layer adds 64: 220. So 11 instead of 100.\n\n**Three 3×3** see 7×7 as well, but need $3 \\times 9 = 27$ weights per channel pair instead of 49, and bend the signal three times instead of once.\n\n**What a strong candidate adds:** the *effective* view is much smaller: pixels in the middle count far more than those at the edge, roughly like a bell. So plan with two to three times the object size. And if every pixel matters, as in segmentation, pooling throws away where things are: use dilated filters or skip connections (U-Net)."
 ---
 
 To a computer, a picture of a **7** is only a grid of dark and bright pixels. How could it notice strokes and corners? It slides a tiny window over the picture and does the same small sum everywhere.
@@ -50,3 +58,62 @@ with padding $p$ and stride $s$. Here: $(12 - 3 + 0)/1 + 1 = 10$.
 **Why it is so efficient:** the same 9 weights are used everywhere. Connecting all 144 pixels to 100 outputs would take 14,400.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+An edge is an edge, wherever it is. So look for it with **the same small filter everywhere**. That one idea saves 99.99% of the weights, and it builds knowledge about pictures into the network before it has seen any.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Size after:** $\left\lfloor\dfrac{n + 2p - k}{s}\right\rfloor + 1$
+- **Weights:** $(k \times k \times \text{in} + 1) \times \text{out}$, whatever the size of the image.
+- **Field of view:** each layer adds $(k - 1) \times$ (product of all strides before).
+- **1×1:** mixes channels only. **Depthwise separable:** first each channel alone, then 1×1. 8 to 9 times cheaper.
+- **Shift** the input and the map shifts too. Only pooling makes the answer the same.
+
+</Tools>
+
+<Terms>
+
+<Note term="Feature map">What one filter found, and where.</Note>
+<Note term="Receptive field">The part of the image a neuron can see.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Lay the small filter on the top left corner", "Multiply each pair, add up, write one number", "Slide one step (the stride)", "?End of the image? | No: go back to step 2", "Do the same with many filters, bend, and shrink (pooling)"]}>
+
+```python
+import numpy as np
+
+img = np.zeros((6, 8)); img[:, 3:5] = 9                       # a bright vertical stroke
+def conv(img, k):
+    h, w = k.shape
+    return np.array([[(img[i:i + h, j:j + w] * k).sum() for j in range(img.shape[1] - w + 1)] for i in range(img.shape[0] - h + 1)])
+
+edge = np.array([[-1, 1]])
+print("one row of the image:", img[0].astype(int))
+print("after the filter:    ", conv(img, edge)[0].astype(int))
+print("shift the image, and the answer shifts too:", np.array_equal(conv(np.roll(img, 1, 1), edge)[:, 1:], conv(img, edge)[:, :-1]))
+
+size = lambda n, k, stride=1, pad=0: (n + 2 * pad - k) // stride + 1
+print("224 pixels, filter 7, stride 2, padding 3 ->", size(224, 7, 2, 3))
+print("numbers to learn: 64 filters of 3×3×64 =", 64 * (3 * 3 * 64 + 1), "| fully connected at 56×56:", f"{(56 * 56 * 64) ** 2:.1e}")
+```
+
+```text
+one row of the image: [0 0 0 9 9 0 0 0]
+after the filter:     [ 0  0  9  0 -9  0  0]
+shift the image, and the answer shifts too: True
+224 pixels, filter 7, stride 2, padding 3 -> 112
+numbers to learn: 64 filters of 3×3×64 = 36928 | fully connected at 56×56: 4.0e+10
+```
+
+</Recipe>

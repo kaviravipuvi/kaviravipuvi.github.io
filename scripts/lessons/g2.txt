@@ -1,0 +1,826 @@
+@@ heterogeneous-graphs | Heterogeneous graphs
+ask: Is "bought" the same as "is friends with"?
+sum: Real graphs mix people, products and brands. Each kind of link deserves its own rules.
+fig: graphs/shop
+ex: A small shop with 3 customers, 4 products, 2 brands and 2 categories, joined by 4 kinds of links.
+src: R-GCN (Schlichtkrull and others, 2018), HGT (Hu and others, 2020). Section follows Stanford CS224W, lecture 9.
+= Everything mixed | r=all of them
+Averaging all neighbours of a phone would mix a customer's age with a brand's country. That is meaningless.
+= One link at a time | r=bought
+Take only "bought". For this relation, the model learns **its own matrix**.
+= Another relation, another matrix | r=made by
+"Made by" gets a different one. Then add up what each relation says.
+= People to people | r=is friends with
+Links between the same kind of node are simply one more relation.
+= Your turn | r=all of them,free
+Name each link as "from, relation, to". That triple is the unit of a heterogeneous graph.
+! Most company data **is** a heterogeneous graph, hidden in tables. Before you design a model, list the triples: customer buys product, employee manages account. If two of them behave differently for your question, separate them. If not, merge them, because every extra relation costs data.
+$
+**Relational GCN:**
+
+$$
+h_v \leftarrow \sigma\!\left( \sum_{r \in R} \sum_{u \in N_r(v)} \frac{1}{|N_r(v)|}\,W_r\,h_u + W_0\,h_v \right)
+$$
+
+- One matrix per relation is a lot of parameters. Two ways out:
+- **Basis learning:** $W_r = \sum_b a_{rb} V_b$. The relations share a few matrices $V_b$.
+- **Block-diagonal** matrices: mostly zeros.
+- **HGT:** attention whose matrices depend on the node type and the relation.
+- **Split by relation** when you test: rare relations must appear in every part.
+* Node type: What kind of thing it is.
+* Relation type: The triple of source type, link and target type.
+* Metapath: A path of types, such as customer to product to customer.
++ Different relations get different weights.
++ Share parameters between relations, or rare ones will overfit.
++ Every relation also needs its reverse, so messages flow both ways.
+? Why does R-GCN use basis decomposition? || With hundreds of relations, one full matrix each has too many parameters, and rare relations overfit. Building each matrix from a few shared ones fixes both.
+? When is a heterogeneous graph not worth it? || When the types behave alike for the task, or when the type can simply be given as a feature. It costs more parameters, more code and more compute.
+F List the node types and the relations as triples
+F Project each node type into a common size
+F For each relation: average its neighbours, multiply by its own matrix
+F Add the results over all relations, plus the node itself
+F? Is a relation very rare? | Yes: share weights through a basis
+F Repeat for each layer, then predict
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+dim, relations, bases = 32, 200, 8
+
+plain = relations * dim * dim
+shared = bases * dim * dim + relations * bases
+print(f"one matrix each: {plain:,} numbers. With {bases} bases: {shared:,}")
+
+V = rng.normal(size=(bases, dim, dim))
+a = rng.normal(size=(relations, bases))
+
+def layer(h, edges, W0):
+    out = h @ W0
+    for r, pairs in edges.items():
+        W = np.tensordot(a[r], V, 1)             # build this relation's matrix
+        for v in set(p[1] for p in pairs):
+            nb = [u for u, w in pairs if w == v]
+            out[v] += h[nb].mean(0) @ W
+    return np.maximum(out, 0)
+
+h = layer(rng.normal(size=(5, dim)), {0: [(0, 1), (2, 1)], 7: [(3, 4)]}, np.eye(dim))
+print(h.shape)
+```
+T Case
+A hospital graph has patients, drugs, diagnoses and doctors. Your R-GCN predicts side effects well on common drugs and **badly on rare ones**.
+
+You have 300 relation types. What do you change in the model, the training and the test?
+h How many parameters does each relation have, and how many examples?
+h Share something: matrices, or information about the drugs themselves.
+h Does your average score even show the problem?
+a **Model:** 300 full matrices cannot be learned from a handful of examples. Use basis decomposition, so rare relations borrow from common ones. Give drugs **features** (chemical structure, target proteins), so a rare drug is not just an ID.
+
+**Training:** sample relations evenly instead of in proportion to their size, or weight the loss. Add dropout on whole relations.
+
+**Test:** report the score per relation and average over relations (macro). A single average is dominated by the common drugs and hides the failure. Split by **patient** and by time.
+
+**What a strong candidate adds:** missing links are not negatives here. A rare drug has few recorded side effects partly because few people were watched. Treat it as positive-and-unlabelled data, and have a clinician check the top predictions before anyone acts on them.
+
+@@ knowledge-graphs | Knowledge graphs
+ask: Can a machine fill in facts nobody wrote down?
+sum: Store each fact as an arrow. If one arrow works for France, it should work for Japan.
+fig: graphs/transe
+ex: One single step, "has capital", takes India to Delhi, Japan to Tokyo, France to Paris and Kenya to Nairobi.
+src: TransE (Bordes and others, 2013), RotatE (Sun and others, 2019). Section follows Stanford CS224W, lecture 10.
+= Facts are triples | a=45,m=0.6
+India, *has capital*, Delhi. Head, relation, tail. Place each thing at a point. Make the relation a **step**. This step is wrong: it lands nowhere.
+= Turn it | a=0,m=0.6
+The right direction, but too short.
+= Now it fits | a=0,m=1
+The **same step** lands on the right city from every country. It has learned what "has capital" means.
+= Your turn | free
+Every wrong step gives wrong facts. Training moves the points and the step until true facts fit.
+! Now add a fifth country with no known capital, take the step, and see which city is nearest. That is **knowledge completion**: guessing a fact from the shape of the others. It is also why the choice of geometry matters: a step can never represent "is married to", because it would have to be its own reverse.
+$
+| Model | Score of (h, r, t) | Symmetric | Reverse | Combined | One to many |
+|---|---|---|---|---|---|
+| TransE | $-\lVert h + r - t \rVert$ | no | yes | yes | no |
+| DistMult | $\sum h_i r_i t_i$ | **only** this | no | no | yes |
+| ComplEx | $\mathrm{Re}\sum h_i r_i \bar t_i$ | yes | yes | no | yes |
+| RotatE | $-\lVert h \circ r - t \rVert$ | yes | yes | yes | no |
+
+- **Symmetric:** married to. **Reverse:** teacher of, student of. **Combined:** mother's husband is father.
+- **Questions with several steps** (Query2Box): a question becomes a **box**, and answers lie inside. "And" means the overlap of two boxes.
+- **Measures:** Hits@10 and mean reciprocal rank.
+* Triple: One fact: head, relation, tail.
+* Link prediction: Guessing the missing part of a triple.
+* Negative triple: A corrupted fact, with the head or tail swapped at random.
++ A knowledge graph stores facts as head, relation, tail.
++ TransE treats a relation as a step: h + r is close to t.
++ Choose the model by the patterns in your relations.
+? Why can TransE not model symmetric relations? || Symmetry needs h + r = t and t + r = h at the same time. That forces r = 0 and h = t, so the two things would have to be the same point.
+? How is training done without false facts? || Real triples are corrupted by swapping the head or tail for a random one. The model must score the real one higher by a margin.
+F Give every thing and every relation a random vector
+F Take a true triple. Make a false one by swapping its tail
+F Score both: distance from h + r to t
+F? Is the true one better by the margin? | Yes: nothing to learn here
+F Move the vectors to widen the gap
+F To answer a question: take h + r and list the nearest things
+```python
+import numpy as np
+
+capital = [("India", "Delhi"), ("Japan", "Tokyo"), ("France", "Paris"),
+           ("Kenya", "Nairobi"), ("Peru", "Lima"), ("Egypt", "Cairo")]
+countries, cities = zip(*capital)
+names = countries + cities
+ID = {n: i for i, n in enumerate(names)}
+
+facts = [(ID[a], 0, ID[b]) for a, b in capital]              # has capital
+facts += [(ID[c], 1, ID[d]) for group in (countries, cities)  # is further north than
+          for c, d in [(group[2], group[1]), (group[1], group[5]),
+                       (group[5], group[0]), (group[0], group[3]), (group[3], group[4])]]
+hidden = facts.pop(3)                                        # Kenya, has capital, ?
+
+rng = np.random.default_rng(1)
+E, R = rng.normal(size=(len(names), 3)), rng.normal(size=(2, 3))
+for step in range(20000):
+    h, r, t = facts[rng.integers(len(facts))]
+    bad = rng.integers(len(names))
+    d, db = E[h] + R[r] - E[t], E[h] + R[r] - E[bad]
+    E[h] -= 0.02 * d; R[r] -= 0.02 * d; E[t] += 0.02 * d     # pull the true fact together
+    if bad != t and db @ db < 1:                             # push a false one away
+        E[bad] -= 0.02 * db; E[h] += 0.02 * db; R[r] += 0.02 * db
+
+h, r, t = hidden
+order = np.argsort(((E[h] + R[r] - E) ** 2).sum(1))
+print("Kenya, has capital, ? ->", [names[i] for i in order if i != h][:3])
+```
+T Why
+In your graph, "**is a sibling of**" is symmetric, "**is the parent of**" is one-to-many, and "**grandparent**" is parent of a parent.
+
+Can TransE handle each one? Which model would you choose?
+h For siblings: put $h + r = t$ and $t + r = h$ together.
+h For a parent with two children: $h + r = t_1$ and $h + r = t_2$.
+h For grandparents: what is $r_1 + r_1$?
+a **Sibling, symmetric:** both equations force $r = 0$ and the siblings onto one point. **Fails.**
+
+**Parent, one-to-many:** $t_1 = h + r = t_2$, so all children become the same person. **Fails.**
+
+**Grandparent, combined:** $r_{\text{grand}} = 2\,r_{\text{parent}}$. **Works**, and elegantly.
+
+**RotatE** turns instead of stepping. A half turn is its own reverse, so symmetry works, and two turns make another turn, so combining works. It still struggles with one-to-many. **ComplEx** handles one-to-many but not combining.
+
+**What a strong candidate adds:** there is no perfect row in the table. Count which patterns your data really has and which ones the *question* needs. With good features on the nodes, a GNN encoder with a simple DistMult decoder often beats the clever geometry.
+
+@@ graph-recommenders | Recommender systems with GNNs
+ask: How does it know what you want to watch next?
+sum: You share a film with someone. They loved another one. Three steps through a graph.
+fig: graphs/taste
+ex: Asha saw Alien and Dune. Ravi saw Dune and Arrival. So Arrival is three steps from Asha.
+src: Neural graph collaborative filtering (Wang and others, 2019), LightGCN (He and others, 2020), PinSage (Ying and others, 2018). Section follows Stanford CS224W, lecture 11.
+= Two kinds of nodes | k=0
+People on the left, films on the right. A line means "watched and liked".
+= One step | k=1
+Asha's own films. We already know these.
+= Two steps: people like her | k=2
+Ravi also watched Dune. Two steps away means **similar taste**.
+= Three steps: a suggestion | k=3
+Ravi liked Arrival. Asha has not seen it. **That is the recommendation**, and it is just a walk of length 3.
+= Your turn | free
+Go to five steps. The idea still works, but gets weaker with each round trip.
+! Classic matrix factorisation only looks at **one step**: it pulls a person towards films they watched. It never says "people two steps away should be close". A GNN adds that directly. This is why it helps most for people with **few ratings**.
+$
+- **Score:** $\hat y_{ui} = z_u^\top z_i$
+- **BPR loss:** a liked film should score above one not seen: $-\log\sigma(\hat y_{ui} - \hat y_{uj})$
+- **LightGCN** removes the matrices and the nonlinearities. What stays is averaging:
+
+$$
+z_u^{(k+1)} = \sum_{i \in N(u)} \frac{z_i^{(k)}}{\sqrt{|N(u)|\,|N(i)|}}, \qquad z_u = \frac{1}{K+1}\sum_{k=0}^{K} z_u^{(k)}
+$$
+
+- **PinSage** (Pinterest, billions of pins): random walks to choose neighbours, shared negatives in a batch, and **hard negatives** that get harder with time.
+- **Measure:** Recall@K, the share of what you really liked that made it into the top K.
+* Collaborative filtering: Use what similar people liked.
+* Hard negative: An item that is nearly right but was not chosen.
+* Cold start: A new user or item with no links yet.
++ Recommendation is link prediction between users and items.
++ LightGCN is averaging over the graph, with no extra weights.
++ Good negatives matter more than a clever architecture.
+? Why does LightGCN drop the nonlinearity? || The users and items only have learned ID vectors, no rich features. There is nothing to transform, so the matrices only made training harder. The gain comes from spreading over the graph.
+? Why use a pairwise loss like BPR? || What counts is the order for each user, not the exact score. BPR compares a liked item with one that was not seen, which is close to what Recall@K measures.
+F Build the graph: users, items, and a link for each like
+F Give each user and item a random vector
+F Spread the vectors over the links K times and average the layers
+F For each like, draw an item the user has not seen
+F Raise the liked one above the other (BPR) and repeat from step 3
+F? Is Recall@K on validation still rising? | Yes: keep training
+F Find the nearest items for each user with a vector index
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+U, I, groups = 200, 150, 5                      # users and films in 5 tastes
+gu, gi = rng.integers(0, groups, U), rng.integers(0, groups, I)
+like = rng.random((U, I)) < np.where(gu[:, None] == gi, 0.20, 0.01)
+test = like & (rng.random((U, I)) < 0.3)        # hide 30% of the likes
+R = (like & ~test).astype(float)
+
+# LightGCN's step: average over links, scaled by both degrees
+N = R / np.sqrt(np.maximum(R.sum(1), 1)[:, None] * np.maximum(R.sum(0), 1))
+
+def recall(score, k=20):
+    s = np.where(R > 0, -9, score)              # never suggest what was seen
+    top = np.argsort(-s, 1)[:, :k]
+    hit = np.take_along_axis(test, top, 1).sum(1)
+    ok = test.sum(1) > 0
+    return round((hit[ok] / test.sum(1)[ok]).mean(), 2)
+
+print("random list:        ", recall(rng.random((U, I))))
+print("most popular films: ", recall(np.tile(R.sum(0), (U, 1))))
+print("3 steps on the graph:", recall(N @ N.T @ N))
+print("5 steps on the graph:", recall(N @ N.T @ N @ N.T @ N))
+```
+T Case
+Your new GNN recommender raises Recall@20 by **8% offline**. In the live test, watch time goes up 1% but the **variety** of what people watch falls by 15%.
+
+Do you ship it? What is going on?
+h Which items sit in the middle of a user-item graph?
+h Averaging over neighbours pulls everything towards well-connected items. What does that do to the data you train on next month?
+h What would you measure for longer than two weeks?
+a **What is going on:** spreading over the graph favours items with many links. Popular films get shown more, so they get more links, so they are shown more. It is a **feedback loop**. The offline test rewards this, because its data came from the old system, which already favoured popular items.
+
+**Do not ship it as it is.** Short-term watch time is up slightly, but less variety usually costs you later: bored users, and small creators who leave.
+
+**Do:**
+- Correct for popularity in the negatives and the loss.
+- Add a step after ranking that spreads the list over topics.
+- Reserve a few places for exploration, and log the chance with which each was shown.
+
+**What a strong candidate adds:** agree on guardrails *before* the test, such as variety and the share of small creators. Keep a small group of users on the old system for months, because loops do not show up in two weeks.
+
+@@ relational-deep-learning | Relational deep learning
+ask: Do you really need six months of feature engineering?
+sum: Your database is already a graph. Point the model at it and let it find the features.
+fig: graphs/shopdb
+ex: Two customers, five orders and three products in three tables become one graph with 10 nodes and 10 links.
+src: Fey and others, Relational Deep Learning (2023), and the RelBench benchmark. Section follows Stanford CS224W, lecture 12.
+= Three tables | t=30
+Customers, orders, products. Every **row becomes a node**. Every **foreign key becomes a link**. You did not design anything: the database already had it.
+= What was known on day 15? | t=15
+To predict on day 15, orders after that day do not exist yet. They must be **invisible**.
+= On day 5 | t=5
+The graph looks different on every day. So each training example has its **own** past.
+= Your turn | free
+Drag the day. Each position gives one more training example from the same database.
+! The usual way: someone writes `orders_last_30_days` and `avg_basket_90_days`, a hundred times. Each is a **guess** about which sum matters. A GNN over the tables learns the sums itself, and can use a chain such as "customers who bought what this customer bought, and then left", which nobody would have written.
+$
+1. **Training table:** entity, time, label. For example: customer 17, 1 March, "bought nothing in the next 30 days".
+2. **Graph:** rows are nodes, primary-foreign key pairs are links.
+3. **Encode each row** by column type: numbers, categories, text, dates.
+4. **Pass messages** over the links, only from rows with a time **before** the prediction.
+5. **Predict** from the entity's vector.
+
+- Node task: churn. Link task: next product. Both use the same graph.
+- **Time leakage** is the main danger. Check it by hand for ten examples.
+* Primary key: The unique name of a row.
+* Foreign key: A column that points to a row in another table.
+* Temporal sampling: Taking only neighbours from the past.
+* Training table: The list of who, when, and what happened next.
++ Rows are nodes and foreign keys are links.
++ Learned aggregation replaces hand-made features.
++ Only use rows from before the prediction time.
+? How does a relational database become a graph? || Each row is a node, typed by its table and with its columns as features. Each foreign key value is an edge to the row it points to.
+? When is gradient boosting on hand-made features still the better choice? || With few tables, small data, or when strong features are already known and must be explained. It is also the baseline that any graph model has to beat.
+F Write down who, when, and what you predict
+F Turn every row into a node and every foreign key into a link
+F For an example at time t: start at its entity, collect linked rows from before t
+F? Is any row later than t? | Yes: leakage. Remove it.
+F Encode the rows, pass messages towards the entity
+F Predict and train end to end
+```python
+import pandas as pd
+
+orders = pd.DataFrame({
+    "order": [1, 2, 3, 4, 5], "customer": ["asha", "asha", "ravi", "ravi", "asha"],
+    "product": ["tent", "rope", "rope", "lamp", "lamp"], "day": [3, 8, 12, 19, 25]})
+
+def neighbourhood(entity, t, hops=2):
+    """Rows that may be used to predict something about entity on day t."""
+    past = orders[orders.day < t]
+    nodes, links = {entity}, []
+    for _ in range(hops):
+        for row in past.itertuples():
+            for a, b in ((row.customer, f"order {row.order}"), (f"order {row.order}", row.product)):
+                if (a in nodes) != (b in nodes) and (a, b) not in links:
+                    links.append((a, b))
+        nodes |= {x for l in links for x in l}
+    return sorted(nodes)
+
+print("day 10:", neighbourhood("asha", 10))
+print("day 26:", neighbourhood("asha", 26))
+```
+T Case
+Your churn model has an AUC of **0.93** offline and **0.71** live. The database has a table `support_tickets` with the columns `opened_at`, `status` and `resolution`.
+
+Find the likely leak and design a check that would have caught it.
+h Which columns of a ticket change **after** it was opened?
+h Your sampling filters by `opened_at`. What value does `status` have in today's copy of the table?
+h Compare the row as stored today with the row as it was on the prediction day.
+a You filtered rows by `opened_at`, but the row is **updated later**. A ticket opened on 1 March may now say `status = closed` and `resolution = account cancelled`. That was written on 20 March, after the prediction, and it contains the answer.
+
+A row's time is not enough. You need the time of **each value**.
+
+**Checks:**
+- Rebuild the tables as of the prediction day, from change logs or snapshots.
+- For 10 examples, list every value used with the time it was written.
+- Train on single tables. If one table alone gives 0.9, be suspicious.
+- Log the live features and compare them with the offline ones for the same customer and day.
+
+**What a strong candidate adds:** deletions leak as well. If cancelled customers are removed from the table, the mere *existence* of a row says they stayed. And labels may arrive late, so leave a gap between training and test.
+
+@@ relational-transformers | Advanced relational architectures
+ask: Why does an order need its own opinion?
+sum: Many tables exist only to join two others. Ordinary message passing wastes its effort there.
+fig: graphs/route
+ex: Customer to order to product. An ordinary GNN needs two layers and hears its own echo. A direct route needs one.
+src: RelGNN and the Relational Graph Transformer, as taught in Stanford CS224W, lecture 13.
+= A table in the middle | v=ordinary,k=0
+An order row is mostly two foreign keys: who, and what. It is a **bridge**.
+= Layer 1 | v=ordinary,k=1
+The order hears from the product, **and** from Asha herself. It mixes both.
+= Layer 2 | v=ordinary,k=2
+Now Asha hears from the order. But part of the message is her own voice coming back. And it took two layers to look one real step away.
+= Cut out the middle | v=direct route,k=1
+Combine the product with the order **on the way**, and send the result straight to Asha. One layer, no echo.
+= Your turn | free
+Count the layers needed to reach another customer who bought the same thing.
+! Databases have a shape that social networks do not have: hubs, bridges and time. Methods that ignore it work, but waste layers. A general lesson: before you add depth, **look at which nodes are only plumbing**, and shorten the pipes.
+$
+**Atomic routes** (RelGNN): follow the foreign keys. If a row has two or more foreign keys, connect its neighbours **through** it in a single step, with attention.
+
+**Relational Graph Transformer:** sample a small past neighbourhood and make each row a token with **five parts**:
+
+| Part | Tells the model |
+|---|---|
+| Features | What is in the row |
+| Table type | What kind of row it is |
+| Hops | How far from the entity |
+| Time | How long before the prediction |
+| Position | Local structure, from a small GNN |
+
+- All tokens attend to each other **locally**. Then they attend to a few **global** centres that summarise the whole database.
+- A fixed number of tokens per example keeps the cost under control.
+* Bridge node: A row with exactly two foreign keys.
+* Hub node: A row with three or more foreign keys.
+* Token budget: The fixed number of rows an example may use.
++ Junction tables cause echoes and waste layers.
++ Atomic routes jump over them in one step.
++ A relational token has features, type, hops, time and position.
+? What problem do atomic routes solve? || In a junction table, messages from one side travel back to where they came from, and two layers are needed for one real step. A route combines both and sends the result directly.
+? Why not use Laplacian encodings on a database graph? || The graph is huge and changes with time, so eigenvectors are too expensive and go out of date. Small, local, learned encodings are used instead.
+F Take one entity and a time
+F Sample past rows around it, up to a fixed number
+F Give each row five codes: features, table, hops, time, position
+F Let all tokens attend to each other
+F Let them attend to a few global centres
+F Read the entity's token and predict
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+dim, tables, max_hops = 16, 4, 3
+table_code = rng.normal(size=(tables, dim))
+hop_code = rng.normal(size=(max_hops, dim))
+feature_map = {t: rng.normal(size=(f, dim)) for t, f in enumerate([5, 3, 7, 2])}
+
+def time_code(days):                              # like positions in a sentence
+    freq = 1 / 1000 ** (np.arange(dim // 2) / (dim // 2))
+    return np.r_[np.sin(days * freq), np.cos(days * freq)]
+
+def token(table, features, hops, days_ago):
+    return (features @ feature_map[table] + table_code[table]
+            + hop_code[hops] + time_code(days_ago))
+
+context = np.array([
+    token(0, rng.normal(size=5), 0, 0),           # the customer
+    token(1, rng.normal(size=3), 1, 4),           # an order, 4 days ago
+    token(2, rng.normal(size=7), 2, 4),           # the product in it
+])
+scores = context @ context.T / np.sqrt(dim)
+a = np.exp(scores - scores.max(1, keepdims=True)); a /= a.sum(1, keepdims=True)
+print("context:", context.shape, "| customer's new vector:", (a @ context)[0].shape)
+```
+T Why
+You sample **300 past rows** per customer. One customer placed 40,000 orders. Another placed two.
+
+What goes wrong for each of them, and how would you choose the 300?
+h For the big one: what do you keep if you take the newest 300? What if you take random ones?
+h For the small one: what can fill the rest of the budget?
+h Could you give the model a summary of what it did not see?
+a **The big customer:** the newest 300 may cover only the last two days, so slow changes are invisible. Random ones miss what just happened. Mix them: half the most recent, half spread over time (for example, spaced on a log scale). Add plain totals such as count and sum over 7, 30 and 365 days, so the unseen rows still count.
+
+**The small customer:** two orders say little. Spend the budget **further out**: other customers who bought the same products, and what happened to them.
+
+Always keep the parents of a sampled row, as they are few and give it meaning.
+
+**What a strong candidate adds:** sampling makes the score **random**. The same customer may get 0.48 today and 0.55 tomorrow with no new data. Fix the seed, or average several samples, before you put a threshold on it. And check the calibration for big and small customers separately.
+
+@@ graph-in-context | In-context learning on graphs
+ask: Can a graph model learn a new task without training?
+sum: Language models learn from examples in the prompt. Here is the same trick for graphs.
+fig: graphs/shots
+ex: With one example per class the averages are off by 1.67. With twelve, by 0.24. No weight ever changes.
+src: PRODIGY (Huang and others, 2023) and the Relational Transformer, as taught in Stanford CS224W, lecture 14.
+= A new task, two examples | n=1,x=4.2
+The red question belongs to A or B. You only have **one example** of each. The model compares distances, and is barely sure.
+= A few more | n=5,x=4.2
+The average of each class is now a better anchor.
+= Twelve | n=12,x=4.2
+Clearly A. Nothing was trained. The **examples are the program**.
+= Your turn | free
+Move the question to the middle. More examples do not help there: it is a hard question.
+! The learning happened **before**, in pretraining, on thousands of made-up tasks. There the model learned how to use examples. So at test time it only has to read. That is the real difference from fine-tuning: the knowledge of *how to learn* is in the weights.
+$
+**PRODIGY: a prompt drawn as a graph**
+
+- **Data graph:** each example with the neighbourhood around it.
+- **Task graph:** every example is linked to every label ("is" or "is not"). The question is linked too, without an answer.
+- A GNN passes messages over both. The score of a label is its cosine similarity to the question.
+- **Pretraining task:** *neighbour matching*. Pick a few nodes, and guess which of them a new node lives close to.
+
+**Relational Transformer:** each **cell** of a database is a token (value, column name, table name). Hide some cells and predict them. A new task is just another hidden cell, so it can work with no examples at all.
+* In-context learning: Solving a new task from examples in the input, with no training.
+* Few-shot: Only a handful of examples per class.
+* Zero-shot: None at all.
++ Examples and labels can form a small task graph.
++ Pretraining on many artificial tasks teaches the model how to use examples.
++ No gradient step is taken for the new task.
+? How is in-context learning different from fine-tuning? || Fine-tuning changes the weights with gradient steps for each task. In-context learning leaves them alone and gives the examples as input.
+? Why does the task graph link examples to all labels? || So that each label's vector is built from its positive and negative examples, and the question can be compared with every label at once.
+F Take a few labelled examples and one question
+F Cut out the neighbourhood of each and encode it with a GNN
+F Build the task graph: link examples to labels, with yes or no
+F Pass messages, so every label learns what it means
+F Compare the question with each label
+F Answer with the most similar one
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+def episode(shots, classes=5, dim=20, noise=1.6):
+    """One brand new task: new classes, a few examples, one question."""
+    centres = rng.normal(size=(classes, dim))
+    examples = centres[:, None] + noise * rng.normal(size=(classes, shots, dim))
+    truth = rng.integers(classes)
+    question = centres[truth] + noise * rng.normal(size=dim)
+    labels = examples.mean(1)                       # message passing: examples to label
+    cos = labels @ question / np.linalg.norm(labels, axis=1)
+    return cos.argmax() == truth
+
+for shots in (1, 3, 10):
+    print(shots, "examples per class:", f"{np.mean([episode(shots) for _ in range(4000)]):.0%}")
+```
+T Why
+An in-context graph model reaches 75% with 3 examples per class. Fine-tuning on **all** labels reaches 92%.
+
+When is the 75% model the better product? And what must you check before trusting it on a new graph?
+h What does each new task cost you with either approach?
+h How often do your tasks change? How many labels are there on day one?
+h Did the new graph's features mean the same thing as in pretraining?
+a It wins when tasks are **many, new, or short-lived**: a new fraud pattern that appeared this morning, one classifier per customer, or a category invented yesterday. Three examples exist now. Thousands may never exist. There is also no training job to run, check and deploy for each task.
+
+It is also a good **bridge**: start in context, collect labels, fine-tune when you have enough.
+
+**Check on a new graph:**
+- Do the features live in the **same space**? "Column 7" may mean something else. Text descriptions of the features help.
+- How much does the result change with a **different three examples**? Report the spread, not the average.
+- Does it beat a simple baseline: the nearest class average on raw features?
+
+**What a strong candidate adds:** check that the pretraining data did not already contain the benchmark. Public graphs are reused everywhere, and then "zero-shot" is only memory.
+
+@@ kg-foundation-models | Foundation models for knowledge graphs
+ask: What if even the relations are new?
+sum: Forget the names. Look at how relations touch each other. That pattern is the same everywhere.
+fig: graphs/relgraph
+ex: "Directed" and "acted in" share people in the same way as "prescribed" and "treated".
+src: InGram (Lee and others, 2023) and ULTRA (Galkin and others, 2024). Section follows Stanford CS224W, lecture 15.
+= A film graph | g=Films,k=no
+Each circle is a **relation**, not a thing. A thick line means two relations often share the same people or films.
+= A hospital graph | g=Hospital,k=no
+Completely different words. Now look at the lines.
+= Hide the names | g=Hospital,k=yes
+The same picture. A model that sees only this picture **can move from films to hospitals**.
+= Your turn | free
+Switch graphs with the names hidden. Can you tell which one it is?
+! TransE learns "Paris". A GNN learns "a node with these neighbours". This goes one step further and learns "**a relation that behaves like this**". Each step throws away names and keeps structure. The less it depends on names, the further it travels.
+$
+| Method | New things? | New relations? |
+|---|---|---|
+| TransE, RotatE | no | no |
+| R-GCN, heterogeneous GNNs | yes | no |
+| InGram, ULTRA | yes | **yes** |
+
+**How InGram works:**
+
+1. Build the **relation graph**: relations are nodes, and the link is stronger the more heads and tails two relations share.
+2. Pass messages between relations. Each gets a vector from its **place** in that graph.
+3. Pass messages between things, using those relation vectors.
+4. Score a triple (h, r, t) as usual.
+
+**ULTRA** uses four fixed links: head-to-head, head-to-tail, tail-to-head, tail-to-tail. Since these are the same four in every graph, one pretrained model can be used on any of them.
+* Relation graph: A graph whose nodes are the relations.
+* Double equivariance: Renaming things or relations changes nothing.
+* Foundation model: One pretrained model used for many tasks and datasets.
++ Lookup tables cannot move to a new graph.
++ A graph of relations describes each relation by how it touches the others.
++ Such a model can work on unseen things and unseen relations.
+? Why can R-GCN not transfer to another knowledge graph? || It has one learned matrix per relation. A new graph has different relations, so there is no matrix for them.
+? What makes two relations neighbours in the relation graph? || They share things: the same nodes appear as heads or tails of both.
+F Take any knowledge graph
+F For each pair of relations, count the things they share
+F Build a graph of relations with those counts as weights
+F Run a GNN on it: every relation gets a vector
+F Run a second GNN on the things, using these vectors
+F Score the missing facts and rank them
+```python
+import numpy as np
+
+films = [("nolan", "directed", "dunkirk"), ("gerwig", "directed", "barbie"),
+         ("gerwig", "acted in", "greenberg"), ("murphy", "acted in", "dunkirk")]
+hospital = [("rao", "treated", "p1"), ("iyer", "treated", "p2"),
+            ("iyer", "examined", "p3"), ("das", "examined", "p1")]
+
+def relation_graph(facts):
+    rel = sorted({r for _, r, _ in facts}, key=[r for _, r, _ in facts].index)
+    heads = {r: {h for h, q, _ in facts if q == r} for r in rel}
+    tails = {r: {t for _, q, t in facts if q == r} for r in rel}
+    share = lambda A, B: np.array([[len(A[a] & B[b]) for b in rel] for a in rel])
+    return rel, share(heads, heads), share(tails, tails)
+
+for facts in (films, hospital):
+    rel, hh, tt = relation_graph(facts)
+    print(rel, "heads", hh.tolist(), "tails", tt.tolist())
+```
+T Maths
+A model represents each relation only by its **number of facts**, and each thing only by its **degree**. Show a pair of relations it must confuse, although swapping them would be a terrible mistake.
+
+What is the smallest extra information that separates them?
+h Think of a relation and its opposite.
+h "Parent of" and "child of" have the same number of facts, on the same people.
+h Is a thing counted as a head or as a tail?
+a Take **"parent of"** and **"child of"**. Every fact in one is a fact in the other, reversed. They have the same number of facts, and each person has the same degree in total. The model cannot tell them apart, and would call your daughter your mother.
+
+The missing piece is **direction**: whether a thing is a head or a tail. Count separately, for each pair of relations, how often they share a head with a head, a head with a tail, and so on. For "parent of" and "child of" the head-to-tail count is full, which marks one as the reverse of the other.
+
+**What a strong candidate adds:** one honest ambiguity stays. In a graph with only these two relations, the picture is symmetric: swap both and nothing changes. No model that ignores names can say which is which. You need one labelled fact, or the words themselves, so practical systems add text embeddings of the relation names.
+
+@@ synthetic-graph-data | Frontiers: synthetic databases
+ask: What if all the good data is locked away?
+sum: Language models had the whole web. Nobody publishes their customer database. So we invent databases.
+fig: graphs/makedb
+ex: Four tables, their links and their columns, all drawn from random rules in three stages.
+src: PluRel (Kothapalli and others, ICML 2026). Section follows Stanford CS224W, lecture 16.
+= Stage 1: which tables? | n=4,seed=1,stage=tables
+Draw a random **schema**: which table points to which. Arrows never form a loop.
+= Stage 2: which rows? | n=4,seed=1,stage=rows and links
+Fill in rows and connect them. Some rows get many links, like a favourite customer. Most get few.
+= Stage 3: which values? | n=6,seed=4,stage=values
+Give the columns values with real **causes**: a column can depend on another one, even in the parent table.
+= Another world | n=8,seed=9,stage=values
+Press a button and there is a new company. A million of them, if you like.
+= Your turn | free
+Change the number to get another database. None of them exists, but a model that can handle all of them has learned something general.
+! The aim is not that the fake data looks **real**. The aim is that it is **varied**. A model that has seen a million odd worlds treats yours as one more. The same idea made TabPFN work on single tables, and trains robots in simulation.
+$
+**What the paper reports:**
+
+- The pretraining loss falls as a **power law**, both with the number of synthetic databases and with the amount of tokens.
+- More synthetic databases lead to better results on **real** ones.
+- Best of all: pretrain on synthetic data, then **continue on real** data.
+
+**Power law:** $L(N) = a\,N^{-b} + c$. On a log-log plot, $L - c$ is a straight line with slope $-b$. The floor $c$ is what more data cannot fix.
+
+**Causal values:** each column is a function of its parent columns plus noise, for example $x_j = f_j(\text{parents}) + \epsilon_j$.
+* Schema: Which tables exist and how they point to each other.
+* Structural causal model: Each value computed from its causes, plus noise.
+* Scaling law: How the error falls as data or model size grows.
++ Real relational databases are private, so training data is scarce.
++ PluRel builds schema, then links, then values with causes.
++ Variety matters more than realism, and real data at the end helps most.
+? Why can synthetic data help on real data at all? || The model learns the general skill of finding patterns in linked tables. With enough variety, a real database is just another case.
+? What is a scaling law? || An empirical rule that the loss falls as a power of data, model size or compute. It lets you plan how much you need before you spend it.
+F Draw a random schema without loops
+F Draw how many rows each table has
+F Connect child rows to parent rows. Let some be popular.
+F Compute each column from its causes, plus noise
+F Hide some cells and train the model to fill them
+F? Enough databases? | No: go back to step 1
+F Continue training on the real data you have
+```python
+import numpy as np
+
+rng = np.random.default_rng(7)
+
+def make_database(tables=4):
+    db = []
+    for i in range(tables):
+        rows = int(10 ** rng.uniform(1.5, 3))
+        parents = list(rng.choice(i, size=min(i, rng.integers(1, 3)), replace=False)) if i else []
+        values, keys = rng.normal(size=rows), {}
+        for p in parents:
+            popularity = rng.pareto(1.5, size=len(db[p]["values"])) + 0.1   # a few stars
+            keys[int(p)] = rng.choice(len(popularity), rows, p=popularity / popularity.sum())
+            values = values + rng.normal() * np.tanh(db[p]["values"][keys[int(p)]])   # a cause
+        db.append({"keys": keys, "values": values})
+    return db
+
+for i, t in enumerate(make_database()):
+    print(f"table {i}: {len(t['values'])} rows, points to {list(t['keys'])}")
+```
+T Case
+Your bank wants a model that works on **every team's database**. Legal says no customer data may leave its team. You can generate synthetic databases without limit.
+
+Plan the training, and say how you would know that it works.
+h What can be shared without sharing data?
+h What should be varied in the synthetic data, and what should come from the bank?
+h What is a fair test on a team that never took part?
+a **Train:**
+1. Pretrain on a very wide range of synthetic databases. Vary the schema, sizes, missing values, dates, and how rows link.
+2. Ask teams for **descriptions, not data**: number of tables, column types, row counts, share of missing values. Use them to widen the generator.
+3. Continue training inside each team on its own data. The data stays, only model updates may leave, with legal's agreement and noise added (differential privacy).
+
+**Test:**
+- Leave **one whole team out**, and measure there. Then the next.
+- Compare with gradient boosting on hand-made features, **and** with the trivial guess: this customer's own average.
+- Plot the score against the number of labels. The gain should be largest where labels are few.
+
+**What a strong candidate adds:** model updates can leak data too, so test it with a membership attack. And watch for a silent failure: if synthetic data never contains, say, reversed transactions with negative amounts, the model is confidently wrong there. Keep a list of the odd things in the real data, and add each one to the generator.
+
+@@ graph-rag | GraphRAG
+ask: In which city did Marie Curie's husband teach?
+sum: No page says it. Three separate facts do. A graph can walk from one to the next.
+fig: graphs/askgraph
+ex: Marie Curie, married to Pierre Curie, who taught at the Sorbonne, which is in Paris.
+src: GraphRAG (Edge and others, 2024) and GNN-RAG (Mavromatis and Karypis, 2024). Section follows Stanford CS224W, lecture 17.
+= Find a starting point | k=0
+Look for names from the question in the graph: *Marie Curie*. This is **entity linking**.
+= First step | k=1
+The question says "husband", so follow *married*. Ordinary search looks for text that resembles the question, and would mostly return pages about her radium.
+= Second step | k=2
+"Teach": follow *taught at*.
+= Third step | k=3
+"City": follow *is in*. Paris. Only this **path** goes to the language model, a few words instead of ten pages.
+= Your turn | free
+Everything grey was left out. In a real graph that is millions of facts.
+! Ordinary RAG finds text that **sounds like the question**. That fails when the answer needs a fact that sounds nothing like it, such as "Pierre Curie taught at the Sorbonne". A graph follows links, not sound. So use it when questions need **several steps**, or a view of the whole collection. For simple lookups, plain RAG is cheaper and just as good.
+$
+**Build:** a language model reads the documents and writes down triples. Merge names that mean the same thing.
+
+**Retrieve,** in one of these ways:
+
+| Way | Good for |
+|---|---|
+| Follow links from the named things | Questions with several steps |
+| A GNN scores which nodes answer it (GNN-RAG) | The same, on a fixed graph with training data |
+| An agent with graph tools (BYOKG-RAG) | A graph it has never seen |
+| Summaries of communities (Microsoft GraphRAG) | "What are the main themes?" |
+
+**Answer:** give the model the paths as text, and ask it to name the facts it used.
+* Entity linking: Matching a name in the text to a node.
+* Multi-hop question: Needs several facts in a row.
+* Entity resolution: Noticing that "M. Curie" and "Marie Curie" are one person.
++ GraphRAG retrieves connected facts, not similar text.
++ It helps with multi-step questions and with questions about the whole collection.
++ Quality depends on extraction: one wrong or duplicate name breaks the path.
+? When is GraphRAG better than ordinary RAG? || When the answer joins several facts from different documents, or needs an overview of the whole collection. For single facts, vector search is simpler and cheaper.
+? What usually goes wrong in GraphRAG? || Building the graph: missed facts, wrong facts, and the same thing stored under several names, so paths are broken.
+F Let a language model pull out triples from the documents
+F Merge names that mean the same thing
+F Find the names from the question in the graph
+F Collect paths of a few steps around them, and score them against the question
+F? Do the paths contain an answer? | No: go one step further, or fall back to text search
+F Give the best paths to the model and ask for an answer with its facts
+```python
+from collections import deque
+
+facts = [("Marie Curie", "married", "Pierre Curie"), ("Marie Curie", "discovered", "Radium"),
+         ("Marie Curie", "born in", "Warsaw"), ("Pierre Curie", "taught at", "Sorbonne"),
+         ("Sorbonne", "is in", "Paris"), ("Warsaw", "is in", "Poland")]
+meaning = {"married": {"husband", "wife"}, "taught at": {"teach", "taught"},
+           "is in": {"city", "country", "where"}, "born in": {"born"}, "discovered": {"discover"}}
+
+def retrieve(question, max_steps=3):
+    words = set(question.lower().replace("?", "").replace("'s", "").split())
+    start = [h for h, _, _ in facts if h.lower() in question.lower()][0]
+    best, queue = (0, []), deque([(start, [])])
+    while queue:
+        node, path = queue.popleft()
+        score = len({r for _, r, _ in path if words & meaning[r]})
+        if score > best[0]: best = (score, path)
+        if len(path) < max_steps:
+            queue += [(t, path + [(h, r, t)]) for h, r, t in facts if h == node]
+    return best[1]
+
+for h, r, t in retrieve("In which city did Marie Curie's husband teach?"):
+    print(h, "->", r, "->", t)
+```
+T Case
+A company has **200,000 maintenance reports**. The team built GraphRAG with a language model. It cost a lot, takes a week to update, and is wrong as often as the old text search.
+
+How do you find out what is broken, and when would you give up on the graph?
+h Split the pipeline: extraction, linking, retrieval, answer. Which can you test alone?
+h Sort the real questions by type. How many need more than one step?
+h How often is one pump stored under different names?
+a **Find the fault, stage by stage,** with 100 real questions and hand-checked answers:
+1. *Extraction:* read 50 reports. What share of the facts is in the graph? What share is wrong?
+2. *Names:* is "pump P-101", "P101" and "main pump" one node? This is the usual culprit: broken names break paths.
+3. *Retrieval:* is the right path among the ones retrieved?
+4. *Answer:* with the right path given by hand, does the model answer correctly?
+
+**Give up on the graph if** fewer than, say, one question in five needs several steps. Then a good hybrid text search with a re-ranker is cheaper and updates in minutes.
+
+**A middle way:** do not extract what you **already have**. The equipment register and the parts list are clean tables: use them as the graph. Let the language model only link each report to an equipment number.
+
+**What a strong candidate adds:** update only the changed reports, store the source sentence with every fact so that engineers can check it, and send each question to the cheapest method that can answer it.
+
+@@ graph-generation | Generating graphs
+ask: Can a network draw a new molecule?
+sum: Yes, one atom at a time. For each new node it only answers: linked to this one, or not?
+fig: graphs/build
+ex: A ladder of 10 nodes. In breadth-first order a link never looks back more than 3 nodes. In random order, up to 9.
+src: GraphRNN (You and others, 2018) and GCPN (You and others, 2018). Section follows Stanford CS224W, lecture 18.
+= Start with one node | order=breadth-first,k=2
+Add a second. One question: is it linked to the first? **Yes.**
+= One row per node | order=breadth-first,k=6,ms=1500
+Node 6 answers five yes-or-no questions, one for each earlier node. The graph became a **sentence** of yes and no.
+= The whole graph | order=breadth-first,k=10,ms=1500
+Look at the green squares: all close to the diagonal. A new node only links to **recent** ones.
+= Bad order | order=random,k=10
+The same graph, nodes in random order. Links look back over almost everything. This is much harder to learn.
+= Your turn | free
+Build it both ways. Same graph, very different sentence.
+! A graph with $n$ nodes can be written down in $n!$ orders, and the model would have to learn that they all mean the same thing. Breadth-first order cuts this down hugely, **and** makes the memory short. Often the trick is not a better model but a **better order of telling the story**.
+$
+$$
+p(G) = \prod_t p(a_t \mid a_1, \dots, a_{t-1})
+$$
+
+- **GraphRNN:** one RNN keeps the state of the graph and adds nodes. A second, small one writes the links of each new node.
+- **Training:** always continue from the **true** past (teacher forcing), with a cross-entropy loss for each yes or no.
+- **GCPN** uses a GNN to look at the graph so far, and reinforcement learning to reach a goal such as "dissolves well". It checks the rules of chemistry at every step.
+- **Diffusion** models start from noise on all links at once and clean it up.
+- **Is it good?** Compare statistics: degrees, clustering, small patterns. For molecules: valid, new, varied.
+* Autoregressive: Each part depends on the parts before it.
+* Teacher forcing: Training on the true past instead of the model's own output.
+* Breadth-first: Visit all neighbours before going further.
++ Generating a graph is a sequence of yes-or-no choices.
++ Breadth-first order keeps those choices local.
++ Goals, such as useful molecules, need reinforcement learning or guidance.
+? Why does GraphRNN use breadth-first order? || It reduces the number of possible orders, and a new node can only link to recent ones, so the model needs less memory and fewer decisions.
+? How do you evaluate generated graphs? || Compare distributions of statistics such as degree, clustering and orbit counts with real graphs. For molecules, check validity, uniqueness, novelty and the target property.
+F Put the nodes of each training graph in breadth-first order
+F Write each node as yes or no to the recent earlier nodes
+F Train a model to predict the next yes or no
+F To create: start with one node
+F Add a node, draw its links from the predicted chances
+F? Did the model say stop? | No: add another node
+F Check the rules, keep the valid graphs
+```python
+import numpy as np, networkx as nx
+
+rng = np.random.default_rng(2)
+
+def rows(G, start=0, window=3):
+    order = [start] + [v for _, v in nx.bfs_edges(G, start)]
+    return [[int(k < i and G.has_edge(order[i], order[i - 1 - k])) for k in range(window)]
+            for i in range(len(order))]
+
+# Learn: how often does each pattern of links follow the pattern before it?
+counts = {}
+for length in range(4, 12):
+    r = [tuple(x) for x in rows(nx.ladder_graph(length))]
+    for a, b in zip(r[1:], r[2:]):
+        counts.setdefault(a, []).append(b)
+
+# Create a new graph, one node at a time
+G, last = nx.Graph([(0, 1)]), (1, 0, 0)
+for i in range(2, 16):
+    if last not in counts: break                 # the model says stop
+    last = counts[last][rng.integers(len(counts[last]))]
+    G.add_node(i)
+    G.add_edges_from((i, i - 1 - k) for k, yes in enumerate(last) if yes)
+
+degrees = sorted(dict(G.degree()).values())
+print("new graph:", len(G), "nodes,", G.number_of_edges(), "links, degrees", degrees)
+```
+T Maths
+How many different graphs are there on **10 labelled nodes**? How many yes-or-no decisions does GraphRNN need for a graph with $n$ nodes, with and without breadth-first order, if links never look back more than $M$ nodes?
+
+What does that mean for a graph with 10,000 nodes and $M = 100$?
+h How many pairs of nodes are there? Each is linked or not.
+h Without the trick, node $i$ asks $i - 1$ questions.
+h With it, each node asks at most $M$.
+a There are $\binom{10}{2} = 45$ pairs, so $2^{45} \approx 3.5 \times 10^{13}$ graphs, for only ten nodes.
+
+- Without breadth-first order: $\frac{n(n-1)}{2}$ decisions.
+- With it: at most $nM$.
+
+For $n = 10{,}000$: about **50 million** against **1 million**, so 50 times fewer.
+
+**What a strong candidate adds:** the real problem is not time but **memory of the model**. Without the trick, a link may depend on a decision made millions of steps ago, and no RNN remembers that. But $M$ depends on the graph: a node with 5,000 neighbours, as in a social network, forces a huge $M$. The method suits molecules, roads and grids, not hubs.

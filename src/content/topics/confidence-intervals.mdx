@@ -15,6 +15,14 @@ questions:
     a: "Collect more data, reduce the variability of the measurements, or accept a lower confidence level."
   - q: "How do confidence intervals relate to hypothesis tests?"
     a: "If a 95% interval for a difference does not contain zero, the matching two-sided test rejects \"no difference\" at the 5% level."
+tough:
+  - kind: Why
+    q: "Version A: 10.0 ± 2.0. Version B: 13.0 ± 2.0 (95% intervals). They overlap from 11 to 12. Your manager says: \"Overlap, so **no significant difference**.\"\n\nIs that right? And what if B were exactly at the edge, so that the intervals just touch?"
+    hints:
+      - "What is the standard error of each? And of the *difference*?"
+      - "Errors add like the sides of a right-angled triangle."
+      - "$z = 3/1.44$."
+    a: "**Wrong.** Each standard error is $2/1.96 = 1.02$. For the difference: $\\sqrt{1.02^2 + 1.02^2} = 1.44$, *not* 2.04. So $z = 3/1.44 = 2.08$ and $p = 0.037$: significant.\n\nIt is unlikely that A is unluckily low **and** B unluckily high at the same time. Overlap ignores this.\n\n**Just touching** (difference 4): $z = 2.77$, $p = 0.006$. So \"no overlap\" is a much stricter test than 5%.\n\n**What a strong candidate adds:** the other direction is safe: if the intervals do *not* overlap, the difference is significant. For equal errors the right picture is bars of ±1.39 standard errors, which touch at exactly 5%. Best of all: report **one** interval, that of the difference: 3.0 ± 2.8. And if both versions were tried on the same people, neither rule holds. Then use the pairs."
 ---
 
 You want the average height of all men in a city, but you can only measure **25**. Your average will be a bit off. So you report a range instead of one number. How often does such a range contain the truth?
@@ -44,3 +52,60 @@ For 95%, $z = 1.96$. Here $\sigma = 7$ cm and $n = 25$, so the range is $\pm 1.9
 This uses a known $\sigma$ to keep things simple. When you estimate $\sigma$ from the sample, which is the usual case, use the slightly wider $t$ value instead of $z$.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+The 95% does not belong to **your** interval. It belongs to the *method*: of all the intervals that people build this way, 95% catch the truth. Yours is one of them, and you will never know which kind it is.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Mean:** $\bar x \pm t\,\dfrac{s}{\sqrt n}$. **Share:** $\hat p \pm 1.96\sqrt{\hat p(1 - \hat p)/n}$
+- **Needed n** for a margin $m$: $\;n = (1.96\,\sigma/m)^2$
+- **Zero events in n tries:** the upper limit is about $3/n$.
+- **Confidence interval:** for the average. **Prediction interval:** for the next single value, much wider.
+
+</Tools>
+
+<Terms>
+
+<Note term="Margin of error">Half of the width.</Note>
+<Note term="Coverage">How often the method really catches the truth.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take a random sample", "Mean and spread s", "Standard error = s / √n", "Interval = mean ± t × standard error", "?Skewed data, or a strange quantity? | Yes: use the bootstrap instead"]}>
+
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(0)
+heights = rng.normal(172, 6.5, 25)
+se = heights.std(ddof=1) / 5
+print(f"{heights.mean():.1f} ± {stats.t.ppf(0.975, 24) * se:.1f} cm")
+
+boot = [rng.choice(heights, 25).mean() for _ in range(5000)]
+print("bootstrap:", np.percentile(boot, [2.5, 97.5]).round(1))
+
+hit = 0
+for _ in range(10_000):
+    x = rng.normal(172, 6.5, 25)
+    hit += abs(x.mean() - 172) < stats.t.ppf(0.975, 24) * x.std(ddof=1) / 5
+print(f"catches the truth in {hit / 100:.1f}% of studies")
+```
+
+```text
+171.5 ± 2.3 cm
+bootstrap: [169.3 173.7]
+catches the truth in 95.2% of studies
+```
+
+</Recipe>

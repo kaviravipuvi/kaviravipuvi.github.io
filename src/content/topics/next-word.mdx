@@ -15,6 +15,14 @@ questions:
     a: No. It only makes the model pick its most likely token each time. If the most likely continuation is wrong, it will be wrong consistently.
   - q: What is a token?
     a: The unit of text a model reads and writes. It can be a word, part of a word or a punctuation mark. Models predict one token at a time.
+tough:
+  - kind: Maths
+    q: "A model gives the four words of a sentence the chances 1/2, 1/4, 1/8 and 1/8. What is its perplexity?\n\nA second model is better at three words but gives the last one a chance of **zero**. Which one is better? What does that teach you about training?"
+    hints:
+      - "Take logs to base 2: 1, 2, 3, 3 bits."
+      - "Perplexity $= 2^{\\text{average}}$."
+      - "What is $\\log 0$?"
+    a: "$(1 + 2 + 3 + 3)/4 = 2.25$ bits, so $2^{2.25} =$ **4.76**. On average it hesitates between about five words.\n\nThe second one has an **infinite** loss: it called something impossible that happened. A single such word outweighs a whole library of good guesses.\n\nSo the loss forces the model to be **honest about its doubt**. It must never be absolutely sure. The best possible guess is the true distribution, and any other costs exactly the KL divergence on top.\n\n**What a strong candidate adds:** that is why counting models need smoothing. And perplexities of two models are comparable only with the *same* tokeniser: if one cuts words into smaller pieces, each piece is easier to guess. Compare bits per character instead. A low perplexity also does not mean good answers: it measures how well it imitates text, not whether the text is right."
 ---
 
 A language model has written *"The room was too hot, so she opened the …"*. It gives every possible next word a chance. Then one word is **picked at random**, but the likely ones are picked more often.
@@ -46,3 +54,70 @@ $$
 As $T \to 0$, the top word gets everything. As $T \to \infty$, all words become equally likely.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+"It only predicts the next word" is true, and it sounds smaller than it is. To predict the last word of a detective story, you must know **who did it**. Grammar, facts and reasoning all help to guess the next word, so a model that trains on it long enough picks up some of each.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+P(w_1 \dots w_n) = \prod_t P(w_t \mid w_{<t}), \qquad \text{loss} = -\frac1n\sum_t\ln P(w_t \mid w_{<t})
+$$
+
+- **Perplexity** $= e^{\text{loss}}$: among how many equally likely words it hesitates.
+- **Temperature:** $p_i \propto e^{z_i/T}$
+- **N-grams:** just count. Works for 2 or 3 words, then nearly every sequence is new.
+- **Why it makes things up:** the training rewards a *plausible* next word, not the sentence "I do not know".
+
+</Tools>
+
+<Terms>
+
+<Note term="Context window">How much text it can see at once.</Note>
+<Note term="Autoregressive">Each output becomes input for the next step.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the text into tokens", "Read all earlier tokens", "Give every token in the vocabulary a chance", "Pick one with the temperature", "Append it", "?Finished? | No: go back to step 2"]}>
+
+```python
+import numpy as np
+from collections import Counter, defaultdict
+
+text = ("she opened the window and looked at the garden . she opened the door and walked into the garden . "
+        "he opened the window and looked at the rain . the rain fell on the garden . ").split()
+def learn(n):                                                  # count what follows each group of n words
+    t = defaultdict(Counter)
+    for i in range(len(text) - n): t[tuple(text[i:i + n])][text[i + n]] += 1
+    return t
+
+two = learn(2)
+c = two["opened", "the"]; print("after 'opened the':", {w: round(k / sum(c.values()), 2) for w, k in c.items()})
+
+def write(table, start, T, rng, n=2):
+    out = list(start)
+    while out[-1] != "." and len(out) < 14:
+        c = table[tuple(out[-n:])]; w = np.array(list(c.values())) ** (1 / T)
+        out.append(str(rng.choice(list(c), p=w / w.sum())))
+    return " ".join(out)
+for T in (0.1, 1.5):
+    texts = {write(two, ("she", "opened"), T, np.random.default_rng(i)) for i in range(50)}
+    print(f"T = {T}: {len(texts)} different texts in 50 tries, such as: {sorted(texts)[0]}")
+```
+
+```text
+after 'opened the': {'window': 0.67, 'door': 0.33}
+T = 0.1: 3 different texts in 50 tries, such as: she opened the window and looked at the garden .
+T = 1.5: 4 different texts in 50 tries, such as: she opened the door and walked into the garden .
+```
+
+</Recipe>

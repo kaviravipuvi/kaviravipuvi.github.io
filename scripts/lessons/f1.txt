@@ -1,0 +1,676 @@
+@@ financial-markets | How financial markets work
+ask: Who sells you the share?
+sum: Nobody sets the price. Buyers and sellers queue up, and the price is where the queues meet.
+fig: finance/book
+ex: Best buyer 100.00, best seller 100.10. Buying 1,500 shares at once costs 100.29 on average, not 100.10.
+src: This section follows the topics of MIT's Mathematics with Applications in Finance (18.S096, 2013 and 18.642, 2024) by Peter Kempthorne, Choongbum Lee, Vasily Strela and Jake Xia. The words, figures and code are mine.
+= Two queues | q=0
+On the left, people waiting to **buy**, each with a highest price. On the right, people waiting to **sell**. The gap in the middle is the **spread**.
+= Buy a little | q=200
+You do not want to wait, so you take the cheapest seller. You pay 100.10, although the "price" on the news was 100.05.
+= Buy a lot | q=1500
+The first seller runs out. You climb the ladder, and each step costs more. This is **market impact**: big orders move the price against themselves.
+= Your turn | free
+Find the order size at which you pay 10 paise more than the middle.
+! There is no such thing as "the price". There is a price for **buying now**, one for **selling now**, and a different one for a big order. Any strategy that earns less than the spread per trade loses money in real life, however good it looks on paper.
+$
+| Who | What they do |
+|---|---|
+| Exchange | Runs the order book: NSE, NYSE |
+| Broker | Passes your order on, for a fee |
+| Dealer, market maker | Buys and sells from its own stock, lives on the spread |
+| Investment bank | Brings companies to the market (IPO), sells and hedges contracts |
+| Hedge fund, pension fund | Invests other people's money |
+
+| Thing | In one line |
+|---|---|
+| Share | A piece of a company. No promise. |
+| Bond | A loan. Fixed payments. |
+| Derivative | A contract whose value depends on something else |
+| Short selling | Sell borrowed shares, buy them back later |
+| Leverage | Invest borrowed money. Multiplies gains **and** losses. |
+
+- **Market order:** now, at any price. **Limit order:** at this price or better, maybe never.
+- **OTC** (over the counter): a private deal between two sides, not on an exchange.
+* Liquidity: How much you can trade without moving the price.
+* Spread: Best selling price minus best buying price.
+* PnL: Profit and loss.
+* Arbitrage: Profit with no risk and no money down.
++ The price is where the best buyer and the best seller meet.
++ Large orders walk up the book and pay more.
++ Leverage multiplies gains and losses alike.
+? What is the difference between a broker and a dealer? || A broker passes on orders for others and earns a fee. A dealer trades with its own money and earns the spread, but carries the risk of what it holds.
+? What does a market maker do? || Always offers to buy and to sell. It earns the spread and loses to people who know more, so it widens the spread when that risk grows.
+F Read the best buyer and the best seller
+F? Does your order fit into the first level? | No: take it all and go to the next level
+F Add up shares times price at every level used
+F Average price = total cost / shares
+F Compare it with the middle price: that is your cost
+```python
+asks = [(100.10, 200), (100.20, 300), (100.30, 500), (100.40, 400), (100.50, 700)]
+middle = 100.05
+
+def buy(shares):
+    left, cost = shares, 0
+    for price, available in asks:
+        take = min(left, available)
+        cost += take * price
+        left -= take
+        if left == 0:
+            break
+    return cost / shares
+
+for n in (200, 500, 1500):
+    print(n, "shares: average", round(buy(n), 3), "| cost", round((buy(n) / middle - 1) * 1e4, 1), "bp")
+```
+T Case
+You are a market maker. You quote 99.95 to buy and 100.05 to sell. **10%** of the people who trade with you know something: the price is about to move by 1.00 in their favour. The rest trade at random.
+
+Do you make money? What spread do you need?
+h Work out your result for one trade with a random person, and for one with an informed person.
+h Random: you gain half the spread. Informed: you gain half the spread and lose the move.
+h Set the average to zero.
+a With half-spread $s = 0.05$: a random trade earns 0.05. An informed one earns $0.05 - 1.00 = -0.95$.
+
+Average: $0.9 \times 0.05 - 0.1 \times 0.95 = -0.05$. You **lose** 5 paise on every trade.
+
+Break-even: $s - 0.1 \times 1.00 = 0$, so $s = 0.10$, a full spread of **0.20**.
+
+So the spread is not greed. It is the price of trading with people who may know more (*adverse selection*).
+
+**What a strong candidate adds:** a wider spread drives the random traders away first, so the informed share rises and you must widen again. Before important news the market can disappear completely. Market makers also move their prices after every trade: a buy order is a hint that the value is higher.
+
+@@ yield-curve | The yield curve
+ask: What does the market think rates will be next year?
+sum: Compare a one-year loan with a two-year loan. The answer is hidden in the difference.
+fig: finance/curve
+ex: One year pays 5.44%, two years pay 5.79%. So the second year alone must pay 6.13%.
+= One rate for each length | a=5,b=7
+Lend for one year, get one rate. Lend for ten, get another. Draw them all: the **yield curve**.
+= The hidden rate | a=3,b=8
+The gold line is the rate for **one single year in the future**, already fixed by today's prices. If two years pay more than one, the second year must pull the average up.
+= Upside down | a=8,b=5
+Short rates above long rates. The market expects **cuts**, usually because it fears a recession.
+= Your turn | free
+Make the curve flat. Then the forward rate is flat too.
+! You can lock in that forward rate **today**: borrow for one year, lend for two. So it is not only an opinion, it is a price. But it is not a pure forecast either. Lenders want extra pay for tying up money, so forwards sit a bit above what people really expect.
+$
+- **Discount factor:** $D(t) = \dfrac{1}{(1 + y_t)^t}$, today's value of 1 in $t$ years.
+- **Forward rate** from $s$ to $t$: $\;(1+f)^{t-s} = \dfrac{(1+y_t)^t}{(1+y_s)^s} = \dfrac{D(s)}{D(t)}$
+- **Bootstrapping:** find $D(1)$ from the one-year bond, then $D(2)$ from the two-year bond, and so on.
+- **Swap rate:** the fixed rate that is a fair exchange for a floating one: $\;s = \dfrac{1 - D(T)}{\sum_i D(i)}$
+- Main moves of the curve: up and down (**level**), **slope**, and **curvature**. PCA finds exactly these three.
+* Zero rate: The yield of a bond with a single payment at the end.
+* Par bond: Pays a coupon equal to its yield, so it costs 100.
+* Term premium: Extra pay for lending for longer.
+* Basis point: One hundredth of a percent.
++ The yield curve gives an interest rate for each length of time.
++ Forward rates are fixed by today's curve and can be locked in.
++ An inverted curve means the market expects rate cuts.
+? What does an inverted yield curve mean? || Short rates are above long rates. The market expects lower rates later, often because of an expected slowdown. In the US it has come before most recessions, with an uncertain delay.
+? What is an interest rate swap? || Two sides exchange payments on the same amount: one pays a fixed rate, the other a floating rate. Companies use it to turn a floating loan into a fixed one.
+F Sort the bonds from short to long
+F From the shortest: D(1) = price / (100 + coupon)
+F For the next: subtract the value of the earlier coupons from its price
+F D(t) = what is left / (100 + coupon)
+F? Any longer bonds? | Yes: go back to step 3
+F Turn every D(t) into a yield, and pairs of them into forwards
+```python
+# Three bonds: years, yearly coupon, price today
+bonds = [(1, 5.0, 99.6), (2, 5.5, 99.5), (3, 6.0, 100.1)]
+
+D = []
+for years, coupon, price in bonds:
+    earlier = sum(coupon * d for d in D)
+    D.append((price - earlier) / (100 + coupon))
+
+for t, d in enumerate(D, 1):
+    zero = d ** (-1 / t) - 1
+    forward = (D[t - 2] if t > 1 else 1) / d - 1
+    print(f"year {t}: discount {d:.4f}  yield {zero:.2%}  forward {forward:.2%}")
+
+print(f"fair 3-year swap rate: {(1 - D[-1]) / sum(D):.2%}")
+```
+T Maths
+One-year money costs **4%** and two-year money **5%** a year. A bank offers you a loan of 100 that **starts in one year** and ends in two, at **5.5%**.
+
+Is that a good offer? Show how to profit from it, step by step.
+h What is the forward rate from year 1 to year 2?
+h $1.05^2 / 1.04$.
+h You can borrow at 5.5% for that year. Where can you lend for the same year at the forward rate?
+a The forward rate is $\frac{1.05^2}{1.04} - 1 =$ **6.01%**. The bank lends at 5.5%, which is too cheap.
+
+**Profit without risk:**
+1. Today: borrow 100 for one year at 4%, and invest it for two years at 5%.
+2. In year 1 you owe 104. Use the bank's loan of 104 at 5.5% to pay it.
+3. In year 2 you receive $110.25$ and pay back $104 \times 1.055 = 109.72$.
+
+Profit: **0.53** for every 100, with nothing invested and no risk about interest rates.
+
+**What a strong candidate adds:** what could go wrong is not the rate but the **people**: the bank may not be there in a year, and your own borrowing cost is above the clean curve. After 2008, lending rates for different lengths came apart for exactly this reason, and banks now use several curves.
+
+@@ forwards-and-futures | Forwards, futures and arbitrage
+ask: What should gold cost in one year?
+sum: You need no opinion about gold. You only need today's price and the interest rate.
+fig: finance/carry
+ex: Gold costs 100, interest is 7%. The fair price for delivery in a year is 107, whatever anyone believes.
+= Someone offers 112 | F=112,r=7
+They will buy gold from you in a year for 112. Borrow 100, buy the gold, wait. Hand it over, pay back 107. **Five left, no risk.**
+= Someone offers 102 | F=102,r=7
+Too low? Then do it backwards: sell gold now, lend the money, and buy it back cheaply.
+= Only one price survives | F=107,r=7
+Both tricks fail at 107. That is the fair price.
+= Your turn | free
+Raise the interest rate. The forward rises, because waiting costs more.
+! This is the most important idea in finance: **price by copying**. If you can build the same result yourself, its price must equal the cost of building it. Nobody asked where gold is going. Options are priced in the same way, with a cleverer copy.
+$
+$$
+F = S\,e^{(r + u - q)T}
+$$
+
+- $S$ price today, $r$ interest, $u$ storage cost, $q$ income such as dividends.
+- **Forward:** private deal, settled at the end. **Future:** on an exchange, settled **every day**, with a deposit (margin).
+- **Currencies:** $F = S \cdot \frac{1 + r_{\text{home}}}{1 + r_{\text{foreign}}}$. The currency with the higher interest rate is cheaper in the forward.
+- **Contango:** futures above today's price. **Backwardation:** below.
+- **Electricity** cannot be stored cheaply, so this copy does not work. Its futures really are forecasts, plus a risk premium.
+* Long: You profit when the price rises.
+* Short: You profit when it falls.
+* Margin: A deposit that covers daily losses.
+* Cost of carry: Interest and storage, minus any income.
++ The forward price follows from today's price and the interest rate.
++ If it did not, someone could profit without risk.
++ Futures settle daily, so you need cash even if you are right in the end.
+? Does the forward price predict the future price? || No. It is today's price plus the cost of holding the asset. Only for things that cannot be stored, such as electricity, is it mostly a forecast with a risk premium.
+? What is the difference between a forward and a future? || A forward is private and settled at the end, so you depend on the other side. A future is traded on an exchange, standardised, and settled daily with margin.
+F Write down today's price, the interest rate, storage cost and income
+F Fair price = today's price grown by the net cost
+F? Is the market above the fair price? | Yes: borrow, buy now, sell forward
+F? Is it below? | Yes: sell now, lend, buy forward
+F Subtract trading costs. Only trade if something is left.
+```python
+from math import exp
+
+def fair(spot, r, years, storage=0.0, income=0.0):
+    return spot * exp((r + storage - income) * years)
+
+print("gold, 1 year: ", round(fair(100, 0.07, 1), 2))
+print("share, 3% dividend:", round(fair(100, 0.07, 1, income=0.03), 2))
+
+# Rupees per dollar: 7% at home, 4.5% in the US
+print("dollar in a year:", round(85 * 1.07 / 1.045, 2))
+```
+T Case
+In 1993 the oil trader Metallgesellschaft had promised customers oil at fixed prices for **ten years**. It hedged with **short-term futures**, renewed every month. Then oil fell sharply. On paper the hedge worked. The company still came close to bankruptcy.
+
+How?
+h Futures settle every day. When does the money from the ten-year contracts arrive?
+h The price falls. Which side loses now, and which gains later?
+h What happens when you renew a future each month and the new one costs more?
+a The hedge matched **value** but not **cash**.
+
+- Oil fell. The futures lost, and that loss had to be paid **today**, in cash, through daily settlement.
+- The customer contracts gained the same amount, but that money would come in **over ten years**.
+
+The company ran out of cash while being "right". On top of that, the market moved into contango: each month the expiring future was cheap and the new one dear, so every renewal cost money. The parent company stopped the hedge at the worst point and lost over a billion dollars.
+
+**What a strong candidate adds:** two lessons. Hedge the **liquidity**, not only the value: hold credit lines for the worst margin call you can imagine. And a stack of short contracts is not the same as a long one: it leaves you with the risk that the *gap between* near and far prices changes.
+
+@@ options | Options
+ask: What is a right without a duty worth?
+sum: You pay a small price now. Later you choose. That freedom is never worth less than zero.
+fig: finance/payoff
+ex: A right to buy at 100 costs 8. Above 108 you profit. Below 100 you lose the 8, and never more.
+= A call: the right to buy | kind=a call,K=100,p=8
+If the share ends at 130, you buy at 100 and gain 30, minus the 8 you paid. If it ends at 70, you simply **do nothing**.
+= A put: the right to sell | kind=a put,K=100,p=8
+Now you win when it falls. It is an **insurance** against a crash.
+= Insure your share | kind=share plus put,K=95,p=4
+Own the share and a put. The most you can lose is 9, however far it falls. The upside stays open.
+= Bet on movement | kind=call and put,K=100,p=8
+Both together: you do not care where it goes, only **that** it goes. You lose if nothing happens.
+= Your turn | free
+Raise the strike of a call. It becomes cheaper, but you need a bigger move.
+! The profit line has a **kink**. That kink is the whole value. For a straight line, wild and calm markets give the same average. With a kink, wildness helps: you keep the good side and cut off the bad one. So the price of an option is really the price of **uncertainty**.
+$
+- **Call** at the end: $\max(S - K, 0)$. **Put:** $\max(K - S, 0)$.
+- **Put-call parity:** $C - P = S - K e^{-rT}$. Buying a call and selling a put is the same as a forward.
+
+| If this rises | Call | Put |
+|---|---|---|
+| Share price | up | down |
+| Volatility | **up** | **up** |
+| Interest rate | up | down |
+| Time left | up | usually up |
+
+- **European:** use it only on the last day. **American:** on any day.
+- Seller of a call: gains a little often, and can lose without limit.
+* Strike: The price fixed in the contract.
+* Premium: What the option costs.
+* In the money: Using it now would pay.
+* Implied volatility: The volatility that explains the market price of an option.
++ A call is a right to buy, a put a right to sell.
++ The buyer can lose only the premium.
++ Options gain value when uncertainty grows.
+? State put-call parity and why it must hold. || C − P = S − K·e^(−rT). Holding a call and having sold a put gives S − K at the end in every case, the same as holding the share and owing K. So both must cost the same today.
+? Why does higher volatility raise the price of both calls and puts? || The holder keeps the gains from large moves and never loses more than the premium. Bigger moves raise the average gain and leave the maximum loss unchanged.
+F Choose a view: up, down, or simply movement
+F Up: call. Down: put. Movement: both.
+F Payoff at the end = max(S − K, 0) or max(K − S, 0)
+F Subtract what you paid
+F Find the break-even and the worst case before you trade
+```python
+import numpy as np
+from math import exp
+
+S = np.array([70, 95, 100, 108, 130])
+call = np.maximum(S - 100, 0) - 8
+insured = (S - 100) + np.maximum(95 - S, 0) - 4
+print("price:  ", S)
+print("call:   ", call)
+print("insured:", insured)
+
+# Put-call parity: the price of a put from the price of a call
+C, spot, K, r, T = 10.45, 100, 100, 0.05, 1
+print("fair put:", round(C - spot + K * exp(-r * T), 2))
+```
+T Maths
+Calls with strikes **90, 100 and 110** cost **15, 9 and 2**. Everything else is equal.
+
+Something is wrong. Find a trade that can never lose, and compute it.
+h Look at how the price changes with the strike: from 15 to 9, then from 9 to 2.
+h Buy one 90 and one 110, sell two 100s. What does it cost?
+h Work out the payoff at 90, 100, 110 and beyond.
+a Buy one 90-call and one 110-call, sell two 100-calls. Cost: $15 + 2 - 2 \times 9 = -1$. You are **paid 1** to open it.
+
+Payoff at the end (a butterfly):
+
+| Share ends at | 90 | 95 | 100 | 105 | 110 | 130 |
+|---|---|---|---|---|---|---|
+| Payoff | 0 | 5 | 10 | 5 | 0 | 0 |
+
+It is never negative. So you get 1 now, and up to 10 more. **Free money**, so the prices are impossible.
+
+Rule: call prices must be **convex** in the strike: the middle price may be at most the average of its neighbours, here 8.5.
+
+**What a strong candidate adds:** the butterfly pays only near 100, so its price is (almost) the market's **probability** of ending there. Its second derivative in the strike gives the whole probability distribution: $p(K) = e^{rT}\,\partial^2 C/\partial K^2$. A negative butterfly means a negative probability.
+
+@@ risk-neutral-pricing | Risk-neutral pricing
+ask: Two traders disagree about the future. Why do they agree on the price?
+sum: Because you can build the option yourself. Its price is what the parts cost.
+fig: finance/tree
+ex: A share at 100 goes to 120 or 90. The right to buy at 100 costs 6.67, whatever the chance of a rise.
+src: The binomial tree is by Cox, Ross and Rubinstein (1979).
+= Two worlds | u=120,d=90,p=60
+Tomorrow the share is 120 or 90. The option pays 20 or 0. Interest is zero, to keep it simple.
+= Copy it | u=120,d=90,p=60
+Buy **0.67 shares** and borrow 60. If it rises: $80 - 60 = 20$. If it falls: $60 - 60 = 0$. Exactly the option.
+
+The copy costs $66.67 - 60 =$ **6.67**. So the option must cost 6.67.
+= Ask an optimist | u=120,d=90,p=95
+Sure that it will rise? **The price does not move.** You never used the chance.
+= More movement | u=140,d=80,p=60
+Wider worlds make the option dearer. That is the one thing that matters.
+= Your turn | free
+Try to change the price with your guess. You cannot.
+! The price comes out **as if** the chance of a rise were 33%, and nobody cared about risk. Nobody believes that 33%. It is just a neat way to write down the cost of copying. All pricing of derivatives is: find these pretend chances, take the average, discount.
+$
+- **Shares in the copy:** $\Delta = \dfrac{V_u - V_d}{S_u - S_d}$
+- **Pretend chance:** $q = \dfrac{S(1 + r) - S_d}{S_u - S_d}$
+- **Price:** $V = \dfrac{q V_u + (1-q) V_d}{1 + r}$
+- With many steps, use $u = e^{\sigma\sqrt{\Delta t}}$ and $d = 1/u$. With more and more steps, the tree gives the **Black-Scholes** price.
+- **Fundamental theorem:** there is no free money exactly when such pretend chances exist. They are unique when everything can be copied.
+- **American options:** at each point take the larger of "wait" and "use it now".
+* Replicating portfolio: A mix of simple things that gives the same result in every case.
+* Risk-neutral measure: The pretend chances under which every asset earns the interest rate.
+* Complete market: Everything can be copied.
++ An option can be copied with shares and a loan.
++ So the real chance of a rise does not enter the price.
++ Price = average under pretend chances, discounted.
+? Why does the expected return of the share not appear in the option price? || Because the option can be copied exactly with the share and a loan. The copy costs the same whatever the share is expected to do, and expectations are already in the share price.
+? What does risk-neutral probability mean? || The chances under which the share would earn just the interest rate on average. They are a pricing tool, not a forecast.
+F Build the tree of share prices, step by step
+F At the end, write down what the option pays
+F Go one step back: average of up and down with q, then discount
+F? Is it an American option? | Yes: take the larger of this and using it now
+F? At the start? | No: go back to step 3
+```python
+from math import exp, sqrt
+
+def tree(S, K, r, sigma, T, steps, put=False, american=False):
+    dt = T / steps
+    u = exp(sigma * sqrt(dt)); d = 1 / u
+    q = (exp(r * dt) - d) / (u - d)
+    pay = lambda s: max(K - s, 0) if put else max(s - K, 0)
+    V = [pay(S * u**j * d**(steps - j)) for j in range(steps + 1)]
+    for n in reversed(range(steps)):
+        for j in range(n + 1):
+            V[j] = exp(-r * dt) * (q * V[j + 1] + (1 - q) * V[j])
+            if american:
+                V[j] = max(V[j], pay(S * u**j * d**(n - j)))
+    return V[0]
+
+for steps in (1, 10, 500):
+    print(steps, "steps, call:", round(tree(100, 100, 0.05, 0.2, 1, steps), 3))
+print("European put:", round(tree(100, 100, 0.05, 0.2, 1, 500, put=True), 3))
+print("American put:", round(tree(100, 100, 0.05, 0.2, 1, 500, put=True, american=True), 3))
+```
+T Why
+A share is at 100. Tomorrow it is **200 with 99% chance**, or **50 with 1% chance**. Interest is zero. A friend sells you the right to buy at 100 for 40.
+
+Your average gain from the option is 99. Is 40 cheap?
+h What does the copy cost?
+h $\Delta = \frac{100 - 0}{200 - 50}$.
+h Compare 40 with that. Then ask: if you really believe the 99%, what is the better trade?
+a The copy: $\Delta = \frac{100}{150} = 0.667$ shares, and borrow $0.667 \times 50 = 33.3$. Cost: $66.7 - 33.3 =$ **33.3**. So 40 is **too expensive**. Build it yourself for 33.3.
+
+What about the 99%? If it is true, the **share** is absurdly cheap at 100. Your edge is in the share, and it applies to the copy just as well. The option itself adds nothing.
+
+**What a strong candidate adds:** this separates two jobs. *Pricing* uses pretend chances and needs no forecast. *Investing* uses real chances and is only forecast. Mixing them is a classic interview mistake. And the argument breaks if you cannot trade the share, cannot borrow, or the price can land somewhere else than on two points.
+
+@@ brownian-motion | Random walks and Brownian motion
+ask: How far will a price wander in a year?
+sum: Not 250 times as far as in a day. Only about 16 times.
+fig: finance/brown
+ex: If a share moves 1% on a normal day, it moves about 16% in a normal year, since the square root of 252 is 15.9.
+src: Louis Bachelier (1900) used it for prices, five years before Einstein used it for atoms.
+= One path | m=1,mu=0,s=1
+Flip a coin, step up or down, repeat endlessly with smaller and smaller steps. The result is continuous, but so jagged that it has **no slope anywhere**.
+= Sixty paths | m=60,mu=0,s=1
+You cannot know one path, but you know the crowd. The band grows with the **square root** of time.
+= Add a drift | m=60,mu=1,s=0.4
+A trend grows with **time** itself. So in the long run trend beats noise, and in the short run noise beats trend.
+= Your turn | free
+Look at the last number under the figure. It hardly changes from path to path. That is the seed of Itô's formula.
+! Over one day, a share with 10% yearly growth drifts 0.04% and shakes 1%. **Noise is 25 times bigger.** So a week of results tells you nothing about skill. Over 25 years it is the other way round. Almost every argument about "good traders" ignores this.
+$
+**Brownian motion $W_t$:** starts at 0, independent steps, $W_t - W_s \sim N(0,\, t - s)$, continuous.
+
+- $\mathbb{E}[W_t] = 0$, $\;\mathrm{Var}(W_t) = t$, $\;\mathrm{Cov}(W_s, W_t) = \min(s, t)$
+- **Martingale:** the best guess for tomorrow is today. $W_t$ is one, and so is $W_t^2 - t$.
+- **Quadratic variation:** the squared steps add up to exactly $t$. For any smooth curve they add up to 0.
+- **Highest point so far:** $P(\max_{s \le t} W_s \ge a) = 2P(W_t \ge a)$ (reflection principle).
+- Scale volatility with $\sqrt{t}$: yearly = daily $\times \sqrt{252}$.
+* Drift: The steady trend, μ.
+* Volatility: The size of the shaking, σ.
+* Stationary increments: Steps look the same whenever you start.
+* Markov: Only the present matters, not how you got there.
++ The spread grows with the square root of time, the trend with time.
++ Yearly volatility is daily volatility times about 16.
++ Squared steps add up to the elapsed time, on every path.
+? What is a martingale? || A process whose expected future value, given everything known now, is its present value. A fair game.
+? When is the square root of time rule wrong? || When returns are not independent: trends make long-run risk larger, mean reversion makes it smaller. Also when volatility itself changes over time.
+F Choose the time step dt
+F Draw a normal number z
+F Step = μ·dt + σ·√dt·z
+F Add it to the position
+F? End of the period? | No: go back to step 2
+F Repeat for many paths and look at the crowd
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+steps, paths = 1000, 20000
+dW = rng.normal(0, np.sqrt(1 / steps), (paths, steps))
+W = dW.cumsum(1)
+
+print("spread at t = 0.25:", W[:, 249].std().round(2), "| at t = 1:", W[:, -1].std().round(2))
+print("squared steps, 3 paths:", (dW[:3] ** 2).sum(1).round(2))
+print("chance of touching 1:", (W.max(1) >= 1).mean().round(3),
+      "| twice the chance of ending above 1:", (2 * (W[:, -1] >= 1).mean()).round(3))
+print("1% a day is", round(np.sqrt(252), 1), "% a year")
+```
+T Maths
+A trader earns **10% a year on average, with 20% volatility**.
+
+What is the chance that a year ends in a loss? A month? A day? How many years must you wait before you are 97.5% sure that the average is really above zero?
+h For a period of $t$ years: mean $0.10\,t$, spread $0.20\sqrt t$.
+h Their ratio is $0.5\sqrt t$. The chance of a loss is $\Phi(-0.5\sqrt t)$.
+h For the last part, the average over $t$ years needs to be 1.96 standard errors above 0.
+a The ratio of trend to noise is $0.5\sqrt t$:
+
+| Period | Ratio | Chance of a loss |
+|---|---|---|
+| Year | 0.50 | 31% |
+| Month | 0.144 | 44% |
+| Day | 0.0315 | 48.7% |
+
+For proof you need $0.5\sqrt t \ge 1.96$, so $t \ge$ **15.4 years**.
+
+**What a strong candidate adds:** 0.5 is a respectable Sharpe ratio, so for most people a career is too short to prove their skill. Trading **more often on independent bets** is the way out: the ratio grows with the square root of the number of bets, not with the number of ticks you look at. Checking daily returns instead of yearly ones adds no evidence about the mean.
+
+@@ ito-calculus | Itô calculus
+ask: Why does ordinary calculus fail for prices?
+sum: Because a random path is so rough that even its squared steps count.
+fig: finance/brown
+ex: A share with 10% growth and 20% volatility grows at 8% on a typical path. The missing 2% is Itô's term.
+src: Kiyosi Itô (1944).
+= Smooth curves | m=1,mu=1,s=0.1
+Zoom in on an ordinary curve and it becomes a straight line. The square of a tiny step is **nothing**. So calculus drops it.
+= Rough paths | m=1,mu=0,s=1
+Zoom in on this one, and it stays rough. Each step is about $\sqrt{dt}$, so its square is $dt$. **That does not vanish.**
+= On every path the same | m=40,mu=0,s=1
+Squared steps are random one by one, but there are so many that their sum is certain. So we may write $(dW)^2 = dt$.
+= Your turn | free
+Change the volatility and watch the sum of squares follow σ².
+! One extra term, $\frac{1}{2}f''\sigma^2$, is all of Itô calculus. It says: **if you bend randomness, you gain or lose on average**. Options gain from it. Your savings lose from it: growth is $\mu - \sigma^2/2$, so two funds with the same average return can end up far apart.
+$
+**Itô's formula** for $dX = \mu\,dt + \sigma\,dW$:
+
+$$
+df(t, X) = \left(\frac{\partial f}{\partial t} + \mu \frac{\partial f}{\partial x} + \frac{1}{2}\sigma^2 \frac{\partial^2 f}{\partial x^2}\right)dt + \sigma\frac{\partial f}{\partial x}\,dW
+$$
+
+- **Rules:** $dt \cdot dt = 0$, $\;dt \cdot dW = 0$, $\;dW \cdot dW = dt$
+- **Itô integral** $\int H\,dW$: choose $H$ **before** the step. No peeking. Its mean is 0.
+- **Itô isometry:** $\mathbb{E}\left[\left(\int H\,dW\right)^2\right] = \mathbb{E}\int H^2\,dt$
+- **Girsanov:** changing the drift means only changing the chances of paths, not the paths. That is how we get to risk-neutral pricing.
+M The most famous use: the price of a share
+Let $dS = \mu S\,dt + \sigma S\,dW$ and take $f = \ln S$. Then $f' = 1/S$ and $f'' = -1/S^2$:
+
+$$
+d\ln S = \left(\mu - \tfrac{1}{2}\sigma^2\right)dt + \sigma\,dW \;\Rightarrow\; S_t = S_0\,e^{(\mu - \sigma^2/2)t + \sigma W_t}
+$$
+* Geometric Brownian motion: Percentage changes are random, so the price never goes below zero.
+* Stochastic differential equation: A differential equation with a random push.
+* Adapted: Uses only what is known so far.
++ For random paths, the square of a step is as big as dt.
++ Itô's formula is the chain rule plus half the second derivative times σ².
++ Typical growth is μ minus half of σ².
+? Why is there an extra term in Itô's formula? || Brownian steps have size √dt, so their squares have size dt and do not vanish. The second-order Taylor term therefore survives.
+? What is the difference between mean and median growth of a share? || The mean grows at μ, pulled up by a few huge winners. The median, the typical path, grows at μ − σ²/2.
+F Write the rule for X: dX = μ dt + σ dW
+F Choose the function f you care about
+F Take its slopes: in t, in x, and twice in x
+F Put them into the formula. Replace (dW)² by dt.
+F? Is the drift now constant? | Yes: integrate directly. No: simulate it.
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+mu, sigma, years, n = 0.10, 0.20, 20, 400_000
+
+S = np.exp((mu - sigma**2 / 2) * years + sigma * np.sqrt(years) * rng.normal(size=n))
+print("average result:", S.mean().round(2), "| formula:", np.exp(mu * years).round(2))
+print("typical result:", np.median(S).round(2), "| formula:", np.exp((mu - sigma**2 / 2) * years).round(2))
+print(f"people below the average: {(S < S.mean()).mean():.0%}")
+```
+T Maths
+Compute $\displaystyle\int_0^T W_t\,dW_t$.
+
+Ordinary calculus says $\frac{1}{2}W_T^2$. Show that this cannot be right, then find the true answer.
+h What is the mean of an Itô integral? What is the mean of $\frac{1}{2}W_T^2$?
+h Use Itô's formula on $f(x) = \frac{1}{2}x^2$.
+h $f' = x$ and $f'' = 1$.
+a An Itô integral is a fair game, so its mean is 0. But $\mathbb{E}[\frac{1}{2}W_T^2] = T/2$. So the school answer is wrong.
+
+Itô with $f = \frac{1}{2}x^2$: $\;d\left(\tfrac{1}{2}W^2\right) = W\,dW + \tfrac{1}{2}dt$. Therefore
+
+$$\int_0^T W\,dW = \frac{1}{2}W_T^2 - \frac{T}{2}$$
+
+**The trading picture:** "hold as many shares as the price has risen". You buy after it goes up and sell after it goes down. In a wiggle that ends where it began, you lose, by exactly $T/2$.
+
+**What a strong candidate adds:** it matters that we use the value at the **start** of each step. With the midpoint (Stratonovich) you get $\frac{1}{2}W_T^2$, and ordinary calculus is back. Physics often uses that. Finance cannot, since the midpoint needs tomorrow's price.
+
+@@ black-scholes | The Black-Scholes formula
+ask: What is the right price for an option?
+sum: Hold just enough shares that the risk cancels. What is left must earn the interest rate.
+fig: finance/greeks
+ex: Share 100, strike 100, one year, 20% volatility, 5% interest: the call is worth 10.45.
+src: Fischer Black and Myron Scholes (1973), and Robert Merton (1973).
+= One year to go | S=100,v=20,T=1
+The curve is the value **before** the end. It sits above the kinked line, because there is still time for something good to happen.
+= The slope | S=120,v=20,T=1
+The slope is called **delta**. It is how many shares copy the option at this moment.
+= More shaking | S=100,v=40,T=1
+Double the volatility and the price goes from 10.45 to 18.02. Nothing else changed.
+= Time runs out | S=100,v=20,T=0.1
+The curve sinks onto the kinked line. That loss, day by day, is called **theta**.
+= Your turn | free
+Where does the slope change fastest? Near the strike, just before the end. That is where sellers sweat.
+! Of the five inputs, four are printed in the newspaper. Only **volatility** is unknown. So traders turn the formula around: from the market price they read the volatility. An option price **is** a volatility, written differently. And if different strikes give different volatilities, the "smile", the market is telling you that crashes are likelier than the bell curve says.
+$
+$$
+C = S\,N(d_1) - K e^{-rT} N(d_2), \qquad d_{1,2} = \frac{\ln(S/K) + (r \pm \sigma^2/2)T}{\sigma\sqrt T}
+$$
+
+- $N(d_2)$: the (pretend) chance that the option is used. $N(d_1)$: delta.
+- **Handy at the money:** $C \approx 0.4\,S\,\sigma\sqrt T$ when interest is near zero.
+- **It assumes** constant volatility, no jumps, no costs, and trading at every moment. All are false, and it is still the common language.
+M Where it comes from
+Hold one option $V$ and sell $\Delta$ shares. By Itô, choosing $\Delta = \partial V/\partial S$ removes the $dW$ term. A position without risk must earn $r$:
+
+$$
+\frac{\partial V}{\partial t} + \frac{1}{2}\sigma^2 S^2 \frac{\partial^2 V}{\partial S^2} + rS\frac{\partial V}{\partial S} - rV = 0
+$$
+
+The drift $\mu$ has cancelled. With a change of variables this **is the heat equation**. The option value is the kinked payoff, blurred by time.
+* Delta: Change in value for a change of 1 in the share.
+* Gamma: How fast delta changes.
+* Vega: Change in value for a change in volatility.
+* Theta: Value lost as a day passes.
++ A delta hedge removes the risk, so the option must earn the interest rate.
++ The growth of the share does not appear in the formula.
++ Volatility is the only input you have to guess.
+? What are the assumptions of Black-Scholes, and which one hurts most? || Lognormal prices with constant volatility, no jumps, no costs, continuous trading, constant interest. Jumps and changing volatility hurt most: hedges fail exactly when moves are large.
+? What is the volatility smile? || Implied volatility differs by strike. For share indices, low strikes have higher values, because people pay up for crash protection and real returns have fat tails.
+F Collect the share price, strike, time and interest rate
+F? Do you know the volatility? | No: find the one that gives the market price
+F Work out d1 and d2
+F Look up the normal chances N(d1) and N(d2)
+F Price = S·N(d1) − K·e^(−rT)·N(d2). Hedge with N(d1) shares.
+```python
+from math import log, sqrt, exp
+from scipy.stats import norm
+from scipy.optimize import brentq
+
+def call(S, K, r, sigma, T):
+    d1 = (log(S / K) + (r + sigma**2 / 2) * T) / (sigma * sqrt(T))
+    d2 = d1 - sigma * sqrt(T)
+    return S * norm.cdf(d1) - K * exp(-r * T) * norm.cdf(d2)
+
+print("price at 20%:", round(call(100, 100, 0.05, 0.20, 1), 2))
+print("price at 40%:", round(call(100, 100, 0.05, 0.40, 1), 2))
+
+# Turn it around: which volatility explains a market price of 14?
+vol = brentq(lambda s: call(100, 100, 0.05, s, 1) - 14, 0.01, 2)
+print(f"implied volatility: {vol:.1%}")
+```
+T Case
+You are asked in an interview: "The share is at 100. An option at the money with **3 months** to go costs **4**. No calculator. What volatility is the market using? And how large a move per day is that?"
+h Use $C \approx 0.4\,S\,\sigma\sqrt T$.
+h $\sqrt{0.25} = 0.5$.
+h Divide the yearly number by 16.
+a $4 \approx 0.4 \times 100 \times \sigma \times 0.5 = 20\,\sigma$, so $\sigma \approx$ **20%** a year.
+
+Per day: $20\% / 16 =$ **1.25%**.
+
+So if you think the share will typically move *more* than 1.25% a day over these three months, buy the option and hedge it. If less, sell.
+
+**What a strong candidate adds:** the 0.4 is $1/\sqrt{2\pi} = 0.399$. It is the average of the positive half of a bell curve. A typical *absolute* daily move is only about 0.8 times the volatility, so 1.0% here. Mixing up the two is a common error when people judge "it moved 1% every day, so the option was too dear".
+
+@@ hedging-and-greeks | Hedging and the Greeks
+ask: How does a bank sell options without gambling?
+sum: It buys and sells a few shares each day, so that ups and downs cancel.
+fig: finance/hedge
+ex: Selling a one-year call: hedged once the result varies by 5.72, daily by only 0.45.
+= Sell and pray | n=1,real=20
+Grey: no hedging. Usually you keep the premium, and sometimes you lose 40. Buying shares once at the start already helps.
+= Adjust four times a year | n=4,real=20
+The share moved, so delta moved. Buy or sell a few shares to catch up. The spread narrows.
+= Every trading day | n=250,real=20,ms=1500
+Now nearly every year ends **close to zero**. The premium you received was the cost of hedging, no more.
+= Wrong volatility | n=250,real=35,ms=1500
+You charged for 20%, and 35% happened. You lose almost every time. Hedging removed the direction. It did **not** remove this.
+= Your turn | free
+Set the real volatility below 20%. Now the seller wins.
+! A hedged option is no longer a bet on the share. It is a **bet on how much it shakes**. You sell high volatility and buy it back day by day: each adjustment means buying after a rise and selling after a fall, so every wiggle costs you a little. If there are fewer wiggles than you were paid for, you win.
+$
+| Greek | Slope with respect to | Hedge with |
+|---|---|---|
+| Delta | Share price | Shares |
+| Gamma | Share price, second order | Other options |
+| Vega | Volatility | Other options |
+| Theta | Time | Cannot be hedged |
+| Rho | Interest rate | Bonds |
+
+**Daily result of a hedged seller:**
+
+$$
+\text{PnL} \approx \frac{1}{2}\,\Gamma S^2\left(\sigma_{\text{sold}}^2 - \left(\tfrac{\Delta S}{S}\right)^2/\Delta t\right)\Delta t
+$$
+
+- Hedging $n$ times leaves an error of about $1/\sqrt n$. Costs grow with $\sqrt n$. So there is a best frequency.
+* Delta-neutral: Small moves of the share do not matter.
+* Long gamma: You gain from large moves, in either direction.
+* Realised volatility: What really happened, as opposed to implied.
++ Delta hedging removes the direction of the share.
++ What is left is a bet on realised against implied volatility.
++ Four times as many hedges halve the error, but costs grow.
+? Is the buyer or the seller of an option long gamma? || The buyer. They gain from large moves and pay for it with time decay. The seller is short gamma and earns the decay.
+? Why not hedge every second? || Trading costs grow with the number of trades, while the remaining error shrinks only with its square root. In practice you hedge when delta has moved by more than a set limit.
+F Sell the option, receive the premium
+F Buy delta shares, borrow what is missing
+F Wait one period. Interest is added.
+F Work out the new delta. Buy or sell the difference.
+F? Is it the last day? | No: go back to step 3
+F Pay out the option, sell the shares, settle the loan
+```python
+import numpy as np
+from scipy.stats import norm
+
+rng = np.random.default_rng(0)
+
+def d1(S, t, s=0.20, r=0.05, K=100):
+    return (np.log(S / K) + (r + s**2 / 2) * t) / (s * np.sqrt(t))
+
+def sell_and_hedge(n, real_vol, paths=20000, r=0.05, K=100):
+    S = np.full(paths, 100.0); dt = 1 / n
+    delta = norm.cdf(d1(S, 1)); premium = 10.4506
+    cash = premium - delta * S
+    for i in range(1, n + 1):
+        S = S * np.exp((0.08 - real_vol**2 / 2) * dt + real_vol * np.sqrt(dt) * rng.normal(size=paths))
+        cash *= np.exp(r * dt)
+        if i < n:
+            new = norm.cdf(d1(S, 1 - i * dt))
+            cash -= (new - delta) * S
+            delta = new
+    return cash + delta * S - np.maximum(S - K, 0)
+
+for n, vol in [(4, 0.20), (250, 0.20), (250, 0.35)]:
+    x = sell_and_hedge(n, vol)
+    print(f"{n:>3} hedges, real volatility {vol:.0%}: average {x.mean():6.2f}, spread {x.std():.2f}")
+```
+T Case
+You are short options with **gamma −500** (your delta falls by 500 shares for each rise of 1 in the price). You are delta-neutral at 100. Overnight the share **jumps to 110**.
+
+Estimate the loss. What could you have done, and why did daily delta hedging not help?
+h While the price moves, how many shares are you short on average?
+h The loss is $\frac{1}{2} \times |\Gamma| \times (\Delta S)^2$.
+h What would a move of 1 have cost?
+a $\frac{1}{2} \times 500 \times 10^2 =$ **25,000**. A normal move of 1 costs only 250. Ten times the move, **a hundred times** the loss.
+
+Delta hedging assumes that you can trade **on the way**. In a jump there is no way: the price is simply somewhere else. Your hedge was right for 100 and useless at 110.
+
+**What helps:** buy other options, for example cheap ones far from the money. They have positive gamma just where you need it. And set limits not on delta alone but on the loss in a set of **scenarios**: ±5%, ±10%, ±20%, each with a rise in volatility.
+
+**What a strong candidate adds:** after the jump you are short 5,000 shares, and so is everybody else who sold these options. All must buy at once, which pushes the price up further. That is a gamma squeeze, and it played a part in GameStop in January 2021.

@@ -1,0 +1,607 @@
+@@ confusion-matrix | The confusion matrix
+ask: The model is 76% accurate. Is that good?
+sum: Accuracy hides which mistakes you make. Four boxes show them.
+fig: stats/confusion
+ex: 100 patients, 30 ill. With the limit at 0.5 there are 40 alarms: 23 right, 17 false. 7 ill people are missed.
+= Each dot is a patient | t=0.5
+The model gives a score. Right of the gold line it says "ill". Red dots on the right are caught: **true positives**. Red dots on the left are missed: **false negatives**.
+= Be careful | t=0.3
+Move the line left. Nobody ill is missed, but there are 42 **false positives**: healthy people sent for more tests.
+= Be strict | t=0.7
+Now nearly every alarm is right, but 19 of 30 ill people go home unwarned.
+= Your turn | free
+There is no best place without asking: **what does each mistake cost?**
+! With 1% ill people, a model that always says "healthy" is 99% accurate and useless. So first compare with that. Then remember: the model gives a **score**, and the line is **your decision**. Moving it is free. Retraining is not.
+$
+|  | Really ill | Really healthy |
+|---|---|---|
+| **Said ill** | TP | FP (type I) |
+| **Said healthy** | FN (type II) | TN |
+
+| Name | Formula | Question |
+|---|---|---|
+| Accuracy | (TP + TN) / all | How often right? |
+| Precision (PPV) | TP / (TP + FP) | Can I trust an alarm? |
+| Recall (sensitivity, TPR) | TP / (TP + FN) | How many did I find? |
+| Specificity (TNR) | TN / (TN + FP) | How many healthy are left alone? |
+| F1 | 2PR / (P + R) | Both together |
+| MCC | $\frac{TP \cdot TN - FP \cdot FN}{\sqrt{(TP+FP)(TP+FN)(TN+FP)(TN+FN)}}$ | One fair number for rare classes |
+
+- **Best limit** if a miss costs $c_{FN}$ and a false alarm $c_{FP}$: say yes above $\;p = \dfrac{c_{FP}}{c_{FP} + c_{FN}}$, when the scores are honest chances.
+- **Several classes:** *macro* averages the classes equally, *micro* counts every row equally.
+* True positive: Said yes, and it was yes.
+* False positive: A false alarm.
+* False negative: A miss.
+* Prevalence: The share of real positives in the data.
++ Four numbers describe every yes-or-no classifier: TP, FP, FN, TN.
++ Precision looks at the alarms, recall at the ill people.
++ The limit is a decision about costs, not a property of the model.
+? What is the difference between precision and specificity? || Precision: of those flagged, how many are right. Specificity: of the healthy, how many are left alone. Precision depends on how common the condition is, specificity does not.
+? When is accuracy misleading? || When classes are unbalanced or mistakes cost differently. Always predicting the common class can look very accurate.
+F Get a score for each case the model has not seen
+F Choose a limit
+F Count TP, FP, FN and TN
+F? Is the positive class rare? | Yes: ignore accuracy. Use precision, recall or MCC.
+F Put a price on a miss and on a false alarm
+F Move the limit to where the total cost is lowest
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+ill = np.arange(10_000) < 500                              # 5% are ill
+chance = 1 / (1 + np.exp(-(rng.normal(size=10_000) + 2.5 * ill - 4.2)))
+
+def boxes(limit):
+    said = chance >= limit
+    return (said & ill).sum(), (said & ~ill).sum(), (~said & ill).sum(), (~said & ~ill).sum()
+
+for limit in (0.5, 0.1):
+    tp, fp, fn, tn = boxes(limit)
+    print(f"limit {limit}: TP {tp} FP {fp} FN {fn} TN {tn} | accuracy {(tp + tn) / 1e4:.1%}"
+          f"  precision {tp / (tp + fp):.0%}  recall {tp / (tp + fn):.0%}")
+
+cost = lambda t: boxes(t)[1] * 1 + boxes(t)[2] * 20        # a miss is 20 times worse
+grid = np.linspace(0.01, 0.99, 99)
+print("cheapest limit:", grid[np.argmin([cost(t) for t in grid])].round(2), "| theory 1/21 =", round(1 / 21, 2))
+```
+T Maths
+A test finds **90%** of cases (recall) and is right about **95%** of healthy people (specificity).
+
+What is its precision if 1% of people are ill? If 20% are? In which setting would you use it?
+h Take 10,000 people.
+h At 1%: 100 ill, 9,900 healthy.
+h True alarms 90. False alarms 5% of 9,900.
+a **1% ill:** 90 true alarms, 495 false ones. Precision $= 90/585 =$ **15%**.
+
+**20% ill:** 1,800 true, 400 false. Precision $= 1800/2200 =$ **82%**.
+
+The same test. Only the people changed. So use it on people who already have symptoms, or as a first step before a more exact test.
+
+**What a strong candidate adds:** this is why a model that shone on a balanced training set disappoints in production. If you trained at 50:50 and the real share is 1%, precision collapses while recall and specificity stay the same. Ask for the real prevalence before you quote a precision.
+
+@@ roc-auc | ROC and AUC
+ask: How do you judge a model before choosing a limit?
+sum: Try every limit at once, and draw what happens.
+fig: stats/roc
+ex: AUC 0.84 means: a random ill person scores above a random healthy one in 84% of pairs.
+= One limit, one point | t=0.5,q=1.5
+Right: the scores of ill and healthy people. The gold line is a limit. Left: that limit is **one point**, with its share found and its share of false alarms.
+= Slide it | t=0.35,q=1.5
+Lower the limit: more found, more false alarms. The point runs along the curve.
+= A model that guesses | t=0.5,q=0
+The scores overlap completely. The curve hugs the diagonal, AUC near 0.5.
+= A very good one | t=0.5,q=3
+The heaps are apart. The curve goes into the top left corner.
+= Your turn | free
+Find a limit with 90% found. What does it cost in false alarms?
+! AUC only cares about the **order**. Divide all scores by ten and it stays the same. So a high AUC does not mean the chances are honest, and it counts mistakes at limits you would never use. With rare cases it looks far too rosy: use the precision-recall curve there.
+$
+- **ROC:** recall (TPR) against the false positive rate, $FP/(FP + TN)$.
+- **AUC** $= P(\text{score of a random positive} > \text{score of a random negative})$
+- From ranks: $\;\text{AUC} = \dfrac{\sum \text{ranks of positives} - n_+(n_+ + 1)/2}{n_+ n_-}$
+- **Gini** = 2 · AUC − 1.
+- **PR curve:** precision against recall. Its baseline is the prevalence, not 0.5.
+- **Partial AUC**, or recall at a fixed false alarm rate, when only one corner matters.
+* Threshold-free: Judged over all limits at once.
+* Average precision: The area under the PR curve.
+* Rank: The position after sorting.
++ Each limit gives one point, all limits give the ROC curve.
++ AUC is the chance that a positive outranks a negative.
++ For rare positives, look at precision and recall instead.
+? AUC is 0.5. What does that mean? And 0.2? || 0.5 is guessing. 0.2 means the order is mostly upside down: flip the score and you get 0.8. Usually a sign error or swapped labels.
+? Why can ROC look good while precision is terrible? || The false positive rate divides by all negatives. With a million negatives, a 1% rate is 10,000 false alarms, which can swamp a few hundred true ones.
+F Sort all cases by score, highest first
+F Start at the bottom left corner
+F Next case: positive goes up a step, negative goes right a step
+F? Any cases left? | Yes: go back to step 3
+F Add up the area under the steps
+```python
+import numpy as np
+from sklearn.metrics import roc_auc_score, average_precision_score
+
+def auc(y, s):                                   # from ranks, no library
+    rank = s.argsort().argsort() + 1
+    pos = y.sum(); neg = len(y) - pos
+    return (rank[y == 1].sum() - pos * (pos + 1) / 2) / (pos * neg)
+
+rng = np.random.default_rng(0)
+for share in (0.5, 0.01):
+    y = (rng.random(100_000) < share).astype(int)
+    s = rng.normal(size=y.size) + 1.8 * y
+    print(f"{share:.0%} positive: AUC {auc(y, s):.3f} = {roc_auc_score(y, s):.3f},"
+          f" average precision {average_precision_score(y, s):.2f}")
+```
+T Why
+Model A has an AUC of **0.90**, model B **0.88**. You can only call the **100 most suspicious** customers out of a million. B finds twice as many frauds among these 100.
+
+How is that possible? Which do you choose, and what would you have measured from the start?
+h Which part of the ROC curve do 100 out of a million correspond to?
+h How much does that tiny corner count in the AUC?
+h Can the curves cross?
+a 100 of a million is a false alarm rate of at most **0.01%**: a sliver at the far left of the ROC curve. AUC averages over the whole width, so this corner counts for one ten-thousandth of it. A can be better almost everywhere and worse exactly where you work. The curves **cross**.
+
+Choose **B**.
+
+Measure from the start what you will do: **precision in the top 100**, or recall at 100 alerts a day.
+
+**What a strong candidate adds:** with so few cases the measure is noisy. If A finds 20 and B finds 40, bootstrap the customers to get an interval. Average over many days. And train for it: a ranking loss that looks at the top, or more weight on hard negatives.
+
+@@ regression-metrics | Regression metrics and R²
+ask: How wrong is the forecast?
+sum: MAE, RMSE and R² answer different questions. Choose the one that hurts like reality does.
+fig: stats/errors
+ex: Eight days: MAE 0.35, RMSE 0.47, R² 0.98. One day off by 10 makes it 2.15, 3.28 and 0.66.
+= The errors | o=0,m=the fitted line
+Red lines are the errors. The red squares are what **RMSE** adds up. **MAE** adds the lengths.
+= The lazy forecast | o=0,m=always the average
+Always predict the average. That gives **R² = 0**. R² asks: how much of those squares did my model remove?
+= One bad day | o=10,m=the fitted line
+One point goes wrong. Its square is bigger than all the others together. RMSE explodes, MAE grows less, and the **line itself** is pulled over.
+= Your turn | free
+Which measure would you want for a hospital? And for a shop?
+! The measure you train on decides **what your model predicts**. Squared error gives the *mean*, absolute error the *median*. For lopsided data these are far apart. So a sales model trained on MAE will predict too little in total, every single month, and nobody will find the bug.
+$
+| Measure | Formula | Good to know |
+|---|---|---|
+| MAE | mean of absolute errors | Same unit. Calm with outliers. |
+| RMSE | $\sqrt{\text{mean}(e^2)}$ | Same unit. Large errors count more. |
+| MAPE | mean of $\lvert e / y \rvert$ | Breaks near 0. Favours low forecasts. |
+| MASE | MAE / MAE of a naive forecast | Below 1 beats naive |
+| Pinball | $\max(q e, (q - 1)e)$ | For quantiles |
+
+$$
+R^2 = 1 - \frac{\sum (y - \hat y)^2}{\sum (y - \bar y)^2}
+$$
+
+- On training data, R² can only rise when you add columns. **Adjusted R²** charges for each one: $1 - (1 - R^2)\frac{n - 1}{n - p - 1}$.
+- On new data R² can be **negative**: worse than the average.
+* Residual: True value minus prediction.
+* Baseline: The simplest forecast you must beat.
+* Bias of a forecast: The average error. Is it always too high or too low?
++ MAE treats errors equally, RMSE punishes large ones.
++ R² is the share of variance explained, compared with predicting the average.
++ Squared error predicts the mean, absolute error the median.
+? Can R² be negative? || Yes, on new data, or without an intercept. The model is then worse than always predicting the average.
+? R² is 0.95. Is the model good? || Not necessarily. Trends alone give a high R², it may leak, and it says nothing about whether the error is small enough for the job. Compare with a naive baseline.
+F Predict data the model has not seen
+F Work out the errors: truth minus prediction
+F Compute MAE and RMSE, and the same for a naive forecast
+F? Is RMSE much larger than MAE? | Yes: a few errors are huge. Look at them.
+F Plot the errors against time and against the prediction
+F? Is there a pattern? | Yes: the model is missing something
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+sales = rng.lognormal(3, 1, 100_000)                    # lopsided, as sales are
+
+guesses = np.linspace(1, 80, 791)
+best_square = guesses[[((sales - g) ** 2).mean() for g in guesses].index(min(((sales - g) ** 2).mean() for g in guesses))]
+best_abs = guesses[np.argmin([abs(sales - g).mean() for g in guesses])]
+print(f"best single guess: squared error {best_square:.1f}, absolute error {best_abs:.1f}")
+print(f"mean {sales.mean():.1f}, median {np.median(sales):.1f}")
+print(f"stock ordered with the median covers {best_abs / sales.mean():.0%} of total demand")
+```
+T Case
+A bakery loses **₹30** for each loaf it is short, and **₹10** for each loaf left over. Your model predicts the **average** demand with a very good RMSE.
+
+Why does the bakery still lose money? What should you predict?
+h If it bakes the average, how often is it short?
+h Bake one more loaf: with what chance is it sold?
+h Stop when the expected gain equals the expected loss: $30(1 - q) = 10q$.
+a Baking the average runs out on about half of all days, and being short is **three times** as expensive as a leftover.
+
+Bake one more loaf as long as $30 \cdot P(\text{sold}) > 10 \cdot P(\text{left over})$. The balance is at
+
+$$q = \frac{30}{30 + 10} = 0.75$$
+
+So predict the **75% quantile** of demand. Train with the pinball loss at $q = 0.75$, with gradient boosting or quantile regression.
+
+**What a strong candidate adds:** judge it by money: replay the last 90 days and add up the losses. And beware of the data: on days when the bread ran out, sales were *lower* than demand. A model trained on sales learns to bake too little, sells out, and learns to bake even less.
+
+@@ cross-validation | Cross-validation
+ask: Your test score was 0.91. What if you had split differently?
+sum: Give every row one turn in the test. Then you see how much was luck.
+fig: stats/folds
+ex: Five parts: train on four, test on the fifth, five times. The mean is your score, the spread is your doubt.
+= Five rounds | k=5,kind=shuffled
+Each row is gold exactly **once**. Five scores instead of one.
+= Two parts | k=2,kind=shuffled
+Fast, but each model sees only half the data, so the score is too low.
+= The same patient twice | k=5,kind=by group
+Three rows per patient. If one patient is in both train and test, the model recognises the **person**, not the illness. Keep groups together.
+= Time only runs forwards | k=5,kind=time series
+Never train on tomorrow to predict yesterday.
+= Your turn | free
+For each of your datasets, which picture is the right one?
+! The split is a **model of your future**. Ask: when this runs for real, what will be new? New customers: split by customer. New months: split by time. New hospitals: split by hospital. If the split is easier than reality, the score is a promise you cannot keep.
+$
+- **k-fold:** 5 or 10 parts. **Stratified:** keep the share of each class. **Leave-one-out:** $k = n$, slow.
+- **Nested:** an outer loop to judge, an inner one to tune. Otherwise tuning leaks into the score.
+- Everything that learns from data belongs **inside** the loop: scaling, filling gaps, choosing features, oversampling.
+- The five scores are related, since the training sets overlap. So $\text{sd}/\sqrt 5$ is too optimistic.
+- **Time:** leave a gap when labels look ahead ("cancels within 30 days").
+* Fold: One of the parts.
+* Pipeline: Preparation and model bundled, so they are fitted together.
+* Hold-out set: Data kept back until the very end.
++ Each row is tested exactly once.
++ The split must copy how the model will be used.
++ Fit all preparation inside the training part only.
+? Why is choosing features before cross-validation a mistake? || The choice has already seen the test rows. With many columns, random ones that fit by luck get chosen, and the score looks good on pure noise.
+? When would you not use k-fold? || With time series, with very large data where one hold-out is precise enough, or with expensive models. Use walk-forward or a single split.
+F Ask what will be new when the model is used
+F Split accordingly: by row, by group or by time
+F Take one part away as the test
+F Fit preparation and model on the rest, score on the test part
+F? Has every part been the test? | No: go back to step 3
+F Report the mean and the spread
+F Fit the final model on all data
+```python
+import numpy as np
+from sklearn.feature_selection import SelectKBest
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+
+rng = np.random.default_rng(0)
+X, y = rng.normal(size=(100, 5000)), rng.integers(0, 2, 100)     # pure noise
+
+chosen = SelectKBest(k=20).fit_transform(X, y)                   # saw all the labels
+print("wrong order:", cross_val_score(LogisticRegression(), chosen, y, cv=5).mean().round(2))
+
+pipe = make_pipeline(SelectKBest(k=20), LogisticRegression())
+print("in the loop:", cross_val_score(pipe, X, y, cv=5).mean().round(2), "(the truth is 0.50)")
+```
+T Case
+You have scans of **200 patients from 4 hospitals**, about 50 scans each. Random 5-fold gives **0.98**. In a fifth hospital it reaches **0.70**.
+
+What did the model learn? Which split would have warned you? What do you do now?
+h How many scans of the same patient are in both train and test?
+h Hospitals differ in machines and in how ill their patients are. Could the model recognise the hospital?
+h Which unit is "new" in the fifth hospital?
+a Two shortcuts:
+1. **The patient.** With 50 scans each, almost every test scan has siblings in training. The model recognises the body.
+2. **The hospital.** If one hospital treats the severe cases, then its machine, its text labels and its contrast *predict the illness*.
+
+**Splits that warn you:** by patient removes the first. **Leave one hospital out** removes both, and is what the fifth hospital really is. It would have shown about 0.70.
+
+**Now:** crop the text and borders, use the same brightness scale, vary contrast in training. Balance ill and healthy within each hospital. Check with heat maps where the model looks. Collect a few cases from every new site to test before use.
+
+**What a strong candidate adds:** you have 4 hospitals, so the leave-one-out score rests on **four** numbers, not 10,000 scans. Report the worst one. And say openly that more hospitals would help much more than more scans.
+
+@@ feature-engineering | Feature engineering
+ask: Is 23:00 far away from 01:00?
+sum: For the model, yes: 22 apart. Unless you tell it that the day is a circle.
+fig: stats/clock
+ex: As plain numbers 23 and 1 are 22 apart. As sine and cosine they are as close as 11 and 13.
+= The day as a line | h=23,v=the number
+23:00 and 01:00 sit at opposite ends. The model must learn midnight twice.
+= The day as a circle | h=23,v=sine and cosine
+Two numbers instead of one: $\sin$ and $\cos$ of the angle. Now midnight has no edge.
+= Any hour | h=11,v=sine and cosine
+Two hours are the same distance everywhere. Do the same for weekdays, months and wind direction.
+= Your turn | free
+Which other column of yours means something different from what the number says?
+! A feature is a **piece of knowledge you hand over** so the model need not discover it. The best ones come from asking someone who does the job: "how do *you* notice it?" One good ratio, such as debt divided by income, often beats a week of tuning.
+$
+| Column | What to do |
+|---|---|
+| Numbers | Scale (linear models, networks, k-NN). Trees do not need it. |
+| Lopsided | Log, or ranks |
+| Few categories | One-hot |
+| Many categories | Target encoding (inside the folds), embeddings, hashing |
+| Dates | Hour, weekday, holiday, days since the last event |
+| Cycles | Sine and cosine |
+| Missing | Fill **and** add a column "was missing" |
+| Text, images | Embeddings from a trained model |
+| Events | Counts and sums over 7, 30, 90 days, only from the past |
+
+- **Target encoding** with shrinkage: $\dfrac{n\,\bar y_c + m\,\bar y}{n + m}$
+- **Choosing:** remove what never changes and what is known only later. Then permutation importance, L1, or forward selection.
+* One-hot: One 0/1 column per category.
+* Interaction: A product or ratio of two columns.
+* Train-serve skew: A feature computed differently in training and in production.
++ Features put knowledge into a form the model can use.
++ Everything that learns from the target must stay inside the folds.
++ Only use what is known at the moment of prediction.
+? Which models need scaling? || Those that use distances or penalties: k-NN, SVM, PCA, k-means, ridge, lasso, neural networks. Trees and tree ensembles do not.
+? What is target encoding and its danger? || Replacing a category with the average target of its rows. If a row's own target is included, it leaks. Compute it from other folds and shrink rare categories.
+F Write down the moment of prediction
+F For each column ask: is it known by then? | 
+F Turn dates, cycles, categories and gaps into useful numbers
+F Add ratios and past sums that an expert would look at
+F Score with cross-validation
+F? Did it improve by more than the noise? | No: remove it. Fewer features are easier to run.
+F Use the same code for training and production
+```python
+import numpy as np
+from sklearn.linear_model import Ridge
+
+rng = np.random.default_rng(0)
+hour = rng.integers(0, 24, 5000)
+demand = 50 + 12 * np.cos((hour - 1) / 24 * 2 * np.pi) + rng.normal(0, 2, 5000)   # peak at 1 at night
+
+plain = hour[:, None]
+angle = hour / 24 * 2 * np.pi
+circle = np.column_stack([np.sin(angle), np.cos(angle)])
+for name, X in (("hour as a number", plain), ("sine and cosine", circle)):
+    print(f"{name}: R² = {Ridge().fit(X[:4000], demand[:4000]).score(X[4000:], demand[4000:]):.2f}")
+
+city = np.array(["a"] * 3 + ["b"] * 200)                    # a rare and a common city
+bought = np.array([1, 1, 1] + [1] * 60 + [0] * 140)
+for c in "ab":
+    y = bought[city == c]
+    print(c, "raw", round(y.mean(), 2), "| shrunk", round((y.sum() + 20 * bought.mean()) / (len(y) + 20), 2))
+```
+T Why
+You add a column `days_since_last_login` to a churn model. Its importance is huge and the offline score jumps. In production it does **nothing**.
+
+Give three different explanations and a check for each.
+h When was the column computed: on the day of the label, or on the day of the prediction?
+h Could the value be missing or stale in production?
+h What does the label itself mean?
+a 1. **It looks into the future.** The table was built today, so for people who left in March the value is 250 days. On the prediction day in February it was 2. *Check:* recompute it as of the prediction day.
+2. **It is the label in disguise.** If "churned" is defined as "no login for 30 days", the column **is** the definition, one step early. *Check:* read how the label is made. Leave a gap between the features and the label period.
+3. **Skew.** Offline it comes from a clean nightly table, online from a cache that is 3 days old, or counts app opens as logins. *Check:* log the online values and compare them row by row with the offline ones.
+
+**What a strong candidate adds:** a sudden large jump from one column is a **bug report** until proven otherwise. Train a model on that column alone. If it gets nearly the full score, ask how the business managed without it for so long.
+
+@@ calibration-and-imbalance | Calibration and rare classes
+ask: When the model says 80%, does it rain on 80% of those days?
+sum: A good order is not enough. If money depends on the number, the number must be honest.
+fig: stats/calib
+ex: An overconfident model says 80%, and it happens 65% of the time.
+= Too sure of itself | b=2.2,s=0
+The gap to the dashed line is the lie. When it says 80%, it happens 65% of the time. Modern neural networks often look like this.
+= Honest | b=1,s=0
+On the diagonal: 80% means 80%. The **order** of the cases has not changed at all, so the AUC is the same.
+= Too shy | b=0.5,s=0
+Bagging and heavy regularisation can do this: averages rarely reach the extremes.
+= Shifted | b=1,s=1
+Trained on 50% positives, used where there are fewer: every number is too high.
+= Your turn | free
+One number for the slope and one for the shift. Fixing them is a tiny logistic regression.
+! With rare classes, people reach for oversampling. It mostly **moves the limit**, and it destroys calibration. Usually it is enough to train on the data as they are, get honest chances, and choose the limit by cost. Undersample to save time, then correct the numbers.
+$
+- **Reliability curve:** sort into bins, compare the average prediction with the real share.
+- **ECE:** average gap over the bins. **Brier score:** $\frac{1}{n}\sum(p - y)^2$, order and honesty in one.
+
+| Fix | How |
+|---|---|
+| Platt | Logistic regression on the score |
+| Temperature | Divide the logits by one number $T$ |
+| Isotonic | Any rising curve. Needs more data. |
+
+- Fit it on data the model has **not** been trained on.
+- **After keeping only a share $\beta$ of the negatives:** $\;p = \dfrac{\beta\,p_s}{\beta\,p_s + 1 - p_s}$
+- **Class weights** and **focal loss** change the training focus, and also distort the chances.
+- **SMOTE** invents new rare cases between neighbours. Only inside the training folds.
+* Calibrated: What it calls 80% happens 80% of the time.
+* Logit: The score before it is squeezed into 0 to 1.
+* Focal loss: Pays less attention to easy cases.
++ Calibration is about honest numbers, AUC about the order.
++ Resampling changes the predicted chances. Correct them.
++ Recalibrate on fresh data with one or two numbers.
+? How do you check calibration? || Put predictions into bins and compare the average prediction with the real share in each bin. Summarise with ECE or the Brier score.
+? What do you do with 0.1% positives? || Use precision-recall measures, keep the natural distribution or undersample negatives and correct, choose the limit by cost, and look for better features and more positives first.
+F Predict on data that was not used in training
+F Sort into ten bins and compare the prediction with what happened
+F? Is the gap small? | Yes: done
+F Fit a tiny model from score to outcome (temperature or Platt)
+F Check again on another part of the data
+F Repeat it whenever the share of positives changes
+```python
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+rng = np.random.default_rng(0)
+def world(n): 
+    x = rng.normal(size=(n, 1))
+    return x, rng.random(n) < 1 / (1 + np.exp(-(1.2 * x[:, 0] - 4.5)))
+
+X, y = world(400_000)
+keep = y | (rng.random(len(y)) < 0.02)                       # keep 2% of the negatives
+model = LogisticRegression().fit(X[keep], y[keep])
+
+Xt, yt = world(200_000)
+p = model.predict_proba(Xt)[:, 1]
+fixed = 0.02 * p / (0.02 * p + 1 - p)
+print(f"really positive {yt.mean():.2%} | model says {p.mean():.2%} | corrected {fixed.mean():.2%}")
+print("Brier before", ((p - yt) ** 2).mean().round(4), "after", ((fixed - yt) ** 2).mean().round(4))
+```
+T Maths
+A fraud model was trained after keeping **all frauds and 1% of the normal payments**. For one payment it says **0.90**.
+
+What is the real chance? You block payments when a missed fraud costs 50 times as much as a wrongly blocked one. Block or not?
+h Undersampling multiplies the odds by 100.
+h Odds of 0.90 are 9. Divide by 100.
+h The limit is $\frac{1}{1 + 50}$.
+a Odds $= 9$, corrected $9/100 = 0.09$, so $p = 0.09/1.09 =$ **8.3%**.
+
+The limit is $\frac{c_{FP}}{c_{FP} + c_{FN}} = \frac{1}{51} =$ **2.0%**. Since 8.3% is higher: **block**, even though it is probably an honest customer.
+
+On the raw scale the same limit is $\frac{100 \times 0.02}{1 + 100 \times 0.02}$, about 0.67. Many teams use 0.5 on the raw score without knowing that they have chosen a price.
+
+**What a strong candidate adds:** 50 times is a guess. The cost of blocking includes customers who leave after an embarrassing refusal. Instead of blocking, ask for a confirmation in the app: it costs far less, so the limit can be lower and annoys fewer people.
+
+@@ hyperparameter-tuning | Tuning hyperparameters
+ask: You have nine tries. Where do you look?
+sum: A neat grid wastes most of them. Throwing darts is better. Learning from each throw is better still.
+fig: stats/search
+ex: Nine attempts on a grid test only three learning rates. Nine random ones test nine.
+= A tidy grid | v=grid,n=9
+Nine runs. But one setting hardly matters, so three of them say the same thing. You tested only **three** learning rates.
+= Random | v=random,n=9
+Nine runs, **nine** learning rates. One of them lands near the gold stripe. Bergstra and Bengio showed this in 2012.
+= Learn as you go | v=learning from results,n=9,ms=2000
+Each try starts from what the others found, first exploring, then refining.
+= Your turn | free
+Slide the attempts one by one and compare how fast each way gets there.
+! The biggest gain is not from the search. It is from knowing **which knob matters**. For boosting: the learning rate with early stopping, then depth. For networks: the learning rate, always first. Search on a **log scale**: the step from 0.001 to 0.01 is as big as from 0.1 to 1.
+$
+| Method | Idea | When |
+|---|---|---|
+| Grid | All combinations | One or two settings |
+| Random | Draw from ranges | A strong default |
+| Bayesian (TPE, Gaussian process) | A model of the score chooses the next try | Expensive runs |
+| Successive halving, Hyperband | Start many, stop the worst early | Training shows progress |
+| Population based | Copy the winners and change them a bit | Large networks |
+
+- Random search: the chance to hit the best 5% at least once in 60 tries is $1 - 0.95^{60} = 95\%$.
+- Always compare on the **same folds** and the same seed.
+- Tuning is training. The best validation score is **too good**. Keep a test set that you touch once.
+* Hyperparameter: A setting you choose, not one the model learns.
+* Early stopping: Stop when the validation score no longer improves.
+* Acquisition function: The rule that weighs trying the unknown against using the known.
++ Random search beats a grid when few settings matter.
++ Search learning rates and penalties on a log scale.
++ The winner's validation score is biased. Test once on fresh data.
+? Why is random search better than grid search? || Usually only one or two settings matter. A grid repeats the same few values of them, while random search tries a new value every time.
+? How does Bayesian optimisation work? || It fits a model of score against settings, with uncertainty, and picks the next try where the expected improvement is largest.
+F Set up a baseline with default settings
+F Choose the two or three settings that matter, with wide ranges
+F Try 20 to 60 random points, stop bad ones early
+F? Is the best at the edge of a range? | Yes: widen the range
+F Refine around the best, or hand over to Bayesian search
+F Test the winner once on untouched data
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def score(log_lr, drop, best):                       # the learning rate matters, dropout hardly
+    return np.exp(-((log_lr - best) ** 2) / 0.05) * (0.95 + 0.1 * drop)
+
+lr, drop = np.meshgrid([-3.3, -2, -0.7], [0, 0.25, 0.5])
+grid, rand = [], []
+for _ in range(5000):                                # 5,000 problems, each with its own best rate
+    best = rng.uniform(-4, 0)
+    grid.append(score(lr, drop, best).max())
+    rand.append(score(rng.uniform(-4, 0, 9), rng.uniform(0, 0.5, 9), best).max())
+print(f"average best score: grid of 9 {np.mean(grid):.2f} | random 9 {np.mean(rand):.2f}")
+print(f"60 random tries hit the best 5%: {1 - 0.95**60:.0%}")
+
+# Why the winner's score is too good: 100 settings that are all equally good
+val = 0.80 + 0.02 * rng.normal(size=(5000, 100))
+print("true 0.80, best validation score:", val.max(1).mean().round(3))
+```
+T Why
+You tuned 500 settings and the best reached **0.86** on validation. On the test set it gets **0.81**. The default settings reach 0.80 on both.
+
+What happened? Was the tuning worthless? How could you have predicted the drop?
+h How noisy is one validation score?
+h What is the expected maximum of 500 noisy scores?
+h About 3 standard deviations above the mean.
+a The best of 500 is chosen **because** it was good, and part of that is luck. If the noise of one score is 0.018, the best of 500 equal settings lies about $3.0 \times 0.018 = 0.055$ above the truth. So nearly the whole rise from 0.80 to 0.86 can be luck.
+
+Worthless? It gained perhaps 0.01. Whether that is real depends on the test set's own noise.
+
+**You can predict it:** train the default setting with 10 seeds or folds and measure the spread. Multiply by $\sqrt{2\ln 500} \approx 3.5$ for an upper bound.
+
+**What a strong candidate adds:** use repeated folds to cut the noise first, and pick the *simplest* setting within one standard error of the best. And do not go back to tune again after seeing the 0.81, or the test set becomes a second validation set.
+
+@@ explainability | Explaining a model
+ask: Why did the model refuse my loan?
+sum: Split the prediction into fair shares, one for each reason.
+fig: stats/shap
+ex: The average person has 20% risk. +34, +17, −14 and +5 lead to 62%.
+src: Lloyd Shapley (1953), for sharing the winnings of a game. Brought to machine learning by Lundberg and Lee (2017).
+= Start with the average | k=0
+Knowing nothing about you, the model would say 20%.
+= Add one fact | k=1
+"Missed two payments." The prediction rises by 34. That is its share.
+= And another | k=2
+High use of credit adds 17.
+= Something in your favour | k=3
+Nine years in the same job takes 14 away.
+= They add up | k=4
+20 + 34 + 17 − 14 + 5 = **62**. Nothing is left over. That is what makes it fair.
+= Your turn | free
+Which reason would you try to change first? Careful: the next box is about that question.
+! SHAP explains **the model, not the world**. "Same job for 9 years lowers the risk" does not mean that staying longer will save you. And if two columns carry the same information, the credit is split between them in a way that says nothing about causes. Never give it as advice.
+$
+**Shapley value:** average, over all orders in which facts can arrive, of the change that fact $i$ makes:
+
+$$
+\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!\,(|F| - |S| - 1)!}{|F|!}\,\bigl[f(S \cup \{i\}) - f(S)\bigr]
+$$
+
+| Tool | Answers | Watch out |
+|---|---|---|
+| Coefficients | How much per unit | Scale, correlated columns |
+| Permutation importance | How much worse without it? | Correlated columns hide each other |
+| Partial dependence | What shape is the effect? | Invents impossible combinations |
+| SHAP | Why this prediction? | Slow in general, exact and fast for trees |
+| Counterfactual | What would change the answer? | Must be something you can change |
+
+- Gain importance in trees favours columns with many values. Do not trust it alone.
+* Global: About the model as a whole.
+* Local: About a single prediction.
+* Counterfactual: The smallest change that flips the decision.
++ Shapley values split a prediction into fair shares that add up.
++ Explanations describe the model, not causes in the world.
++ Correlated columns share or steal credit.
+? What does a SHAP value mean? || How much this feature moved this prediction away from the average prediction, averaged over all orders in which features could be revealed.
+? Why can permutation importance be misleading? || If two columns carry the same information, shuffling one hurts little because the other stands in, so both look unimportant.
+F Take one prediction and the average prediction
+F Reveal the facts one by one in a random order
+F Note how much each one changes the prediction
+F? Enough random orders? | No: go back to step 2
+F Average the changes for each fact
+F Check that they add up to prediction − average
+```python
+import numpy as np
+from itertools import permutations
+
+background = np.random.default_rng(0).normal(size=(500, 3))
+f = lambda X: 2 * X[:, 0] + X[:, 1] * X[:, 2]              # an interaction, and one main effect
+
+def shapley(x):
+    phi = np.zeros(3); orders = list(permutations(range(3)))
+    for order in orders:
+        X = background.copy(); before = f(X).mean()
+        for i in order:
+            X[:, i] = x[i]; now = f(X).mean()
+            phi[i] += now - before; before = now
+    return phi / len(orders)
+
+x = np.array([1.0, 2.0, 3.0])
+phi = shapley(x)
+print("shares:", phi.round(2), "| sum", phi.sum().round(2))
+print("prediction − average:", (f(x[None])[0] - f(background).mean()).round(2))
+```
+T Case
+A bank must tell every refused customer the **main reason**. The data scientist sends the largest SHAP value. Two customers complain: one was told "**your age**", the other "**number of recent enquiries**", although he has only one.
+
+What is wrong legally, technically, and for the customer? What do you do instead?
+h May age be used at all here? What if you remove it?
+h What does the SHAP value compare the customer with?
+h What would a customer want to know?
+a **Legal:** age may be protected or restricted in lending. Removing the column is not enough, because years of credit history stand in for it. You must test the *results* for groups, not only the list of inputs.
+
+**Technical:** SHAP compares with an average person. "One enquiry" may be above the average of 0.4, so it gets a positive share although it is harmless. And it is split between correlated columns, so the true reason, such as three loans, may appear in small pieces.
+
+**For the customer:** he asks "what must I change?". That is a **counterfactual**: "with card use below 50% you would have been accepted".
+
+**Do:** compare refused customers with those *just accepted*, not with the average. Group related columns into one reason. List only reasons people can act on. Test reasons by changing the value and running the model again.
+
+**What a strong candidate adds:** for a decision like this, consider a model that is readable by design, such as a scorecard or a boosted model with monotone constraints. The loss in AUC is often below 0.01, and the reason is then exact, not an estimate.

@@ -1,0 +1,139 @@
+---
+title: "State space"
+ask: "What must you know about a broom to predict it?"
+summary: "Two numbers: how far it leans and how fast. Put them on a map, and every future is a path."
+date: 2026-12-23
+remember:
+  - "The state is the least you need to know to predict what comes."
+  - "Feedback changes A into A − BK."
+  - "Check controllability and observability first."
+example: "Without help a broom has the eigenvalues +3.2 and −3.2. Feedback moves both to the left."
+source: "Åström and Murray, Feedback Systems (free online). Kálmán's papers around 1960 founded this view."
+questions:
+  - q: "When do you use state space instead of a transfer function?"
+    a: "With several inputs and outputs, with inner states you care about, for time-varying or nonlinear systems, and for modern methods such as LQR, Kalman filters and MPC."
+  - q: "What does \"not controllable\" mean in practice?"
+    a: "Some combination of states cannot be influenced by the inputs. If that part is unstable, no controller can help, and you need another actuator."
+tough:
+  - kind: Why
+    q: "A broom leans by 0.6 radians and stands still. Your controller has perfect eigenvalues, but the motor can push with **at most 5**. The broom follows $\\ddot\\theta = 10\\theta + u$.\n\nWhy does it fall, whatever $K$ you choose? From which lean can it still be saved?"
+    hints:
+      - "What is the acceleration at $\\theta = 0.6$ with the strongest push?"
+      - "If it starts at rest, the push must beat the fall."
+      - "If it also moves, look along the unstable direction: $\\theta + \\dot\\theta/\\sqrt{10}$."
+    a: "At 0.6 the broom falls with $10 \\times 0.6 = 6$. The motor gives at most 5. So the net acceleration is +1, the lean grows, and it only gets worse. **No $K$ can produce force that the motor does not have.**\n\nFrom rest it can be saved only if $10\\,\\theta < 5$: up to **0.5 radians**. With speed the condition is $\\lvert\\theta + \\dot\\theta/\\sqrt{10}\\rvert < 0.5$.\n\n**What a strong candidate adds:** \"eigenvalues in the left half-plane\" is a statement about a motor without limits. For an unstable system with limits there is a **safe region**, and beyond it nothing helps. So compute this region, keep a distance from it, and size the motor by the worst push you expect. MPC can take the limit into account in advance, but it cannot enlarge the region either."
+---
+
+<Story fig="control/balance">
+
+<Step do={{"a": 0, "b": 0}}>
+
+### Nobody holds it
+
+Each point of the map is one situation. Nearly all paths run **away** from the middle. It falls.
+
+</Step>
+
+<Step do={{"a": 20, "b": 0, "ms": 1500}}>
+
+### Push against the lean
+
+Now it goes round and round. It never falls and never rests.
+
+</Step>
+
+<Step do={{"a": 20, "b": 3, "ms": 1500}}>
+
+### Also against the speed
+
+It spirals into the middle.
+
+</Step>
+
+<Step do={{"a": 20, "b": 8, "ms": 1500}}>
+
+### More of that
+
+It glides in without swinging.
+
+</Step>
+
+<Step do={{"free": 1}}>
+
+### Your turn
+
+Which is the smallest push against the lean that saves it?
+
+</Step>
+
+</Story>
+
+<Below>
+
+<Insight>
+
+We did not change the broom. We changed the **map**. Feedback $u = -Kx$ turns the matrix $A$ into $A - BK$, and with it all paths. If the system is controllable, you may put the eigenvalues **wherever you like**. Only the motor sets a limit.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\dot x = Ax + Bu, \qquad y = Cx, \qquad u = -Kx \;\Rightarrow\; \dot x = (A - BK)\,x
+$$
+
+For the broom: $A = \begin{pmatrix} 0 & 1 \\ 10 & 0 \end{pmatrix}, \quad B = \begin{pmatrix} 0 \\ 1 \end{pmatrix}$
+
+- **Stable** if all eigenvalues of $A - BK$ have a negative real part.
+- **Controllable** if $[B, AB, A^2B, \dots]$ has full rank: the motor reaches everything.
+- **Observable** if $[C; CA; CA^2; \dots]$ has full rank: the sensors reveal everything.
+- **In steps:** $x_{k+1} = e^{A\Delta t}x_k + \dots$ Stable if all $\lvert\lambda\rvert < 1$.
+- **Observer:** a copy of the model, corrected by the measurement. Design it separately from $K$ (separation principle).
+
+</Tools>
+
+<Terms>
+
+<Note term="State">The least you must know to predict the future.</Note>
+<Note term="Pole placement">Choosing K so that the eigenvalues are where you want.</Note>
+<Note term="Observer">Estimates the parts of the state you cannot measure.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Choose the state: what do you need to know to predict?", "Write ẋ = Ax + Bu, linearise around the resting point if needed", "?Is it controllable? | No: move or add an actuator", "Choose eigenvalues: fast enough, but not faster than the motor allows", "Solve for K", "?Can you measure all states? | No: add an observer or a Kalman filter", "Test with limits, delay and a wrong mass"]}>
+
+```python
+import numpy as np
+from scipy.signal import place_poles
+
+A = np.array([[0, 1], [10, 0]]); B = np.array([[0], [1]])
+print("free:", np.linalg.eigvals(A).round(2))
+print("controllable:", np.linalg.matrix_rank(np.hstack([B, A @ B])) == 2)
+
+K = place_poles(A, B, [-2, -4]).gain_matrix
+print("K =", K.round(2), "->", np.sort(np.linalg.eigvals(A - B @ K)).round(2))
+
+def falls(K, limit, dt=0.001):
+    x = np.array([0.6, 0.0])
+    for _ in range(5000):
+        u = np.clip(-K @ x, -limit, limit)
+        x = x + dt * (A @ x + B @ u)
+        if abs(x[0]) > 1.5: return "falls"
+    return "stands"
+for limit in (20, 7, 5): print(f"motor limit {limit}:", falls(K, limit))
+```
+
+```text
+free: [ 3.16+0.j -3.16+0.j]
+controllable: True
+K = [[18.  6.]] -> [-4.+0.j -2.+0.j]
+motor limit 20: stands
+motor limit 7: stands
+motor limit 5: falls
+```
+
+</Recipe>

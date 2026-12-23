@@ -13,6 +13,14 @@ questions:
     a: The model is trained or tested with information that would not have been available when the forecast was made. Results look excellent in testing and fall apart in real use.
   - q: Why shouldn't you use a random train/test split on time series?
     a: Neighbouring points are similar, so a random split puts near-copies of the test points in the training set. Train on the past and test on a later period, ideally several times with a moving cut-off.
+tough:
+  - kind: Case
+    q: "You predict which customers will **cancel next month**. AUC 0.97. The strongest column is `days_since_last_login`, followed by `number_of_support_calls`. The table comes from the warehouse, where each customer has one row with today's values.\n\nIn production the AUC is 0.68. Explain it. How do you build the table properly?"
+    hints:
+      - "When was `days_since_last_login` computed for someone who left in March?"
+      - "Do customers who have left still log in?"
+      - "What would you have known on 28 February?"
+    a: "The columns were computed **today**. Someone who cancelled in March has not logged in since. So for him the value is 200 days, *because* he left. The model learned: \"long gone = has cancelled\". That is the result itself, in disguise. The support calls include the call in which he cancelled.\n\nIn production all customers are still there, and the magic column says little.\n\n**Properly:**\n1. Choose cut-off dates: 31 January, 28 February, ...\n2. For each customer and date compute all inputs **only from events before it**. Use the time when the data *arrived*, not when it happened.\n3. Label: cancelled in the 30 days *after* it. Leave a few days between, if the campaign needs time.\n4. Train on older dates, test on the newest.\n\n**What a strong candidate adds:** a warehouse that overwrites values has lost the past. So store changes with a time stamp from today on. Quick test for leakage: train with one column alone. If a single one reaches an AUC of 0.95, ask who fills it in, and when. And even 0.68 may be worth money: check how many of the top 5% really leave."
 ---
 
 You build a model to forecast a daily **price**. To test it, you hide some days and see how well it fills them in. Which days should you hide?
@@ -44,3 +52,68 @@ Information from the future slipped into training. That is leakage. For every in
 **Rolling test:** train up to day 60 and test on 61 to 70. Then train up to 70 and test on 71 to 80, and so on. Average the errors.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+If the result is too good to be true, it is. Leakage means: during training the model saw something it **will not have when it matters**. It is the most common reason why a brilliant model fails on its first day, and no metric will warn you.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Where it hides**
+
+- **Time:** averages that include the future, a random split of a series.
+- **Preparation:** scaling, filling gaps or choosing columns before the split.
+- **Groups:** the same patient, machine or photo series on both sides.
+- **Consequences as inputs:** "medicine given" to predict the illness.
+- **Duplicates** between training and test.
+
+**One question for every column:** at the moment of the prediction, would I have this value, *in this version*?
+
+</Tools>
+
+<Terms>
+
+<Note term="Target encoding">Replacing a category by its average result. Leaks if done carelessly.</Note>
+<Note term="Point-in-time">The data as they were known at that moment.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["For each column ask: is this known at the moment of the prediction?", "Split first, then compute averages, scaling and features on the training part only", "?Does time matter? | Yes: train on the past, test on the future", "?Several rows per person or machine? | Yes: keep each one entirely on one side", "?Is the score too good to be true? | Yes: look at the strongest feature first"]}>
+
+```python
+import numpy as np
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.model_selection import cross_val_score, KFold, TimeSeriesSplit
+
+rng = np.random.default_rng(0)
+days = np.arange(600)[:, None]
+load = 50 + np.cumsum(rng.normal(0, 1, 600))                  # drifts slowly, like many real series
+model = KNeighborsRegressor(2)
+score = lambda cv: -cross_val_score(model, days, load, cv=cv, scoring="neg_mean_absolute_error").mean()
+print(f"random split: error {score(KFold(5, shuffle=True, random_state=0)):.1f}")
+print(f"past to future: error {score(TimeSeriesSplit(5)):.1f}")
+
+X, y = rng.normal(size=(100, 5000)), rng.integers(0, 2, 100)   # pure noise
+from sklearn.linear_model import LogisticRegression; from sklearn.pipeline import make_pipeline
+from sklearn.feature_selection import SelectKBest
+best = SelectKBest(k=20).fit_transform(X, y)
+print(f"noise, columns chosen before the split: {cross_val_score(LogisticRegression(), best, y).mean():.0%} right")
+print(f"noise, chosen inside each fold: {cross_val_score(make_pipeline(SelectKBest(k=20), LogisticRegression()), X, y).mean():.0%} right")
+```
+
+```text
+random split: error 0.7
+past to future: error 3.8
+noise, columns chosen before the split: 93% right
+noise, chosen inside each fold: 47% right
+```
+
+</Recipe>

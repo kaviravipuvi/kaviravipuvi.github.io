@@ -15,6 +15,14 @@ questions:
     a: It takes a weighted sum of its inputs, adds a bias and passes the result through a nonlinear function. In two dimensions, each one draws a soft line, and later layers combine those lines into shapes.
   - q: Why can the same network train well one time and get stuck another time?
     a: The weights start at random values and training only goes downhill from there. A poor start can lead to a poor solution. More neurons or a few restarts usually help.
+tough:
+  - kind: Why
+    q: "You start **all weights with the same number**, 0.5. The network has 100 hidden neurons. After a long training it is no better than one with a single hidden neuron.\n\nWhy? And what happens if you start with zeros everywhere? Is any part of the network allowed to start at zero?"
+    hints:
+      - "Compare the inputs, the outputs and the gradients of two hidden neurons."
+      - "If they are equal now, what are they after one step?"
+      - "With zeros and tanh: what are the hidden values, and what is passed back?"
+    a: "All 100 neurons compute the same, get the same gradient and make the same step. **They stay twins for ever.** 100 copies of one neuron are one neuron. Randomness must break the symmetry.\n\n**All zero with tanh:** the hidden values are 0, so the output weights get no gradient. The output weights are 0, so nothing is passed back to the first layer. Only the last bias learns. The network ends as a constant: the average.\n\n**Zero is fine** for all biases, and for the *last* layer alone: then the first step gives it different values, since the hidden neurons already differ. It even helps, as the first predictions are not absurd. LoRA uses exactly that: one matrix random, the other zero.\n\n**What a strong candidate adds:** the size matters too, not only being different. Too small and the signal dies over the layers, too large and it explodes: choose a variance of $2/n$ for ReLU."
 ---
 
 This is **XOR**, the puzzle that stalled neural networks for years. Opposite corners have the same colour. In 1969, Minsky and Papert showed that a single layer of neurons can never separate them. Try it.
@@ -56,3 +64,63 @@ $$
 which is just one layer again.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+Each hidden neuron draws **one line**. The next layer combines these lines into shapes, the next one shapes into things. Nobody tells it which lines. The only instruction is "a bit less wrong, please", a million times.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **One layer:** $h = \phi(Wx + b)$. **Weights:** in × out, plus out.
+- **Output:** sigmoid for yes/no, softmax for one of many, nothing for a number.
+- **Loss:** cross-entropy for classes, squared error for numbers.
+- **Universal approximation:** one wide layer *can* represent anything. It does not say that training finds it, or how wide.
+- **Depth:** folds space again and again, so the number of pieces can grow exponentially with depth.
+
+</Tools>
+
+<Terms>
+
+<Note term="Epoch">Once through all the data.</Note>
+<Note term="Bias (of a neuron)">Moves its line away from the origin.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Forward: multiply by the weights, add the bias, bend, layer by layer", "Compare with the truth: the loss", "Backward: work out how each weight changes the loss", "Move every weight a small step downhill", "?Does the loss on unseen data still fall? | Yes: go back to step 1"]}>
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1.0]]); y = np.array([[0], [1], [1], [0.0]])     # XOR
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+def train(hidden, steps=5000, lr=0.5):
+    if hidden == 0:
+        w, b = np.zeros((2, 1)), 0.0
+        for _ in range(steps): e = sig(X @ w + b) - y; w -= lr * X.T @ e; b -= lr * e.sum()
+        return sig(X @ w + b)
+    W, b, V, c = rng.normal(size=(2, hidden)), np.zeros(hidden), rng.normal(size=(hidden, 1)), 0.0
+    for _ in range(steps):
+        h = np.tanh(X @ W + b); p = sig(h @ V + c)          # forward
+        e = p - y; back = e @ V.T * (1 - h**2)              # backward
+        V -= lr * h.T @ e; c -= lr * e.sum(); W -= lr * X.T @ back; b -= lr * back.sum(0)
+    return p
+print("one neuron:       ", train(0).ravel().round(2))
+print("4 hidden neurons: ", train(4).ravel().round(2), "  wanted: [0 1 1 0]")
+```
+
+```text
+one neuron:        [0.5 0.5 0.5 0.5]
+4 hidden neurons:  [0. 1. 1. 0.]   wanted: [0 1 1 0]
+```
+
+</Recipe>

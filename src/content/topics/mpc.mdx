@@ -17,6 +17,14 @@ questions:
     a: The controller cannot see costs or limits that lie beyond it, so it acts short-sightedly. Too long a horizon costs more computing time and relies on less certain forecasts.
   - q: When would you choose MPC over PID, or over reinforcement learning?
     a: Choose MPC over PID when there are limits, several inputs or useful forecasts. Choose MPC over reinforcement learning when you have a decent model and need clear limits. Reinforcement learning suits cases where a model is hard to write but simulation is cheap.
+tough:
+  - kind: Why
+    q: "An MPC runs a home battery with a horizon of **24 hours**. The bill is good, but in the *plan* the battery is always empty at the end of the 24 hours. With a horizon of 6 hours it even empties the battery every evening in reality, and pays dearly the next morning.\n\nWhy does it do that? Give two cures, and say how you would choose the number in one of them."
+    hints:
+      - "What is energy worth *after* the last hour, in this calculation?"
+      - "With 24 hours: does the empty end of the plan ever happen?"
+      - "Put a price on what is left."
+    a: "For the optimiser the world **ends** after the horizon. Energy left over then is worth nothing, so it sells it.\n\nWith 24 hours this hardly matters: only the first hour is carried out, and by the time the \"end\" arrives, a new plan has long replaced it. With 6 hours the end is so near that it changes *today's* decision.\n\n**Cures:**\n1. **Final value:** $-V \\times$ (energy at the end). Choose $V$ = the average price at which you would otherwise buy that energy later, for example the mean of tomorrow's morning peak times the efficiency. Or learn it from history: simulate with perfect forecasts and see what a stored kWh earned on average.\n2. **Final condition:** the battery must end at least as full as it started, or at 50%. Simple, a bit rigid.\n3. A longer horizon, with coarser steps further out.\n\n**What a strong candidate adds:** the exact final value is the *value function* of the endless problem, the same thing that reinforcement learning learns. So a good combination: a short horizon with the exact model and limits, plus a learned value at the end. That is how AlphaZero plays chess, too."
 ---
 
 The same room as in the Q-learning lesson. Electricity costs three times more from 17:00 to 21:00. This controller does not learn from practice. It has a **model** of the room, and uses it to plan ahead, like a chess player.
@@ -59,3 +67,68 @@ then apply only $u_0$, measure again and repeat. $H$ is the **horizon**, how far
 | Cost in this room | 40 | 20 | 20 |
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+A chess player thinks ten moves ahead, makes **one**, looks at the board and thinks again. That is all of MPC. The plan is always wrong. What makes it work is that it is thrown away every hour.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+\min_{u_0 \dots u_{N-1}} \sum_{k=0}^{N-1} \ell(x_k, u_k) + V_f(x_N) \quad \text{with } x_{k+1} = f(x_k, u_k),\; x \in X,\; u \in U
+$$
+
+- **Linear model, quadratic cost:** a quadratic program, solved in milliseconds.
+- **Horizon:** longer than the slowest effect that matters.
+- **Soft limits:** allow a violation at a high price, otherwise there may be no solution at all.
+- **Final cost** $V_f$: what the state at the end is worth.
+- **Without limits** and with the right final cost it is LQR.
+
+</Tools>
+
+<Terms>
+
+<Note term="Receding horizon">The window moves along with you.</Note>
+<Note term="Terminal cost">The value of everything after the horizon.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Measure the state", "Get forecasts: price, weather, people", "Find the best plan for the next N hours, within all limits", "Do only the first step", "Wait one step and go back to step 1"]}>
+
+```python
+import numpy as np
+from scipy.optimize import linprog
+
+price = np.array([1, 1, 1, 1, 1, 6, 6, 6, 6, 1, 1, 1.])
+out, leak, power, warm = 32, 0.1, 4, 26                        # outside °C, loss per hour, °C per hour at full power, limit
+
+def plan(T, h, N):                                             # u in 0..1: how hard to cool in each hour
+    p = price[h:h + N]; n = len(p); a = 1 - leak
+    M = np.array([[-power * a ** (i - j) if j <= i else 0 for j in range(n)] for i in range(n)])
+    free = np.array([a ** (i + 1) * T + out * (1 - a ** (i + 1)) for i in range(n)])
+    r = linprog(np.r_[p, np.full(n, 100)], np.block([[M, -np.eye(n)], [-M, np.zeros((n, n))]]),
+                np.r_[warm - free, free - 20], bounds=[(0, 1)] * n + [(0, None)] * n)   # never below 20 °C
+    return r.x[0]
+
+for N in (1, 3, 8):
+    T, bill, temps = 25.0, 0, []
+    for h in range(12):
+        u = plan(T, h, N); bill += u * price[h]; T += leak * (out - T) - power * u; temps.append(round(T))
+    print(f"sees {N} hours: pays {bill:.1f}, temperatures {temps}")
+```
+
+```text
+sees 1 hours: pays 4.6, temperatures [26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26]
+sees 3 hours: pays 3.1, temperatures [26, 26, 26, 26, 25, 25, 26, 26, 26, 26, 26, 26]
+sees 8 hours: pays 1.8, temperatures [26, 26, 26, 26, 23, 24, 25, 25, 26, 26, 26, 26]
+```
+
+</Recipe>

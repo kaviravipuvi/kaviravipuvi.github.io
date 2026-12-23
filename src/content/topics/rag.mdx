@@ -17,6 +17,14 @@ questions:
     a: "Test the two parts separately. For retrieval: is the right passage in the top k? For generation: is the answer supported by the retrieved text, and does it answer the question?"
   - q: "Why does chunk size matter?"
     a: "Chunks that are too large mix topics and waste space in the prompt. Chunks that are too small lose the context needed to understand them. Overlap between chunks helps."
+tough:
+  - kind: Maths
+    q: "Your bot finds the right passage in **80%** of cases. With it, 95% of the answers are right, without it 10%.\n\nHow good is the bot? You have money for one improvement: a perfect reader (100% with the right passage), or a search that finds 95%. Which one? How do you find out where your own bot stands?"
+    hints:
+      - "Add up the two cases."
+      - "Change one number at a time."
+      - "How can you test the reader without the search?"
+    a: "Now: $0.8 \\times 0.95 + 0.2 \\times 0.10 =$ **78%**.\n\nPerfect reader: $0.8 + 0.02 =$ **82%**. Better search: $0.95 \\times 0.95 + 0.05 \\times 0.10 =$ **90.75%**.\n\nThe search, clearly. Yet most teams change the language model first, because that is one line of code.\n\n**Find out:** take 200 real questions and note the right passage for each. Then measure (1) how often the search finds it, (2) how good the answers are if you hand over the **right passage by hand**. If (2) is excellent, the reader is not your problem.\n\n**What a strong candidate adds:** the 10% \"right without a passage\" are dangerous: the model answered from memory, and nobody can check it. Better to have it say \"not found\". So look at a third number: when the passage is missing, how often does it *refuse*? And questions that need several documents (\"which contracts expire this year?\") are not a search problem at all. Those need a table and a query."
 ---
 
 A new employee asks the company chatbot: *how many days of paternity leave do I get?* The model has read half the internet, but **never your company's policy**. What will it say?
@@ -50,3 +58,75 @@ Real embeddings have hundreds or thousands of dimensions. The two here are only 
 Long documents are first cut into **chunks** of a few hundred words, so that the right paragraph can be found, not just the right file.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+Do not teach the model your handbook. **Open it at the right page** and let it read. Then the answer can be checked, corrected and updated without any training. But everything stands or falls with the page: a brilliant reader with the wrong page gives a brilliant wrong answer.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+**Parts to tune, in this order**
+
+1. **Cutting:** by headings, 200 to 500 tokens, with the title of the document in every piece.
+2. **Search:** words (BM25) and meaning (vectors), merged.
+3. **Re-rank** the best 50 with a cross-encoder.
+4. **Prompt:** only from these passages, with source, otherwise "I do not know".
+
+**Measure separately**
+
+- **Search:** is the right passage among the top 5? (recall@5)
+- **Answer:** supported by the passages? Does it answer the question?
+
+</Tools>
+
+<Terms>
+
+<Note term="Chunk">One passage that is stored and fetched.</Note>
+<Note term="Grounded">Every claim stands in a passage.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Cut the documents into passages", "Turn each passage into a vector and store it", "Question comes in: turn it into a vector too", "Fetch the closest passages, by words and by meaning", "?Is anything close enough? | No: say \"I do not know\"", "Put passages and question into the prompt: \"answer only from this, with the source\"", "Check that the answer is supported by the passages"]}>
+
+```python
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+docs = {"Leave 4.2": "Parental leave: each parent may take 20 days of paid leave within the first year.",
+        "Leave 2.1": "Annual leave is 24 days. Unused days expire at the end of March.",
+        "Travel 1.3": "Flights under 4 hours are booked in economy class.",
+        "IT 7.0": "Passwords must have 12 characters and are changed once a year."}
+vec = TfidfVectorizer(stop_words="english").fit(docs.values())
+store = vec.transform(docs.values()).toarray()
+
+def search(question, k=2, floor=0.15):
+    s = store @ vec.transform([question]).toarray()[0]
+    return [(list(docs)[i], round(float(s[i]), 2)) for i in np.argsort(-s)[:k] if s[i] > floor]
+
+for q in ("How much parental leave do I get?", "Can I bring my dog to the office?"):
+    hits = search(q)
+    print(q, "->", hits or "nothing found, so answer: I do not know")
+hits = search("How much parental leave do I get?")
+print("\nPrompt:\nAnswer only from these passages and name the section.")
+for name, _ in hits: print(f"[{name}] {docs[name]}")
+```
+
+```text
+How much parental leave do I get? -> [('Leave 4.2', 0.63), ('Leave 2.1', 0.16)]
+Can I bring my dog to the office? -> nothing found, so answer: I do not know
+
+Prompt:
+Answer only from these passages and name the section.
+[Leave 4.2] Parental leave: each parent may take 20 days of paid leave within the first year.
+[Leave 2.1] Annual leave is 24 days. Unused days expire at the end of March.
+```
+
+</Recipe>

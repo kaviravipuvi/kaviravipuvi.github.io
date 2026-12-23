@@ -13,6 +13,14 @@ questions:
     a: Power offers are ranked from cheapest to most expensive marginal cost. Plants are accepted in that order until demand is met, and the last accepted offer sets the price for everyone.
   - q: Why can electricity prices go negative?
     a: Supply is higher than demand and some generators would rather pay to keep running than stop, because shutting down and restarting is costly or because they earn support payments for each unit they produce.
+tough:
+  - kind: Case
+    q: "Demand 60 GW, wind and sun 30. **One company** owns all the coal (20 GW at €70) and all the gas (25 GW at €100). Small backup plants (15 GW at €180) belong to others.\n\nWhat does it earn per hour if it bids honestly? One engineer reports 20 GW of the gas \"under repair\". What does it earn now? How would an authority find out?"
+    hints:
+      - "Honestly: who is last, and what is the price?"
+      - "With only 5 GW of gas: what is missing?"
+      - "Add up coal and gas."
+    a: "**Honest:** coal 20 and gas 10 run. Price €100. Coal earns $20 \\times 30 =$ €0.6 million an hour, gas nothing.\n\n**With the \"repair\":** 5 GW of gas, so 5 GW of backup are needed. Price **€180**. Coal: $20 \\times 110 = 2.2$. Gas: $5 \\times 80 = 0.4$. Together **€2.6 million**. It earns more than four times as much by *selling less*. All consumers together pay €4.8 million more, every hour.\n\nIt is called **withholding** and it is forbidden (in the EU by REMIT).\n\n**Finding out:** compare \"repairs\" with prices: do they happen more often when the backup is close to setting the price? Do the plants of owners with much coal fail more often than others of the same age? Do bids lie above the known cost? Would the company lose money without its other plants?\n\n**What a strong candidate adds:** a test before anything happens: a company is **pivotal** if demand cannot be met without it. Here: without its 45 GW only 45 are left, so it can dictate the price. Cures: more competitors, more lines to the neighbours, batteries, flexible demand, and long-term contracts. Whoever has already sold his power at a fixed price gains nothing from a high spot price."
 ---
 
 It is one hour of the day, and the country needs **60 GW**. Wind and solar can give 30. The rest must come from coal, gas and small backup plants, each with its own cost. Who runs, and what is the price?
@@ -44,3 +52,58 @@ Here $30 + 20 = 50 < 60$, and $30 + 20 + 25 = 75 \ge 60$, so gas is the marginal
 A cheap plant earns the difference between the price and its own cost. That margin pays for building it.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+Everyone gets the price of the **last** plant needed. That looks unfair, and it is what makes the system work: whoever is cheap earns, so cheap plants get built. Wind bids zero, and still does not work for nothing.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Price** = running cost of the last plant needed (fuel + CO₂), not the full cost.
+- **Above the cost:** (price − own cost) × amount. It pays for building the plant.
+- **Residual demand** = demand − wind − sun. It decides which plant comes last.
+- **Merit-order effect:** each extra GW of wind lowers the price for *all*.
+- **CO₂ price** can turn the order of coal and gas round.
+- **Negative prices:** stopping costs more than paying for a few hours.
+
+</Tools>
+
+<Terms>
+
+<Note term="Marginal cost">The cost of one more unit.</Note>
+<Note term="Inframarginal rent">What a plant earns above its running cost.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Collect all offers: amount and cost", "Sort them from cheapest to dearest", "Accept them in this order", "?Is demand covered? | No: take the next one", "The last accepted offer sets the price for all"]}>
+
+```python
+def clear(demand, offers):
+    left, price, runs = demand, 0, {}
+    for name, amount, cost in sorted(offers, key=lambda o: o[2]):
+        if left <= 0: break
+        runs[name] = min(amount, left); left -= runs[name]; price = cost
+    return price, runs
+
+plants = lambda wind: [("wind and solar", wind, 0), ("coal", 20, 70), ("gas", 25, 100), ("backup", 15, 180)]
+for wind in (30, 45, 65):
+    price, runs = clear(60, plants(wind))
+    profit = {n: runs[n] * (price - c) for n, _, c in plants(wind) if n in runs}
+    print(f"wind {wind} GW: price €{price}, running {runs}, earns above its cost {profit}")
+```
+
+```text
+wind 30 GW: price €100, running {'wind and solar': 30, 'coal': 20, 'gas': 10}, earns above its cost {'wind and solar': 3000, 'coal': 600, 'gas': 0}
+wind 45 GW: price €70, running {'wind and solar': 45, 'coal': 15}, earns above its cost {'wind and solar': 3150, 'coal': 0}
+wind 65 GW: price €0, running {'wind and solar': 60}, earns above its cost {'wind and solar': 0}
+```
+
+</Recipe>

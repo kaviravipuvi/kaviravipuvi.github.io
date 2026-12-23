@@ -48,8 +48,8 @@ export const tree: Group[] = [
       { id: 'production', title: 'Machine learning in production', summary: 'From a notebook to something people rely on.', items: ['ml-system-design', 'drift-and-monitoring', 'distributed-training'] },
     ],
   },
-  { id: 'control', title: 'Control engineering', summary: 'Keeping a real system where you want it, while the world pushes back.', items: ['pid', 'mpc', '~Transfer functions', '~State space', '~Kalman filter', '~LQR'] },
-  { id: 'energy', title: 'Energy markets', summary: 'How electricity is priced, traded and balanced.', items: ['merit-order', '~Day-ahead and intraday trading', '~Balancing the grid'] },
+  { id: 'control', title: 'Control engineering', summary: 'Keeping a real system where you want it, while the world pushes back.', items: ['pid', 'mpc', 'transfer-functions', 'state-space', 'kalman-filter', 'lqr'] },
+  { id: 'energy', title: 'Energy markets', summary: 'How electricity is priced, traded and balanced.', items: ['merit-order', 'day-ahead-trading', 'balancing-the-grid'] },
   { id: 'finance', title: 'Banking and finance', summary: 'Money, risk and time.', items: [
     { id: 'markets', title: 'Markets and money', summary: 'Who trades, what they trade, and where money comes from.', items: ['financial-markets', 'bond-prices', 'yield-curve', 'forwards-and-futures', 'options', 'money-creation', 'bank-runs'] },
     { id: 'pricing', title: 'Pricing with mathematics', summary: 'What a contract is worth, without knowing the future.', items: ['risk-neutral-pricing', 'brownian-motion', 'ito-calculus', 'black-scholes', 'hedging-and-greeks', 'interest-rate-models'] },

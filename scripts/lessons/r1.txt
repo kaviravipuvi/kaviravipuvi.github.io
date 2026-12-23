@@ -1,0 +1,403 @@
+@@ equations
+F Write the equation as a·x² + b·x + c = 0
+F Work out the discriminant D = b² − 4ac
+F? Is D zero or more? | No: there is no real answer. Stop.
+F x = (−b ± √D) / 2a
+F Throw away answers that make no sense, such as a negative time
+```python
+import numpy as np
+
+def height(t):
+    return 1.5 + 12 * t - 4.9 * t**2
+
+roots = np.roots([-4.9, 12, 1.5])    # solves -4.9t² + 12t + 1.5 = 0
+land = roots[roots > 0][0]
+print(land.round(2))
+print(round(height(12 / 9.8), 1))
+```
+@@ logarithms
+F Start with the growth rate r, such as 0.07
+F You want (1 + r)ᵗ = 2
+F Take logs: t · ln(1 + r) = ln 2
+F t = ln 2 / ln(1 + r)
+```python
+import numpy as np
+
+def years_to_double(r):
+    return np.log(2) / np.log(1 + r)
+
+print(round(years_to_double(0.07), 1))
+
+# Logs save us from underflow
+p = np.full(1000, 0.01)
+print(np.prod(p))
+print(np.log(p).sum().round(1))
+```
+@@ vectors
+F Turn each thing into a list of numbers
+F Multiply matching numbers and add up: the dot product
+F Divide by both lengths: the cosine
+F Compare with every other item and sort
+F Return the top few
+```python
+import numpy as np
+
+films = {"asha": [5, 1], "ravi": [4, 2], "meera": [1, 5]}
+
+def cosine(a, b):
+    a, b = np.array(a), np.array(b)
+    return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+
+for name in ("ravi", "meera"):
+    print(name, cosine(films["asha"], films[name]).round(2))
+```
+@@ linear-systems
+F Write the numbers as rows, with the totals on the right
+F For each column, swap in the row with the largest number (the pivot)
+F Subtract multiples of the pivot row to make zeros below it
+F? Is every pivot different from zero? | No: there is no single answer. Stop.
+F Work out the last unknown, then go up row by row
+```python
+import numpy as np
+
+def solve(A, b):
+    M = np.column_stack([A, b]).astype(float)
+    n = len(b)
+    for i in range(n):
+        p = i + abs(M[i:, i]).argmax()       # best pivot
+        M[[i, p]] = M[[p, i]]
+        for j in range(i + 1, n):            # zeros below it
+            M[j] -= M[j, i] / M[i, i] * M[i]
+    x = np.zeros(n)
+    for i in reversed(range(n)):             # climb back up
+        x[i] = (M[i, -1] - M[i, i+1:n] @ x[i+1:]) / M[i, i]
+    return x
+
+A = [[3, 2, 1], [2, 3, 1], [1, 2, 3]]
+print(solve(A, [39, 34, 26]))
+print(np.linalg.solve(A, [39, 34, 26]))
+```
+@@ determinants
+F Reduce the matrix to a staircase, counting row swaps
+F Multiply the pivots
+F Flip the sign once for every swap
+F? Is the result zero? | Yes: no inverse. Count the pivots to get the rank.
+F Otherwise the matrix can be undone
+```python
+import numpy as np
+
+A = np.array([[2, 0], [1, 1]])
+print(round(np.linalg.det(A), 2))
+
+# All seven days plus an intercept: one column too many
+days = np.eye(7)[np.arange(70) % 7]
+X = np.column_stack([np.ones(70), days])
+print(X.shape[1], np.linalg.matrix_rank(X))
+```
+@@ projections
+F Put the inputs in a matrix X and the target in y
+F Work out XᵀX and Xᵀy
+F Solve XᵀX·w = Xᵀy
+F The prediction Xw is the closest reachable point
+F Check: the error is at a right angle to every column
+```python
+import numpy as np
+
+X = np.array([[1, 1], [1, 2], [1, 3], [1, 4]])   # intercept, x
+y = np.array([2, 3, 5, 6])
+
+w = np.linalg.solve(X.T @ X, X.T @ y)
+error = y - X @ w
+print(w.round(2))
+print(np.allclose(X.T @ error, 0))
+
+# In real work use this. It is more accurate.
+print(np.linalg.lstsq(X, y, rcond=None)[0].round(2))
+```
+@@ svd
+F Take any matrix A
+F Split it: A = U Σ Vᵀ, strongest layer first
+F Choose k, for example to keep 95% of the energy
+F Keep k columns of U, k values and k rows of Vᵀ
+F Multiply them back together
+```python
+import numpy as np
+
+y, x = np.mgrid[0:64, 0:64]
+photo = np.sin(x / 9) * np.cos(y / 7) + (x > y) * 0.6   # any grey picture
+
+U, s, Vt = np.linalg.svd(photo)
+
+def rebuild(k):
+    return U[:, :k] * s[:k] @ Vt[:k]
+
+for k in (1, 5, 20):
+    error = np.linalg.norm(photo - rebuild(k)) / np.linalg.norm(photo)
+    print(k, "layers,", k * 129, "numbers, error", error.round(3))
+```
+@@ chain-rule
+F Break the function into simple stages
+F Go forward: compute and store every stage
+F Go backward: start with a slope of 1 at the output
+F At each stage multiply by its own slope
+F? Do several paths meet here? | Yes: add their slopes
+```python
+def forward(x):
+    heating = 3 * x
+    cost = heating**2 / 2
+    return heating, cost
+
+def slope(x):
+    heating, _ = forward(x)
+    d_cost = heating        # slope of h²/2
+    d_heating = 3           # slope of 3x
+    return d_cost * d_heating
+
+print(slope(1.0))
+nudge = 1e-6
+print(round((forward(1 + nudge)[1] - forward(1)[1]) / nudge, 3))
+```
+@@ gradients
+F Start somewhere, with a step size η
+F Work out the gradient here
+F Move: w ← w − η · gradient
+F? Is the gradient nearly zero? | No: go back to step 2
+F Stop. You are at a flat point.
+```python
+import numpy as np
+
+def grad(w):                      # of (w1² + 8·w2²) / 2
+    return np.array([1, 8]) * w
+
+def descend(rate, steps=40):
+    w = np.array([-4.0, 1.6])
+    for _ in range(steps):
+        w = w - rate * grad(w)
+    return (w**2 * [1, 8]).sum() / 2
+
+print(descend(0.05).round(3))
+print(descend(0.22).round(3))
+print(descend(0.26) > 1000)
+print(descend(0.30) > 1000)
+```
+@@ integrals
+F Cut the range into n equal strips
+F Measure the height at the edges of each strip
+F Area of a strip = width × average height
+F Add them all
+F? Did the answer change a lot with twice as many strips? | Yes: use more
+```python
+import numpy as np
+
+def speed(t):
+    return 6 + 5 * np.sin(0.9 * t) + 0.6 * t
+
+def distance(n):
+    t = np.linspace(0, 8, n + 1)
+    return np.trapezoid(speed(t), t)
+
+for n in (4, 16, 64):
+    print(n, distance(n).round(2))
+```
+@@ taylor-series
+F Choose a point where you know the function and its derivatives
+F Term k = (derivative k) · hᵏ / k!
+F Add the terms, one by one
+F? Is the next term smaller than the error you accept? | No: add it too
+F Stop
+```python
+import math
+
+def sine(x, tolerance=1e-10):
+    term, total, k = x, 0.0, 1
+    while abs(term) > tolerance:
+        total += term
+        term *= -x * x / ((k + 1) * (k + 2))
+        k += 2
+    return total
+
+print(round(sine(1), 6), round(math.sin(1), 6))
+```
+@@ constrained-optimisation
+F Write the goal f and the limit g = c
+F Build L = f − λ(g − c)
+F Set every derivative of L to zero
+F Solve for the variables and λ
+F Read λ as the price of the limit
+```python
+from scipy.optimize import minimize
+
+def best_area(fence):
+    result = minimize(
+        lambda s: -s[0] * s[1],            # maximise area
+        x0=[fence / 8, fence / 5],
+        constraints={"type": "eq", "fun": lambda s: 2 * s[0] + 2 * s[1] - fence},
+    )
+    return -result.fun, result.x
+
+area, sides = best_area(40)
+print(round(area, 1), sides.round(1))
+print(round(best_area(41)[0] - area, 1))
+```
+@@ order-and-linearity
+F Find the highest derivative: that is the order
+F? Do y and its derivatives appear only to the power 1, and never multiplied together? | No: it is nonlinear
+F? Is it first order? | No: rewrite it as several first-order equations
+F Linear: use an integrating factor or eⁿᵗ. Nonlinear: try to separate it, or solve it by computer
+```python
+import sympy as sp
+
+t = sp.symbols("t")
+y = sp.Function("y")
+
+eq = sp.Eq(y(t).diff(t, 2) + y(t), 0)
+print(sp.ode_order(eq, y(t)))
+print(sp.dsolve(eq).rhs)
+
+blow_up = sp.Eq(y(t).diff(t), y(t)**2)
+print(sp.dsolve(blow_up, ics={y(0): 1}).rhs)
+```
+@@ first-order-odes
+F Write the rule y′ = f(t, y) and the starting value
+F? Can you put all y on one side and all t on the other? | No: go to step 4
+F Integrate both sides and use the start to find the constant. Done.
+F? Is it linear? | No: solve it by computer
+F Multiply by the integrating factor, integrate, divide
+```python
+import numpy as np
+from scipy.integrate import solve_ivp
+
+r, K, start = 0.55, 660, 10
+
+run = solve_ivp(lambda t, y: r * y * (1 - y / K), (0, 20), [start],
+                t_eval=[5, 10, 20], rtol=1e-8)
+formula = K / (1 + (K / start - 1) * np.exp(-r * run.t))
+print(run.y[0].round(0))
+print(formula.round(0))
+```
+@@ second-order-odes
+F Write m·y″ + c·y′ + k·y = 0
+F ω = √(k/m) and ζ = c / (2√(km))
+F? Is ζ below 1? | No: it creeps back with no swing
+F It swings at ω√(1 − ζ²) and shrinks like e^(−ζωt)
+```python
+import numpy as np
+from scipy.integrate import solve_ivp
+
+def bounce(zeta, w=3.0):
+    rule = lambda t, s: [s[1], -2 * zeta * w * s[1] - w**2 * s[0]]
+    t = np.linspace(0, 8, 4001)
+    y = solve_ivp(rule, (0, 8), [10, 0], t_eval=t, rtol=1e-8).y[0]
+    settled = t[np.where(abs(y) > 1)[0][-1]]     # last time beyond 1 cm
+    return round(settled, 1)
+
+for zeta in (0.15, 0.6, 1.0, 2.0):
+    print(zeta, bounce(zeta))
+```
+@@ coupled-odes
+F Find the balance points: set every rate to zero
+F Work out the Jacobian at each one
+F Find its eigenvalues
+F? Do all have a negative real part? | No: it is not stable, or it circles
+F Stable: small disturbances die away
+```python
+import numpy as np
+
+a, b, c, d = 0.55, 0.028, 0.84, 0.026
+hares, lynx = c / d, a / b
+print(round(hares, 1), round(lynx, 1))
+
+J = np.array([[a - b * lynx, -b * hares],
+              [d * lynx, d * hares - c]])
+values = np.linalg.eigvals(J)
+print(abs(values.real).max().round(6))
+print(round(2 * np.pi / abs(values.imag[0]), 1), "years per cycle")
+```
+@@ chaos
+F Start two copies with a tiny gap δ₀
+F Run both for a short time
+F Measure the gap and store ln(gap / δ₀)
+F Shrink the gap back to δ₀ and repeat
+F Average the logs: that is the Lyapunov exponent
+```python
+import numpy as np
+
+def step(s, dt=0.005):
+    f = lambda s: np.array([10 * (s[1] - s[0]),
+                            s[0] * (28 - s[2]) - s[1],
+                            s[0] * s[1] - 8 / 3 * s[2]])
+    a = f(s); b = f(s + dt/2 * a); c = f(s + dt/2 * b); d = f(s + dt * c)
+    return s + dt / 6 * (a + 2*b + 2*c + d)
+
+s = np.array([1.0, 1, 20])
+for _ in range(4000): s = step(s)            # reach the butterfly
+
+d0, logs = 1e-8, []
+other = s + [d0, 0, 0]
+for _ in range(60000):
+    s, other = step(s), step(other)
+    gap = np.linalg.norm(other - s)
+    logs.append(np.log(gap / d0))
+    other = s + (other - s) * d0 / gap
+print(round(np.mean(logs) / 0.005, 1))
+```
+@@ laplace-transform
+F Replace each derivative: y′ becomes sY − y(0)
+F Solve for Y with ordinary algebra
+F Find the poles: where the bottom is zero
+F? Are all poles on the left? | No: it does not settle
+F Split into simple fractions and turn each back into time
+```python
+import sympy as sp
+
+s, t = sp.symbols("s t", positive=True)
+
+Y = 6 / (s * (s + 2))                 # y' + 2y = 6, y(0) = 0
+print(sp.apart(Y))
+print(sp.inverse_laplace_transform(Y, s, t))
+
+print(sp.roots(s**2 + s + 9.25))
+```
+@@ numerical-solvers
+F Take one step of size h, twice: once roughly, once precisely
+F The difference estimates the error
+F? Is the error small enough? | No: shrink h and try again
+F Accept the step. Make h a little larger.
+F? Does h stay tiny although the solution is smooth? | Yes: it is stiff. Use an implicit solver.
+```python
+from scipy.integrate import solve_ivp
+
+def euler(h, y=1.0):
+    for _ in range(round(3 / h)):
+        y += h * (-4 * y)
+    return y
+
+print(abs(euler(0.1)) < 0.01)
+print(abs(euler(0.6)) > 5)
+
+stiff = lambda t, y: [-1000 * (y[0] - 1)]
+for method in ("RK45", "Radau"):
+    run = solve_ivp(stiff, (0, 5), [0], method=method)
+    print(method, "needs over 1000 steps:", len(run.t) > 1000)
+```
+@@ partial-differential-equations
+F Cut the rod into pieces and store one temperature each
+F Choose a time step below Δx² / 2α
+F For each inside point: compare it with the average of its two neighbours
+F Move it a little towards that average
+F Set the ends to their fixed values
+F? Is the end time reached? | No: go back to step 3
+```python
+import numpy as np
+
+n, alpha = 101, 1.0                    # 1 cm pieces, cm²/s
+dx = 1.0
+dt = 0.4 * dx**2 / alpha               # below the 0.5 limit
+u = np.zeros(n)
+u[35:66] = 100                         # hot middle
+
+for _ in range(round(200 / dt)):       # 200 seconds
+    u[1:-1] += alpha * dt / dx**2 * (u[2:] - 2 * u[1:-1] + u[:-2])
+
+print(u[50].round(0), u[10].round(1))
+```

@@ -1,0 +1,711 @@
+@@ activation-functions | Activation functions
+ask: Why bend the signal at all?
+sum: Without a bend, a hundred layers can do no more than one.
+fig: deep/bend
+ex: The steepest slope of a sigmoid is 0.25. After ten layers, one millionth of the gradient is left.
+= A soft switch | a=sigmoid,z=0,n=1
+The **sigmoid** squeezes any number into 0 to 1. The gold curve is its slope, at most 0.25.
+= Ten layers later | a=sigmoid,z=0,n=10
+Every layer multiplies the gradient by at most 0.25. After ten, nothing is left. The first layers **stop learning**.
+= A hard bend | a=ReLU,z=2,n=20
+**ReLU**: zero below, straight above. Its slope is 1, so the gradient passes through untouched. This helped make deep networks possible.
+= But it can die | a=ReLU,z=-2,n=1
+Below zero the slope is 0. A neuron stuck there never recovers.
+= Your turn | a=GELU,z=1,n=6,free
+**GELU** is a smooth ReLU. Transformers use it, or its cousin SiLU.
+! Two straight lines in a row are still **one straight line**: $W_2(W_1x) = (W_2W_1)x$. The bend between them is where all the power comes from. With enough bends, you can copy any continuous curve, like folding a stiff ruler into a circle.
+$
+| Function | Formula | Use |
+|---|---|---|
+| Sigmoid | $\frac{1}{1 + e^{-z}}$ | Output for yes/no, gates |
+| Tanh | $\frac{e^z - e^{-z}}{e^z + e^{-z}}$ | Inside LSTMs |
+| ReLU | $\max(0, z)$ | Safe default, CNNs |
+| Leaky ReLU | $\max(0.01z, z)$ | When neurons die |
+| GELU, SiLU | $z\,\Phi(z)$, $\;z\,\sigma(z)$ | Transformers |
+| Softmax | $e^{z_i}/\sum_j e^{z_j}$ | Output for several classes |
+
+- **Universal approximation:** one hidden layer is enough in theory. Depth needs far fewer neurons.
+- **SwiGLU:** one half of the layer decides how much of the other half passes. Common in language models.
+* Saturation: The flat part, where the slope is nearly zero.
+* Dead neuron: A ReLU that is always below zero.
+* Logit: The number before softmax or sigmoid.
++ Without nonlinearity, all layers collapse into one.
++ Sigmoids saturate and gradients vanish. ReLU passes them on.
++ Use softmax or sigmoid only at the output.
+? Why is ReLU better than sigmoid in hidden layers? || Its slope is 1 for positive inputs, so gradients do not shrink layer by layer. It is also cheap and gives sparse activity.
+? What do you do about dying ReLUs? || Lower the learning rate, start the weights properly (He), normalise, or use Leaky ReLU or GELU.
+F What kind of layer is it?
+F? Output layer? | No: ReLU, or GELU in a transformer
+F? Yes or no? | Yes: sigmoid
+F? One of many classes? | Yes: softmax
+F A number: no activation at all
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+acts = {"sigmoid": (lambda z: 1 / (1 + np.exp(-z)), lambda z, a: a * (1 - a)),
+        "tanh":    (np.tanh, lambda z, a: 1 - a**2),
+        "ReLU":    (lambda z: np.maximum(z, 0), lambda z, a: (z > 0) * 1.0)}
+
+for name, (f, d) in acts.items():
+    x, grads = rng.normal(size=(500, 100)), []
+    for layer in range(20):
+        gain = 2 if name == "ReLU" else 1
+        z = x @ rng.normal(0, np.sqrt(gain / 100), (100, 100)); x = f(z)
+        grads.append(np.sqrt(gain * (d(z, x) ** 2).mean()))
+    print(f"{name:7}: gradient left after 20 layers {np.prod(grads):.1e}")
+```
+T Maths
+How many straight pieces can a ReLU network with **one input** and one hidden layer of $n$ neurons have? And one with $L$ layers of 2 neurons each, built cleverly?
+
+What does that say about depth?
+h Each neuron bends the line at one point.
+h Think of the tent function: $2\min(x, 1 - x)$ on 0 to 1. How many ReLUs does it need?
+h What happens to the number of teeth when you put a tent into a tent?
+a **One layer:** each neuron adds one bend, so at most $n + 1$ pieces.
+
+**Deep:** the tent $t(x) = 2\,\mathrm{ReLU}(x) - 4\,\mathrm{ReLU}(x - \frac12)$ needs 2 neurons and has 2 pieces. Applied to itself, it has 4 teeth halves, then 8: after $L$ layers $2^L$ pieces.
+
+So 20 layers with 40 neurons make a **million** pieces. One layer would need a million neurons.
+
+**What a strong candidate adds:** this shows what depth *can* do, not what training finds. Random or trained networks have far fewer pieces than the maximum. Depth helps in practice because real things are built in stages: edges, parts, objects.
+
+@@ optimisers | Optimisers: SGD, momentum, Adam
+ask: Same valley, three hikers. Who arrives first?
+sum: One only sees the slope. One has momentum. One adjusts the step for each direction.
+fig: deep/race
+ex: After 60 steps plain descent is stuck in a dip at a loss of 0.56. Momentum and Adam have reached −0.22 and −0.21.
+src: Momentum: Polyak (1964). Adam: Kingma and Ba (2015). AdamW: Loshchilov and Hutter (2019).
+= Ready | n=0,lr=0.3
+A long narrow valley with small dips in its floor. All start at the same place.
+= Plain | n=20,lr=0.3,ms=2000
+Plain descent goes down fast, then crawls. In the first dip its slope is zero, so it **stops**.
+= Momentum | n=60,lr=0.3,ms=3500
+The gold one is a heavy ball. It keeps some of its speed and rolls **through** the dip. Adam also gives each direction its own step size.
+= Your turn | free
+Raise the learning rate. Who gets nervous first?
+! Adam divides by the usual size of the gradient. So its step is about the learning rate, **whatever the units**. That is why it works at once on almost anything. The price: for image networks, well-tuned SGD with momentum often ends in a slightly better place.
+$
+**Momentum:** $\;v \leftarrow \beta v + g, \quad w \leftarrow w - \eta v$
+
+**Adam:**
+
+$$
+m \leftarrow \beta_1 m + (1 - \beta_1)g, \quad v \leftarrow \beta_2 v + (1 - \beta_2)g^2, \quad w \leftarrow w - \eta\,\frac{m/(1 - \beta_1^t)}{\sqrt{v/(1 - \beta_2^t)} + \epsilon}
+$$
+
+- **AdamW:** weight decay is applied directly to the weights, not through the gradient. The default for transformers.
+- **Batch size:** a larger one gives less noise. Rule of thumb: raise the learning rate with it.
+- **Schedule:** warm up for a few hundred steps, then a cosine down to near zero.
+- **Clip** the gradient's length, for example at 1.
+* Mini-batch: A few examples used for one step.
+* Epoch: One pass over all data.
+* Warm-up: Starting with small steps.
++ Momentum averages gradients and rolls through small dips.
++ Adam scales each weight's step by its own gradient size.
++ Default: AdamW with warm-up and cosine decay.
+? What is the difference between Adam and AdamW? || In Adam an L2 penalty goes through the gradient and is rescaled, so weights with large gradients decay less. AdamW shrinks all weights by the same factor.
+? Why warm up the learning rate? || At the start gradients are large and Adam's averages are unreliable. Small first steps prevent damage that is hard to undo.
+F Take a mini-batch and compute the gradient
+F Update the running mean of the gradient (direction)
+F Update the running mean of its square (size)
+F Correct both for starting at zero
+F Step = learning rate · mean / √square, plus weight decay
+F? Loss explodes? | Yes: lower the learning rate, clip, warm up longer
+F Next batch, following the schedule
+```python
+import numpy as np
+
+curvature = np.array([1.0, 1000.0])                  # one direction 1,000 times steeper
+grad = lambda w: curvature * w
+
+def run(rule, lr, steps=500):
+    w, m, v = np.array([1.0, 1.0]), np.zeros(2), np.zeros(2)
+    for t in range(1, steps + 1):
+        g = grad(w)
+        if rule == "sgd": w = w - lr * g
+        elif rule == "momentum": m = 0.95 * m + g; w = w - lr * m
+        else:
+            m, v = 0.9 * m + 0.1 * g, 0.999 * v + 0.001 * g**2
+            decay = 0.5 * (1 + np.cos(np.pi * t / steps))
+            w = w - lr * decay * (m / (1 - 0.9**t)) / (np.sqrt(v / (1 - 0.999**t)) + 1e-8)
+    return 0.5 * (curvature * w**2).sum()
+
+for rule, lr in (("sgd", 0.0019), ("momentum", 0.0019), ("adam", 0.02)):
+    print(f"{rule:8}: loss {run(rule, lr):.1e}")
+```
+T Maths
+With momentum $\beta = 0.9$ and a **constant** gradient $g$, how large does the step become in the end? A colleague switches from plain SGD to momentum 0.9 and keeps the learning rate. The loss explodes. Why?
+
+How many past gradients does the average roughly cover?
+h $v = g + 0.9g + 0.81g + \dots$
+h Geometric series.
+h $\frac{1}{1 - \beta}$.
+a $v \to \frac{g}{1 - 0.9} = 10g$. In a steady direction momentum steps are **ten times** larger. Keeping the learning rate means multiplying it by 10. Divide it by 10 when switching, or use the form $v \leftarrow \beta v + (1 - \beta)g$.
+
+It remembers about $\frac{1}{1-\beta} = 10$ steps. With 0.99 it is 100.
+
+**What a strong candidate adds:** in directions where the gradient flips sign each step, the sum becomes $\frac{g}{1 + \beta} \approx 0.53g$: smaller. So momentum speeds up along the valley and damps the bouncing across it. For Adam, $\beta_2 = 0.999$ means the size estimate looks back 1,000 steps, so after a sudden jump in gradient size its steps are wrong for a while.
+
+@@ normalisation | Initialisation and normalisation
+ask: Why does a deep network fall silent?
+sum: Every layer makes the signal a bit smaller or a bit larger. Thirty times in a row.
+fig: deep/depth
+ex: Starting weights slightly too small, and after 30 layers nothing is left. Slightly too large, and it explodes.
+= Too small | w=0.8,norm=no,skip=no
+Each layer shrinks the signal by a third. After 30 layers it is gone.
+= Too large | w=1.6,norm=no,skip=no
+Each layer enlarges it. The numbers overflow.
+= Just right | w=1.2,norm=no,skip=no
+At one exact setting it stays healthy. That is what good **initialisation** aims for. But training moves the weights.
+= Reset each layer | w=0.8,norm=yes,skip=no
+**Normalise**: subtract the mean, divide by the spread. Now the start hardly matters.
+= With shortcuts | w=0.8,norm=yes,skip=yes
+Add a path around each layer. Now depth is safe.
+= Your turn | free
+Without normalisation, how narrow is the safe range?
+! Nobody would build a chain of thirty amplifiers without volume control. Normalisation **is** the volume control. It also makes the loss surface smoother, so you can use a much larger learning rate. That is most of its benefit.
+$
+**Initialisation** for $n$ inputs: Xavier $\mathrm{Var}(w) = \frac{1}{n}$ (tanh), He $\mathrm{Var}(w) = \frac{2}{n}$ (ReLU).
+
+$$
+\hat x = \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}}, \qquad y = \gamma\hat x + \beta
+$$
+
+| | Average over | Use |
+|---|---|---|
+| Batch norm | The batch, for each channel | CNNs with large batches |
+| Layer norm | All features of one example | Transformers, RNNs |
+| RMS norm | Same, without subtracting the mean | Language models |
+| Group norm | Groups of channels | CNNs with tiny batches |
+
+- **Batch norm** behaves differently in training (batch) and use (running average). A classic source of bugs.
+- **Pre-norm** (normalise before the layer) trains more stably than post-norm.
+* He initialisation: Start size that keeps the signal constant with ReLU.
+* Internal scale: The typical size of the numbers in a layer.
+* Running average: The mean and spread stored for later use.
++ Start weights with variance 2/n for ReLU.
++ Normalisation keeps every layer's signal at the same size.
++ Batch norm mixes examples, layer norm does not.
+? Why do transformers use layer norm and not batch norm? || Sentences differ in length, batches may be small, and at generation time there is a single example. Layer norm works on each token alone and is the same in training and use.
+? Why not start all weights at zero? || All neurons in a layer would compute the same and get the same gradient. They would stay identical for ever.
+F Draw the weights with variance 2/n
+F Send one batch through and look at the spread in every layer
+F? Does it shrink or grow with depth? | Yes: fix the scale or add normalisation
+F Normalise, then scale and shift with two learned numbers
+F When using the model: switch to evaluation mode
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+x0 = rng.normal(size=(256, 200))
+
+def signal(var, norm=False, layers=30):
+    x = x0
+    for _ in range(layers):
+        x = np.maximum(x @ rng.normal(0, np.sqrt(var / 200), (200, 200)), 0)
+        if norm: x = (x - x.mean(1, keepdims=True)) / (x.std(1, keepdims=True) + 1e-5)
+    return np.sqrt((x**2).mean())
+
+for name, var in (("1/n", 1), ("2/n (He)", 2), ("4/n", 4)):
+    print(f"variance {name:9} signal after 30 layers {signal(var):.1e} | with layer norm {signal(var, True):.2f}")
+```
+T Case
+A classifier with **batch norm** reaches 95% on the test set. In production, where pictures arrive **one by one**, it drops to 60%. A colleague "fixes" it by sending 32 copies of the picture at once. It gets worse.
+
+Explain both, and give the right fix.
+h Which mean and spread does batch norm use for a batch of one?
+h Did anyone switch to evaluation mode?
+h What is the spread of 32 identical pictures?
+a The model still runs in **training mode**. Batch norm then uses the mean and spread of the current batch. With one picture, it normalises the picture by itself and removes exactly what sets it apart: brightness, contrast, how strongly a feature fires. It never saw that in training.
+
+32 copies: all the same, so the picture is again compared only with itself, and the spread across the batch is zero. Nothing is gained.
+
+**Fix:** `model.eval()`. Then the stored averages from training are used, and the result no longer depends on who else is in the batch.
+
+**What a strong candidate adds:** if it is *still* bad, the stored averages may be wrong: training with tiny batches, a momentum that is too slow, or production pictures that differ (another camera). Then recompute the averages on a few thousand production pictures without labels. This simple step often repairs much of a domain shift.
+
+@@ dropout | Dropout and other regularisation
+ask: Can forgetting make a network smarter?
+sum: Switch off half of the neurons at random, so that none can rely on its neighbour.
+fig: deep/drop
+ex: With half switched off, only 7 of 16 hidden neurons work in this step. In the next step it will be others.
+src: Srivastava, Hinton and others (2014).
+= All present | p=0,seed=1
+Every neuron can lean on every other. Some become specialists that only work together, on exactly this data.
+= Half of them out | p=0.5,seed=1
+In this step, a random half is silent. The others must cope.
+= Next step, others | p=0.5,seed=7
+A different half. So every neuron has to be **useful on its own**.
+= Your turn | free
+Press through some steps. Too much dropout, and hardly a path is left.
+! You are training a **huge crowd of networks at once**, all sharing weights: one for each pattern of silent neurons. At the end you use them all, which acts like averaging them. It is bagging, for the price of one model.
+$
+- **Training:** keep each neuron with chance $1 - p$, multiply the survivors by $\frac{1}{1-p}$. **Use:** keep all.
+- Typical: 0.5 in wide dense layers, 0.1 in transformers, little or none in convolutions.
+
+**Other ways to prevent overfitting, roughly by value:**
+
+| Way | Idea |
+|---|---|
+| More data | Always the best |
+| Augmentation | Flip, crop, recolour, mix two pictures |
+| Early stopping | Stop when validation gets worse |
+| Weight decay | Keep the weights small |
+| Label smoothing | Do not aim for 100% certainty |
+| Smaller model | Often forgotten |
+
+- **MC dropout:** leave it on while predicting, repeat 30 times. The spread is a cheap estimate of doubt.
+* Inverted dropout: Scaling up during training, so nothing changes in use.
+* Co-adaptation: Neurons that only work as a team.
+* Label smoothing: 0.9 instead of 1 for the right class.
++ Dropout silences random neurons in each training step.
++ It acts like averaging many networks.
++ Switch it off when you use the model.
+? Why is the training loss higher than the validation loss with dropout? || Dropout is on in training and off in validation. The training loss is measured with a crippled network.
+? Why divide by 1 − p? || So the expected input to the next layer is the same in training and in use, when all neurons are present.
+F Draw a random mask: 1 with chance 1 − p, otherwise 0
+F Multiply the layer's output by the mask and by 1/(1 − p)
+F Continue forward and backward as usual
+F? Training finished? | No: draw a new mask for the next step
+F In use: no mask
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 60
+X = rng.normal(size=(n, 20)); w = np.zeros(20); w[:3] = [2, -1, 1]
+y = X @ w + rng.normal(0, 1.5, n)
+Xt = rng.normal(size=(4000, 20)); yt = Xt @ w
+
+def train(p, steps=4000, hidden=100):
+    r = np.random.default_rng(1)
+    A, B = r.normal(0, .3, (20, hidden)), r.normal(0, .1, hidden)
+    for _ in range(steps):
+        H = np.maximum(X @ A, 0)
+        M = (r.random(H.shape) > p) / (1 - p)
+        e = (H * M) @ B - y
+        gB = (H * M).T @ e / n
+        gA = X.T @ ((e[:, None] * M * B) * (H > 0)) / n
+        A -= 0.02 * gA; B -= 0.02 * gB
+    f = lambda Z: np.maximum(Z @ A, 0) @ B
+    return ((f(X) - y) ** 2).mean(), ((f(Xt) - yt) ** 2).mean()
+
+for p in (0.0, 0.5):
+    a, b = train(p); print(f"dropout {p}: error on training data {a:.2f}, on new data {b:.2f}")
+```
+T Maths
+A neuron's input is the sum of $n$ signals, each with mean $\mu$ and variance $\sigma^2$. You use dropout with $p = 0.5$ and scaling by 2.
+
+Show that the mean is unchanged. What happens to the variance? Why can this clash with batch norm?
+h The mask $m$ is 0 or 2, each with 50%.
+h $\mathbb{E}[m] = 1$, $\mathbb{E}[m^2] = 2$.
+h $\mathrm{Var}(mx) = \mathbb{E}[m^2]\mathbb{E}[x^2] - \mu^2$.
+a Mean: $\mathbb{E}[mx] = 1 \cdot \mu$. Unchanged.
+
+Variance per signal: $2(\sigma^2 + \mu^2) - \mu^2 = 2\sigma^2 + \mu^2$, instead of $\sigma^2$. More than double.
+
+**The clash:** a batch norm *after* the dropout stores the large training variance. In use, dropout is off and the true variance is less than half. The layer divides by the wrong number, and all later layers get signals of the wrong size. This "variance shift" can cost accuracy.
+
+**What a strong candidate adds:** put dropout **after** the last batch norm, or drop whole channels or layers (stochastic depth) instead. In transformers the clash is absent, since layer norm computes its numbers fresh for each token.
+
+@@ residual-networks | Residual networks
+ask: Why did deeper networks get worse?
+sum: The message to the first layer got lost on the way. A shortcut lets it through.
+fig: deep/residual
+ex: With 20 layers 4.9% of the gradient arrives. With 50 less than 0.1%. With shortcuts all of it.
+src: He, Zhang, Ren and Sun (2015).
+= Twenty layers | d=20,skip=no
+Learning runs from right to left. Each layer passes on a bit less. The first layers barely hear anything.
+= Fifty | d=50,skip=no
+In 2015 people noticed: 56 layers were worse than 20, **even on the training data**. So it was not overfitting.
+= Build a bypass | d=50,skip=yes
+Let the input jump over two layers and add it back. The gradient takes the same road back, unharmed.
+= Your turn | free
+Go to a hundred layers, with and without shortcuts.
+! A layer now learns **what to change**, not the whole answer. "Change nothing" is easy: set the weights to zero. So extra layers can hardly hurt. You will find this small plus sign in every transformer, in diffusion models and in AlphaFold.
+$
+$$
+y = x + F(x) \quad\Rightarrow\quad \frac{\partial y}{\partial x} = 1 + F'(x)
+$$
+
+- Without shortcuts the gradient is a **product** of many slopes. With them it contains a plain 1.
+- **ResNet-50:** blocks of 1×1, 3×3, 1×1 convolutions. The 1×1 ones shrink and widen the channels, to save work.
+- If the size changes, the shortcut gets a 1×1 convolution too.
+- **DenseNet** joins instead of adding. **U-Net** has shortcuts from the start to the end, for segmentation.
+- Seen as an equation: $x_{l+1} = x_l + F(x_l)$ is one **Euler step** of a differential equation.
+* Skip connection: A path around some layers.
+* Bottleneck: Shrink, compute, widen again.
+* Degradation: More layers, higher *training* error.
++ Add the input back to the output: y = x + F(x).
++ The gradient always has a direct way back.
++ Layers learn corrections, and "do nothing" is easy.
+? Why was the problem of deep plain networks not overfitting? || The training error was higher too. The larger network could in principle copy the smaller one, but optimisation did not find that.
+? What does the skip connection do to the gradient? || It adds 1 to the slope of each block, so the product over many blocks does not vanish.
+F Input x arrives
+F Compute F(x): normalise, convolve, activate, twice
+F? Do x and F(x) have the same size? | No: pass x through a 1×1 convolution
+F Add: y = x + F(x)
+F Repeat for the next block
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def first_layer_gradient(layers, skip, n=64):
+    x = rng.normal(size=n); Ws, Ds = [], []
+    for _ in range(layers):
+        W = rng.normal(0, (0.4 if skip else 0.8) * np.sqrt(2 / n) / (np.sqrt(layers) if skip else 1), (n, n))
+        z = W @ x; x = np.maximum(z, 0) + (x if skip else 0)
+        Ws.append(W); Ds.append(z > 0)
+    g = rng.normal(size=n); g /= np.linalg.norm(g)
+    for W, D in zip(Ws[::-1], Ds[::-1]):
+        g = W.T @ (D * g) + (g if skip else 0)
+    return np.linalg.norm(g)
+
+for layers in (10, 50, 100):
+    print(f"{layers:>3} layers: plain {first_layer_gradient(layers, False):.1e}, residual {first_layer_gradient(layers, True):.2f}")
+```
+T Why
+You remove **one random layer** from a trained plain network: it breaks completely. You remove one block from a trained ResNet with 100 layers: the error rises by a fraction of a percent.
+
+Why such a difference? What does that say about what a ResNet really is?
+h Write out two residual blocks: $y = x + F_1(x) + F_2(x + F_1(x))$.
+h How many paths lead from input to output with $n$ blocks?
+h How many of these paths survive if one block is removed?
+a In a plain network everything goes through every layer. Remove one, and the next gets numbers it has never seen.
+
+A ResNet with $n$ blocks has $2^n$ **paths**: at each block you either go through or around. Removing one block kills half of them, and the other half still works. So it behaves like a **crowd of networks of many depths**.
+
+Most of the gradient flows through *short* paths. In a network of 110 layers, the paths that matter for training are only about 10 to 34 layers deep (Veit and others, 2016).
+
+**What a strong candidate adds:** this gives useful tricks. Drop whole blocks at random during training (stochastic depth): it is faster and regularises. Skip late blocks for easy inputs. And it warns us: "152 layers" does not mean 152 steps of reasoning.
+
+@@ recurrent-networks | Recurrent networks and LSTM
+ask: "The keys to the old cabinet ..." is or are?
+sum: Read word by word, and carry a memory along. The trouble is what the memory forgets.
+fig: deep/memory
+ex: Five words later a plain network has 9% of the clue "keys" left. An LSTM has 82%.
+src: Hochreiter and Schmidhuber (1997).
+= The second word | t=2,kind=plain RNN
+The network reads one word at a time. At "keys" it notes: plural. That note sits in its **memory**.
+= Five words later | t=7,kind=plain RNN,ms=2500
+Every new word overwrites a part. At "are" only 9% is left. It might guess "is", because of "cabinet".
+= A memory with gates | t=7,kind=LSTM,ms=2500
+An LSTM has little doors. "**Keep** this, ignore that." The clue survives.
+= Your turn | free
+Compare the two, word by word.
+! The LSTM's memory line is an **addition**, not a multiplication: old memory times a gate, plus something new. It is the same trick as in residual networks, eighteen years earlier, and through time instead of depth. Transformers then asked: why pass it along at all, if you can look back directly?
+$
+**Plain:** $h_t = \tanh(W x_t + U h_{t-1})$
+
+**LSTM:**
+
+$$
+f = \sigma(\cdot),\; i = \sigma(\cdot),\; o = \sigma(\cdot), \qquad c_t = f \odot c_{t-1} + i \odot \tilde c_t, \qquad h_t = o \odot \tanh(c_t)
+$$
+
+- **Forget** gate $f$, **input** gate $i$, **output** gate $o$. All see $x_t$ and $h_{t-1}$.
+- **GRU:** two gates, no separate memory. Fewer numbers, similar results.
+- **Backpropagation through time:** unroll and use the chain rule. Vanishing if $\lVert U\rVert < 1$, exploding if above. Clip against exploding.
+- **Slow to train:** word 100 must wait for word 99.
+- **Still useful:** streams, small devices, signals. State-space models such as **Mamba** are modern relatives.
+* Hidden state: The memory passed from step to step.
+* Gate: A number between 0 and 1 that lets something through.
+* Sequence to sequence: One network reads, another writes.
++ An RNN carries a hidden state from step to step.
++ Plain RNNs forget because gradients vanish over time.
++ LSTM gates and an additive memory keep information longer.
+? How does an LSTM avoid vanishing gradients? || The cell state is updated by adding, and the slope from one step to the next is the forget gate. When that is close to 1, the gradient passes nearly unchanged.
+? Why did transformers replace RNNs? || They look at all positions at once, so they train in parallel and connect distant words directly instead of through many steps.
+F Start with an empty memory
+F Read the next item
+F Forget gate: how much of the old memory stays?
+F Input gate: how much of the new goes in?
+F Update the memory, then compute the output from it
+F? More items? | Yes: go back to step 2
+```python
+import numpy as np
+
+sig = lambda z: 1 / (1 + np.exp(-z))
+
+def lstm_step(x, h, c, W):
+    f, i, o, new = np.split(W @ np.r_[x, h, 1], 4)
+    c = sig(f) * c + sig(i) * np.tanh(new)
+    return sig(o) * np.tanh(c), c
+
+rng = np.random.default_rng(0)
+n = 16
+W = rng.normal(0, 0.1, (4 * n, 1 + n + 1))
+W[:n, -1] = 3                                             # start with the forget gate open
+U = rng.normal(0, 0.8 / np.sqrt(n), (n, n))
+
+def influence(kind, steps, eps=1e-5):                     # does the first input still matter?
+    out = []
+    for first in (1.0, 1.0 + eps):
+        h, c = np.zeros(n), np.zeros(n)
+        for t in range(steps):
+            x = np.array([first if t == 0 else 0.0])
+            if kind == "LSTM": h, c = lstm_step(x, h, c, W)
+            else: h = np.tanh(np.ones(n) * x + U @ h)
+        out.append(h)
+    return np.linalg.norm(out[1] - out[0]) / eps
+
+for kind in ("plain", "LSTM"):
+    print(f"{kind:5}: {influence(kind, 50) / influence(kind, 1):.1%} of the influence is left after 50 steps")
+```
+T Case
+You forecast the **heat demand of a building** every 15 minutes. An LSTM with 5 million weights gets an error of 4.1%. A gradient boosting model with lags gets **3.9%** in a hundredth of the time.
+
+Are you surprised? When would you choose the sequence model? What do you deliver?
+h How many independent days are in two years of data?
+h What does the building's demand depend on? How far back?
+h What changes if you have 5,000 buildings?
+a **Not surprising.** Two years are 70,000 rows but only 730 days, strongly related. The demand depends on a few known things: outside temperature, hour, weekday, and the last few hours, because the building stores heat. If you hand these to a tree model as columns, there is little left to discover. 5 million weights mostly learn noise.
+
+**A sequence model pays off with:** thousands of buildings trained together, raw signals at high rate, long and irregular patterns, or when you need many steps ahead jointly.
+
+**Deliver** the boosting model, with quantiles, because operators need to know the *worst case*. Compare with the naive "same as yesterday, corrected for temperature".
+
+**What a strong candidate adds:** the weather *forecast* is an input, so train with stored forecasts, not with the weather that really came. Otherwise both models look better offline than they are. That mistake often matters more than the choice of model.
+
+@@ autoencoders | Autoencoders and VAEs
+ask: How few numbers describe a face?
+sum: Squeeze it through a narrow door, and learn to unfold it on the other side.
+fig: deep/latent
+ex: Two knobs change a whole drawn face: its width and eyes, and its smile.
+src: The variational autoencoder: Kingma and Welling (2013).
+= Two numbers | a=0,b=0,kl=yes (VAE)
+An **encoder** turns the picture into two numbers, a point on the left. A **decoder** draws the picture from them. Both learn by comparing copy and original.
+= Turn a knob | a=1.4,b=1.4,kl=yes (VAE)
+Move the point and the face changes **smoothly**. The network has found what varies between faces.
+= Without order | a=0,b=0,kl=no (plain autoencoder)
+A plain autoencoder puts its faces anywhere, with holes between them. In a hole, the decoder has never been. It draws nonsense.
+= Your turn | free
+Walk through the space, with and without order.
+! A plain autoencoder is a good **compressor** but a bad **inventor**. The VAE forces the codes into one round, gap-free cloud. Then any random point gives something sensible. Latent diffusion models, which paint most AI pictures, work inside exactly such a space, because it is much smaller than the pixels.
+$
+$$
+L = \underbrace{\lVert x - \hat x \rVert^2}_{\text{good copy}} + \beta\,\underbrace{KL\bigl(q(z \mid x)\,\|\,N(0, I)\bigr)}_{\text{orderly codes}}
+$$
+
+- The encoder returns a mean and a spread. **Reparametrisation:** $z = \mu + \sigma\epsilon$, so gradients can pass through the chance.
+- $KL = \frac{1}{2}\sum(\mu^2 + \sigma^2 - \ln\sigma^2 - 1)$
+- A **linear** autoencoder finds the same space as PCA.
+- **Denoising** autoencoder: repair damaged inputs. **Masked** autoencoder: fill in hidden patches.
+- **VQ-VAE:** codes from a fixed list, so a picture becomes tokens.
+- **Uses:** compression, anomaly detection (large copying error), pretraining.
+* Latent space: The space of the short codes.
+* Bottleneck: The narrow layer in the middle.
+* Posterior collapse: The decoder ignores the code.
++ Encode into few numbers, decode, compare with the original.
++ The KL term makes the space smooth and without gaps.
++ Reparametrisation lets gradients pass through sampling.
+? Why are VAE pictures often blurry? || When several pictures fit the same code, squared error is lowest for their average, and an average of sharp pictures is blurry.
+? What is the reparametrisation trick for? || You cannot differentiate through drawing a random number. Writing z = μ + σ·ε moves the chance into ε, so μ and σ get gradients.
+F Encoder: from the picture to a mean and a spread
+F Draw ε and compute the code z = μ + σ·ε
+F Decoder: from the code back to a picture
+F Loss = copying error + KL
+F Backpropagate through both
+F? Finished training? | No: next batch
+F To create: draw z from a normal distribution and decode it
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+t = rng.uniform(0, 1, (2000, 2))                        # two hidden causes
+mix = rng.normal(size=(2, 30))
+X = np.tanh(t @ mix) + rng.normal(0, 0.02, (2000, 30)); X -= X.mean(0)
+
+def autoencoder(k, steps=3000):                         # linear, trained by gradient descent
+    E, D = rng.normal(0, .1, (30, k)), rng.normal(0, .1, (k, 30))
+    for _ in range(steps):
+        Z = X @ E; R = Z @ D - X
+        E, D = E - 0.05 * X.T @ R @ D.T / 2000, D - 0.05 * Z.T @ R / 2000
+    return ((X @ E @ D - X) ** 2).sum() / (X**2).sum()
+
+s = np.linalg.svd(X, compute_uv=False) ** 2
+for k in (1, 2, 3):
+    print(f"{k} numbers: lost {autoencoder(k):.2%} | PCA loses {1 - s[:k].sum() / s.sum():.2%}")
+```
+T Case
+You train an autoencoder on **healthy** machine sounds. A large copying error should mean a fault. In tests it finds loud faults, but it copies one serious fault, a slow **periodic knocking**, almost perfectly.
+
+How can it copy what it has never seen? What do you try?
+h What did it learn: these sounds, or how to copy in general?
+h How large is the bottleneck?
+h Is the error averaged over the whole clip?
+a With a wide bottleneck it learned a general way to **copy**, not what healthy sounds are. A soft periodic pattern is simple, so it passes easily. And averaged over a clip of 10 seconds, short errors at each knock vanish.
+
+**Try:**
+1. **Narrow** the bottleneck, or use a VAE and add the KL part to the score: "is this code usual?"
+2. **Predict instead of copying:** hide the next half second and guess it from what came before. Knocking is then a surprise.
+3. Look at the **largest** error in short windows and in each frequency band, not at the average.
+4. Give it the right view: the spectrum of the envelope shows a knocking period directly. That is standard for bearings.
+
+**What a strong candidate adds:** collect every real fault, even 20, and keep them only for **testing**. Without them you are choosing settings blind. And compare with the simple rule "energy in the band around the bearing frequency". It is often hard to beat, and the technician understands it.
+
+@@ generative-adversarial-networks | Generative adversarial networks
+ask: How do you train a forger?
+sum: Hire a detective. They make each other better.
+fig: deep/forger
+ex: After 60 rounds the fakes lie on top of the real data, and the detective can only guess.
+src: Ian Goodfellow and others (2014).
+= Two beginners | n=0
+Gold: the real thing. The forger's work is in quite a different place. The detective tells them apart easily.
+= The detective points the way | n=15,ms=1800
+The red curve says where things look real. The forger moves **towards higher red**.
+= A draw | n=60,ms=3000
+The fakes match. The red curve is flat at 50%. The detective has nothing to go on.
+= Your turn | free
+Go back and forth. Note how the two sides overshoot.
+! The forger **never sees a real picture**. He only hears from the detective whether he was caught. This was the first method to make sharp faces, because it never averages. But the two must stay equally strong. If one wins outright, learning stops. Diffusion models are slower and much calmer, so they took over most of the field.
+$
+$$
+\min_G \max_D\; \mathbb{E}_{x}\bigl[\ln D(x)\bigr] + \mathbb{E}_z\bigl[\ln(1 - D(G(z)))\bigr]
+$$
+
+- Best detective: $\;D^*(x) = \dfrac{p_{\text{data}}(x)}{p_{\text{data}}(x) + p_G(x)}$. At the optimum it is $\frac{1}{2}$ everywhere.
+- **In practice** the forger maximises $\ln D(G(z))$: stronger gradients at the start.
+
+| Trouble | Remedy |
+|---|---|
+| Mode collapse: always the same picture | Minibatch statistics, unrolled steps |
+| Detective too strong | Wasserstein loss with gradient penalty, spectral norm |
+| Going in circles | Different learning rates, averaged weights |
+
+- **Conditional GAN**, pix2pix, CycleGAN (without pairs), StyleGAN (faces).
+- **Judge:** FID, the distance between features of real and fake pictures. Lower is better.
+- **Today:** used where speed counts: one step, upscaling, voices.
+* Generator: Turns noise into samples.
+* Discriminator: Says real or fake.
+* Mode collapse: The generator makes only a few kinds.
++ Generator and discriminator play against each other.
++ At balance the discriminator says one half everywhere.
++ Sharp and fast, but unstable to train.
+? What is mode collapse? || The generator finds a few outputs that fool the discriminator and produces only those, so variety is lost.
+? Why is the original generator loss changed in practice? || Early on the discriminator wins easily and ln(1 − D) is flat, so the generator gets no gradient. Maximising ln D gives a strong signal.
+F Draw noise and let the generator make fakes
+F Train the discriminator: real is 1, fake is 0
+F Draw new noise, and train the generator so that the discriminator says 1
+F? Is one side winning clearly? | Yes: slow it down, or change the loss
+F? Do fakes look good and varied (FID)? | No: go back to step 1
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+real = lambda n: rng.normal(4.0, 1.25, n)
+sig = lambda z: 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+feats = lambda x: np.stack([np.ones_like(x), x, x**2 / 10])
+
+a, b, w = 1.0, 0.0, np.zeros(3)                    # fakes = a·z + b, detective = w · features
+history = []
+for step in range(1, 20001):
+    x, z = real(128), rng.normal(size=128)
+    f = a * z + b
+    for _ in range(3):
+        w += 0.03 * ((feats(x) * (1 - sig(w @ feats(x)))).mean(1) - (feats(f) * sig(w @ feats(f))).mean(1)) - 0.0003 * w
+    g = (1 - sig(w @ feats(f))) * (w[1] + w[2] * f / 5)
+    a += 0.005 * (g * z).mean(); b += 0.005 * g.mean()
+    if step > 10000: history.append((abs(a), b, sig(w @ feats(real(500))).mean()))
+A, B, D = np.mean(history, 0)
+print(f"real data: 4.00 ± 1.25 | fakes: {B:.2f} ± {A:.2f} | detective says 'real': {D:.0%}")
+```
+T Maths
+Show that for a fixed generator the best discriminator is $D^*(x) = \dfrac{p(x)}{p(x) + q(x)}$.
+
+What is the value of the game when $q = p$? What do you conclude if your discriminator loss settles at **1.386**?
+h For each $x$ maximise $p\ln D + q\ln(1 - D)$.
+h Set the derivative to zero.
+h At $D = \frac12$ both terms are $\ln\frac12$.
+a For a fixed $x$: derivative $\frac{p}{D} - \frac{q}{1 - D} = 0$ gives $D = \frac{p}{p + q}$. The second derivative is negative, so it is a maximum.
+
+With $q = p$: $D = \frac12$ and the value is $\ln\frac12 + \ln\frac12 = -2\ln 2 =$ **−1.386**. So the discriminator's loss (the negative) is 1.386.
+
+If your loss settles there, *either* the fakes are perfect, *or* the discriminator has learned nothing at all and always says one half. The number alone cannot tell.
+
+**What a strong candidate adds:** so never judge a GAN by its losses. Look at samples, FID, and precision and recall for generative models. The value equals $2\,JS(p \| q) - 2\ln 2$, and the Jensen-Shannon distance is **constant** when the two do not overlap, which gives no gradient. That observation led to the Wasserstein GAN.
+
+@@ diffusion-models | Diffusion models
+ask: How does pure noise become a picture?
+sum: Destroying a picture is easy. Learn to undo one tiny step of that, and repeat.
+fig: deep/denoise
+ex: 200 random points settle onto a spiral in 60 steps. Nobody told them where to go, only what a little less noise looks like.
+src: Sohl-Dickstein and others (2015), Ho, Jain and Abbeel (DDPM, 2020), Rombach and others (latent diffusion, 2022).
+= Noise | t=0
+200 random points. The grey spiral is what the training data looked like.
+= A bit cleaner | t=25,ms=2000
+At each step the network asks: "**which part of this is noise?**" and removes some of it. First the rough shape appears.
+= Finer | t=48,ms=1800
+The details come last.
+= Done | t=60,ms=1500
+New points that fit the pattern. None is a copy.
+= Your turn | free
+Slide back and forth. Backwards is easy: just add noise.
+! The training task is as simple as it gets: take a picture, add **known** noise, let the network guess the noise, compare. No forger, no detective, no game. All the magic lies in repeating a modest skill many times. And guessing the noise is the same as knowing the slope of the probability: "which way is more like a real picture?"
+$
+**Forward:** $\;x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1 - \bar\alpha_t}\,\epsilon$, straight to any step.
+
+$$
+L = \mathbb{E}\,\bigl\lVert \epsilon - \epsilon_\theta(x_t, t) \bigr\rVert^2
+$$
+
+- **Backward:** estimate $x_0$, go one step, add a little fresh noise (DDPM) or none (DDIM, 20 to 50 steps).
+- **Score:** $\nabla\ln p(x_t) = -\epsilon_\theta/\sqrt{1 - \bar\alpha_t}$
+- **Text guidance:** $\;\hat\epsilon = \epsilon_\varnothing + s\,(\epsilon_{\text{text}} - \epsilon_\varnothing)$. Larger $s$ follows the text more closely, with less variety.
+- **Latent diffusion:** work on the small code of an autoencoder, not on pixels.
+- **Network:** U-Net, or a transformer (DiT). **Flow matching:** learn a straight road from noise to data, so fewer steps.
+* Noise schedule: How much noise there is at each step.
+* Classifier-free guidance: Exaggerating the effect of the text.
+* Denoiser: The network that guesses the noise.
++ Add noise step by step, and learn to reverse one step.
++ The loss is a simple squared error on the noise.
++ Stable and varied, but needs many steps to draw a sample.
+? Why are diffusion models easier to train than GANs? || They minimise one plain regression loss. There is no opponent, so no balance to keep and no mode collapse of the usual kind.
+? What does classifier-free guidance do? || It computes the noise estimate with and without the prompt and moves further in the direction of the difference. Higher guidance follows the text more but reduces variety.
+F Training: take a picture and a random step t
+F Add the matching amount of known noise
+F Let the network guess the noise, and compare
+F Creating: start with pure noise
+F Guess the noise, remove a part of it, go to the next step
+F? Is t zero? | No: go back to step 5
+F Decode the result into pixels
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+T = 100
+abar = np.cos(np.linspace(0, 0.98, T + 1) * np.pi / 2) ** 2
+data = np.r_[rng.normal(-2, 0.2, 600), rng.normal(1.5, 0.4, 1400)]     # two humps
+
+def guess_noise(x, t):                       # the best possible denoiser for this data
+    a = abar[t]
+    w = -((x[:, None] - np.sqrt(a) * data) ** 2) / (2 * (1 - a))
+    w = np.exp(w - w.max(1, keepdims=True)); w /= w.sum(1, keepdims=True)
+    return (x - np.sqrt(a) * (w @ data)) / np.sqrt(1 - a)
+
+x = rng.normal(size=3000)                    # pure noise
+for t in range(T, 0, -1):
+    e = guess_noise(x, t)
+    clean = (x - np.sqrt(1 - abar[t]) * e) / np.sqrt(abar[t])
+    x = np.sqrt(abar[t - 1]) * clean + np.sqrt(1 - abar[t - 1]) * e
+
+for name, v in (("data", data), ("samples", x)):
+    print(f"{name:8}: {np.mean(v < 0):.0%} in the left hump, around {v[v < 0].mean():.2f}, right around {v[v > 0].mean():.2f}")
+```
+T Why
+Someone suggests: "Let us skip the 50 steps. The network can estimate the clean picture $x_0$ from pure noise in **one** step."
+
+What picture would come out? How do modern models still get down to 1 to 4 steps?
+h What minimises the squared error if many pictures are possible?
+h From pure noise, which pictures are possible?
+h How curved is the road from noise to picture?
+a From pure noise **every** training picture is possible. The best guess in squared error is their average: a **grey-brown blur**. After a little cleaning, fewer pictures remain possible, the average gets sharper, and so on. The steps are needed because each decision narrows the choice.
+
+**How to need fewer:**
+- **Straighter roads** (flow matching, rectified flow): then one large step hardly leaves the road.
+- **Distillation:** a student learns to do in one step what the teacher does in two, then again.
+- **Consistency models:** every point on a road must lead to the same end.
+- Add a **detective** as in GANs, so that a blur is punished.
+
+**What a strong candidate adds:** there is a price: usually less variety, and less obedience to unusual prompts. Better *solvers* (DPM-Solver, Heun) bring 50 steps down to 10 or 20 with no new training, so try these first.

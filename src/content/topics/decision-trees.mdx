@@ -15,6 +15,14 @@ questions:
     a: With enough depth a tree can give nearly every training point its own leaf, which includes the noise. Limit the depth or leaf size, prune it, or use an ensemble.
   - q: Do decision trees need scaled features?
     a: No. A split only compares one feature with a threshold, so its scale does not matter.
+tough:
+  - kind: Why
+    q: "A result depends on two yes/no columns like this: **yes if exactly one of them is true**. There are also 20 random columns. A decision tree of depth 2 fails, although two questions would be enough.\n\nWhy does it not find them? Does a random forest or boosting help?"
+    hints:
+      - "What is the gain of a cut on the first real column alone?"
+      - "What gain do the random columns have, by luck?"
+      - "When does the second question become useful?"
+    a: "Take column A alone: among \"A true\" half are yes, among \"A false\" half as well. **The gain is zero.** The same for B. Only *together* do they say everything.\n\nThe tree is greedy. It takes the cut with the best gain *now*, and by sheer luck one of the 20 random columns has a tiny gain above zero. So it cuts there, and starts to learn noise.\n\n**A deeper tree** can stumble on it: once it has cut on A by accident, B suddenly has a huge gain. **A forest** helps a little: with random column choices some trees must start with A or B. **Boosting** with stumps (depth 1) can *never* learn it, since a sum of single-column effects has no interaction. With depth 2 or more it can, if a first cut lands right.\n\n**What a strong candidate adds:** real data are rarely perfectly balanced, so A usually shows a trace of its effect. But the lesson stays: **a column with no effect of its own may still matter**. So do not throw out columns because each alone looks useless. If you suspect such a pair, build it as a column: A ≠ B."
 ---
 
 In 1936 Ronald Fisher published measurements of **150 iris flowers** from three species. You are handed a new flower and a ruler. What should you measure first?
@@ -50,3 +58,65 @@ $$
 $$
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+A tree is a game of twenty questions. It is the only model you can **hand to a person on paper**. The price: it can only cut parallel to the axes, it is greedy, and a few changed rows may give a completely different tree. That weakness is why forests exist.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+- **Gini** $= 1 - \sum p_k^2$. **Entropy** $= -\sum p_k\log_2 p_k$. Hardly any difference in practice.
+- **Gain** = impurity before − weighted impurity after.
+- **Regression trees:** split where the squared error falls most, predict the average.
+- **Stop:** depth, smallest leaf, or grow fully and prune by cost $+ \alpha \times$ leaves.
+- **No scaling needed.** Only the order of the values counts.
+- **Cannot extrapolate:** beyond the data it repeats the last leaf.
+
+</Tools>
+
+<Terms>
+
+<Note term="Impurity">How mixed a node is.</Note>
+<Note term="Greedy">Takes the best cut now and never looks ahead.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Take all rows of this node", "Try every column and every cut", "Keep the cut that makes both sides purest (lowest Gini)", "?Pure enough, too small or too deep? | Yes: make it a leaf with the majority", "Otherwise do the same for the left and the right side"]}>
+
+```python
+import numpy as np
+from sklearn.datasets import load_iris
+
+X, y = load_iris(return_X_y=True); names = ["sepal length", "sepal width", "petal length", "petal width"]
+gini = lambda y: 1 - ((np.bincount(y) / len(y)) ** 2).sum()
+
+def grow(X, y, depth):
+    if depth == 0 or gini(y) == 0: return np.bincount(y).argmax()
+    best = min(((gini(y[l]) * l.mean() + gini(y[~l]) * (~l).mean(), j, c)
+                for j in range(X.shape[1]) for c in (np.unique(X[:, j])[1:] + np.unique(X[:, j])[:-1]) / 2
+                for l in [X[:, j] < c]))
+    _, j, c = best; l = X[:, j] < c
+    return j, c, grow(X[l], y[l], depth - 1), grow(X[~l], y[~l], depth - 1)
+
+def ask(t, x):
+    while isinstance(t, tuple): t = t[2] if x[t[0]] < t[1] else t[3]
+    return t
+tree = grow(X, y, 2)
+print(f"first question: {names[tree[0]]} < {tree[1]:.2f}, second: {names[tree[3][0]]} < {tree[3][1]:.2f}")
+print("right:", sum(ask(tree, a) == b for a, b in zip(X, y)), "of 150")
+```
+
+```text
+first question: petal length < 2.45, second: petal width < 1.75
+right: 144 of 150
+```
+
+</Recipe>

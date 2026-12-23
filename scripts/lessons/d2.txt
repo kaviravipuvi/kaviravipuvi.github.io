@@ -1,0 +1,354 @@
+@@ physics-informed-networks | Physics-informed neural networks
+ask: Can three measurements be enough?
+sum: Yes, if you also know the law. Then the law is worth more than data.
+fig: deep/collocate
+ex: Three temperature readings in the first 2.2 minutes. With the cooling law, the network is right for all 10 minutes.
+src: Raissi, Perdikaris and Karniadakis (2019).
+= Only three points | n=100,phys=no,ms=2000
+The network passes through all three measurements. After them it does what it likes, and that is **nonsense**.
+= Tell it the law | n=0,phys=yes
+Newton's law: $\frac{dT}{dt} = -k(T - 20)$. The gold points are places where we **check the law**, without any measurement.
+= Now train | n=100,phys=yes,ms=2500
+It must fit the points **and** obey the law everywhere. Only one curve does both.
+= Your turn | free
+Train step by step, with and without the physics.
+! A network can be differentiated **exactly** with respect to its input. So you can ask it: "what is your slope here?" and compare with the law. No mesh, no time steps. The law acts like an endless supply of free training data. This shines for **inverse** problems: when you have data but do not know a constant in the law.
+$
+$$
+L = \underbrace{\frac{1}{N_d}\sum \lvert u_\theta(x_i) - u_i \rvert^2}_{\text{data}} + \lambda\,\underbrace{\frac{1}{N_f}\sum \lvert \mathcal{N}[u_\theta](x_j) \rvert^2}_{\text{law}} + \text{(edges, start)}
+$$
+
+- **Forward problem:** law known, find the solution. An ordinary solver is usually **faster and more exact**.
+- **Inverse problem:** find $k$ too. Make it a learnable number. Here PINNs are strong.
+- **Trouble:** balancing the terms, sharp fronts, fast waves, long times. Each new geometry needs new training.
+- **Helps:** build the edges into the network, Fourier features, more points where the error is large, growing the time window.
+* Collocation point: A place where the law is checked.
+* Residual: How far the law is violated.
+* Automatic differentiation: Exact slopes of a program.
++ The loss contains the differential equation itself.
++ No mesh and few data, but slow and hard to balance.
++ Best for inverse problems and scattered measurements.
+? When would you not use a PINN? || For a well-known equation on a fixed shape. A finite element solver is faster, more exact and comes with error estimates.
+? How does a PINN find an unknown constant? || The constant is a trainable parameter in the law's residual. It is learned together with the network by fitting data and law at once.
+F Build a network that maps place and time to the quantity
+F Pick points: with measurements, on the edges, and anywhere inside
+F Compute the network's derivatives at the inside points
+F Loss = data error + law violation + edge error
+F? Does one term dominate? | Yes: change the weights
+F Step with Adam, later L-BFGS, and draw new points
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+t_data = np.array([0, 1.0, 2.2]); T_data = 20 + 60 * np.exp(-0.45 * t_data)
+t_law = np.linspace(0, 10, 60)
+
+# One hidden layer with fixed random features: the output weights solve a linear problem
+w, b = rng.normal(0, 0.7, 80), rng.uniform(-3, 3, 80)
+phi = lambda t: np.tanh(np.outer(t, w) + b)
+dphi = lambda t: (1 - phi(t) ** 2) * w
+
+def fit(k, law):
+    rows, rhs = [phi(t_data) * 10], [(T_data - 20) * 10]
+    if law: rows.append(dphi(t_law) + k * phi(t_law)); rhs.append(np.zeros(60))     # u' + k·u = 0
+    A, y = np.vstack(rows), np.concatenate(rhs)
+    c = np.linalg.solve(A.T @ A + 1e-6 * np.eye(80), A.T @ y)
+    return c, ((A @ c - y) ** 2).sum()
+
+truth = lambda t: 20 + 60 * np.exp(-0.45 * t)
+for law in (False, True):
+    c, _ = fit(0.45, law)
+    print(f"law {law!s:5}: at 8 minutes {20 + (phi(np.array([8.0])) @ c)[0]:.1f} °C, true {truth(8.0):.1f} °C")
+
+ks = np.linspace(0.1, 1.0, 181)                       # now pretend that k is unknown
+print("found k =", ks[np.argmin([fit(k, True)[1] for k in ks])].round(3), "(true 0.45)")
+```
+T Case
+A team wants to replace a finite element solver with a PINN for the **temperature in a battery pack**. The solver takes 20 minutes per design. The PINN takes **5 hours to train**, for a single design.
+
+Is this a good idea? What would you propose for 2,000 designs? And where *would* a PINN help here?
+h What does one trained PINN know about the next design?
+h Which method learns from many solved designs?
+h Which quantities in a real battery are unknown?
+a **No.** A PINN solves *one* case, 15 times slower and less exactly.
+
+**For 2,000 designs:** run the solver on 200 to 400 well-spread designs (one weekend on a small cluster) and train a **surrogate** on them: a neural operator, a MeshGraphNet, or a Gaussian process if the design has only about 10 numbers. It then answers in milliseconds. Check the best 20 candidates with the real solver.
+
+**Where a PINN helps:** the *inverse* problem. A real pack has 8 temperature sensors, and you want the heat produced in each cell and the contact resistance, which nobody can measure. Data, law and unknowns in one loss.
+
+**What a strong candidate adds:** count the whole cost: 300 runs × 20 minutes = 100 hours of computing. Below about 500 needed designs, just run the solver. And reduced-order models (project the solver onto a few modes) are a boring, fast and trustworthy alternative with error bounds.
+
+@@ neural-operators | Neural operators
+ask: Can one network solve a whole family of equations?
+sum: Do not learn one answer. Learn the rule that turns any question into its answer.
+fig: deep/modes
+ex: Eleven waves describe this field exactly, on a grid with 32 points as well as with 128.
+src: DeepONet: Lu and others (2019). Fourier neural operator: Li and others (2020).
+= A field is a sum of waves | m=3,n=32
+The grey curve could be a temperature or a wind speed. Three waves give the rough shape.
+= Eleven waves | m=11,n=32
+Now it fits exactly. The gold bars are the **strengths** of the waves. The network works on these, not on the points.
+= A finer grid | m=11,n=128
+Four times as many points, and the same bars. So a network that learned on a coarse grid **can be used on a fine one**.
+= Your turn | free
+How many waves do you need before the eye is happy?
+! An ordinary network maps numbers to numbers: change the grid and it is useless. An operator maps a **function to a function**. Train it once on many solved cases, and each new case takes milliseconds. Weather models of this kind make a 10-day forecast in about a minute.
+$
+**One Fourier layer:**
+
+$$
+v_{l+1}(x) = \sigma\Bigl( W v_l(x) + \mathcal{F}^{-1}\bigl( R_l \cdot \mathcal{F}(v_l) \bigr)(x) \Bigr)
+$$
+
+1. FFT. 2. Keep the lowest $k$ waves and multiply each by a learned matrix $R$. 3. Back again. 4. Add a local path $W$, and bend.
+
+- **Global in one layer:** every point influences every other. Cost $n\log n$.
+- **DeepONet:** one network reads the input function (branch), one reads the place (trunk): $\;G(u)(y) = \sum_k b_k(u)\,t_k(y)$.
+- **Needs regular grids.** For odd shapes: Geo-FNO, graph networks, Transolver.
+- **Weak points:** sharp fronts, shapes and conditions beyond the training range, errors that add up over many time steps.
+* Operator: A rule from functions to functions.
+* Mode: One wave with its own frequency.
+* Discretisation invariant: Works on any grid.
++ Learn the map from input field to solution field.
++ The Fourier layer mixes globally by scaling a few waves.
++ Trained on one grid, usable on another.
+? How does a neural operator differ from a PINN? || A PINN solves one case from the equation. An operator learns from many solved cases and then answers new ones instantly.
+? Why keep only the low modes? || Smooth solutions have little energy in high waves, it saves parameters, and it makes the layer independent of the grid. The local path and the bend bring fine details back.
+F Solve a few hundred to a few thousand cases with a trusted solver
+F Read the input field on a grid
+F Fourier transform, multiply the low waves by learned matrices, transform back
+F Add the local path and the bend. Repeat for 4 layers.
+F Compare with the solver's answer and train
+F? New case outside the training range? | Yes: do not trust it, ask the solver
+F New case: one pass, milliseconds
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def field(n, coef):                                   # random smooth starting temperature on a ring
+    x = np.arange(n) / n
+    return sum(a * np.cos(2 * np.pi * k * x) + b * np.sin(2 * np.pi * k * x) for k, (a, b) in enumerate(coef, 1))
+
+def heat(u, t=0.01):                                  # the trusted solver
+    k = np.fft.rfftfreq(u.shape[-1], 1 / u.shape[-1])
+    return np.fft.irfft(np.fft.rfft(u) * np.exp(-(2 * np.pi * k) ** 2 * t), u.shape[-1])
+
+cases = rng.normal(size=(200, 6, 2)) / np.arange(1, 7)[:, None]
+U = np.array([field(32, c) for c in cases]); Y = heat(U)
+
+A, B = np.fft.rfft(U)[:, :8], np.fft.rfft(Y)[:, :8]   # learn one number per wave: least squares
+R = (np.conj(A) * B).sum(0) / ((abs(A) ** 2).sum(0) + 1e-9)
+
+for n in (32, 256):                                   # never trained on 256 points
+    u = field(n, rng.normal(size=(6, 2)) / np.arange(1, 7)[:, None])
+    v = np.fft.rfft(u); v[:8] *= R; v[8:] = 0
+    print(f"grid {n:>3}: relative error {np.linalg.norm(np.fft.irfft(v, n) - heat(u)) / np.linalg.norm(heat(u)):.1e}")
+```
+T Why
+Your operator predicts the flow **one second ahead** with an error of 1%. You feed its output back in to get 100 seconds. After 40 steps the picture is **garbage**, although 1% × 40 = 40% at worst.
+
+Why does it break down so completely? Name three countermeasures.
+h Are errors simply added?
+h What does step 2 get as input? Has the network ever seen such input?
+h Which waves does the network neglect?
+a Errors are not added but **multiplied**: if a small error grows by 10% per step, after 40 steps it is $1.1^{40} = 45$ times larger. And the input of step 2 is slightly unphysical, something the training never contained. So the error of step 2 is larger than 1%, and so on. Small high-frequency errors that the model ignores pile up, since nothing removes them.
+
+**Countermeasures:**
+1. **Train on rollouts:** let it run 4 to 10 steps in training and compare all of them.
+2. **Add noise to the inputs** in training, so it learns to pull back towards physical states.
+3. **Take larger steps:** predict 10 seconds at once, so 10 steps instead of 100.
+
+Also: enforce conservation of mass or energy, or correct with a solver now and then.
+
+**What a strong candidate adds:** for chaotic flows no method can keep the exact picture. Ask instead for the right **statistics**: spectrum, average drag, frequency of eddies. A model may be useless as a forecast and excellent for that.
+
+@@ mesh-graph-nets | MeshGraphNets
+ask: Can a network learn to be a wind tunnel?
+sum: Every point of the mesh talks to its neighbours. Fifteen rounds of talk, and out comes the flow.
+fig: deep/meshes
+ex: A cylinder in the wind. After 3 rounds 52 of 92 points know about it, after 8 all of them.
+src: Pfaff, Fortunato, Sanchez-Gonzalez and Battaglia, Learning Mesh-Based Simulation with Graph Networks (ICLR 2021).
+= The mesh is a graph | k=0,v=who has heard
+Engineers cut space into small cells, fine where it matters. Corners are nodes, edges are links. At first only the points at the cylinder know about it.
+= Three rounds | k=3,v=who has heard
+In each round every point sends a message to its neighbours. The news travels **one edge per round**.
+= Everybody knows | k=8,v=who has heard,ms=1800
+Now each point can react.
+= The prediction | k=15,v=the flow it predicts
+Fast above and below, slow behind. From this, the next moment. Then feed it back in and repeat: a **film**.
+= Your turn | free
+How many rounds would a mesh with a million points need?
+! Physics is local: air at one point only feels the air next to it. A graph network has the **same structure**, so it needs far less data than a network that knows nothing. And because it learns what happens *between neighbours*, it can be used on a mesh with a different shape and more points than any it was trained on.
+$
+**Encode, process, decode:**
+
+1. **Encode** nodes (speed, pressure, type: wall, inflow, fluid) and edges (relative position, distance).
+2. **Process**, 15 times, each with its own weights:
+
+$$
+e'_{ij} = e_{ij} + f_E(e_{ij}, v_i, v_j), \qquad v'_i = v_i + f_V\Bigl(v_i, \sum_j e'_{ij}\Bigr)
+$$
+
+3. **Decode** the *change* of each node, and take one time step.
+
+- **World edges:** link points that are close in space but far apart in the mesh, such as two folds of cloth. That is how it learns contact.
+- **Noise** on the inputs in training keeps long runs stable.
+- The paper reports 10 to 100 times faster than the simulator it learned from.
+- **Large meshes:** messages take too long to cross. Use several scales (MultiScale MeshGraphNets, X-MeshGraphNet) or partition the mesh.
+* Mesh edge: A link that belongs to the mesh.
+* World edge: A link between points that happen to be close in space.
+* Rollout: Feeding the output back in, step by step.
++ Mesh corners become nodes, mesh edges become links.
++ Encode, 15 rounds of messages, decode the change.
++ Relative positions make it work on new shapes and sizes.
+? Why use relative positions on the edges instead of absolute positions on the nodes? || Physics does not depend on where the origin is. Relative positions make the model independent of shifts, so it generalises to new shapes.
+? What are world edges for? || To let parts that touch in space, but are far apart along the mesh, influence each other, as in collisions and folding cloth.
+F Run the solver for many cases and store every time step
+F Turn mesh corners into nodes, edges into links, and add world edges
+F Add a little noise to the inputs
+F Encode, pass messages 15 times, decode the change per node
+F Compare with the solver's next step, and train
+F Use: add the change to the state
+F? End of the film? | No: go back to step 4 with the new state
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+def mesh(n):                                               # an uneven 1D mesh of a rod
+    return np.linspace(0, 1, n) + np.r_[0, rng.uniform(-0.3, 0.3, n - 2), 0] / n
+
+def solver_step(T, x, dt=1e-5):                            # finite volumes: the trusted simulator
+    flux = np.diff(T) / np.diff(x)
+    dT = np.zeros_like(T); vol = (x[2:] - x[:-2]) / 2
+    dT[1:-1] = (flux[1:] - flux[:-1]) / vol
+    return T + dt * dT
+
+def messages(T, x):                                        # what each edge can say: ΔT / distance
+    m = np.diff(T) / np.diff(x); vol = np.r_[1, (x[2:] - x[:-2]) / 2, 1]
+    inn = np.zeros_like(T); inn[1:] -= m; inn[:-1] += m
+    inside = np.r_[0, np.ones(len(T) - 2), 0]              # node type: ends are fixed
+    return inn / vol * inside
+
+X, Y = [], []                                              # learn on small meshes
+for _ in range(50):
+    x = mesh(20); T = np.interp(x, np.linspace(0, 1, 6), rng.uniform(0, 100, 6))
+    X.append(messages(T, x)); Y.append(solver_step(T, x) - T)
+w = np.concatenate(X) @ np.concatenate(Y) / (np.concatenate(X) ** 2).sum()
+
+x = mesh(60); T = 100 * np.exp(-((x - 0.5) / 0.1) ** 2); P = T.copy()       # a larger, unseen mesh
+for _ in range(3000): T, P = solver_step(T, x), P + w * messages(P, x)
+print(f"learned weight {w:.2e} | 60 points, 3,000 steps: error {abs(T - P).max():.1e} °C (peak now {T.max():.0f} °C)")
+```
+T Case
+You train a MeshGraphNet on 1,000 simulations of a **car's outside mirror** with 20,000 nodes. It is excellent. Now you want to use it for the **whole car**: 3 million nodes, 100 times longer.
+
+The drag comes out wrong by 25%. Why? What do you change?
+h How far does information travel in 15 rounds on the fine mesh?
+h What does the pressure at the front have to do with the wake behind the car?
+h What about memory for 3 million nodes?
+a **Reach.** 15 rounds are 15 edges. With 5 mm cells that is 7.5 cm. On the mirror that nearly covered everything. On a car of 4.5 m, the front cannot influence the wake. But in this flow, pressure acts over the **whole body**. The model cannot know what it needs.
+
+**Memory.** 3 million nodes with about 20 million edges and 15 layers do not fit on one GPU for training.
+
+**Change:**
+- **Several scales:** pass messages on a coarse mesh too, so that news crosses the car in a few steps.
+- **A global path:** a few summary tokens that every point can read and write, as in Transolver.
+- **Partition** the mesh with overlapping edges (halo) and add up the gradients.
+- If you only need the averaged flow, predict that directly instead of a film.
+
+**What a strong candidate adds:** the data also changed: other speeds, a moving floor, turning wheels. Even a perfect architecture cannot learn that from mirrors. Public car datasets such as DrivAerNet can be used for pretraining. And drag is a *small difference* of large pressures, so train on the integral directly as well: 1% error in pressure may be 10% in drag.
+
+@@ transolver | Transolver
+ask: How do you run attention over a million mesh points?
+sum: Do not compare points. Sort them into a few groups that behave alike, and compare the groups.
+fig: deep/slices
+ex: 32,000 points in 4 groups need about 8,000 times less work than all pairs.
+src: Wu, Luo, Wang, Wang and Long, Transolver (ICML 2024). Later: Transolver++ (2025) for million-point meshes.
+= The trouble with pairs | m=4,n=32000
+A car's surface as 32,000 points. Attention between all pairs is **a billion** pairs in each layer.
+= Group by physics | m=4,n=32000
+The front is under pressure. Over the roof the air is fast. Behind there is a wake. Points in the same **state** belong together, even if they are far apart.
+= More groups | m=8,n=32000
+The groups are not given. The network **learns** them, softly: a point may belong 70% to one and 30% to another.
+= A larger mesh | m=8,n=100000,ms=1500
+Three times the points, three times the work. Not nine times.
+= Your turn | free
+The work grows with points × groups.
+! A MeshGraphNet thinks like a mesh: neighbour to neighbour. Transolver thinks like an engineer looking at a photo: "here is the stagnation point, here it separates". The mesh is only how we happened to **cut up** the space. The physics underneath has just a few regions. So attend to those.
+$
+**Physics-Attention** in each layer:
+
+1. **Slice weights:** $\;w_{ij} = \mathrm{softmax}_j\bigl(\text{Linear}(x_i)\bigr)$, point $i$ in slice $j$.
+2. **Tokens:** $\;z_j = \dfrac{\sum_i w_{ij}\,x_i}{\sum_i w_{ij}}$, the weighted average of each slice.
+3. **Attention** among the $M$ tokens only: cost $M^2$.
+4. **Back:** $\;x'_i = \sum_j w_{ij}\,z'_j$
+
+- Total cost $O(NM + M^2)$ instead of $O(N^2)$. Typically $M$ = 32 to 64.
+- No mesh edges are needed: it works on grids, meshes and plain points.
+- **Global** in a single layer, unlike message passing.
+
+| | MeshGraphNet | FNO | Transolver |
+|---|---|---|---|
+| Needs | Mesh edges | Regular grid | Points |
+| Reach of a layer | One edge | Everything | Everything |
+| Cost | Edges | $N\log N$ | $N M$ |
+| Weak at | Large bodies | Odd shapes | Fine local detail |
+* Slice: A learned group of points in a similar state.
+* Physics-aware token: The summary of a slice.
+* Soft assignment: Belonging to several groups by shares.
++ Points are softly sorted into a few learned slices.
++ Attention runs between slice tokens, not between points.
++ Cost grows linearly with the mesh, and the reach is global.
+? How does Transolver reach linear cost? || Attention is computed only among a small fixed number of slice tokens. Going from points to tokens and back costs points times slices.
+? Why group by physical state and not by position? || Distant areas can behave alike, and neighbours can differ sharply, as on both sides of a separation line. Grouping by state captures the relations that matter with few tokens.
+F Give each point its features: position, distance to the surface, normal direction, inflow
+F Compute how much each point belongs to each slice
+F Average the points of each slice into one token
+F Let the tokens attend to each other
+F Hand the result back to the points with the same weights
+F? All layers done? | No: go back to step 2. The slices may change.
+F Read pressure and wall stress at every point
+```python
+import numpy as np, time
+
+rng = np.random.default_rng(0)
+softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
+d, M = 32, 16
+Ws, Q, K, V = rng.normal(size=(d, M)), *(rng.normal(size=(3, d, d)) / np.sqrt(d))
+
+def full(x):
+    return softmax((x @ Q) @ (x @ K).T / np.sqrt(d)) @ (x @ V)
+
+def physics_attention(x):
+    w = softmax(x @ Ws)                                   # points × slices
+    z = (w.T @ x) / w.sum(0)[:, None]                     # one token per slice
+    z = softmax((z @ Q) @ (z @ K).T / np.sqrt(d)) @ (z @ V)
+    return w @ z                                          # back to the points
+
+x = rng.normal(size=(6000, d))
+times = []
+for f in (full, physics_attention):
+    t = time.perf_counter(); f(x); times.append(time.perf_counter() - t)
+print("over 20 times faster on 6,000 points:", times[0] > 20 * times[1])
+order = rng.permutation(6000)
+print("order of the points does not matter:", np.allclose(physics_attention(x)[order], physics_attention(x[order])))
+print("pairs: full", 6000**2, "| slices", 6000 * M * 2 + M**2)
+```
+T Why
+Transolver predicts the pressure on a car very well **on average**. But at a thin **edge on the rear spoiler**, where the pressure jumps, it is smooth and wrong. Drag is off by 3%.
+
+Which step causes it? What do you add, and why not simply use more slices?
+h What does step 4 do: how much individual information does a point get back?
+h Two neighbours on both sides of the edge have similar features. What are their slice weights?
+h What do graph networks do well?
+a After the attention, every point gets a **mix of $M$ averages**. Two neighbours with nearly the same features get nearly the same mix. A jump over 2 mm is averaged away: slicing is a *low-pass filter*, and the only individual part is the skip connection with a small point-wise network.
+
+**More slices** help a little, but the edge is 0.1% of the points. Nothing makes a slice specialise in it, because the loss hardly notices. In practice, many slices even become alike.
+
+**Add:**
+- **A local branch:** a few rounds of message passing or a neighbourhood convolution next to the slices.
+- **Better features:** distance to edges, curvature, surface normals. Then the two sides *do* differ.
+- **Loss:** more weight where the pressure changes fast, and directly on drag.
+- Sharper slice weights (lower temperature), which Transolver++ uses.
+
+**What a strong candidate adds:** first ask whether the *truth* is right there. If the solver's mesh is coarse at that edge, or its turbulence model is poor there, you are chasing noise. Compare with a finer simulation before you change the network.

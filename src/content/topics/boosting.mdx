@@ -15,6 +15,14 @@ questions:
     a: It shrinks each tree's contribution. A lower rate needs more trees but usually generalises better.
   - q: Can boosting overfit if you keep adding trees?
     a: Yes. After the real pattern is learned, later trees fit noise. Watch the error on validation data and stop when it stops improving.
+tough:
+  - kind: Case
+    q: "Your boosted model predicts electricity demand with an error of 2%. Then comes a **heatwave: 43 °C**. The hottest training day had 38 °C. The model predicts the demand of a 38-degree day and is 15% too low, on the most expensive day of the year.\n\nWhy? A linear model would have done better here. How do you get both?"
+    hints:
+      - "What does a tree answer beyond its last cut?"
+      - "Does adding up many trees change that?"
+      - "Who is good at trends, and who at details?"
+    a: "A tree gives each leaf an **average of training days**. Beyond 38 degrees there is only the last leaf. The sum of 500 trees is again constant out there. **No setting helps.**\n\n**Get both:**\n- **First the trend, then the rest:** fit a simple physical or linear model (demand rises by about 2.5% per degree above 24), then boost the *leftovers*. Outside the data the line continues.\n- LightGBM offers linear models in the leaves.\n- Predict the *ratio* to a similar day instead of the level.\n- Monotonic constraints prevent nonsense, but do not extrapolate either.\n\n**Watch out:** the line may be wrong as well. At 43 degrees all air conditioners already run at full power, so demand flattens. Ask someone who knows, and give a wide range.\n\n**What a strong candidate adds:** the *average* error of 2% hid the problem. Report the error on the hottest 1% of days, test with \"leave out the hottest summer\", and let the system raise a flag whenever an input lies outside the training range."
 ---
 
 The same **45 readings** of electricity demand. This time we start with a hopelessly simple guess, a flat line, and let tiny trees repair it, one after another.
@@ -47,3 +55,62 @@ $$
 For squared error, the residual is exactly the negative gradient of the loss, which is why it is called **gradient boosting**. Other losses work the same way. **XGBoost** adds regularisation and second derivatives.
 
 </Maths>
+
+<Below>
+
+<Insight>
+
+A forest asks many people at once. Boosting is one person who **corrects himself** again and again. Each tree only learns what is still wrong. That makes it the strongest tool for tables, and also the one that will happily learn the noise if you do not stop it.
+
+</Insight>
+
+<Tools>
+
+## The tools you need
+
+$$
+F_m(x) = F_{m-1}(x) + \eta\,h_m(x), \qquad h_m \text{ fits } -\frac{\partial L}{\partial F}
+$$
+
+- **Squared error:** the gradient is the leftover. **Log loss:** truth − chance.
+- **XGBoost** also uses the second derivative: leaf value $= -\dfrac{\sum g}{\sum h + \lambda}$
+- **Settings in this order:** small learning rate with early stopping, depth 3 to 8, smallest leaf, share of rows and columns, λ.
+- **LightGBM:** grows leaf by leaf, histograms. **CatBoost:** handles categories without leakage.
+
+</Tools>
+
+<Terms>
+
+<Note term="Learning rate">Which part of each correction is added.</Note>
+<Note term="Early stopping">Ends when unseen data get no better.</Note>
+
+</Terms>
+
+</Below>
+
+<Recipe steps={["Start with the average", "Work out what is still wrong", "Fit a small tree to that", "Add a small part of it (the learning rate)", "?Does the error on unseen data still fall? | Yes: go back to step 2", "Stop, and keep the best round"]}>
+
+```python
+import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+
+rng = np.random.default_rng(0)
+f = lambda h: 50 + 15 * np.sin((h - 9) / 24 * 2 * np.pi)
+make = lambda n: (lambda x: (x[:, None], f(x) + rng.normal(0, 5, n)))(rng.uniform(0, 24, n))
+X, y = make(150); V, v = make(1000)
+
+for rate in (1.0, 0.1):
+    p, q, errs = np.full(150, y.mean()), np.full(1000, y.mean()), []
+    for _ in range(300):
+        t = DecisionTreeRegressor(max_depth=2).fit(X, y - p)       # fit what is still wrong
+        p += rate * t.predict(X); q += rate * t.predict(V)
+        errs.append(np.sqrt(np.mean((q - v)**2)))
+    print(f"rate {rate}: best after {np.argmin(errs) + 1} trees with {min(errs):.2f}, after 300 trees {errs[-1]:.2f}")
+```
+
+```text
+rate 1.0: best after 4 trees with 5.87, after 300 trees 7.61
+rate 0.1: best after 48 trees with 5.45, after 300 trees 6.38
+```
+
+</Recipe>
