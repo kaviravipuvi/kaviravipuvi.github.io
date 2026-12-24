@@ -1,0 +1,28 @@
+---
+// Real data with two groups: the mean and the standard deviation do not show the shape.
+import Fig from '../Fig.astro';
+---
+<Fig name="geysersummary" title="272 waiting times at the Old Faithful geyser" alt="A histogram of waiting times with two peaks, and the chosen summary numbers">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0" aria-pressed="true">Mean and standard deviation</button>
+    <button class="btn plain" type="button" data-i="1" aria-pressed="false">Median and quartiles</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, seg, rect, label, C } from '../../lib/fig.js';
+  import data from '../../data/classics.json';
+  figure('geysersummary', (el, $) => {
+    const x = data.faithful.map((p) => p[1]).sort((a, b) => a - b), n = x.length, m = x.reduce((a, b) => a + b) / n, s = Math.sqrt(x.reduce((q, v) => q + (v - m) ** 2, 0) / (n - 1)), qu = (p) => { const k = (n - 1) * p, i = Math.floor(k); return x[i] + (k - i) * ((x[i + 1] ?? x[i]) - x[i]); };
+    const bins = Array(12).fill(0); x.forEach((v) => bins[Math.min(11, Math.floor((v - 40) / 5))]++);
+    const c = chart({ x: [40, 100], y: [0, 70], xl: 'Waiting time until the next eruption (minutes)', yl: 'Number of eruptions', xt: [40, 50, 60, 70, 80, 90, 100], yt: [0, 20, 40, 60] });
+    legend(el, [['Waiting times', C.main, 'box'], ['Middle', C.ink, 'line'], ['Spread', C.gold, 'box']]);
+    const show = (i) => {
+      const [mid, lo, hi] = i ? [qu(0.5), qu(0.25), qu(0.75)] : [m, m - s, m + s], o = 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:8px"';
+      $('[data-main]').innerHTML = c.base + rect(c.X(lo), c.Y(70), c.X(hi) - c.X(lo), c.Y(0) - c.Y(70), C.gold, 'fill-opacity=".17"') + bins.map((h, k) => rect(c.X(40 + k * 5) + 1.5, c.Y(h), c.X(5) - c.X(0) - 3, c.Y(0) - c.Y(h), C.main, 'fill-opacity=".85"')).join('') + seg(c.X(mid), c.Y(0), c.X(mid), c.Y(66), C.ink, 3.5) + label(c.X(mid), c.Y(67.5), `${i ? 'median' : 'mean'} ${mid.toFixed(1)}`, C.ink, 15, o);
+      $('[data-says]').textContent = i ? `Median ${mid.toFixed(0)} minutes. The middle half of the values lies between ${lo.toFixed(0)} and ${hi.toFixed(0)} minutes, so the interquartile range is ${(hi - lo).toFixed(0)} minutes. The two groups are still hidden.` : `Mean ${m.toFixed(1)} minutes, standard deviation ${s.toFixed(1)} minutes. Few eruptions happen near the mean, because the data has two groups: short waits and long waits.`;
+      el.querySelectorAll('[data-i]').forEach((b) => { b.classList.toggle('plain', +b.dataset.i !== i); b.setAttribute('aria-pressed', String(+b.dataset.i === i)); });
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

@@ -12,6 +12,25 @@ A crash course in one place: one example per topic, a figure you can play with, 
 
 Put text that contains a colon in quotes.
 
+## Class-notes lessons
+
+The format for new lessons, such as `linear-regression.mdx`. Set `notes: true` and write one column, in this order: definition, formula, assumptions, solved example, real data, algorithm and code, common mistakes, practice problems, further reading. The list of contents is made from the `##` headings, and the summary comes from `remember`, which can hold maths between dollar signs. These lessons do not show the deeper parts from `src/data/deep`.
+
+| Block | Use it for |
+|---|---|
+| `<Definition>` | The definition, in one or two sentences |
+| `<Key>` | A formula to remember and the table of its symbols |
+| `<Solve>` with `<Do title="...">` | A solved example in numbered steps |
+| `<Source>` | The book or paper an example comes from |
+| `<Algo>` with `<Line title="...">` | The algorithm: words and formula on the left, the matching code on the right |
+| `<Quote by="...">` | A short quotation |
+
+The motto is **visualise the maths**: every important formula gets a figure where the reader can see each symbol, such as $y - \hat{y}$ as a distance.
+
+Use data from well-known books and papers, name the source, check the numbers by running the code, and write the explanation in your own words. Put the full program and its output under `### Complete program`, and run `python scripts/check_notes.py` to check that the page still shows the real output (needs numpy, scipy and scikit-learn).
+
+Leave an empty line after an opening tag and before a closing tag. Write a dollar amount as `\$100`.
+
 ## Story lessons
 
 A lesson with an `ask:` line is a story lesson, such as `pid.mdx`. It has a drawing on top (`src/components/heroes/<lesson>.astro`), then `<Story fig="Pid">` with `<Step do={{ ... }}>` blocks. One step is open at a time, and the figure acts it out when the reader presses Next. The last step has `free: 1`, which shows the controls.

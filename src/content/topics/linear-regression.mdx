@@ -1,14 +1,18 @@
 ---
 title: "Linear regression"
-summary: "Give it a car's speed and it tells you how far the car needs to stop."
+summary: "Predict a number by fitting a straight line to data. It is the starting point for most of statistics and machine learning."
+notes: true
 date: 2026-12-23
 remember:
-  - "Predicts a number with a straight line: ŷ = wx + b."
-  - "Training finds the w and b that make the squared errors smallest."
-  - "Do not trust it far outside the data it learned from."
-example: "From 50 cars: stopping distance ≈ 0.74 × speed − 5.4. At 30 km/h that is about 17 metres."
-source: "The cars dataset, from M. Ezekiel, Methods of Correlation Analysis (1930), and included with R. Converted here to km/h and metres."
+  - "Linear regression predicts a number using $\\hat{y} = \\hat{\\beta}_0 + \\hat{\\beta}_1 x$, where $\\hat{\\beta}_0$ is the intercept and $\\hat{\\beta}_1$ is the slope."
+  - "Least squares chooses the line with the smallest sum of squared residuals."
+  - "The total variation splits into two parts: SST = SSR + SSE. R² = SSR / SST is the part that the line explains."
+  - "The assumptions are LINE: linearity, independence, normality and equal variance. The errors, not the values of y, must be iid."
+  - "Plot the data and the residuals, and do not predict far outside the range of the data."
+example: "In 200 markets, sales ≈ 7.03 + 0.0475 × TV budget. Each extra $1,000 of TV advertising is associated with about 48 more units sold."
 questions:
+  - q: "What does iid mean, and what must be iid in linear regression?"
+    a: "Independent and identically distributed. In linear regression the errors must be iid with mean zero and constant variance. The values of y are not identically distributed, because their mean changes with x."
   - q: "What are the main assumptions of linear regression?"
     a: "The relationship is linear, the errors are independent with constant variance, and, for tests and intervals, the errors are roughly normal. Check them by plotting the residuals."
   - q: "What does gradient descent do?"
@@ -17,6 +21,10 @@ questions:
     a: "Too low and training takes very long. Too high and each step jumps past the best point, so the error bounces around or grows."
   - q: "What does R² mean?"
     a: "The share of the variation in the target that the model explains. It never falls when you add inputs, so use adjusted R² or validation error to compare models."
+  - q: "What happens to linear regression when two input columns are strongly correlated?"
+    a: "The individual coefficients become unstable: they have a large variance and can even change sign. Predictions on similar data are usually still good. Ridge regression, or removing one of the columns, helps."
+  - q: "Why does linear regression use squared errors instead of absolute errors?"
+    a: "Squared errors are smooth and lead to a direct formula, and the result estimates the mean of y. Absolute errors estimate the median and are less affected by outliers."
 tough:
   - kind: Why
     q: "A weight has a t-value of **1.5**: not significant. A colleague copies every row so that each appears **ten times**. Now $t = 4.7$, with three stars.\n\nWhat exactly happened in the formula? Nobody would do that, of course. Where does the very same thing happen in real projects every day?"
@@ -27,101 +35,568 @@ tough:
     a: "$X^\\top X$ and $X^\\top y$ both become ten times larger, so $\\hat w$ stays **the same**. But the variance $\\sigma^2(X^\\top X)^{-1}$ falls to a tenth, the standard error by $\\sqrt{10} = 3.16$, and $t = 1.5 \\times 3.16 = 4.7$.\n\nThe formula assumes that each row is **new, independent evidence**.\n\n**In real life:** ten visits by the same customer. Readings every second from one machine. Pupils in the same class. 24 hours of the same day. The rows are not identical, but nearly. A million rows may contain the information of 300.\n\n**What a strong candidate adds:** cluster the standard errors by customer, or use a mixed model, or simply average to one row per customer and see if the effect survives. Rule of thumb: with $m$ rows per group and correlation $\\rho$ inside, the effective number is $n/(1 + (m - 1)\\rho)$. With $m = 100$ and $\\rho = 0.1$: a tenth."
 ---
 
-In the 1920s, researchers measured **50 cars**: how fast each one was going, and how far it travelled before it stopped. Can we turn those 50 measurements into a rule?
+## Definition
 
-<StoppingDistance />
+<Definition>
 
-## Try this
+**Linear regression** is a method for predicting a number from one or more inputs. With one input, it finds the straight line that best fits the data.
 
-1. Press **Learn the line**. It starts flat and tilts until the red errors are as small as possible.
-2. Read the rule underneath. Every extra km/h costs about 0.75 metres.
-3. Move **Predict at** and read the stopping distance from the line.
+</Definition>
 
-## What is going on
+The input $x$ is called the **independent variable** or **predictor**. The number we predict, $y$, is called the **dependent variable** or **response**. A model with one input is called **simple linear regression**, and it is the case covered in this lesson.
 
-The model has two numbers to find, a **slope** and an **intercept**. It starts with a poor guess, measures how wrong it is, and nudges both numbers in the direction that lowers the error. Then it repeats. That is **gradient descent**.
+<LineAnatomy />
 
-A warning: at very low speeds the line predicts a negative distance, which is impossible. A model is only trustworthy where it has data.
+Use linear regression when the output is a number, such as a price or a temperature, and it rises or falls at a roughly constant rate as the input increases. If the output is a category, such as "spam" or "not spam", use [logistic regression](/topics/logistic-regression/) instead.
 
-<Maths>
+### Where the name comes from
 
-The rule is $\hat{y} = wx + b$, and the error to minimise is the mean squared error:
+In 1886, Francis Galton compared the heights of adult children with the average height of their parents. Tall parents had tall children, but the children were usually closer to the average than their parents were. Galton called this "regression towards mediocrity". In his table of 928 children, one extra inch in the parents goes with only about 0.65 extra inches in the child. The name **regression** stayed, and today it is used for any method that predicts a number.
 
-$$
-E = \frac{1}{n}\sum_i (w x_i + b - y_i)^2
-$$
+## Formula
 
-Gradient descent takes small steps of size $\alpha$ downhill:
+<Key>
 
 $$
-w \leftarrow w - \alpha \frac{2}{n}\sum_i (\hat{y}_i - y_i)\,x_i \qquad b \leftarrow b - \alpha \frac{2}{n}\sum_i (\hat{y}_i - y_i)
+\hat{y} = \hat{\beta}_0 + \hat{\beta}_1 x
 $$
 
-For a straight line there is also a direct answer:
+| Symbol | Name | Meaning |
+|---|---|---|
+| $x$ | Input | The value we know |
+| $\hat{y}$ | Predicted value | The value of $y$ given by the line |
+| $\hat{\beta}_0$ | Intercept | The prediction when $x = 0$ |
+| $\hat{\beta}_1$ | Slope | The change in $\hat{y}$ when $x$ increases by 1 |
+
+</Key>
+
+### Finding the best line
+
+For each data point $i$, the difference between the actual value and the predicted value is called the **residual**, $e_i = y_i - \hat{y}_i$. The **least squares** method chooses $\hat{\beta}_0$ and $\hat{\beta}_1$ so that the sum of the squared residuals (SSE) is as small as possible:
 
 $$
-w = \frac{\sum (x_i - \bar{x})(y_i - \bar{y})}{\sum (x_i - \bar{x})^2}, \qquad b = \bar{y} - w\bar{x}
+SSE = \sum_{i=1}^{n} (y_i - \hat{\beta}_0 - \hat{\beta}_1 x_i)^2
 $$
 
-</Maths>
-
-<Below>
-
-<Insight>
-
-The line does not go through the points. It goes through the **averages**: for each speed, the average stopping distance. All the art is in what is left over. If the leftovers show a pattern, the line has not understood something.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+The residuals are squared so that positive and negative values do not cancel each other. At the best line, SSE is at its lowest point, so both derivatives are zero:
 
 $$
-\hat w = (X^\top X)^{-1}X^\top y, \qquad \mathrm{Var}(\hat w) = \sigma^2(X^\top X)^{-1}
+\frac{\partial\, SSE}{\partial \hat{\beta}_0} = -2\sum (y_i - \hat{\beta}_0 - \hat{\beta}_1 x_i) = 0
 $$
 
-- **One input:** slope $= r\,\dfrac{s_y}{s_x}$
-- **Assumes:** a straight relation, independent errors, equal spread. Bell-shaped errors only for small samples.
-- **A coefficient:** the change in y for one more x, *all other columns held fixed*.
-- **Twins among the columns** make single weights wild, while the prediction stays fine.
-- **R²** never falls when you add a column. Use adjusted R² or new data.
+$$
+\frac{\partial\, SSE}{\partial \hat{\beta}_1} = -2\sum x_i\,(y_i - \hat{\beta}_0 - \hat{\beta}_1 x_i) = 0
+$$
 
-</Tools>
+The figure shows what this means. Change the slope and watch the line on the left and its SSE on the right. The derivative is the steepness of the dashed tangent. At the best slope, the tangent is flat. For each slope, the figure uses the best intercept.
 
-<Terms>
+<SlopeSearch />
 
-<Note term="Residual">Truth minus prediction.</Note>
-<Note term="Leverage">How strongly a point can pull the line.</Note>
+Solving these two equations gives the slope and the intercept:
 
-</Terms>
+<Key>
 
-</Below>
+$$
+\hat{\beta}_1 = \frac{S_{xy}}{S_{xx}}
+$$
 
-<Recipe steps={["Start with any line", "Error of each point = line − truth", "Move slope and height a little against the average error", "?Does the error still fall? | Yes: go back to step 2", "Or solve it in one go: w = (XᵀX)⁻¹Xᵀy", "Look at what is left over: a pattern means the line is not enough"]}>
+$$
+\hat{\beta}_0 = \bar{y} - \hat{\beta}_1 \bar{x}
+$$
+
+| Symbol | Meaning | Quick way to calculate it |
+|---|---|---|
+| $S_{xy}$ | $\sum (x_i - \bar{x})(y_i - \bar{y})$ | $\sum x_i y_i - \frac{(\sum x_i)(\sum y_i)}{n}$ |
+| $S_{xx}$ | $\sum (x_i - \bar{x})^2$ | $\sum x_i^2 - \frac{(\sum x_i)^2}{n}$ |
+| $\bar{x},\ \bar{y}$ | Means of $x$ and $y$ | $\frac{\sum x_i}{n}$ and $\frac{\sum y_i}{n}$ |
+
+</Key>
+
+### Measuring the fit
+
+How good is the line? Compare it with the simplest possible prediction, which is the mean $\bar{y}$ for every point. The distance from a point to the mean splits into two parts:
+
+$$
+\underbrace{y_i - \bar{y}}_{\text{total}} \;=\; \underbrace{\hat{y}_i - \bar{y}}_{\text{explained}} \;+\; \underbrace{y_i - \hat{y}_i}_{\text{residual}}
+$$
+
+If we square each part and add up all the points, we get three **sums of squares**. For a least squares line, they also add up:
+
+<Key>
+
+$$
+SST = SSR + SSE
+$$
+
+| Symbol | Name | Formula | Meaning |
+|---|---|---|---|
+| $SST$ | Total | $\sum (y_i - \bar{y})^2$ | All the variation in $y$ |
+| $SSR$ | Regression | $\sum (\hat{y}_i - \bar{y})^2$ | The part that the line explains |
+| $SSE$ | Error | $\sum (y_i - \hat{y}_i)^2$ | The part that is left over |
+
+</Key>
+
+The figure uses the oxygen data from the solved example below. Select any point to see its three distances. Then select **SST**, **SSR** or **SSE** to see the distances as real squares.
+
+<Deviations />
+
+The **coefficient of determination**, $R^2$, is the share of the total variation that the line explains:
+
+$$
+R^2 = \frac{SSR}{SST} = 1 - \frac{SSE}{SST}
+$$
+
+In the figure, $R^2$ is the green part of the bar. For a least squares line, it lies between 0 and 1 on the data used to fit it. A value of 1 means that every point lies exactly on the line. A value of 0 means that the line is no better than the mean.
+
+Some books use other names. *An Introduction to Statistical Learning*, for example, writes RSS (residual sum of squares) for SSE.
+
+## Assumptions
+
+The formulas always give a line. The assumptions tell you when you can trust it. The model says that each output is a point on a true line plus a random error:
+
+<Key>
+
+$$
+y_i = \beta_0 + \beta_1 x_i + \varepsilon_i
+$$
+
+$$
+\varepsilon_i \overset{\text{iid}}{\sim} N(0, \sigma^2)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\beta_0,\ \beta_1$ | The true intercept and slope, which we never see |
+| $\hat{\beta}_0,\ \hat{\beta}_1$ | Our estimates of them, calculated from the data |
+| $\varepsilon_i$ | The random error of point $i$ |
+| $\sigma^2$ | The variance of the errors, the same for every point |
+
+</Key>
+
+**iid** means **independent and identically distributed**:
+
+- **Independent:** the error of one point tells you nothing about the error of another.
+- **Identically distributed:** every error comes from the same distribution, here a normal distribution with mean 0 and variance $\sigma^2$.
+
+It is the **errors** that must be iid, not the values of $y$. The mean of $y$ changes with $x$, so the values of $y$ are not identically distributed.
+
+The figure shows the model. At each $x$, the possible values of $y$ form a bell curve centred on the true line. Select a button to break one assumption at a time.
+
+<ErrorBells />
+
+| Assumption | What it means | If it is broken | How to check |
+|---|---|---|---|
+| **L**inearity | The mean of $y$ lies on a straight line | The predictions are wrong in a systematic way | Residuals against $x$: look for a curve |
+| **I**ndependence | The errors do not affect each other | The standard errors are wrong, often too small | Residuals in order of time: look for runs |
+| **N**ormality | The errors follow a normal distribution | Tests and intervals are unreliable for small samples | A histogram or a Q-Q plot of the residuals |
+| **E**qual variance | The spread is the same for every $x$ | The standard errors and intervals are wrong | Residuals against $x$: look for a funnel |
+
+The first letters spell **LINE**, which makes them easy to remember. Equal variance is also called **homoscedasticity**. The model also treats $x$ as known exactly, without measurement error.
+
+Not every assumption matters equally. Least squares needs linearity to give a sensible line. Normality matters mainly for tests and confidence intervals, and less so for large samples.
+
+### Check the assumptions with residuals
+
+We cannot see the errors $\varepsilon_i$, but the residuals $y_i - \hat{y}_i$ are our estimates of them. Always plot them against $x$. A good model leaves no pattern. The data below is made up to show each pattern clearly.
+
+<ResidualPatterns />
+
+## Solved example: oxygen purity
+
+<Source>
+
+Data from D. C. Montgomery and G. C. Runger, *Applied Statistics and Probability for Engineers*, chapter on simple linear regression.
+
+</Source>
+
+**Problem.** In a chemical distillation process, engineers measured the hydrocarbon level in the main condenser ($x$, in %) and the purity of the oxygen produced ($y$, in %). They took 20 measurements. Find the regression line, predict the purity at a hydrocarbon level of 1.00%, and calculate $R^2$.
+
+<details class="check">
+<summary>Show the 20 measurements</summary>
+
+| $x$ | $y$ | $x$ | $y$ | $x$ | $y$ | $x$ | $y$ |
+|---|---|---|---|---|---|---|---|
+| 0.99 | 90.01 | 1.36 | 94.45 | 1.19 | 93.54 | 1.20 | 90.39 |
+| 1.02 | 89.05 | 0.87 | 87.59 | 1.15 | 92.52 | 1.26 | 93.25 |
+| 1.15 | 91.43 | 1.23 | 91.77 | 0.98 | 90.56 | 1.32 | 93.41 |
+| 1.29 | 93.74 | 1.55 | 99.42 | 1.01 | 89.54 | 1.43 | 94.98 |
+| 1.46 | 96.73 | 1.40 | 93.65 | 1.11 | 89.85 | 0.95 | 87.33 |
+
+</details>
+
+<Solve>
+
+<Do title="Add up the data">
+
+| $n$ | $\sum x$ | $\sum y$ | $\sum x^2$ | $\sum xy$ |
+|---|---|---|---|---|
+| 20 | 23.92 | 1843.21 | 29.2892 | 2214.6566 |
+
+The means are $\bar{x} = 23.92 / 20 = 1.1960$ and $\bar{y} = 1843.21 / 20 = 92.1605$.
+
+</Do>
+
+<Do title="Calculate Sxx and Sxy">
+
+$$
+S_{xx} = 29.2892 - \frac{23.92^2}{20} = 0.68088
+$$
+
+$$
+S_{xy} = 2214.6566 - \frac{23.92 \times 1843.21}{20} = 10.17744
+$$
+
+</Do>
+
+<Do title="Find the slope and the intercept">
+
+$$
+\hat{\beta}_1 = \frac{10.17744}{0.68088} = 14.9475
+$$
+
+$$
+\hat{\beta}_0 = 92.1605 - 14.9475 \times 1.1960 = 74.2833
+$$
+
+The regression line is $\hat{y} = 74.283 + 14.947x$. When the hydrocarbon level rises by 0.1 percentage points, the predicted purity rises by about 1.5 percentage points.
+
+</Do>
+
+<Do title="Predict the purity at x = 1.00">
+
+$$
+\hat{y} = 74.283 + 14.947 \times 1.00 = 89.23\%
+$$
+
+This prediction is reasonable because 1.00 lies inside the measured range, 0.87 to 1.55.
+
+</Do>
+
+<Do title="Calculate the sums of squares and R²">
+
+The total variation is $SST = \sum (y_i - \bar{y})^2 = 173.38$. The part that the line explains is
+
+$$
+SSR = \hat{\beta}_1 S_{xy} = 14.9475 \times 10.17744 = 152.13
+$$
+
+$$
+R^2 = \frac{152.13}{173.38} = 0.877
+$$
+
+The hydrocarbon level explains about 88% of the variation in oxygen purity. The rest is $SSE = 173.38 - 152.13 = 21.25$.
+
+</Do>
+
+</Solve>
+
+## Real data: advertising and sales
+
+<Source>
+
+Data from G. James, D. Witten, T. Hastie and R. Tibshirani, *An Introduction to Statistical Learning*, chapter 3. The book is free at [statlearning.com](https://www.statlearning.com/).
+
+</Source>
+
+A company sold one product in 200 markets and recorded how much it spent on TV advertising in each. Can the TV budget predict sales? Move the two sliders to fit the line yourself and try to make the sum of squared residuals as small as possible. Then select **Show the best line** to compare.
+
+<AdFit />
+
+The least squares line is $\hat{y} = 7.03 + 0.0475x$. Here is how to read it:
+
+- **Slope.** Each extra \$1,000 of TV budget is associated with about 48 more units sold, because sales are measured in thousands of units.
+- **Intercept.** With no TV advertising, the model predicts sales of about 7,030 units.
+- **Fit.** $R^2 = 0.61$, so the TV budget explains about 61% of the variation in sales. Other causes, such as radio advertising, explain part of the rest.
+
+Notice that the points spread out more as the budget grows. The line predicts sales less precisely in markets with large budgets.
+
+## Algorithm and code
+
+There are two ways to find the line. Each step of the algorithm is shown next to the code that performs it.
+
+### Method 1: least squares formulas
+
+This method gives the exact answer in one pass through the data.
+
+<Algo>
+
+<Line title="Find the means">
+
+$$
+\bar{x} = \frac{1}{n}\sum x_i, \quad \bar{y} = \frac{1}{n}\sum y_i
+$$
+
+```python
+x_mean, y_mean = x.mean(), y.mean()
+```
+
+</Line>
+
+<Line title="Add up the deviations">
+
+$$
+S_{xx} = \sum (x_i - \bar{x})^2
+$$
+
+$$
+S_{xy} = \sum (x_i - \bar{x})(y_i - \bar{y})
+$$
+
+```python
+Sxx = np.sum((x - x_mean) ** 2)
+Sxy = np.sum((x - x_mean) * (y - y_mean))
+```
+
+</Line>
+
+<Line title="Calculate the slope and the intercept">
+
+$$
+\hat{\beta}_1 = \frac{S_{xy}}{S_{xx}}, \quad \hat{\beta}_0 = \bar{y} - \hat{\beta}_1\bar{x}
+$$
+
+```python
+b1 = Sxy / Sxx
+b0 = y_mean - b1 * x_mean
+```
+
+</Line>
+
+<Line title="Predict every point">
+
+$$
+\hat{y}_i = \hat{\beta}_0 + \hat{\beta}_1 x_i
+$$
+
+```python
+y_hat = b0 + b1 * x
+```
+
+</Line>
+
+<Line title="Measure the fit">
+
+$$
+R^2 = \frac{SSR}{SST}
+$$
+
+```python
+SST = np.sum((y - y_mean) ** 2)
+SSR = np.sum((y_hat - y_mean) ** 2)
+SSE = np.sum((y - y_hat) ** 2)
+R2 = SSR / SST
+```
+
+</Line>
+
+</Algo>
+
+### Method 2: gradient descent
+
+This method starts with a guess and improves it in small steps. It is slower for one input, but the same idea trains large models such as neural networks. To watch it work, select **Run gradient descent** in the [slope figure](#finding-the-best-line).
+
+<Algo>
+
+<Line title="Centre x and start with a flat line">
+
+Let $u_i = x_i - \bar{x}$. Centring makes the steps more stable. The line is $\hat{y} = c + wu$, and $\alpha$ is the learning rate.
+
+```python
+u = x - x.mean()
+c, w = 0.0, 0.0
+rate = 0.5
+```
+
+</Line>
+
+<Line title="Find the errors">
+
+$$
+e_i = y_i - (c + w u_i)
+$$
+
+```python
+    error = y - (c + w * u)
+```
+
+</Line>
+
+<Line title="Find the derivatives of the mean squared error">
+
+$$
+d_c = -\frac{2}{n}\sum e_i, \quad d_w = -\frac{2}{n}\sum e_i u_i
+$$
+
+```python
+    dc = -2 * np.mean(error)
+    dw = -2 * np.mean(error * u)
+```
+
+</Line>
+
+<Line title="Take a small step downhill">
+
+$$
+c \leftarrow c - \alpha\, d_c, \quad w \leftarrow w - \alpha\, d_w
+$$
+
+```python
+    c = c - rate * dc
+    w = w - rate * dw
+```
+
+</Line>
+
+<Line title="Repeat steps 2 to 4 until the line stops changing">
+
+Here, 500 steps are enough. At the end, $\hat{\beta}_1 = w$ and $\hat{\beta}_0 = c - w\bar{x}$.
+
+```python
+for step in range(500):
+    ...  # steps 2 to 4
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program runs both methods and checks them with scikit-learn, a library widely used in practice. All three give the same line.
 
 ```python
 import numpy as np
 
-mph = np.array([4,4,7,7,8,9,10,10,10,11,11,12,12,12,12,13,13,13,13,14,14,14,14,15,15,15,16,16,17,17,17,18,18,18,18,19,19,19,20,20,20,20,20,22,23,24,24,24,24,25])
-feet = np.array([2,10,4,22,16,10,18,26,34,17,28,14,20,24,28,26,34,34,46,26,36,60,80,20,26,54,32,40,32,40,50,42,56,76,84,36,46,68,32,48,52,56,64,66,54,70,92,93,120,85])
-x, y = mph * 1.609, feet * 0.3048                             # km/h and metres (Ezekiel, 1920s)
+# Oxygen purity data (Montgomery and Runger)
+x = np.array([0.99, 1.02, 1.15, 1.29, 1.46, 1.36, 0.87, 1.23, 1.55, 1.40,
+              1.19, 1.15, 0.98, 1.01, 1.11, 1.20, 1.26, 1.32, 1.43, 0.95])
+y = np.array([90.01, 89.05, 91.43, 93.74, 96.73, 94.45, 87.59, 91.77, 99.42, 93.65,
+              93.54, 92.52, 90.56, 89.54, 89.85, 90.39, 93.25, 93.41, 94.98, 87.33])
 
-X = np.c_[x, np.ones(50)]
-print("in one go:  ", np.linalg.solve(X.T @ X, X.T @ y).round(2))
+# Method 1: least squares formulas
+x_mean, y_mean = x.mean(), y.mean()
+Sxx = np.sum((x - x_mean) ** 2)
+Sxy = np.sum((x - x_mean) * (y - y_mean))
+b1 = Sxy / Sxx
+b0 = y_mean - b1 * x_mean
+y_hat = b0 + b1 * x
+SST = np.sum((y - y_mean) ** 2)
+SSR = np.sum((y_hat - y_mean) ** 2)
+SSE = np.sum((y - y_hat) ** 2)
+R2 = SSR / SST
 
-u = (x - x.mean()) / x.std(); w = b = 0.0                     # scaling makes the steps work
-for _ in range(200):
-    e = w * u + b - y
-    w, b = w - 0.1 * 2 * (e * u).mean(), b - 0.1 * 2 * e.mean()
-slope = w / x.std(); print("step by step:", round(slope, 2), round(b - slope * x.mean(), 2))
-print(f"at 30 km/h: {slope * 30 + b - slope * x.mean():.0f} m")
+print(f"Formulas:         y = {b0:.3f} + {b1:.3f}x")
+print(f"SST = {SST:.2f}, SSR = {SSR:.2f}, SSE = {SSE:.2f}, R2 = {R2:.3f}")
+
+# Method 2: gradient descent
+u = x - x.mean()
+c, w = 0.0, 0.0
+rate = 0.5
+for step in range(500):
+    error = y - (c + w * u)
+    dc = -2 * np.mean(error)
+    dw = -2 * np.mean(error * u)
+    c = c - rate * dc
+    w = w - rate * dw
+print(f"Gradient descent: y = {c - w * x.mean():.3f} + {w:.3f}x")
+
+# Check with scikit-learn
+from sklearn.linear_model import LinearRegression
+model = LinearRegression().fit(x.reshape(-1, 1), y)
+print(f"scikit-learn:     y = {model.intercept_:.3f} + {model.coef_[0]:.3f}x")
+print(f"Prediction at x = 1.00: {model.predict([[1.00]])[0]:.2f}")
 ```
 
 ```text
-in one go:   [ 0.74 -5.36]
-step by step: 0.74 -5.36
-at 30 km/h: 17 m
+Formulas:         y = 74.283 + 14.947x
+SST = 173.38, SSR = 152.13, SSE = 21.25, R2 = 0.877
+Gradient descent: y = 74.283 + 14.947x
+scikit-learn:     y = 74.283 + 14.947x
+Prediction at x = 1.00: 89.23
 ```
 
-</Recipe>
+## Common mistakes
+
+<Quote by="George E. P. Box, statistician, 1979">
+
+All models are wrong but some are useful.
+
+</Quote>
+
+### Trusting the numbers without a plot
+
+In 1973, the statistician Francis Anscombe published four small datasets that have almost the same means, the same regression line and the same $R^2$ of 0.67. Only a plot shows how different they are. Select each dataset to compare them.
+
+<Anscombe />
+
+<Source>
+
+F. J. Anscombe, "Graphs in Statistical Analysis", *The American Statistician*, 1973.
+
+</Source>
+
+### Other mistakes to avoid
+
+- **Predicting outside the range of the data.** At a hydrocarbon level of 2%, the oxygen line predicts a purity of 104%, which is impossible.
+- **Treating the slope as a cause.** The slope shows that two quantities change together. It does not prove that one causes the other.
+- **Forgetting the assumptions.** Repeated measurements of the same patient or machine are not independent. Treating them as independent makes the results look more certain than they are.
+- **Ignoring outliers.** One extreme point can pull the whole line towards it, because the residuals are squared. Find out why the point is unusual before you keep or remove it.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For the points (2, 5), (4, 9) and (6, 10), find the regression line and predict y when x = 5.</summary>
+
+The means are $\bar{x} = 4$ and $\bar{y} = 8$.
+
+$S_{xy} = (-2)(-3) + (0)(1) + (2)(2) = 10$ and $S_{xx} = 4 + 0 + 4 = 8$.
+
+So $\hat{\beta}_1 = 10 / 8 = 1.25$ and $\hat{\beta}_0 = 8 - 1.25 \times 4 = 3$. The line is $\hat{y} = 3 + 1.25x$, and when $x = 5$, $\hat{y} = 9.25$.
+
+</details>
+
+<details class="check">
+<summary>2. Galton's data gives the line ŷ = 23.94 + 0.646x, where x is the average height of the parents and ŷ is the height of the child, both in inches. Predict the height of a child whose parents average 72 inches. How does this show regression towards the mean?</summary>
+
+$\hat{y} = 23.94 + 0.646 \times 72 = 70.5$ inches.
+
+The average height in the data is about 68 inches. The parents are about 4 inches above the average, but the child is predicted to be only about 2.5 inches above it. The prediction moves back towards the average because the slope is less than 1.
+
+</details>
+
+<details class="check">
+<summary>3. Use the advertising line ŷ = 7.03 + 0.0475x to predict sales for a TV budget of \$100,000. Both variables are in thousands.</summary>
+
+The budget is $x = 100$, so $\hat{y} = 7.03 + 0.0475 \times 100 = 11.78$. The model predicts sales of about 11,780 units.
+
+</details>
+
+<details class="check">
+<summary>4. A regression line has SSE = 20 and SST = 80. Calculate R² and explain the result.</summary>
+
+$R^2 = 1 - 20 / 80 = 0.75$. The line explains 75% of the variation in $y$. The other 25% is not explained by the line.
+
+</details>
+
+<details class="check">
+<summary>5. The residuals are positive for small x, negative for medium x and positive for large x. What does this tell you?</summary>
+
+The residuals form a U shape, so the relationship is curved and a straight line is not suitable. This is what happens with a curved dataset such as Anscombe's second one. Add an $x^2$ term, or transform one of the variables, and then check the residuals again.
+
+</details>
+
+<details class="check">
+<summary>6. A nurse measures the blood pressure of 10 patients, 5 times each, and fits one line to all 50 points. Which assumption is broken?</summary>
+
+Independence. Five measurements of the same patient are similar, so the 50 errors are not independent. The standard errors come out too small. Use one average per patient, or a mixed model that allows for repeated measurements.
+
+</details>
+
+## Further reading
+
+Next lesson: [Testing the slope](/topics/regression-inference/), with the t-test, p-value and confidence interval.
+
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter 3. The best next step, and free online.
+- **Montgomery and Runger**, *Applied Statistics and Probability for Engineers*. Many worked engineering problems, including tests and confidence intervals for the slope.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter 3. A more mathematical treatment.
+- **Galton**, "Regression Towards Mediocrity in Hereditary Stature", *Journal of the Anthropological Institute*, 1886. The paper that gave the method its name.

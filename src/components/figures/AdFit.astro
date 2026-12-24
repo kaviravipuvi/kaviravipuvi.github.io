@@ -1,0 +1,37 @@
+---
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="adfit" title="TV advertising and sales in 200 markets" alt="Two hundred markets, their TV budget and sales, and a line that you can move">
+  <Fragment slot="controls">
+    <Slide k="w" label="Slope" min={0} max={0.1} step={0.001} value={0.015} dp={3} />
+    <Slide k="b" label="Intercept" min={0} max={15} step={0.1} value={11} dp={1} />
+    <button class="btn" type="button" data-best>Show the best line</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, glide, C } from '../../lib/fig.js';
+  import { bestLine } from '../../lib/models.js';
+  import ads from '../../data/advertising.json';
+  figure('adfit', (el, $) => {
+    const pts = ads.map(([x, y]) => ({ x, y })), [W, B] = bestLine(pts);
+    const sse = (w, b) => pts.reduce((s, p) => s + (p.y - b - w * p.x) ** 2, 0), least = sse(W, B);
+    const c = chart({ x: [0, 300], y: [0, 30], xl: 'TV budget (thousand dollars)', yl: 'Sales (thousand units)', xt: [0, 50, 100, 150, 200, 250, 300], yt: [0, 10, 20, 30] });
+    legend(el, [['One market', C.main], ['Your line', C.ink, 'line'], ['Residual', C.red, 'line']]);
+    const draw = (w, b, best = false) => {
+      const end = w * 300 + b > 30 ? (30 - b) / w : 300, top = (y) => Math.min(30, y);
+      $('[data-main]').innerHTML = c.base + pts.map((p) => seg(c.X(p.x), c.Y(p.y), c.X(p.x), c.Y(top(w * p.x + b)), C.red, 1.2, 'opacity=".32"')).join('')
+        + pts.map((p) => dot(c.X(p.x), c.Y(p.y), 3.8, C.main, 'opacity=".8"')).join('') + seg(c.X(0), c.Y(b), c.X(end), c.Y(w * end + b), C.ink, 3.5, 'stroke-linecap="round"');
+      const s = sse(w, b), n = (v) => Math.round(v).toLocaleString('en-US');
+      $('[data-says]').textContent = best
+        ? `Best line: sales = ${B.toFixed(2)} + ${W.toFixed(4)} × TV budget. The sum of squared residuals is ${n(least)}, the smallest possible value.`
+        : `Your line: sales = ${b.toFixed(1)} + ${w.toFixed(3)} × TV budget. The sum of squared residuals is ${n(s)}, which is ${((s / least - 1) * 100).toFixed(1)}% above the smallest possible value.`;
+    };
+    const [v, set] = controls(el, () => { glide('adfit', 0, () => {}); draw(v.w, v.b); });
+    $('[data-best]').addEventListener('click', () => {
+      const w0 = v.w, b0 = v.b;
+      glide('adfit', 900, (q) => { const w = w0 + (W - w0) * q, b = b0 + (B - b0) * q; draw(w, b, q === 1); if (q === 1) { set('w', W.toFixed(3)); set('b', B.toFixed(1)); } });
+    });
+    draw(v.w, v.b);
+  });
+</script>

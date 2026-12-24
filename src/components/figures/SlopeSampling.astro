@@ -1,0 +1,38 @@
+---
+// Repeat the experiment: every new sample gives another line and another slope. The spread of the slopes is the standard error.
+import Fig from '../Fig.astro';
+---
+<Fig name="slopesampling" title="Repeat the experiment many times">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="1">Take one sample</button>
+    <button class="btn" type="button" data-n="100">Take 100 samples</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The true line and the lines fitted to each simulated sample"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="A histogram of the fitted slopes"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, chart, legend, seg, dot, rect, plot, C } from '../../lib/fig.js';
+  import data from '../../data/oxygen.json';
+  figure('slopesampling', (el, $) => {
+    const xs = data.map((p) => p[0]), n = xs.length, mx = xs.reduce((a, b) => a + b) / n, sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0), B0 = 74.283, B1 = 14.947, sd = 1.0865, se = sd / Math.sqrt(sxx);
+    const z = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+    const a = chart({ w: 400, h: 330, x: [0.8, 1.6], y: [84, 102], xl: 'x', yl: 'y', xt: [0.8, 1, 1.2, 1.4, 1.6], yt: [84, 90, 96, 102], l: 44 });
+    let fits, last;
+    legend(el, [['Latest sample', C.main], ['Fitted lines', C.gold, 'line'], ['True line', C.ink, 'line'], ['Theory', C.ink, 'dash']]);
+    const draw = () => {
+      $('[data-a]').innerHTML = a.base + fits.slice(-60).map(([w, b]) => seg(a.X(0.8), a.Y(b + 0.8 * w), a.X(1.6), a.Y(b + 1.6 * w), C.gold, 1.3, 'opacity=".45"')).join('') + seg(a.X(0.8), a.Y(B0 + 0.8 * B1), a.X(1.6), a.Y(B0 + 1.6 * B1), C.ink, 3) + last.map((p) => dot(a.X(p[0]), a.Y(p[1]), 4.5, C.main)).join('');
+      const w = 0.5, bins = Array(24).fill(0); fits.forEach(([q]) => { const k = Math.floor((q - 9) / w); if (k >= 0 && k < 24) bins[k]++; });
+      const N = fits.length, dens = (x) => (N * w * Math.exp(-(((x - B1) / se) ** 2) / 2)) / (se * Math.sqrt(2 * Math.PI)), top = Math.max(5, Math.ceil(Math.max(...bins, dens(B1)) * 1.15));
+      const c = chart({ w: 400, h: 330, x: [9, 21], y: [0, top], xl: 'Fitted slope', yl: 'Number of samples', xt: [9, 12, 15, 18, 21], yt: [0, Math.round(top / 2), top], l: 44 });
+      $('[data-b]').innerHTML = c.base + bins.map((h, i) => h ? rect(c.X(9 + i * w) + 1, c.Y(h), c.X(w) - c.X(0) - 2, c.Y(0) - c.Y(h), C.gold) : '').join('') + (N > 1 ? plot(c, dens, 9, 21, C.ink, 2.5, 'stroke-dasharray="6 4"') : '') + seg(c.X(B1), c.Y(0), c.X(B1), c.Y(top), C.ink, 2);
+      const m = fits.reduce((q, f) => q + f[0], 0) / N, sp = Math.sqrt(fits.reduce((q, f) => q + (f[0] - m) ** 2, 0) / Math.max(1, N - 1));
+      $('[data-says]').textContent = !N ? 'Select a button to simulate new measurements with the same x values. The true slope is 14.95.' : N < 10 ? `${N} ${N === 1 ? 'sample' : 'samples'}. The latest slope is ${fits.at(-1)[0].toFixed(2)}. The true slope is ${B1.toFixed(2)}.` : `${N} samples. The slopes have a mean of ${m.toFixed(2)} and a standard deviation of ${sp.toFixed(2)}. The formula for the standard error gives ${se.toFixed(2)}.`;
+    };
+    const take = () => { last = xs.map((x) => [x, B0 + B1 * x + sd * z()]); const my = last.reduce((q, p) => q + p[1], 0) / n, w = last.reduce((q, p) => q + (p[0] - mx) * (p[1] - my), 0) / sxx; fits.push([w, my - w * mx]); };
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.n; if (!k) { fits = []; last = []; } for (let i = 0; i < k; i++) take(); draw(); }));
+    fits = []; last = []; draw();
+  });
+</script>

@@ -1,0 +1,36 @@
+---
+// Four residual plots: what a good one looks like, and what goes wrong.
+import Fig from '../Fig.astro';
+---
+<Fig name="residualpatterns" title="What the residuals tell you" box="0 0 600 450" alt="Data with a fitted line above, and the residuals y minus y-hat below">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0" aria-pressed="true">Good fit</button>
+    <button class="btn plain" type="button" data-i="1" aria-pressed="false">Curved</button>
+    <button class="btn plain" type="button" data-i="2" aria-pressed="false">Unequal spread</button>
+    <button class="btn plain" type="button" data-i="3" aria-pressed="false">Not independent</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, seg, dot, trace, C } from '../../lib/fig.js';
+  import { bestLine } from '../../lib/models.js';
+  figure('residualpatterns', (el, $) => {
+    // Made-up data with fixed "random" numbers, so that everyone sees the same picture.
+    let s = 7; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    const X = Array.from({ length: 36 }, (_, i) => 0.3 + i * 0.27);
+    const make = [(x) => 2 + 0.6 * x + rnd() * 1.1, (x) => 2 + 0.6 * x + 1.7 - 0.15 * (x - 5) ** 2 + rnd() * 0.5, (x) => 2 + 0.6 * x + rnd() * 0.24 * x, (x) => 2 + 0.6 * x + 1.2 * Math.sin(x * 1.9) + rnd() * 0.35];
+    const edge = [() => [-1.25, 1.25], (x) => { const m = 1.35 - 0.15 * (x - 5) ** 2; return [m - 0.8, m + 0.8]; }, (x) => [-0.15 - 0.24 * x, 0.15 + 0.24 * x], (x) => { const m = 1.2 * Math.sin(x * 1.9); return [m - 0.6, m + 0.6]; }];
+    const says = ['The residuals scatter evenly around zero. There is no pattern, so a straight line is suitable.', 'The residuals form a curve. The relationship is not a straight line. Try adding an x² term.', 'The residuals spread out as x grows, like a funnel. The variance is not constant. Try the logarithm of y or weighted least squares.', 'Neighbouring residuals are similar, so they rise and fall in waves. The observations are not independent. This is common in data measured over time.'];
+    const sets = make.map((f) => { const p = X.map((x) => ({ x, y: f(x) })), [w, b] = bestLine(p); return { p, w, b }; });
+    const top = chart({ h: 240, x: [0, 10], y: [0, 11], xl: '', yl: 'y', xt: [], yt: [0, 5, 10], b: 14 }), low = chart({ h: 205, x: [0, 10], y: [-3, 3], xl: 'x', yl: 'Residual y − ŷ', xt: [0, 2, 4, 6, 8, 10], yt: [-3, 0, 3], fy: (v) => String(v).replace('-', '−') });
+    legend(el, [['Observation', C.main], ['Fitted line', C.ink, 'line'], ['Residual', C.red], ['Shape of the pattern', C.gold, 'dash']]);
+    const show = (i) => {
+      const { p, w, b } = sets[i], xs = Array.from({ length: 81 }, (_, k) => 0.2 + k * 0.12), side = (k) => trace(xs.map((x) => [low.X(x), low.Y(Math.max(-3, Math.min(3, edge[i](x)[k])))]), C.gold, 2.5, 'stroke-dasharray="6 4"');
+      $('[data-main]').innerHTML = top.base + p.map((q) => seg(top.X(q.x), top.Y(q.y), top.X(q.x), top.Y(w * q.x + b), C.red, 1.5, 'opacity=".5"')).join('') + seg(top.X(0), top.Y(b), top.X(10), top.Y(10 * w + b), C.ink, 3) + p.map((q) => dot(top.X(q.x), top.Y(q.y), 4.5, C.main)).join('')
+        + `<g transform="translate(0 242)">${low.base}${seg(low.X(0), low.Y(0), low.X(10), low.Y(0), C.ink, 2)}${side(0)}${side(1)}${p.map((q) => dot(low.X(q.x), low.Y(q.y - w * q.x - b), 4.5, C.red)).join('')}</g>`;
+      $('[data-says]').textContent = says[i];
+      el.querySelectorAll('[data-i]').forEach((q) => { q.classList.toggle('plain', +q.dataset.i !== i); q.setAttribute('aria-pressed', String(+q.dataset.i === i)); });
+    };
+    el.querySelectorAll('[data-i]').forEach((q) => q.addEventListener('click', () => show(+q.dataset.i)));
+    show(0);
+  });
+</script>

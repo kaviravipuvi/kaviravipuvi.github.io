@@ -17,6 +17,8 @@ const topics = defineCollection({
   schema: z.object({ ...common, remember: z.array(z.string()).default([]), example: z.string().optional(), source: z.string().optional(),
     // Story lessons: the opening question, and tough questions with exactly three hints each.
     ask: z.string().optional(),
+    // Class-notes lessons: one column, read from top to bottom, without the deeper parts from src/data/deep.
+    notes: z.boolean().default(false),
     tough: z.array(z.object({ kind: z.enum(['Maths', 'Why', 'Case']), q: z.string(), hints: z.array(z.string()).length(3), a: z.string() })).default([]) }),
 });
 

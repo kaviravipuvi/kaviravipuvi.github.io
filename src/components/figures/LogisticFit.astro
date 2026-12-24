@@ -1,0 +1,32 @@
+---
+// Fit an S-curve by hand. The loss of each flight is drawn as the distance to its true answer.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="logisticfit" title="Temperature and O-ring damage in 23 shuttle flights" alt="Flights with and without damage by temperature, with an S-shaped curve that you can move">
+  <Fragment slot="controls">
+    <Slide k="w" label="Slope" min={-0.6} max={0} step={0.01} value={-0.06} dp={2} />
+    <Slide k="m" label="50% point" min={50} max={82} step={0.5} value={76} dp={1} unit=" °F" />
+    <label><input type="checkbox" data-k="line" /> Straight line</label>
+    <button class="btn" type="button" data-best>Show the best curve</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, glide, C } from '../../lib/fig.js';
+  import flights from '../../data/orings.json';
+  figure('logisticfit', (el, $) => {
+    const c = chart({ x: [50, 84], y: [-0.2, 1.2], xl: 'Launch temperature (°F)', yl: 'Probability of damage', xt: [50, 60, 70, 80], yt: [0, 0.5, 1] }), n = flights.length;
+    legend(el, [['Damage (y = 1)', C.red], ['No damage (y = 0)', C.main], ['Logistic curve', C.ink, 'line'], ['Straight line', C.grey, 'dash']]);
+    const sig = (z) => 1 / (1 + Math.exp(-z)), loss = (w, m) => flights.reduce((s, [t, y]) => { const p = sig(w * (t - m)); return s - Math.log(Math.max(1e-12, y ? p : 1 - p)); }, 0) / n;
+    const mt = flights.reduce((s, f) => s + f[0], 0) / n, my = flights.reduce((s, f) => s + f[1], 0) / n, sl = flights.reduce((s, f) => s + (f[0] - mt) * (f[1] - my), 0) / flights.reduce((s, f) => s + (f[0] - mt) ** 2, 0);
+    const pile = {}, spots = flights.map(([t, y]) => { const k = t + '/' + y; pile[k] = (pile[k] || 0) + 1; return [t, y, (pile[k] - 1) * 11]; }), W = -0.23216, M = 64.795;
+    const draw = (w, m) => {
+      $('[data-main]').innerHTML = c.base + spots.map(([t, y, u]) => seg(c.X(t), c.Y(y), c.X(t), c.Y(sig(w * (t - m))), y ? C.red : C.main, 1.6, 'opacity=".35"')).join('') + (v.line ? plot(c, (x) => my + sl * (x - mt), 50, 84, C.grey, 3, 'stroke-dasharray="7 5"') : '') + plot(c, (x) => sig(w * (x - m)), 50, 84, C.ink, 3.5) + dot(c.X(m), c.Y(0.5), 6, '#fff', `stroke="${C.ink}" stroke-width="2.5"`) + spots.map(([t, y, u]) => dot(c.X(t), c.Y(y) + (y ? -u : u), 5.5, y ? C.red : C.main)).join('');
+      const L = loss(w, m), best = L < 0.44165;
+      $('[data-says]').textContent = `Log loss: ${L.toFixed(3)}. ${best ? 'This is the smallest possible value.' : 'The best curve has 0.442. Lower is better.'}${v.line ? ` The straight line gives a probability of ${(my + sl * (81 - mt)).toFixed(2).replace('-', '−')} at 81 °F, which is impossible.` : ''}`;
+    };
+    const [v, set] = controls(el, () => { glide('logisticfit', 0, () => {}); draw(v.w, v.m); });
+    $('[data-best]').addEventListener('click', () => { const a = v.w, b = v.m; glide('logisticfit', 900, (q) => { const w = a + (W - a) * q, m = b + (M - b) * q; draw(w, m); if (q === 1) { set('w', -0.23); set('m', 65); } }); });
+    draw(v.w, v.m);
+  });
+</script>

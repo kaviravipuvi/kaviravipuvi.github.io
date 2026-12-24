@@ -1,6 +1,6 @@
 import katex from 'katex';
 // Small formatter for questions kept in a lesson's header: **bold**, $maths$, lists and paragraphs.
-const inline = (s: string) =>
+export const inline = (s: string) =>
   s.split(/(\$[^$]+\$)/).map((p) =>
     p.startsWith('$') && p.length > 2
       ? katex.renderToString(p.slice(1, -1), { throwOnError: true })

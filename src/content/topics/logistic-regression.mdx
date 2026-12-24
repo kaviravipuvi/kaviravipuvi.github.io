@@ -1,14 +1,15 @@
 ---
 title: "Logistic regression"
-ask: "Would you launch at −1 °C?"
-summary: "The evening before the Challenger launch, engineers argued about the cold. The answer was in their own records."
-date: 2026-12-23
+summary: "Predict the probability of a yes or a no. It is the standard first model for classification."
+notes: true
+date: 2026-12-24
 remember:
-  - "Predicts the chance of a yes or no: a straight line for the log-odds, bent into an S."
-  - "Each weight multiplies the odds by e to the w."
-  - "It is only as good as the rows you kept. Dropping the zeros hides the pattern."
-example: "23 shuttle flights: warm launches were mostly fine, cold ones were not. At −1 °C the curve gives more than a 99% chance of damage."
-source: "Data from the Rogers Commission report (1986). The analysis follows Dalal, Fowlkes and Hoadley, Journal of the American Statistical Association (1989)."
+  - "Logistic regression predicts a probability: $\\hat{p} = 1/(1 + e^{-z})$, where $z = \\hat{\\beta}_0 + \\hat{\\beta}_1 x$."
+  - "The log-odds are a straight line in x. One more unit of x multiplies the odds by $e^{\\hat{\\beta}_1}$."
+  - "The coefficients are found by maximum likelihood, which is the same as minimising the log loss."
+  - "There is no direct formula, so the computer uses an iterative method such as gradient descent."
+example: "23 shuttle flights: each extra degree Fahrenheit multiplies the odds of O-ring damage by 0.79. At 65 °F the probability is about 49%."
+source: "O-ring data from the Rogers Commission report (1986). The analysis follows S. R. Dalal, E. B. Fowlkes and B. Hoadley, Journal of the American Statistical Association (1989)."
 questions:
   - q: "Why not use linear regression for classification?"
     a: "Its output is not limited to 0 to 1, it is sensitive to points far from the boundary, and squared error is a poor fit for yes-or-no results. Logistic regression gives a proper probability."
@@ -17,7 +18,11 @@ questions:
   - q: "Why is log loss used instead of squared error?"
     a: "It comes from maximising the likelihood, it is convex for logistic regression, and it strongly punishes confident wrong answers, which gives useful gradients."
   - q: "How do you interpret a coefficient?"
-    a: "Raising the input by one unit adds w to the log-odds, which multiplies the odds by e to the power w, with the other inputs held fixed."
+    a: "Raising the input by one unit adds the coefficient to the log-odds, which multiplies the odds by e to the power of the coefficient, with the other inputs held fixed."
+  - q: "What are the assumptions of logistic regression?"
+    a: "The outcome has two classes, the observations are independent, the log-odds are linear in the inputs, and the inputs are not strongly collinear. It does not need normal errors or equal variance."
+  - q: "How do you extend logistic regression to several classes?"
+    a: "Use the softmax function: one score per class, turned into probabilities that add up to 1. This is called multinomial logistic regression."
 tough:
   - kind: Maths
     q: "Only 0.1% of payments are fraud. To train faster, you keep every fraud but only **1% of the normal payments**, and fit a logistic regression. For one payment the model says $p = 0.5$.\n\nWhat is the real chance that this payment is fraud?"
@@ -49,139 +54,337 @@ tough:
     a: "AUC measures **ranking**. The 5% rule needs the **number** to be right. That is **calibration**, and AUC cannot see it.\n\nCheck in this order:\n\n- **Calibration.** Take loans predicted at 4 to 5%. How many really defaulted? If it is 9%, the ranking can still be perfect while the rule loses money. Recalibrate on recent data.\n- **Drift.** Was the model trained in better economic times? Default rates move together, and an old intercept is then too low.\n- **Selection.** You only see outcomes for customers you approved in the past. The model has never seen the others, so its numbers there are guesses, like the shuttle at −1 °C.\n- **The threshold itself.** Break-even depends on the margin and on how much you lose per default. If a good loan earns 2% and a default costs 60%, break-even is near $0.02/0.62 = 3.2\\%$, so 5% loses money even with a perfect model.\n\n**What a strong candidate adds:** judge the model by profit at the threshold, not by AUC."
 ---
 
-<Story fig="ORings">
-<Step do={{ }}>
+## Definition
 
-### Seven flights with trouble
+<Definition>
 
-These are the flights that came back with damaged seals. Cold, mild, warm: damage seems to happen at any temperature.
+**Logistic regression** is a method for predicting the probability that something belongs to one of two classes, such as damaged or not damaged. It passes a straight line through an S-shaped curve, so the result always lies between 0 and 1.
 
-This is close to the picture that was discussed that evening.
+</Definition>
 
-</Step>
-<Step do={{ good: 1 }}>
+The output $y$ has two values: 1 for "yes" and 0 for "no". The model gives $\hat{p}$, the probability that $y = 1$. To make a decision, compare $\hat{p}$ with a threshold, often 0.5.
 
-### Now add the other sixteen
+### Why not a straight line?
 
-The flights with **no** damage were left out. Put them back and the story changes. All of them were warm.
+The figure shows 23 space shuttle flights before the Challenger accident in 1986. For each flight, it gives the launch temperature and whether the O-rings, which are rubber seals in the rocket, were damaged. Tick **Straight line** first: it predicts probabilities below 0. Then change the S-curve with the sliders and try to make the log loss as small as possible.
 
-The zeros were half of the evidence.
+<LogisticFit />
 
-</Step>
-<Step do={{ good: 1, line: 1 }}>
+<Source>
 
-### A straight line breaks
+S. R. Dalal, E. B. Fowlkes and B. Hoadley, "Risk Analysis of the Space Shuttle", *Journal of the American Statistical Association*, 1989.
 
-Fit a line and it soon predicts more than 100%, or less than 0%. A chance cannot do that.
+</Source>
 
-</Step>
-<Step do={{ good: 1, bend: 1 }}>
+## Formula
 
-### So bend it
-
-Squeeze the line into an **S**. It never leaves 0 to 100%. The computer picks the S that makes these 23 results most likely.
-
-</Step>
-<Step do={{ good: 1, bend: 1, t: -1 }}>
-
-### That morning: −1 °C
-
-The curve says more than 99%. But look how far left we are. **No flight had ever been this cold.** The model is extending a shape, not reading data.
-
-Both facts pointed the same way: do not launch. Seven astronauts died.
-
-</Step>
-<Step do={{ good: 1, bend: 1, free: 1 }}>
-
-### Your turn
-
-Move the launch temperature. Where does the chance pass 50%?
-
-</Step>
-</Story>
-
-<Below>
-
-<Insight>
-
-The S is not the clever part. The clever part is that underneath it sits a **straight line for the log-odds**. That is why a weight has a meaning: one step in $x$ **multiplies** the odds by the same amount, wherever you start.
-
-Here, each extra degree cuts the odds of damage by about a third.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
+<Key>
 
 $$
-\ln\frac{p}{1-p} = wx + b \qquad\Longleftrightarrow\qquad p = \frac{1}{1 + e^{-(wx+b)}}
+\hat{p} = \frac{1}{1 + e^{-z}}, \quad z = \hat{\beta}_0 + \hat{\beta}_1 x
 $$
 
-- **A weight** multiplies the odds by $e^w$ for each step in $x$, with the other inputs held fixed.
-- **The intercept** sets how common "yes" is overall. Change how common it is in your data, and mostly the intercept moves.
+| Symbol | Name | Meaning |
+|---|---|---|
+| $z$ | Score | A straight line in $x$. It can be any number |
+| $\hat{p}$ | Probability | The score turned into a number between 0 and 1 |
+| $\hat{\beta}_1$ | Slope | How steep the S-curve is, and its direction |
+| $-\hat{\beta}_0 / \hat{\beta}_1$ | 50% point | The value of $x$ where $\hat{p} = 0.5$ |
 
+</Key>
 
-**How it learns.** It makes the log loss small. A confident mistake costs a lot: saying 1% when the answer is yes costs $-\ln 0.01 = 4.6$, against 0.7 for saying 50%.
+The function $\sigma(z) = 1/(1 + e^{-z})$ is called the **sigmoid** or **logistic function**. For several inputs, $z = \hat{\beta}_0 + \hat{\beta}_1 x_1 + \dots + \hat{\beta}_k x_k$.
+
+### Odds and log-odds
+
+The **odds** compare the chance of "yes" with the chance of "no". A probability of 0.75 gives odds of $0.75/0.25 = 3$, or "3 to 1". If we solve the formula above for $z$, we get the logarithm of the odds:
 
 $$
-L = -\frac{1}{n}\sum_i \big[\, y_i \ln p_i + (1 - y_i)\ln(1 - p_i) \,\big]
+\ln\frac{\hat{p}}{1 - \hat{p}} = \hat{\beta}_0 + \hat{\beta}_1 x
 $$
 
-<Maths title="Why the gradient is so simple">
+So the log-odds are a **straight line**. This explains the name logistic *regression*. It also gives the slope a clear meaning: one more unit of $x$ adds $\hat{\beta}_1$ to the log-odds, which **multiplies the odds by $e^{\hat{\beta}_1}$**. This number is called the **odds ratio**.
 
-With $p = \sigma(z)$ and $z = wx + b$, the S has a handy slope: $\sigma'(z) = p(1-p)$. For one row,
+<LogOdds />
+
+### Finding the best curve
+
+Least squares does not suit yes-or-no data. Instead, we use **maximum likelihood**: choose the coefficients that make the observed results as probable as possible. The probability of one result is
 
 $$
-\frac{\partial L}{\partial z} = -\left[\frac{y}{p} - \frac{1-y}{1-p}\right]p(1-p) = p - y
+P(y_i) = \hat{p}_i^{\,y_i}\,(1 - \hat{p}_i)^{1 - y_i}
+$$
+
+This is $\hat{p}_i$ when $y_i = 1$, and $1 - \hat{p}_i$ when $y_i = 0$. The observations are independent, so we multiply these probabilities. Taking the logarithm turns the product into a sum, and a minus sign turns "make it large" into "make it small". The result is the **log loss**, also called **cross-entropy**:
+
+<Key>
+
+$$
+\begin{aligned}
+J = -\frac{1}{n}\sum_{i=1}^{n}\Big[\, & y_i \ln\hat{p}_i \\
+ & + (1 - y_i)\ln(1 - \hat{p}_i)\Big]
+\end{aligned}
+$$
+
+</Key>
+
+For each point, only one of the two terms remains. Move the slider to see how the loss treats a confident wrong prediction.
+
+<LogLoss />
+
+The derivatives have a simple form. For the sigmoid, $\sigma'(z) = \hat{p}(1 - \hat{p})$, and by the chain rule the complicated parts cancel:
+
+$$
+\frac{\partial J}{\partial \hat{\beta}_1} = \frac{1}{n}\sum (\hat{p}_i - y_i)\,x_i
 $$
 
 $$
-\frac{\partial L}{\partial w} = (p - y)\,x
+\frac{\partial J}{\partial \hat{\beta}_0} = \frac{1}{n}\sum (\hat{p}_i - y_i)
 $$
 
-The same form as linear regression: error times input. The loss is convex, so if a minimum exists there is only one valley.
+This is error times input, as in linear regression. But the equations cannot be solved directly, so we use gradient descent. The log loss is convex: it has no false minima where the search could get stuck.
 
-</Maths>
+## Assumptions
 
-</Tools>
+| Assumption | What it means | How to check |
+|---|---|---|
+| **Two classes** | $y$ is 0 or 1 | Look at the output column |
+| **Independence** | One result does not affect another | Think about how the data was collected, such as repeated patients |
+| **Linearity in the log-odds** | $\ln\frac{p}{1-p}$ is a straight line in each input | Group the data by $x$ and plot the log-odds of each group |
+| **No strong collinearity** | No input is nearly a combination of the others | Correlations or the VIF |
+| **Enough cases of each class** | A common rule of thumb is at least 10 cases of the rarer class per input | Count them |
 
-<Terms>
+Logistic regression does **not** need normal errors or equal variance. For 0 and 1 data, the variance is $p(1 - p)$, so it changes with $x$ by design.
 
-<Note term="Odds">Chance of yes divided by chance of no. A 75% chance is odds of 3.</Note>
-<Note term="Log-odds">The natural log of the odds. Zero means 50%.</Note>
-<Note term="Calibrated">Of all the cases given 20%, about 20% really happen.</Note>
+The results are independent but not identically distributed: each flight has its own probability $p_i$, which depends on its temperature.
 
-</Terms>
+## Solved example: O-ring damage
 
-</Below>
+**Problem.** For the 23 flights, the fitted model is $z = 15.043 - 0.2322x$, where $x$ is the temperature in °F. Find the probability of damage at 65 °F, the 50% point and the odds ratio. Then calculate the loss for the flight at 53 °F, which had damage.
 
-<Recipe steps={["Score z = w·x + b", "Squeeze it into a chance: 1 / (1 + e⁻ᶻ)", "Error = chance − truth", "Move the weights against error × input", "?Does the log loss still fall? | Yes: go back to step 1", "Choose the limit by the cost of mistakes, not always 0.5"]}>
+<Solve>
+
+<Do title="Calculate the score">
+
+$$
+z = 15.043 - 0.2322 \times 65 = -0.050
+$$
+
+</Do>
+
+<Do title="Turn the score into a probability">
+
+$$
+\hat{p} = \frac{1}{1 + e^{0.050}} = 0.49
+$$
+
+At 65 °F, the model gives a 49% chance of O-ring damage.
+
+</Do>
+
+<Do title="Find the 50% point">
+
+$\hat{p} = 0.5$ when $z = 0$:
+
+$$
+x = \frac{15.043}{0.2322} = 64.8\ °F
+$$
+
+Below this temperature, damage is more likely than no damage.
+
+</Do>
+
+<Do title="Find the odds ratio">
+
+$$
+e^{-0.2322} = 0.79
+$$
+
+Each extra degree multiplies the odds of damage by 0.79, which is a fall of about 21%. For 10 degrees, the factor is $e^{-2.322} = 0.098$.
+
+</Do>
+
+<Do title="Calculate the loss for one flight">
+
+At 53 °F, $z = 15.043 - 0.2322 \times 53 = 2.736$, so $\hat{p} = 0.939$. The flight had damage, so $y = 1$:
+
+$$
+-\ln(0.939) = 0.063
+$$
+
+The loss is small, because the model gave a high probability to what really happened.
+
+</Do>
+
+</Solve>
+
+On the day of the accident, the temperature was about 31 °F. The model gives a probability above 99%. But the coldest flight in the data was at 53 °F, so this is a prediction far outside the data. The exact number cannot be trusted. The warning in the data is clear all the same: every flight below 65 °F had damage.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Standardise x and start at zero">
+
+Standardising keeps the steps stable. $\alpha$ is the learning rate.
+
+```python
+x = (temp - temp.mean()) / temp.std()
+w, c = 0.0, 0.0
+rate = 0.5
+```
+
+</Line>
+
+<Line title="Predict the probabilities">
+
+$$
+z_i = c + w x_i, \quad \hat{p}_i = \frac{1}{1 + e^{-z_i}}
+$$
+
+```python
+    z = c + w * x
+    p = 1 / (1 + np.exp(-z))
+```
+
+</Line>
+
+<Line title="Find the errors and the derivatives">
+
+$$
+d_w = \frac{1}{n}\sum (\hat{p}_i - y_i)\,x_i
+$$
+
+$$
+d_c = \frac{1}{n}\sum (\hat{p}_i - y_i)
+$$
+
+```python
+    error = p - y
+    dw = np.mean(error * x)
+    dc = np.mean(error)
+```
+
+</Line>
+
+<Line title="Take a small step downhill">
+
+$$
+w \leftarrow w - \alpha\, d_w, \quad c \leftarrow c - \alpha\, d_c
+$$
+
+```python
+    w = w - rate * dw
+    c = c - rate * dc
+```
+
+</Line>
+
+<Line title="Repeat steps 2 to 4 until the loss stops falling">
+
+Then convert the coefficients back to degrees.
+
+```python
+b1 = w / temp.std()
+b0 = c - b1 * temp.mean()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.linear_model import LogisticRegression
 
-temp = np.array([66,70,69,68,67,72,73,70,57,63,70,78,67,53,67,75,70,81,76,79,75,76,58])       # °F, 23 flights
-damage = np.array([0,1,0,0,0,0,0,0,1,1,1,0,0,1,0,0,0,0,0,0,1,0,1])
-x = (temp - 32) / 1.8; u = (x - x.mean()) / x.std()
-sig = lambda z: 1 / (1 + np.exp(-z))
+# Launch temperature (F) and O-ring damage in 23 shuttle flights
+temp = np.array([66, 70, 69, 68, 67, 72, 73, 70, 57, 63, 70, 78, 67, 53, 67, 75,
+                 70, 81, 76, 79, 75, 76, 58])
+y = np.array([0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0,
+              0, 0, 0, 0, 1, 0, 1])
 
-w = b = 0.0
-for _ in range(5000):
-    e = sig(w * u + b) - damage
-    w, b = w - 0.3 * (e * u).mean(), b - 0.3 * e.mean()
-risk = lambda c: sig(w * (c - x.mean()) / x.std() + b)
-for c in (25, 18, 10, -1): print(f"{c:>3} °C: {risk(c):.1%} chance of damage")
-print(f"each degree warmer multiplies the odds by {np.exp(w / x.std()):.2f}")
+# Gradient descent
+x = (temp - temp.mean()) / temp.std()
+w, c = 0.0, 0.0
+rate = 0.5
+for step in range(2000):
+    z = c + w * x
+    p = 1 / (1 + np.exp(-z))
+    error = p - y
+    dw = np.mean(error * x)
+    dc = np.mean(error)
+    w = w - rate * dw
+    c = c - rate * dc
+
+b1 = w / temp.std()
+b0 = c - b1 * temp.mean()
+loss = -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))
+print(f"log-odds = {b0:.3f} + ({b1:.4f}) * temperature")
+print(f"log loss = {loss:.3f}")
+print(f"odds ratio for 1 degree = {np.exp(b1):.3f}")
+for t in (53, 65, 75):
+    print(f"{t} F: probability {1 / (1 + np.exp(-(b0 + b1 * t))):.3f}")
+
+# Check with scikit-learn (a very large C switches the penalty off)
+model = LogisticRegression(C=1e10).fit(x.reshape(-1, 1), y)
+slope = model.coef_[0, 0] / temp.std()
+print(f"scikit-learn slope: {slope:.4f}")
 ```
 
 ```text
- 25 °C: 5.6% chance of damage
- 18 °C: 52.3% chance of damage
- 10 °C: 96.9% chance of damage
- -1 °C: 100.0% chance of damage
-each degree warmer multiplies the odds by 0.66
+log-odds = 15.043 + (-0.2322) * temperature
+log loss = 0.442
+odds ratio for 1 degree = 0.793
+53 F: probability 0.939
+65 F: probability 0.488
+75 F: probability 0.086
+scikit-learn slope: -0.2322
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reading the slope as a change in probability.** A slope of −0.23 changes the log-odds by −0.23. The change in probability is largest near 50% and almost zero at the ends.
+- **Always using 0.5 as the threshold.** If a missed case is far more serious than a false alarm, use a lower threshold. Choose it from the costs of the two mistakes.
+- **Leaving out the "no" cases.** If you look only at the flights with damage, the pattern with temperature almost disappears. The 16 flights without damage carry half of the evidence.
+- **Fitting perfectly separated data.** If one input splits the classes perfectly, the best slope is infinite. Add a penalty, as in [regularisation](/topics/regularisation/).
+- **Judging a rare event by accuracy.** If 1% of patients are ill, always predicting "healthy" is 99% accurate. Use [precision and recall](/topics/precision-recall/) instead.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model has z = −4 + 0.8x, where x is the number of hours studied. Find the probability of passing for 3, 5 and 7 hours.</summary>
+
+- 3 hours: $z = -1.6$, so $\hat{p} = 1/(1 + e^{1.6}) = 0.168$.
+- 5 hours: $z = 0$, so $\hat{p} = 0.5$. This is the 50% point, $4/0.8 = 5$.
+- 7 hours: $z = 1.6$, so $\hat{p} = 0.832$.
+
+</details>
+
+<details class="check">
+<summary>2. In a textbook example by Pedhazur, 7 of 10 men and 3 of 10 women are admitted to an engineering school. Find the odds for each group and the odds ratio.</summary>
+
+The odds for men are $0.7/0.3 = 2.33$. The odds for women are $0.3/0.7 = 0.43$. The odds ratio is $2.33/0.43 = 5.44$. The odds of admission are 5.44 times higher for men. Note that the *probability* is only $0.7/0.3 = 2.33$ times higher.
+
+</details>
+
+<details class="check">
+<summary>3. A coefficient for smoking (1 = smoker, 0 = non-smoker) is 0.69. What does it mean?</summary>
+
+$e^{0.69} = 2.0$. With the other inputs held fixed, a smoker has twice the odds of the outcome. This is not the same as twice the probability, except when the outcome is rare.
+
+</details>
+
+<details class="check">
+<summary>4. The truth is y = 1. Model A predicts 0.6 and model B predicts 0.01. Compare their losses.</summary>
+
+Model A: $-\ln 0.6 = 0.51$. Model B: $-\ln 0.01 = 4.61$. Model B was confident and wrong, so its loss is about 9 times larger.
+
+</details>
+
+## Further reading
+
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter 4. Logistic regression and other methods for classification.
+- **Hosmer, Lemeshow and Sturdivant**, *Applied Logistic Regression*. The standard reference, with many medical examples.
+- **Dalal, Fowlkes and Hoadley**, "Risk Analysis of the Space Shuttle: Pre-Challenger Prediction of Failure", 1989. The full analysis of the O-ring data.

@@ -1,0 +1,36 @@
+---
+// Tick predictors in and out. The coefficients change, because each one is an effect with the others held fixed.
+import Fig from '../Fig.astro';
+---
+<Fig name="predictorchoice" title="Choose the predictors">
+  <Fragment slot="controls">
+    <label><input type="checkbox" data-k="TV" /> TV</label>
+    <label><input type="checkbox" data-k="Radio" /> Radio</label>
+    <label><input type="checkbox" data-k="Newspaper" checked /> Newspaper</label>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The coefficients of the chosen predictors with 95 percent confidence intervals"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Actual sales against predicted sales"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, text, C } from '../../lib/fig.js';
+  import ads from '../../data/advertising.json';
+  figure('predictorchoice', (el, $) => {
+    const col = { TV: 0, Radio: 2, Newspaper: 3 }, y = ads.map((r) => r[1]), n = y.length, my = y.reduce((a, b) => a + b) / n, sst = y.reduce((a, q) => a + (q - my) ** 2, 0);
+    const inverse = (M) => { const k = M.length, A = M.map((r, i) => [...r, ...r.map((_, j) => +(i === j))]); for (let i = 0; i < k; i++) { let p = i; for (let j = i; j < k; j++) if (Math.abs(A[j][i]) > Math.abs(A[p][i])) p = j; [A[i], A[p]] = [A[p], A[i]]; const d = A[i][i]; A[i] = A[i].map((q) => q / d); for (let j = 0; j < k; j++) if (j !== i) { const m = A[j][i]; A[j] = A[j].map((q, h) => q - m * A[i][h]); } } return A.map((r) => r.slice(k)); };
+    legend(el, [['Coefficient and 95% interval', C.main], ['One market', C.gold], ['Perfect prediction', C.ink, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const use = Object.keys(col).filter((k) => v[k]), X = ads.map((r) => [1, ...use.map((k) => r[col[k]])]), k = use.length;
+      const I = inverse(X[0].map((_, i) => X[0].map((_, j) => X.reduce((s, r) => s + r[i] * r[j], 0)))), Xy = X[0].map((_, i) => X.reduce((s, r, m) => s + r[i] * y[m], 0)), B = I.map((r) => r.reduce((s, q, j) => s + q * Xy[j], 0));
+      const hat = X.map((r) => r.reduce((s, q, j) => s + q * B[j], 0)), sse = y.reduce((s, q, i) => s + (q - hat[i]) ** 2, 0), s2 = sse / (n - k - 1), R2 = 1 - sse / sst, adj = 1 - ((1 - R2) * (n - 1)) / (n - k - 1);
+      const a = chart({ w: 400, h: 330, x: [-0.05, 0.25], y: [0, 3], xl: 'Extra units per extra dollar', yl: '', xt: [0, 0.1, 0.2], l: 96 });
+      $('[data-a]').innerHTML = a.base + seg(a.X(0), 38, a.X(0), a.Y(0), C.grey, 2) + Object.keys(col).map((name, i) => { const j = use.indexOf(name), Y = a.Y(2.5 - i); if (j < 0) return text(88, Y + 5, name, 'text-anchor="end" opacity=".4"') + text(a.X(0) + 10, Y + 5, 'not used', 'opacity=".5"'); const b = B[j + 1], e = 1.972 * Math.sqrt(s2 * I[j + 1][j + 1]); return text(88, Y + 5, name, 'text-anchor="end" class="axis"') + seg(a.X(b - e), Y, a.X(b + e), Y, C.main, 4) + dot(a.X(b), Y, 7, C.main) + text(a.X(b), Y - 15, b.toFixed(3).replace('-', '−'), 'text-anchor="middle" class="axis"'); }).join('');
+      const c = chart({ w: 400, h: 330, x: [0, 30], y: [0, 30], xl: 'Predicted sales', yl: 'Actual sales', xt: [0, 10, 20, 30], yt: [0, 10, 20, 30], l: 44 });
+      $('[data-b]').innerHTML = c.base + y.map((q, i) => dot(c.X(hat[i]), c.Y(q), 3.4, C.gold, 'opacity=".75"')).join('') + seg(c.X(0), c.Y(0), c.X(30), c.Y(30), C.ink, 2);
+      $('[data-says]').textContent = k ? `Predictors: ${use.join(', ')}. R² = ${R2.toFixed(4)} and adjusted R² = ${adj.toFixed(4)}.` : `With no predictors, the model predicts the mean, ${my.toFixed(2)}, for every market. R² is 0.`;
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,62 @@
+---
+// The total deviation y − ȳ splits into the part the line explains and the residual. Then the same as sums of squares.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="deviations" title="Where the sums of squares come from" box="0 0 600 440" alt="Twenty oxygen measurements, the regression line and the mean, with the deviations of the selected measurement">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-view="one" aria-pressed="true">One point</button>
+    <button class="btn plain" type="button" data-view="sst" aria-pressed="false">SST</button>
+    <button class="btn plain" type="button" data-view="ssr" aria-pressed="false">SSR</button>
+    <button class="btn plain" type="button" data-view="sse" aria-pressed="false">SSE</button>
+    <Slide k="i" label="Measurement" min={1} max={20} value={9} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, rect, text, label, arrow, C } from '../../lib/fig.js';
+  import { bestLine } from '../../lib/models.js';
+  import data from '../../data/oxygen.json';
+  figure('deviations', (el, $) => {
+    const pts = data.map(([x, y]) => ({ x, y })), [w, b] = bestLine(pts), mean = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    const fit = (x) => w * x + b, sum = (f) => pts.reduce((s, p) => s + f(p) ** 2, 0);
+    const views = {
+      sst: { from: () => mean, to: (p) => p.y, col: C.blue, says: 'Each square has the side y − ȳ, the distance from a point to the mean. Together, the areas add up to' },
+      ssr: { from: () => mean, to: (p) => fit(p.x), col: C.main, says: 'Each square has the side ŷ − ȳ, the distance from the line to the mean. Together, the areas add up to' },
+      sse: { from: (p) => fit(p.x), to: (p) => p.y, col: C.red, says: 'Each square has the side y − ŷ, the distance from a point to the line. Together, the areas add up to' },
+    };
+    const total = Object.fromEntries(Object.entries(views).map(([k, q]) => [k, sum((p) => q.to(p) - q.from(p))]));
+    const c = chart({ x: [0.7, 1.7], y: [86, 100], xl: 'Hydrocarbon level x (%)', yl: 'Oxygen purity y (%)', xt: [0.8, 1, 1.2, 1.4, 1.6], yt: [86, 90, 94, 98] });
+    legend(el, [['Measured y', C.ink], ['Line ŷ', C.ink, 'line'], ['Mean ȳ', C.muted, 'dash']]);
+    let view = 'one';
+    const sign = (v) => v.toFixed(2).replace('-', '−'), paren = (v) => (v < 0 ? `(${sign(v)})` : sign(v));
+    const [v, set] = controls(el, () => { view = 'one'; draw(); });
+    function draw() {
+      let out = c.base + seg(c.X(0.7), c.Y(mean), c.X(1.7), c.Y(mean), C.muted, 2, 'stroke-dasharray="7 5"') + label(c.X(0.735), c.Y(mean) - 8, 'ȳ', C.muted, 17, 'font-weight="600"')
+        + seg(c.X(0.79), c.Y(fit(0.79)), c.X(1.68), c.Y(fit(1.68)), C.ink, 3);
+      const p = pts[v.i - 1];
+      if (view === 'one') {
+        out += pts.map((q, i) => `<g data-i="${i + 1}" style="cursor:pointer"><circle cx="${c.X(q.x)}" cy="${c.Y(q.y)}" r="13" fill="transparent"/>${dot(c.X(q.x), c.Y(q.y), 5, C.grey)}</g>`).join('');
+        const x = c.X(p.x), y = c.Y(p.y), f = c.Y(fit(p.x)), m = c.Y(mean), t = x - 24, o = 'font-weight="600" class="halo"';
+        out += seg(t, y, x, y, C.grey, 1, 'stroke-dasharray="3 3"') + arrow(t, m, t, y, C.blue, 3.5) + arrow(x, m, x, f, C.main, 3.5) + arrow(x, f, x, y, C.red, 3.5) + dot(x, y, 7, C.ink);
+        let e = (m + f) / 2, r = (f + y) / 2;
+        if (Math.abs(e - r) < 24) { const up = r <= e ? 1 : -1, mid = (e + r) / 2; e = mid + up * 12; r = mid - up * 12; }
+        out += text(t - 9, (m + y) / 2 + 5, 'y − ȳ', `text-anchor="end" style="fill:${C.blue};stroke:#fff;stroke-width:11px" ${o}`) + text(x + 12, e + 5, 'ŷ − ȳ', `style="fill:${C.main};stroke:#fff;stroke-width:11px" ${o}`) + text(x + 12, r + 5, 'y − ŷ', `style="fill:${C.red};stroke:#fff;stroke-width:11px" ${o}`);
+        const [A, B, E] = [p.y - mean, fit(p.x) - mean, p.y - fit(p.x)];
+        $('[data-says]').textContent = `Measurement ${v.i}: the total deviation y − ȳ is ${sign(A)}. The line explains ŷ − ȳ = ${sign(B)}, and the residual is y − ŷ = ${sign(E)}. Check: ${sign(B)} + ${paren(E)} = ${sign(A)}, allowing for rounding.`;
+      } else {
+        const q = views[view];
+        out += pts.map((p) => { const a = c.Y(q.from(p)), z = c.Y(q.to(p)), s = Math.abs(a - z), x = c.X(p.x); return rect(p.x > 1.25 ? x - s : x, Math.min(a, z), s, s, q.col, `fill-opacity=".16" stroke="${q.col}" stroke-opacity=".75" stroke-width="1.3"`); }).join('')
+          + pts.map((p) => dot(c.X(p.x), c.Y(p.y), 5, C.ink)).join('');
+        $('[data-says]').textContent = `${q.says} ${view.toUpperCase()} = ${total[view].toFixed(2)}.`;
+      }
+      const L = 58, W = 524, cut = (W * total.ssr) / total.sst, dim = (k) => `opacity="${view === 'one' || view === 'sst' || view === k ? 1 : 0.25}"`;
+      out += text(L, 380, `SST = ${total.sst.toFixed(2)}`, `style="fill:${C.blue}" font-weight="600"`) + rect(L, 387, W, 4, C.blue) + rect(L, 394, cut, 16, C.main, dim('ssr')) + rect(L + cut, 394, W - cut, 16, C.red, dim('sse'))
+        + text(L, 431, `SSR = ${total.ssr.toFixed(2)}`, `style="fill:${C.main}" font-weight="600"`) + text(L + W, 431, `SSE = ${total.sse.toFixed(2)}`, `text-anchor="end" style="fill:${C.red}" font-weight="600"`);
+      $('[data-main]').innerHTML = out;
+      el.querySelectorAll('[data-view]').forEach((k) => { k.classList.toggle('plain', k.dataset.view !== view); k.setAttribute('aria-pressed', String(k.dataset.view === view)); });
+    }
+    $('[data-main]').addEventListener('click', (e) => { const g = e.target.closest('[data-i]'); if (g) { set('i', g.dataset.i); draw(); } });
+    el.querySelectorAll('[data-view]').forEach((k) => k.addEventListener('click', () => { view = k.dataset.view; draw(); }));
+    draw();
+  });
+</script>

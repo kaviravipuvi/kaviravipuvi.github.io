@@ -1,22 +1,29 @@
 ---
 import Base from './Base.astro';
 import { formatDate, getTests } from '../lib/content';
-import { md } from '../lib/md';
+import { md, inline } from '../lib/md';
 import Deep from '../components/Deep.astro';
-const { data, id, trail, back, prev, next } = Astro.props;
+const { data, id, trail, back, prev, next, headings = [] } = Astro.props;
+const contents = data.notes ? [...headings.filter((h: any) => h.depth === 2), { slug: 'summary', text: 'Summary' }] : [];
 // Lessons with an opening question have a drawing on top and a figure that follows the steps.
 const test = id && (await getTests()).find((t) => t.lessons.some((l) => l.lesson.id === id));
 const last = test && test.lessons.at(-1)!.lesson.id === id;
 const heroes = import.meta.glob('../components/heroes/*.astro', { eager: true }) as any;
 const deeps = import.meta.glob('../data/deep/*.json', { eager: true }) as any;
-const deep = id && deeps[`../data/deep/${id}.json`]?.default;
-const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
+const deep = id && !data.notes && deeps[`../data/deep/${id}.json`]?.default;
+const Hero = !data.notes && heroes[`../components/heroes/${id}.astro`]?.default;
 ---
 <Base title={data.title} description={data.summary} trail={trail} current={id}>
-  <article class="wrap" data-pagefind-body>
+  <article class:list={['wrap', { 'notes-page': data.notes }]} data-pagefind-body>
     <nav class="trail" aria-label="Breadcrumb" data-pagefind-ignore>
       {trail ? trail.map((t: any) => <a href={`/topics/${t.id}/`}>{t.title}</a>) : <a href={back.href}>{back.label}</a>}
     </nav>
+    {contents.length > 0 && (
+      <nav class="contents" aria-label="On this page" data-pagefind-ignore>
+        <p>On this page</p>
+        <ul>{contents.map((h: any) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}</ul>
+      </nav>
+    )}
     <header class="top-row">
       <div>
         {data.ask && <p class="topic" data-pagefind-meta="title">{data.title}</p>}
@@ -31,16 +38,16 @@ const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
       </div>
     )}
     {deep && <section class="first" data-depth="2"><h2>The problem first</h2><div set:html={md(deep.problem)} /></section>}
-    <div data-depth={deep ? 2 : undefined} class:list={['prose', { 'bench plain-lesson': id && !data.ask, read: !id }]}><slot /></div>
+    <div data-depth={deep ? 2 : undefined} class:list={['prose', { notes: data.notes, 'bench plain-lesson': id && !data.ask && !data.notes, read: !id }]}><slot /></div>
     {deep && <div class="prose"><Deep d={deep} id={id} /></div>}
     {data.remember?.length > 0 && (
-      <section class="remember">
-        <h2>Remember this</h2>
-        <ul>{data.remember.map((r: string) => <li>{r}</li>)}</ul>
-        {data.example && !data.ask && <p><b>Example:</b> {data.example}</p>}
+      <section class:list={['remember', { 'notes-end': data.notes }]} id={data.notes ? 'summary' : undefined}>
+        <h2>{data.notes ? 'Summary' : 'Remember this'}</h2>
+        <ul>{data.remember.map((r: string) => data.notes ? <li set:html={inline(r)} /> : <li>{r}</li>)}</ul>
+        {data.example && !data.ask && !data.notes && <p><b>Example:</b> {data.example}</p>}
       </section>
     )}
-    {data.source && <p class="small muted source"><b>Where this example comes from:</b> {data.source}</p>}
+    {data.source && <p class="small muted source"><b>{data.notes ? 'Data:' : 'Where this example comes from:'}</b> {data.source}</p>}
     <div class="finish" data-pagefind-ignore>
       {id ? <button class="btn" type="button" data-mark={id}>Mark as learned</button> : <span class="muted">{data.draft ? 'Draft, not published' : formatDate(data.date)}</span>}
       {(prev || next) && (
@@ -53,6 +60,15 @@ const Hero = heroes[`../components/heroes/${id}.astro`]?.default;
   </article>
 </Base>
 <script>
+  // Mark the section you are reading in the list of contents.
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.contents a')];
+  if (links.length) {
+    const parts = links.map((a) => document.getElementById(a.hash.slice(1))!);
+    const seen = () => { let i = parts.findLastIndex((p) => p.getBoundingClientRect().top < innerHeight * 0.3); if (scrollY + innerHeight > document.documentElement.scrollHeight - 4) i = parts.length - 1; links.forEach((a, n) => n === Math.max(0, i) ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')); };
+    let wait = false;
+    addEventListener('scroll', () => { if (!wait) { wait = true; requestAnimationFrame(() => { wait = false; seen(); }); } }, { passive: true });
+    seen();
+  }
   const box = document.querySelector<HTMLElement>('.depth');
   if (box) {
     const page = box.closest('article')!, set = (n: string) => { page.dataset.show = n; box.querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === n))); };

@@ -1,0 +1,30 @@
+---
+// The t-test for the slope: how far the t-value lies from zero, and the area beyond it.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="slopettest" title="Is the slope different from zero?" alt="The t distribution with 18 degrees of freedom, the critical values and the observed t-value">
+  <Fragment slot="controls">
+    <Slide k="b" label="Slope" min={0} max={15} step={0.1} value={2} dp={1} />
+    <button class="btn plain" type="button" data-real>Use the oxygen data</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, plot, label, arrow, C } from '../../lib/fig.js';
+  figure('slopettest', (el, $) => {
+    const pdf = (t) => 0.39344 * (1 + (t * t) / 18) ** -9.5, crit = 2.101, se = 1.3168;
+    const tail = (t) => { let s = 0; const n = 4000, h = (80 - t) / n; for (let i = 0; i <= n; i++) s += pdf(t + i * h) * (i === 0 || i === n ? 1 : i % 2 ? 4 : 2); return (s * h) / 3; };
+    const c = chart({ x: [-12, 12], y: [0, 0.45], xl: 't-value', yl: 'Probability density if the true slope is zero', xt: [-12, -8, -4, 0, 4, 8, 12], yt: [0, 0.2, 0.4], fx: (q) => String(q).replace('-', '−') });
+    legend(el, [['t distribution, 18 degrees of freedom', C.ink, 'line'], ['Outer 5%', C.red, 'box'], ['Observed t', C.main, 'line']]);
+    const area = (a, b, col) => `<path d="M${c.X(a)} ${c.Y(0)}${Array.from({ length: 81 }, (_, i) => { const x = a + ((b - a) * i) / 80; return `L${c.X(x).toFixed(1)} ${c.Y(pdf(x)).toFixed(1)}`; }).join('')}L${c.X(b)} ${c.Y(0)}Z" fill="${col}" fill-opacity=".55"/>`;
+    const [v, set] = controls(el, () => draw(v.b));
+    function draw(b) {
+      const t = b / se, p = 2 * tail(t), sig = t > crit;
+      $('[data-main]').innerHTML = c.base + area(-12, -crit, C.red) + area(crit, 12, C.red) + plot(c, pdf, -12, 12, C.ink, 3) + [-crit, crit].map((q) => seg(c.X(q), c.Y(0), c.X(q), c.Y(0.12), C.red, 2, 'stroke-dasharray="4 3"')).join('')
+        + label(c.X(-4.2), c.Y(0.09), '−2.10', C.red, 14) + label(c.X(4), c.Y(0.09), '2.10', C.red, 14, 'class="halo" style="stroke:#fff;stroke-width:7px"') + arrow(c.X(t), c.Y(0.3), c.X(t), c.Y(0.004), C.main, 3.5) + label(Math.min(c.X(t), 535), c.Y(0.32), `t = ${t.toFixed(2)}`, C.main, 16, 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:9px"');
+      $('[data-says]').textContent = `Slope ${b.toFixed(b === 14.947 ? 3 : 1)} divided by its standard error 1.317 gives t = ${t.toFixed(2)}. The p-value is ${p < 0.0001 ? 'less than 0.0001' : p.toFixed(4)}. ${sig ? 'It is below 0.05, so we reject the hypothesis that the true slope is zero.' : 'It is above 0.05, so the data does not rule out a true slope of zero.'}`;
+    }
+    $('[data-real]').addEventListener('click', () => { set('b', 14.9); draw(14.947); });
+    draw(v.b);
+  });
+</script>

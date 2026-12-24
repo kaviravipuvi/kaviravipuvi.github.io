@@ -1,0 +1,32 @@
+---
+// One cloud, three numbers: two standard deviations and a correlation. Together they make the covariance matrix.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="covcloud" title="The covariance matrix describes the cloud" box="0 0 600 440" alt="Three hundred points and an ellipse that contains about 95 percent of them">
+  <Fragment slot="controls">
+    <Slide k="r" label="Correlation r" min={-0.99} max={0.99} step={0.01} value={0.7} dp={2} />
+    <Slide k="a" label="Spread of x" min={0.5} max={2} step={0.1} value={1.5} dp={1} />
+    <Slide k="b" label="Spread of y" min={0.5} max={2} step={0.1} value={1} dp={1} />
+  </Fragment>
+  <table class="cov-matrix"><tbody data-m></tbody></table>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, trace, C } from '../../lib/fig.js';
+  figure('covcloud', (el, $) => {
+    let s = 5; const u = () => (s = (s * 16807) % 2147483647) / 2147483647, z = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+    // Make the two columns exactly uncorrelated with variance 1, so that the figure shows exactly the numbers on the sliders.
+    const n = 300, std = (q) => { const m = q.reduce((a, b) => a + b) / n, w = q.map((v) => v - m), d = Math.sqrt(w.reduce((a, b) => a + b * b, 0) / (n - 1)); return w.map((v) => v / d); };
+    const e1 = std(Array.from({ length: n }, z)), raw = std(Array.from({ length: n }, z)), k = e1.reduce((a, v, i) => a + v * raw[i], 0) / (n - 1), e2 = std(raw.map((v, i) => v - k * e1[i]));
+    const c = chart({ h: 440, l: 58, x: [-6.8, 6.8], y: [-4.5, 4.5], xl: 'x, measured from its mean', yl: 'y, measured from its mean', xt: [-6, -4, -2, 0, 2, 4, 6], yt: [-4, -2, 0, 2, 4], fx: (q) => String(q).replace('-', '−'), fy: (q) => String(q).replace('-', '−') });
+    legend(el, [['One observation', C.main], ['Contains about 95%', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), f = (q) => q.toFixed(2).replace('-', '−');
+    function draw() {
+      const t = Math.sqrt(1 - v.r ** 2), at = (p, q) => [c.X(v.a * p), c.Y(v.b * (v.r * p + t * q))], R = Math.sqrt(5.991), cov = v.r * v.a * v.b;
+      $('[data-main]').innerHTML = c.base + e1.map((p, i) => { const q = at(p, e2[i]); return dot(q[0], q[1], 3.8, C.main, 'opacity=".6"'); }).join('') + trace(Array.from({ length: 91 }, (_, i) => at(R * Math.cos((i * Math.PI) / 45), R * Math.sin((i * Math.PI) / 45))), C.gold, 3);
+      $('[data-m]').innerHTML = `<tr><th></th><th>x</th><th>y</th></tr><tr><th>x</th><td>${f(v.a ** 2)}</td><td>${f(cov)}</td></tr><tr><th>y</th><td>${f(cov)}</td><td>${f(v.b ** 2)}</td></tr>`;
+      $('[data-says]').textContent = `The table is the covariance matrix. Its diagonal holds the variances, ${f(v.a ** 2)} and ${f(v.b ** 2)}. The covariance is r × spread of x × spread of y = ${f(v.r)} × ${v.a.toFixed(1)} × ${v.b.toFixed(1)} = ${f(cov)}.`;
+    }
+    draw();
+  });
+</script>

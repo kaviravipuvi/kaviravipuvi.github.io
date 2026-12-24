@@ -19,7 +19,7 @@ export const tree: Group[] = [
     id: 'stats', title: 'Statistics and probability', summary: 'Reasoning when you cannot be sure.',
     items: [
       { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['counting', 'probability', 'bayes', 'expected-value', 'distributions', 'joint-distributions', 'markov-chains', 'monte-carlo'] },
-      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['describing-data', 'central-limit', 'confidence-intervals', 'p-values', 'choosing-a-test', 'statistical-power', 'ab-testing', 'anova', 'correlation', 'causation', 'maximum-likelihood', 'bayesian-inference', 'bootstrap', 'design-of-experiments', 'time-series'] },
+      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['describing-data', 'correlation', 'central-limit', 'confidence-intervals', 'p-values', 'choosing-a-test', 'statistical-power', 'ab-testing', 'anova', 'causation', 'maximum-likelihood', 'bayesian-inference', 'bootstrap', 'design-of-experiments', 'time-series'] },
     ],
   },
   {
@@ -31,7 +31,7 @@ export const tree: Group[] = [
           { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'confusion-matrix', 'precision-recall', 'roc-auc', 'regression-metrics', 'cross-validation', 'leakage', 'regularisation', 'feature-engineering', 'calibration-and-imbalance', 'hyperparameter-tuning', 'explainability'] },
           {
             id: 'supervised-learning', title: 'Supervised learning', summary: 'Every example comes with the right answer.',
-            items: ['linear-regression', 'logistic-regression', 'linear-discriminant-analysis', 'k-nearest-neighbours', 'naive-bayes', 'support-vector-machines', 'gaussian-processes', 'decision-trees',
+            items: ['linear-regression', 'regression-inference', 'multiple-linear-regression', 'logistic-regression', 'linear-discriminant-analysis', 'k-nearest-neighbours', 'naive-bayes', 'support-vector-machines', 'gaussian-processes', 'decision-trees',
               { id: 'ensembles', title: 'Ensembles', summary: 'Many weak models that are strong together.', items: ['bagging', 'random-forests', 'boosting', 'xgboost', 'stacking'] }],
           },
           { id: 'unsupervised-learning', title: 'Unsupervised learning', summary: 'No answers given. Find the structure yourself.', items: ['k-means', 'hierarchical-clustering', 'dbscan', 'gaussian-mixtures', 'pca', 'tsne-and-umap', 'anomaly-detection'] },

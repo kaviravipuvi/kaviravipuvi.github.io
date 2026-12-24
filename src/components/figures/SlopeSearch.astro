@@ -1,0 +1,46 @@
+---
+// The error as a curve: every slope gives one SSE. The best slope is where the curve is flat.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="slopesearch" title="Every slope gives one value of SSE">
+  <Fragment slot="controls">
+    <Slide k="w" label="Slope" min={0} max={30} step={0.1} value={3} dp={1} />
+    <button class="btn" type="button" data-run>Run gradient descent</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The oxygen data and a line with the chosen slope"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="The sum of squared residuals for every slope, with a tangent at the chosen slope"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, calm, C } from '../../lib/fig.js';
+  import data from '../../data/oxygen.json';
+  figure('slopesearch', (el, $) => {
+    const n = data.length, mx = data.reduce((s, p) => s + p[0], 0) / n, my = data.reduce((s, p) => s + p[1], 0) / n;
+    const sxx = data.reduce((s, p) => s + (p[0] - mx) ** 2, 0), sxy = data.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0), best = sxy / sxx;
+    const at = (w, x) => my + w * (x - mx), sse = (w) => data.reduce((s, p) => s + (p[1] - at(w, p[0])) ** 2, 0), grad = (w) => -2 * (sxy - w * sxx);
+    const a = chart({ w: 400, h: 330, x: [0.8, 1.6], y: [84, 102], xl: 'x', yl: 'y', xt: [0.8, 1, 1.2, 1.4, 1.6], yt: [84, 90, 96, 102], l: 44 });
+    const c = chart({ w: 400, h: 330, x: [0, 30], y: [0, 200], xl: 'Slope', yl: 'SSE', xt: [0, 10, 20, 30], yt: [0, 50, 100, 150, 200], l: 44 });
+    legend(el, [['Measurement', C.main], ['Residual', C.red, 'line'], ['SSE for this slope', C.gold], ['Tangent', C.gold, 'dash']]);
+    let trail = [], timer;
+    const draw = (w, steps = 0) => {
+      const e = sse(w), g = grad(w), y = (x) => e + g * (x - w), d = Math.min(5, 45 / Math.max(1, Math.abs(g))), lo = Math.max(0, w - d), hi = Math.min(30, w + d);
+      $('[data-a]').innerHTML = a.base + data.map(([x, q]) => seg(a.X(x), a.Y(q), a.X(x), a.Y(at(w, x)), C.red, 2, 'opacity=".6"')).join('') + seg(a.X(0.8), a.Y(at(w, 0.8)), a.X(1.6), a.Y(at(w, 1.6)), C.ink, 3) + data.map(([x, q]) => dot(a.X(x), a.Y(q), 4.5, C.main)).join('');
+      $('[data-b]').innerHTML = c.base + plot(c, sse, 0, 30, C.ink, 3) + trail.map((q) => dot(c.X(q), c.Y(sse(q)), 4, C.gold, 'opacity=".45"')).join('') + seg(c.X(lo), c.Y(y(lo)), c.X(hi), c.Y(y(hi)), C.gold, 3, 'stroke-dasharray="6 4"') + dot(c.X(w), c.Y(e), 8, C.gold);
+      const flat = Math.abs(g) < 0.15;
+      $('[data-says]').textContent = flat
+        ? `Slope ${w.toFixed(1)}: SSE is ${e.toFixed(1)}. The tangent is flat, so the derivative is zero and this is the best slope.${steps ? ` Gradient descent needed ${steps} steps.` : ''}`
+        : `Slope ${w.toFixed(1)}: SSE is ${e.toFixed(1)} and the derivative is ${g.toFixed(1).replace('-', '−')}. It is ${g < 0 ? 'negative, so SSE falls when the slope increases' : 'positive, so SSE falls when the slope decreases'}.`;
+    };
+    const stop = () => { clearInterval(timer); };
+    const [v, set] = controls(el, () => { stop(); trail = []; draw(v.w); });
+    $('[data-run]').addEventListener('click', () => {
+      stop(); trail = []; if (Math.abs(grad(v.w)) < 0.15) set('w', 3);
+      let w = v.w, k = 0;
+      const step = () => { trail.push(w); w -= 0.15 * grad(w); k++; const done = Math.abs(grad(w)) < 0.1; set('w', w.toFixed(1)); draw(w, done ? k : 0); if (done) stop(); return done; };
+      if (calm) { while (!step()); } else { draw(w); timer = setInterval(step, 260); }
+    });
+    draw(v.w);
+  });
+</script>

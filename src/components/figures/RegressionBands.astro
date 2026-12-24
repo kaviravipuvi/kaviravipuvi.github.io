@@ -1,0 +1,28 @@
+---
+// Two intervals around the line: one for the mean of y, one for a single new y.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bands" title="How sure is the prediction?" alt="The oxygen data with its line, the 95 percent confidence band and the wider prediction band">
+  <Fragment slot="controls"><Slide k="x" label="Hydrocarbon level x" min={0.8} max={1.6} step={0.01} value={1} dp={2} unit="%" /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, C } from '../../lib/fig.js';
+  import { bestLine } from '../../lib/models.js';
+  import data from '../../data/oxygen.json';
+  figure('bands', (el, $) => {
+    const pts = data.map(([x, y]) => ({ x, y })), n = pts.length, [w, b] = bestLine(pts), mx = pts.reduce((s, p) => s + p.x, 0) / n, sxx = pts.reduce((s, p) => s + (p.x - mx) ** 2, 0), s2 = pts.reduce((s, p) => s + (p.y - b - w * p.x) ** 2, 0) / (n - 2), t = 2.10092;
+    const f = (x) => b + w * x, ci = (x) => t * Math.sqrt(s2 * (1 / n + (x - mx) ** 2 / sxx)), pi = (x) => t * Math.sqrt(s2 * (1 + 1 / n + (x - mx) ** 2 / sxx));
+    const c = chart({ x: [0.8, 1.6], y: [82, 102], xl: 'Hydrocarbon level x (%)', yl: 'Oxygen purity y (%)', xt: [0.8, 1, 1.2, 1.4, 1.6], yt: [82, 87, 92, 97, 102] });
+    legend(el, [['Measurement', C.ink], ['Mean of y: confidence interval', C.main, 'box'], ['One new y: prediction interval', C.gold, 'box']]);
+    const xs = Array.from({ length: 41 }, (_, i) => 0.8 + i * 0.02), band = (g, col, o) => `<path d="M${xs.map((x) => `${c.X(x).toFixed(1)} ${c.Y(Math.min(102, f(x) + g(x))).toFixed(1)}`).join('L')}L${[...xs].reverse().map((x) => `${c.X(x).toFixed(1)} ${c.Y(Math.max(82, f(x) - g(x))).toFixed(1)}`).join('L')}Z" fill="${col}" fill-opacity="${o}"/>`;
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const x = v.x, X = c.X(x), bar = (g, col, o, q) => seg(X + o, c.Y(Math.min(102, f(x) + g)), X + o, c.Y(Math.max(82, f(x) - g)), col, q, 'stroke-linecap="round"');
+      $('[data-main]').innerHTML = c.base + band(pi, C.gold, 0.18) + band(ci, C.main, 0.3) + seg(c.X(0.8), c.Y(f(0.8)), c.X(1.6), c.Y(f(1.6)), C.ink, 3) + pts.map((p) => dot(c.X(p.x), c.Y(p.y), 4.5, C.ink)).join('') + bar(pi(x), C.gold, 0, 4) + bar(ci(x), C.main, 0, 9) + dot(X, c.Y(f(x)), 5, '#fff', `stroke="${C.ink}" stroke-width="2.5"`);
+      const r = (g) => `${(f(x) - g).toFixed(2)} to ${(f(x) + g).toFixed(2)}`;
+      $('[data-says]').textContent = `At x = ${x.toFixed(2)}% the line predicts ${f(x).toFixed(2)}%. The 95% confidence interval for the mean purity is ${r(ci(x))}. The 95% prediction interval for one new measurement is ${r(pi(x))}.`;
+    }
+    draw();
+  });
+</script>
