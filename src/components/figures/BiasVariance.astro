@@ -1,0 +1,35 @@
+---
+// Fit the same model to many samples. The distance of the average curve from the truth is the bias, and the spread of the curves is the variance.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="biasvariance" title="The same model, fitted to 100 different samples">
+  <Fragment slot="controls">
+    <Slide k="d" label="Degree" min={0} max={7} value={1} />
+    <Slide k="n" label="Points per sample" min={10} max={50} step={5} value={10} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Many fitted curves, their average and the true curve"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Squared bias, variance and their sum for each degree"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, dot, clamp, C } from '../../lib/fig.js';
+  import { rng, gauss, fitPoly } from '../../lib/models.js';
+  figure('biasvariance', (el, $) => {
+    legend(el, [['Fitted curves', C.grey, 'line'], ['Their average', C.main, 'line'], ['True curve', C.ink, 'dash'], ['Bias²', C.red, 'line'], ['Variance', C.blue, 'line'], ['Sum, without the noise', C.gold, 'line']]);
+    const f = (x) => Math.sin(2 * Math.PI * x), G = Array.from({ length: 61 }, (_, i) => i / 60), M = 100, memo = {};
+    const run = (n) => (memo[n] ??= Array.from({ length: 8 }, (_, d) => { const r = rng(40), fits = Array.from({ length: M }, () => { const p = Array.from({ length: n }, (_, i) => ({ x: (i / (n - 1)) * 10, y: f(i / (n - 1)) + 0.3 * gauss(r) })), m = p.reduce((s, q) => s + q.y, 0) / n, g = d ? fitPoly(p, d) : () => m; return G.map((x) => g(x * 10)); }); const avg = G.map((_, i) => fits.reduce((s, c) => s + c[i], 0) / M); return { fits, avg, b: G.reduce((s, x, i) => s + (avg[i] - f(x)) ** 2, 0) / G.length, v: G.reduce((s, _, i) => s + fits.reduce((q, c) => q + (c[i] - avg[i]) ** 2, 0) / M, 0) / G.length }; }));
+    const a = chart({ w: 400, h: 330, x: [0, 1], y: [-1.8, 1.8], xl: 'Input x', yl: 'Output y', xt: [0, 0.5, 1], yt: [-1, 0, 1], fy: (q) => String(q).replace('-', '−'), l: 36 }), b = chart({ w: 400, h: 330, x: [0, 7], y: [0, 0.6], xl: 'Degree of the polynomial', yl: 'Average squared error', xt: [0, 1, 2, 3, 4, 5, 6, 7], yt: [0, 0.2, 0.4, 0.6], l: 44 });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const R = run(v.n), m = R[v.d], P = (c) => c.map((y, i) => [a.X(G[i]), a.Y(clamp(y, -1.8, 1.8))]);
+      $('[data-a]').innerHTML = a.base + m.fits.slice(0, 40).map((c) => trace(P(c), C.grey, 1, 'opacity=".55"')).join('') + trace(P(G.map(f)), C.ink, 2.5, 'stroke-dasharray="7 5"') + trace(P(m.avg), C.main, 4);
+      const line = (g, col) => trace(R.map((q, d) => [b.X(d), b.Y(Math.min(0.6, g(q)))]), col, 3) + dot(b.X(v.d), b.Y(Math.min(0.6, g(m))), 6, col);
+      $('[data-b]').innerHTML = b.base + line((q) => q.b, C.red) + line((q) => q.v, C.blue) + line((q) => q.b + q.v, C.gold);
+      const best = R.reduce((k, q, d) => (q.b + q.v < R[k].b + R[k].v ? d : k), 0);
+      $('[data-says]').textContent = `Degree ${v.d}: bias² ${m.b.toFixed(3)}, variance ${m.v.toFixed(3)}, sum ${(m.b + m.v).toFixed(3)}. ` + (m.b > m.v ? 'The curves agree with each other, but not with the truth. This is underfitting.' : v.d === best ? 'This degree has the smallest sum.' : 'The average is right, but the single curves differ from sample to sample. This is overfitting.');
+    }
+    draw();
+  });
+</script>

@@ -1,18 +1,20 @@
 ---
-title: "ROC and AUC"
-ask: "How do you judge a model before choosing a limit?"
-summary: "Try every limit at once, and draw what happens."
-date: 2026-12-23
+title: "The ROC curve and AUC"
+summary: "Compare classifiers over all thresholds at once, before you choose one."
+notes: true
+date: 2026-12-24
 remember:
-  - "Each limit gives one point, all limits give the ROC curve."
-  - "AUC is the chance that a positive outranks a negative."
-  - "For rare positives, look at precision and recall instead."
-example: "AUC 0.84 means: a random ill person scores above a random healthy one in 84% of pairs."
+  - "The ROC curve plots the true positive rate against the false positive rate for every threshold."
+  - "AUC is the probability that a random positive case has a higher score than a random negative case."
+  - "AUC 1 is perfect order and 0.5 is guessing. If positives are rare, also look at the precision-recall curve."
+example: "The mean radius separates malignant from benign tumours with an AUC of 0.938. The mean texture reaches only 0.776."
 questions:
   - q: "AUC is 0.5. What does that mean? And 0.2?"
     a: "0.5 is guessing. 0.2 means the order is mostly upside down: flip the score and you get 0.8. Usually a sign error or swapped labels."
   - q: "Why can ROC look good while precision is terrible?"
     a: "The false positive rate divides by all negatives. With a million negatives, a 1% rate is 10,000 false alarms, which can swamp a few hundred true ones."
+  - q: "Does AUC change if you square all positive scores?"
+    a: "No. AUC depends only on the order of the scores. Any increasing transformation keeps the order, so AUC does not say whether the scores are good probabilities."
 tough:
   - kind: Why
     q: "Model A has an AUC of **0.90**, model B **0.88**. You can only call the **100 most suspicious** customers out of a million. B finds twice as many frauds among these 100.\n\nHow is that possible? Which do you choose, and what would you have measured from the start?"
@@ -23,103 +25,253 @@ tough:
     a: "100 of a million is a false alarm rate of at most **0.01%**: a sliver at the far left of the ROC curve. AUC averages over the whole width, so this corner counts for one ten-thousandth of it. A can be better almost everywhere and worse exactly where you work. The curves **cross**.\n\nChoose **B**.\n\nMeasure from the start what you will do: **precision in the top 100**, or recall at 100 alerts a day.\n\n**What a strong candidate adds:** with so few cases the measure is noisy. If A finds 20 and B finds 40, bootstrap the customers to get an interval. Average over many days. And train for it: a ranking loss that looks at the top, or more weight on hard negatives."
 ---
 
-<Story fig="stats/roc">
+## Definition
 
-<Step do={{"t": 0.5, "q": 1.5}}>
+<Definition>
 
-### One limit, one point
+The **ROC curve** shows the true positive rate against the false positive rate of a classifier for all possible thresholds. The **AUC** is the area under this curve.
 
-Right: the scores of ill and healthy people. The gold line is a limit. Left: that limit is **one point**, with its share found and its share of false alarms.
+</Definition>
 
-</Step>
+ROC stands for "receiver operating characteristic". The name comes from radar engineering in the 1940s, where operators had to tell aircraft from noise.
 
-<Step do={{"t": 0.35, "q": 1.5}}>
+A [confusion matrix](/topics/confusion-matrix/) describes a classifier at **one** threshold. To compare two models, or two medical measurements, you want a judgement that does not depend on this choice.
 
-### Slide it
+## The formulas
 
-Lower the limit: more found, more false alarms. The point runs along the curve.
+<Key>
 
-</Step>
+$$
+TPR = \frac{TP}{TP + FN}, \qquad FPR = \frac{FP}{FP + TN}
+$$
 
-<Step do={{"t": 0.5, "q": 0}}>
+$$
+AUC = P(S_+ > S_-) + \tfrac{1}{2}\,P(S_+ = S_-)
+$$
 
-### A model that guesses
+| Symbol | Meaning |
+|---|---|
+| $TPR$ | True positive rate: the sensitivity, or recall |
+| $FPR$ | False positive rate: 1 − specificity |
+| $S_+$, $S_-$ | The scores of a random positive and a random negative case |
 
-The scores overlap completely. The curve hugs the diagonal, AUC near 0.5.
+</Key>
 
-</Step>
+The figure uses one measurement as the score. Move the threshold from right to left. The black dot starts at (0, 0), where nothing is flagged, and ends at (1, 1), where everything is flagged. Then compare the three measurements.
 
-<Step do={{"t": 0.5, "q": 3}}>
+<Source>
 
-### A very good one
+Wisconsin Diagnostic Breast Cancer data, 569 tumours. W. N. Street, W. H. Wolberg and O. L. Mangasarian, 1993.
 
-The heaps are apart. The curve goes into the top left corner.
+</Source>
 
-</Step>
+<RocBuilder />
 
-<Step do={{"free": 1}}>
+The less the two distributions overlap, the closer the curve comes to the top left corner. A model that guesses lies on the diagonal, because it flags the same share of both groups.
 
-### Your turn
+## What the AUC means
 
-Find a limit with 90% found. What does it cost in false alarms?
+The second formula gives the AUC a simple meaning. Take one random positive case and one random negative case. The AUC is the probability that the positive case has the **higher score**.
 
-</Step>
+So you can calculate the AUC by counting pairs, without drawing a curve. The figure uses the nine cases from the solved example below.
 
-</Story>
+<AucPairs />
 
-<Below>
+| AUC | Interpretation |
+|---|---|
+| 1.0 | Every positive case scores above every negative case |
+| 0.8 to 0.9 | Good separation for many applications |
+| 0.5 | No better than guessing |
+| Below 0.5 | The order is reversed. Look for a mistake in the labels or the sign |
 
-<Insight>
+These are rough guides. What counts as good depends on the problem.
 
-AUC only cares about the **order**. Divide all scores by ten and it stays the same. So a high AUC does not mean the chances are honest, and it counts mistakes at limits you would never use. With rare cases it looks far too rosy: use the precision-recall curve there.
+## Assumptions
 
-</Insight>
+- **Only the order of the scores matters.** The AUC does not check whether a score of 0.8 means a probability of 80%. That is called [calibration](/topics/calibration-and-imbalance/).
+- **The test cases are independent and were not used for training.**
+- **All thresholds count equally.** In practice, you may care only about small false positive rates. Then compare the curves in that region.
 
-<Tools>
+## Solved example: nine cases by hand
 
-## The tools you need
+**Problem.** A model gives nine cases the scores below. Draw the ROC curve and find the AUC.
 
-- **ROC:** recall (TPR) against the false positive rate, $FP/(FP + TN)$.
-- **AUC** $= P(\text{score of a random positive} > \text{score of a random negative})$
-- From ranks: $\;\text{AUC} = \dfrac{\sum \text{ranks of positives} - n_+(n_+ + 1)/2}{n_+ n_-}$
-- **Gini** = 2 · AUC − 1.
-- **PR curve:** precision against recall. Its baseline is the prevalence, not 0.5.
-- **Partial AUC**, or recall at a fixed false alarm rate, when only one corner matters.
+| Score | 0.90 | 0.80 | 0.70 | 0.60 | 0.55 | 0.50 | 0.40 | 0.30 | 0.20 |
+|---|---|---|---|---|---|---|---|---|---|
+| Actual | + | + | − | + | − | − | + | − | − |
 
-</Tools>
+<Solve>
 
-<Terms>
+<Do title="Walk through the cases from the highest score to the lowest">
 
-<Note term="Threshold-free">Judged over all limits at once.</Note>
-<Note term="Average precision">The area under the PR curve.</Note>
-<Note term="Rank">The position after sorting.</Note>
+There are 4 positive and 5 negative cases. Each positive case moves the curve **up** by $1/4$. Each negative case moves it to the **right** by $1/5$.
 
-</Terms>
+</Do>
 
-</Below>
+<Do title="Write down the points (FPR, TPR)">
 
-<Recipe steps={["Sort all cases by score, highest first", "Start at the bottom left corner", "Next case: positive goes up a step, negative goes right a step", "?Any cases left? | Yes: go back to step 3", "Add up the area under the steps"]}>
+Up, up: $(0, 0.5)$. Right: $(0.2, 0.5)$. Up: $(0.2, 0.75)$. Right, right: $(0.6, 0.75)$. Up: $(0.6, 1)$. Right, right: $(1, 1)$.
+
+</Do>
+
+<Do title="Add the areas of the rectangles">
+
+$$
+AUC = 0.2 \times 0.5 + 0.4 \times 0.75 + 0.4 \times 1 = 0.80
+$$
+
+</Do>
+
+<Do title="Check by counting pairs">
+
+There are $4 \times 5 = 20$ pairs. The cases with 0.90 and 0.80 beat all 5 negative cases, the case with 0.60 beats 4, and the case with 0.40 beats 2:
+
+$$
+AUC = \frac{5 + 5 + 4 + 2}{20} = \frac{16}{20} = 0.80
+$$
+
+</Do>
+
+</Solve>
+
+This count of pairs is the **Mann-Whitney U statistic**, a classic test for comparing two groups.
+
+## ROC or precision-recall?
+
+The false positive rate divides by all negative cases. If there are very many of them, even a small rate means many false alarms. Suppose 100 of 100,000 payments are fraud. A model with $TPR = 0.9$ and $FPR = 0.01$ looks excellent on the ROC curve. But it flags 90 frauds and 999 honest payments, so its precision is only 8%.
+
+Use the ROC curve to compare how well models order the cases. If the positive class is rare, also show the [precision-recall curve](/topics/precision-recall/).
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Sort by score, highest first">
+
+```python
+order = np.argsort(-score)
+hits = actual[order]
+```
+
+</Line>
+
+<Line title="Count the hits and false alarms so far">
+
+$$
+TPR_i = \frac{\text{positives among the first } i}{\text{all positives}}
+$$
+
+```python
+tpr = np.cumsum(hits) / np.sum(hits)
+fpr = np.cumsum(1 - hits) / np.sum(1 - hits)
+```
+
+</Line>
+
+<Line title="Area under the curve">
+
+Add the trapezoids between neighbouring points.
+
+```python
+area = np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2)
+```
+
+</Line>
+
+<Line title="Or count the pairs">
+
+$$
+AUC = \frac{\text{wins} + 0.5 \cdot \text{ties}}{n_+ n_-}
+$$
+
+```python
+wins = np.sum(pos[:, None] > neg[None, :])
+ties = np.sum(pos[:, None] == neg[None, :])
+auc = (wins + 0.5 * ties) / (len(pos) * len(neg))
+```
+
+</Line>
+
+</Algo>
+
+This simple sorting method assumes that no two scores are equal. With ties, move diagonally, or use scikit-learn.
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.metrics import roc_auc_score, average_precision_score
+from sklearn.datasets import load_breast_cancer
+from sklearn.metrics import roc_auc_score
 
-def auc(y, s):                                   # from ranks, no library
-    rank = s.argsort().argsort() + 1
-    pos = y.sum(); neg = len(y) - pos
-    return (rank[y == 1].sum() - pos * (pos + 1) / 2) / (pos * neg)
+def roc(actual, score):
+    order = np.argsort(-score)
+    hits = actual[order]
+    tpr = np.cumsum(hits) / np.sum(hits)
+    fpr = np.cumsum(1 - hits) / np.sum(1 - hits)
+    return np.r_[0, fpr], np.r_[0, tpr]
 
-rng = np.random.default_rng(0)
-for share in (0.5, 0.01):
-    y = (rng.random(100_000) < share).astype(int)
-    s = rng.normal(size=y.size) + 1.8 * y
-    print(f"{share:.0%} positive: AUC {auc(y, s):.3f} = {roc_auc_score(y, s):.3f},"
-          f" average precision {average_precision_score(y, s):.2f}")
+# Nine cases by hand: 4 positive, 5 negative
+score = np.array([0.9, 0.8, 0.7, 0.6, 0.55, 0.5, 0.4, 0.3, 0.2])
+actual = np.array([1, 1, 0, 1, 0, 0, 1, 0, 0])
+fpr, tpr = roc(actual, score)
+area = np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2)
+print(f"area under the curve: {area:.2f}")
+
+# The same as a share of pairs
+pos, neg = score[actual == 1], score[actual == 0]
+wins = np.sum(pos[:, None] > neg[None, :])
+ties = np.sum(pos[:, None] == neg[None, :])
+auc = (wins + 0.5 * ties) / (len(pos) * len(neg))
+print(f"pairs won: {wins} of {len(pos) * len(neg)}, AUC {auc:.2f}")
+
+# How well does one measurement separate malignant from benign tumours?
+data = load_breast_cancer()
+malignant = 1 - data.target
+for i in (0, 1, 4):
+    print(f"{data.feature_names[i]}: AUC {roc_auc_score(malignant, data.data[:, i]):.3f}")
 ```
 
 ```text
-50% positive: AUC 0.897 = 0.897, average precision 0.90
-1% positive: AUC 0.897 = 0.897, average precision 0.21
+area under the curve: 0.80
+pairs won: 16 of 20, AUC 0.80
+mean radius: AUC 0.938
+mean texture: AUC 0.776
+mean smoothness: AUC 0.722
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Passing predicted classes instead of scores.** `roc_auc_score(y, model.predict(X))` uses only one threshold. Use `predict_proba` or `decision_function`.
+- **Reading the AUC as accuracy.** An AUC of 0.8 does not mean that 80% of the cases are right.
+- **Trusting the AUC alone for rare classes.** Look at precision as well.
+- **Choosing a model by a tiny difference in AUC.** Check with cross-validation whether the difference is larger than the random variation.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Positive cases have the scores 0.9 and 0.4. Negative cases have 0.6, 0.3 and 0.1. Find the AUC.</summary>
+
+There are 6 pairs. The score 0.9 wins 3, and 0.4 wins 2. The AUC is $5/6 = 0.833$.
+
+</details>
+
+<details class="check">
+<summary>2. All scores are multiplied by 10. What happens to the ROC curve?</summary>
+
+Nothing. The order of the cases stays the same, so all points stay the same.
+
+</details>
+
+<details class="check">
+<summary>3. A model has TPR = 0.8 and FPR = 0.1. The data has 50 positive and 5,000 negative cases. What is its precision?</summary>
+
+It finds $0.8 \times 50 = 40$ positives and flags $0.1 \times 5{,}000 = 500$ negatives. The precision is $40/540 = 0.074$.
+
+</details>
+
+## Further reading
+
+- **Fawcett**, "An Introduction to ROC Analysis", *Pattern Recognition Letters*, 2006.
+- **Hanley and McNeil**, "The Meaning and Use of the Area under a Receiver Operating Characteristic (ROC) Curve", *Radiology*, 1982.
+
+Next lesson: [Regression metrics](/topics/regression-metrics/).

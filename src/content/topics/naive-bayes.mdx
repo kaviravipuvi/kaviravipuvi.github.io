@@ -1,18 +1,22 @@
 ---
 title: "Naive Bayes"
-ask: "How did the first spam filters work?"
-summary: "Each word votes. The votes simply add up."
-date: 2026-12-23
+summary: "Classify with Bayes' theorem and the simplifying assumption that the features are independent within each class."
+notes: true
+date: 2026-12-24
 remember:
-  - "Add the log evidence of every word to the prior."
-  - "Smoothing avoids zero probabilities."
-  - "Decisions are good, probabilities are overconfident."
-example: "\"free\" is 7 times as common in spam. Each word multiplies the odds by its own factor."
+  - "Score of a class = prior × product of the likelihoods of all features. Choose the class with the highest score."
+  - "\"Naive\" means: the features are treated as independent, given the class."
+  - "Add 1 to every count (Laplace smoothing), so that an unseen word does not make the whole product zero."
+example: "\"Chinese Chinese Chinese Tokyo Japan\" is classified as about China, with a probability of 0.69."
 questions:
   - q: "Why is it called naive?"
     a: "It assumes the features are independent given the class, which is almost never true."
   - q: "When does it beat logistic regression?"
     a: "With very little data and many features, because it only counts and needs few examples. With more data, logistic regression usually wins."
+  - q: "Why do we add logarithms instead of multiplying probabilities?"
+    a: "A product of hundreds of small numbers becomes smaller than the computer can store and is rounded to zero. The sum of the logarithms has no such problem and gives the same decision."
+  - q: "Which versions of naive Bayes exist?"
+    a: "Multinomial for word counts, Bernoulli for features that are present or absent, and Gaussian for numbers that follow a normal distribution within each class."
 tough:
   - kind: Why
     q: "You copy one column of your data **ten times**. What happens to the prediction of naive Bayes? Of logistic regression with a penalty? Of a random forest?"
@@ -23,113 +27,278 @@ tough:
     a: "**Naive Bayes:** counts the same clue ten times. Its log-odds for that column are multiplied by 10. A weak hint becomes near certainty, and it may outvote everything else. The decision itself can flip.\n\n**Logistic regression with L2:** spreads the weight over the ten copies. The sum stays nearly the same (a bit larger, since the penalty per unit of effect falls). Predictions hardly change.\n\n**Random forest:** each split sees a random subset of columns. The copied column is now offered far more often, so other columns are seen less. Single trees become more alike. Accuracy drops a little, and importance is spread over the copies.\n\n**What a strong candidate adds:** real data is full of near-copies: income and salary, page views and clicks. So remove them for naive Bayes, or use *complement* or *tree-augmented* versions, and never use its raw probabilities for a decision about money without calibrating them."
 ---
 
-<Story fig="ml/spam">
+## Definition
 
-<Step do={{"m": "free winner", "k": 0, "p": 40}}>
+<Definition>
 
-### Before reading
+**Naive Bayes** is a classifier that applies [Bayes' theorem](/topics/bayes/) and assumes that the features are independent of each other within each class.
 
-40% of all mail is spam. That is where we start.
+</Definition>
 
-</Step>
+It is fast, needs little data and works well for text. Early spam filters used it, and it is still a good first model for documents.
 
-<Step do={{"m": "free winner", "k": 1, "p": 40}}>
+## The formula
 
-### "free"
+Bayes' theorem gives the probability of a class $c$ for a case with the features $x_1, \dots, x_m$. The naive assumption turns the likelihood into a product:
 
-This word is 7 times as frequent in spam. The bar pushes right.
-
-</Step>
-
-<Step do={{"m": "free winner", "k": 2, "p": 40}}>
-
-### "winner"
-
-21 times as frequent. Together there is hardly any doubt.
-
-</Step>
-
-<Step do={{"m": "free meeting tomorrow", "k": 3, "p": 40}}>
-
-### Mixed signals
-
-"free" speaks for spam, "meeting" and "tomorrow" against it. They add up, and it is fine.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Change the share of spam. Everything shifts by the same amount.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-It assumes that words know nothing of each other. That is **obviously false**: "Hong" and "Kong" are one clue, counted twice. So its *chances* are far too extreme. But the *side* it lands on is usually right. A wrong model can still make good decisions.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-P(c \mid x) \propto P(c)\prod_i P(x_i \mid c) \;\;\Rightarrow\;\; \ln\frac{P(\text{spam} \mid x)}{P(\text{ham} \mid x)} = \ln\frac{P(\text{spam})}{P(\text{ham})} + \sum_i \ln\frac{P(x_i \mid \text{spam})}{P(x_i \mid \text{ham})}
+P(c \mid x_1, \dots, x_m) \propto P(c)\prod_{i=1}^{m} P(x_i \mid c)
 $$
 
-- **Laplace smoothing:** $\dfrac{\text{count} + 1}{\text{total} + \text{vocabulary}}$. Without it, one unseen word makes everything zero.
-- **Multinomial** for word counts, **Bernoulli** for yes/no, **Gaussian** for numbers.
-- Training is counting: one pass over the data.
-- It is a **linear** classifier, like logistic regression, but learned from counts instead of by optimisation.
+$$
+\hat{c} = \arg\max_c \left[\ln P(c) + \sum_{i=1}^{m} \ln P(x_i \mid c)\right]
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $P(c)$ | Prior: the share of class $c$ in the training data |
+| $P(x_i \mid c)$ | Likelihood of feature $i$ in class $c$ |
+| $\propto$ | "Proportional to". The missing factor is the same for all classes |
+| $\hat{c}$ | The predicted class |
 
-<Terms>
+</Key>
 
-<Note term="Conditional independence">Given the class, the features tell nothing about each other.</Note>
-<Note term="Smoothing">Pretending to have seen everything once.</Note>
-<Note term="Generative model">Describes how each class produces data.</Note>
+The second form uses logarithms. A product of hundreds of small numbers is too small for a computer, but the sum of their logarithms is not. The logarithm also shows how the method works: **each feature adds its own evidence**.
 
-</Terms>
+### Estimating the word probabilities
 
-</Below>
+For text, the likelihood of a word $w$ is its share of all words in the documents of class $c$:
 
-<Recipe steps={["Count how often each class occurs", "Count each word in each class, and add 1 everywhere", "For a new text: start with the log of the class shares", "Add the log chance of each word", "?More words? | Yes: go back to step 4", "Answer with the larger sum"]}>
+$$
+P(w \mid c) = \frac{\text{count}(w, c) + 1}{\text{words in } c + |V|}
+$$
+
+$|V|$ is the size of the vocabulary. The $+1$ is called **Laplace smoothing**. Without it, one word that never appeared in a class would set the whole product to zero.
+
+## Seeing the evidence add up
+
+The figure uses the four training documents from the solved example. Each bar is $\ln \frac{P(w \mid \text{China})}{P(w \mid \text{other})}$. Add words and see how the total moves.
+
+<WordEvidence />
+
+## Assumptions
+
+- **Independence within each class.** This is almost never true. "Hong" and "Kong" nearly always occur together, and the model counts their evidence twice.
+- **The order of the words does not matter.** This is the "bag of words" model.
+- **The chosen distribution fits the features**, for example the normal distribution in Gaussian naive Bayes.
+
+Because of the double counting, the predicted probabilities are often too close to 0 or 1. The **decision** is still right as long as the correct class gets the highest score. This explains why the method works better than its assumption suggests.
+
+## Solved example: is this document about China?
+
+<Source>
+
+Example from C. D. Manning, P. Raghavan and H. Schütze, *Introduction to Information Retrieval* (2008), chapter 13.
+
+</Source>
+
+**Problem.** Classify the document "Chinese Chinese Chinese Tokyo Japan" with this training data:
+
+| Document | Class |
+|---|---|
+| Chinese Beijing Chinese | China |
+| Chinese Chinese Shanghai | China |
+| Chinese Macao | China |
+| Tokyo Japan Chinese | other |
+
+<Solve>
+
+<Do title="Find the priors">
+
+Three of the four documents are about China: $P(\text{China}) = \frac{3}{4}$ and $P(\text{other}) = \frac{1}{4}$.
+
+</Do>
+
+<Do title="Count the words">
+
+The China documents have 8 words, and the other document has 3. The vocabulary has 6 different words.
+
+</Do>
+
+<Do title="Estimate the likelihoods with smoothing">
+
+$$
+\begin{aligned}
+P(\text{Chinese} \mid \text{China}) &= \frac{5 + 1}{8 + 6} = \frac{3}{7} \\
+P(\text{Tokyo} \mid \text{China}) &= \frac{0 + 1}{8 + 6} = \frac{1}{14} \\
+P(\text{Chinese} \mid \text{other}) &= \frac{1 + 1}{3 + 6} = \frac{2}{9} \\
+P(\text{Tokyo} \mid \text{other}) &= \frac{1 + 1}{3 + 6} = \frac{2}{9}
+\end{aligned}
+$$
+
+"Japan" has the same counts as "Tokyo".
+
+</Do>
+
+<Do title="Multiply">
+
+$$
+\text{China:} \quad \frac{3}{4}\left(\frac{3}{7}\right)^3\left(\frac{1}{14}\right)^2 = 0.00030
+$$
+
+$$
+\text{other:} \quad \frac{1}{4}\left(\frac{2}{9}\right)^3\left(\frac{2}{9}\right)^2 = 0.00014
+$$
+
+</Do>
+
+<Do title="Decide">
+
+The score for China is higher. Dividing by the sum gives $0.00030/0.00044 = 0.69$. The three "Chinese" outweigh "Tokyo" and "Japan".
+
+</Do>
+
+</Solve>
+
+## Gaussian naive Bayes
+
+If a feature is a number, estimate its mean and standard deviation in each class, and use the density of the [normal distribution](/topics/normal-distribution/) as the likelihood:
+
+$$
+P(x \mid c) = \frac{1}{\sigma_c\sqrt{2\pi}}\; e^{-\frac{(x - \mu_c)^2}{2\sigma_c^2}}
+$$
+
+The figure shows this for the petal length of Fisher's iris flowers.
+
+<GaussianClasses />
+
+With all four measurements, Gaussian naive Bayes classifies 95.3% of the flowers correctly in 10-fold cross-validation.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Prior of each class">
+
+$$
+P(c) = \frac{\text{documents in } c}{\text{all documents}}
+$$
+
+```python
+prior = len(texts) / len(docs)
+```
+
+</Line>
+
+<Line title="Count the words in each class">
+
+```python
+count = Counter(w for text in texts for w in text.split())
+total = sum(count.values()) + len(vocabulary)
+```
+
+</Line>
+
+<Line title="Add the log-likelihoods">
+
+$$
+\ln P(c) + \sum_i \ln \frac{\text{count}(w_i, c) + 1}{\text{words in } c + |V|}
+$$
+
+```python
+log_score = np.log(prior)
+for w in new:
+    log_score += np.log((count[w] + 1) / total)
+```
+
+</Line>
+
+<Line title="Choose the class with the highest score">
+
+```python
+print("decision:", max(score, key=score.get))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from collections import Counter
+from sklearn.datasets import load_iris
+from sklearn.model_selection import cross_val_score
+from sklearn.naive_bayes import GaussianNB
 
-spam = ["free winner prize", "free money now", "winner claim prize now"]
-ham = ["meeting tomorrow morning", "invoice for the meeting", "free tomorrow for lunch"]
+docs = [("china", "Chinese Beijing Chinese"),
+        ("china", "Chinese Chinese Shanghai"),
+        ("china", "Chinese Macao"),
+        ("other", "Tokyo Japan Chinese")]
+new = "Chinese Chinese Chinese Tokyo Japan".split()
 
-def learn(texts):
-    c = Counter(w for t in texts for w in t.split())
-    return c, sum(c.values())
+classes = ["china", "other"]
+vocabulary = {w for _, text in docs for w in text.split()}
+score = {}
+for c in classes:
+    texts = [text for label, text in docs if label == c]
+    count = Counter(w for text in texts for w in text.split())
+    prior = len(texts) / len(docs)
+    total = sum(count.values()) + len(vocabulary)
+    log_score = np.log(prior)
+    for w in new:
+        log_score += np.log((count[w] + 1) / total)
+    score[c] = log_score
+    print(f"{c}: P(Chinese) = {(count['Chinese'] + 1)}/{total}, score {np.exp(log_score):.5f}")
 
-(s, ns), (h, nh) = learn(spam), learn(ham)
-V = len(set(s) | set(h))
+print("decision:", max(score, key=score.get))
+p = np.exp(score["china"]) / sum(np.exp(s) for s in score.values())
+print(f"P(china given text) = {p:.2f}")
 
-def chance(text):
-    odds = np.log(len(spam) / len(ham))
-    for w in text.split():
-        odds += np.log((s[w] + 1) / (ns + V)) - np.log((h[w] + 1) / (nh + V))
-    return 1 / (1 + np.exp(-odds))
-
-for t in ("free prize", "free meeting tomorrow", "claim prize prize prize"):
-    print(f"{t!r}: {chance(t):.0%} spam")
+# Gaussian naive Bayes: numbers instead of words
+iris = load_iris()
+model = GaussianNB().fit(iris.data[:, [2]], iris.target)
+print("means of petal length:", model.theta_.ravel().round(2), "sd:", np.sqrt(model.var_).ravel().round(2))
+print("a petal of 5.0 cm:", model.predict_proba([[5.0]]).round(3)[0])
+print(f"all four features: {cross_val_score(GaussianNB(), iris.data, iris.target, cv=10).mean():.3f}")
 ```
 
 ```text
-'free prize': 83% spam
-'free meeting tomorrow': 16% spam
-'claim prize prize prize': 98% spam
+china: P(Chinese) = 6/14, score 0.00030
+other: P(Chinese) = 2/9, score 0.00014
+decision: china
+P(china given text) = 0.69
+means of petal length: [1.46 4.26 5.55] sd: [0.17 0.47 0.55]
+a petal of 5.0 cm: [0.    0.356 0.644]
+all four features: 0.953
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Leaving out the smoothing.** One unseen word then rules out a class completely.
+- **Trusting the probabilities.** Use the order of the classes, or [calibrate](/topics/calibration-and-imbalance/) the scores first.
+- **Adding many copies of the same information.** Strongly correlated features count several times.
+- **Using Gaussian naive Bayes for very skewed features.** Take the logarithm first, or use another distribution.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the example, classify the document "Tokyo Japan".</summary>
+
+China: $\frac{3}{4} \times \frac{1}{14} \times \frac{1}{14} = 0.0038$. Other: $\frac{1}{4} \times \frac{2}{9} \times \frac{2}{9} = 0.0123$. The decision is "other".
+
+</details>
+
+<details class="check">
+<summary>2. Half of all emails are spam. "free" occurs in 20% of the spam emails and in 2% of the others. An email contains "free". What is the probability that it is spam, using only this word?</summary>
+
+$0.5 \times 0.20/(0.5 \times 0.20 + 0.5 \times 0.02) = 0.10/0.11 = 0.91$.
+
+</details>
+
+<details class="check">
+<summary>3. What would happen in the solved example without smoothing?</summary>
+
+"Tokyo" never occurs in the China documents, so $P(\text{Tokyo} \mid \text{China}) = 0$ and the score of China is 0. The decision would be "other", although "Chinese" occurs three times.
+
+</details>
+
+## Further reading
+
+- **Manning, Raghavan and Schütze**, *Introduction to Information Retrieval*, chapter 13. Free online.
+- **Domingos and Pazzani**, "On the Optimality of the Simple Bayesian Classifier under Zero-One Loss", *Machine Learning*, 1997.
+
+Next lesson: [Support vector machines](/topics/support-vector-machines/).

@@ -1,0 +1,28 @@
+---
+// Predicted probability against the observed share, for the models of the lesson's program. The numbers come from that program.
+import Fig from '../Fig.astro';
+---
+<Fig name="reliabilitycurve" title="Do the probabilities mean what they say?" box="0 0 600 440" alt="Calibration curve: observed share of positives against the mean predicted probability in ten bins">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="naive Bayes">Naive Bayes</button>
+    <button class="btn plain" type="button" data-m="naive Bayes, calibrated">Naive Bayes, calibrated</button>
+    <button class="btn plain" type="button" data-m="logistic, balanced">Logistic, balanced classes</button>
+    <button class="btn plain" type="button" data-m="logistic regression">Logistic regression</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, dot, seg, C } from '../../lib/fig.js';
+  import data from '../../data/calibration.json';
+  figure('reliabilitycurve', (el, $) => {
+    legend(el, [['Model. Larger dots hold more cases.', C.main], ['Perfect calibration', C.ink, 'dash'], ['Gap', C.red, 'line']]);
+    const c = chart({ h: 440, x: [0, 1], y: [0, 1], xl: 'Mean predicted probability in the bin', yl: 'Observed share of positives', xt: [0, 0.2, 0.4, 0.6, 0.8, 1], yt: [0, 0.2, 0.4, 0.6, 0.8, 1] });
+    const show = (k) => {
+      const B = data.bins[k], N = B.reduce((s, b) => s + b[2], 0), ece = { 'naive Bayes': 0.077, 'naive Bayes, calibrated': 0.003, 'logistic, balanced': 0.339, 'logistic regression': 0.014 }[k], hi = B.at(-1);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(0), c.X(1), c.Y(1), C.ink, 2, 'stroke-dasharray="7 5"') + B.map((b) => seg(c.X(b[0]), c.Y(b[0]), c.X(b[0]), c.Y(b[1]), C.red, 2)).join('') + trace(B.map((b) => [c.X(b[0]), c.Y(b[1])]), C.main, 2.5) + B.map((b) => dot(c.X(b[0]), c.Y(b[1]), 4 + 14 * Math.sqrt(b[2] / N), C.main, 'opacity=".75"')).join('');
+      $('[data-says]').textContent = `Expected calibration error: ${ece.toFixed(3)}. In the top bin, the model says ${(hi[0] * 100).toFixed(0)}% on average, and ${(hi[1] * 100).toFixed(0)}% of the cases are really positive. ` + { 'naive Bayes': 'The model is far too confident.', 'naive Bayes, calibrated': 'The points now lie close to the line.', 'logistic, balanced': 'Most points are far below the line: the model was trained as if half of the cases were positive.', 'logistic regression': 'Most cases lie in the first bin, close to the line. In the middle, the model is too cautious.' }[k];
+      el.querySelectorAll('[data-m]').forEach((o) => o.classList.toggle('plain', o.dataset.m !== k));
+    };
+    el.querySelectorAll('[data-m]').forEach((o) => o.addEventListener('click', () => show(o.dataset.m)));
+    show('naive Bayes');
+  });
+</script>

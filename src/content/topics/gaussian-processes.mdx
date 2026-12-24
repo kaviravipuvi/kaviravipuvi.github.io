@@ -1,18 +1,22 @@
 ---
 title: "Gaussian processes"
-ask: "Which experiment should I run next?"
-summary: "Draw a curve that knows where it is unsure. Then measure there."
-date: 2026-12-23
+summary: "Predict a curve from a few measurements, together with how uncertain the prediction is at every point."
+notes: true
+date: 2026-12-24
 remember:
-  - "It predicts a value and an honest uncertainty."
-  - "The kernel encodes what kind of curve you expect."
-  - "Exact, but costs n cubed."
-example: "With two measurements the model is most unsure in the gap between them, give or take 3.16."
+  - "A Gaussian process gives a mean and a standard deviation for every new point."
+  - "The kernel states how similar the values at two points are expected to be."
+  - "The uncertainty is small near the data and grows away from it."
+example: "After one measurement y = 2 at x = 0, the prediction at x = 1 is 1.21 with a standard deviation of 0.80."
 questions:
   - q: "What does the length scale do?"
     a: "It sets how quickly the function may vary. Too short and it only knows the measured points. Too long and it is falsely certain between them."
   - q: "Why use a Gaussian process for Bayesian optimisation?"
     a: "It gives both a prediction and an uncertainty from few points, so you can weigh trying the unknown against using the best known region."
+  - q: "How are the kernel parameters chosen?"
+    a: "Usually by maximising the log marginal likelihood of the data. It rewards a good fit and penalises kernels that are more flexible than necessary."
+  - q: "Why are Gaussian processes slow for large data?"
+    a: "They need to factorise an n by n matrix, which costs about n³ operations. Beyond some thousands of points, approximations are needed."
 tough:
   - kind: Case
     q: "You use a Gaussian process to choose settings of a **chemical plant**. The best predicted point lies in a corner where nobody has ever run it. The model says: high yield, high uncertainty.\n\nYour colleague says \"that is exactly what the method is for\". What do you say?"
@@ -23,113 +27,281 @@ tough:
     a: "The band covers uncertainty **within the model**: a smooth function with this kernel. It does not know about a runaway reaction, a sudden jump in pressure or a blocked pipe. Far from the data, the \"high yield\" is mostly the prior talking.\n\nAnd the costs are not equal. In tuning software a bad try costs an hour. Here it can hurt people.\n\n**Change the rule:**\n- Model the safety quantities (temperature, pressure) with their own process. Only allow points where the *worst case* of the band is inside the limits (safe Bayesian optimisation).\n- Take small steps outwards from known ground, so each run informs the next.\n- Put in what is known: energy balance, limits from the lab.\n- An engineer approves each run.\n\n**What a strong candidate adds:** a sensible model would have a prior mean that *falls* outside the known region, so that unknown corners look poor until proven otherwise. The default prior mean of \"average\" is an optimistic assumption that nobody chose on purpose."
 ---
 
-<Story fig="ml/process">
+## Definition
 
-<Step do={{"n": 2, "l": 1.2}}>
+<Definition>
 
-### Two measurements
+A **Gaussian process** (GP) is a probability distribution over functions. The function values at any set of points have a joint [normal distribution](/topics/joint-distributions/), described by a mean function and a **kernel**.
 
-Close to a measurement the band is **narrow**. Far away it opens. The model knows what it does not know.
+</Definition>
 
-</Step>
+[Linear regression](/topics/linear-regression/) looks for the best line. A Gaussian process considers all functions that fit the kernel, and keeps those that agree with the data. The result is an average curve **and** a measure of the uncertainty at every point. This is valuable when each measurement is expensive, such as a laboratory experiment or a long simulation.
 
-<Step do={{"n": 4, "l": 1.2}}>
+## The kernel
 
-### Four
+The kernel $k(x, x')$ is the covariance between the function values at $x$ and $x'$. The most common one is the **RBF** or squared exponential kernel:
 
-Every measurement ties the band down. The guess follows the truth.
-
-</Step>
-
-<Step do={{"n": 8, "l": 1.2}}>
-
-### Eight
-
-The truth lies inside nearly everywhere. The gold point tells you where the next one pays most.
-
-</Step>
-
-<Step do={{"n": 4, "l": 0.4}}>
-
-### Reach
-
-A short reach: each point only speaks for its close surroundings.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-A long reach is confident far from the data. Is that justified?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A neural network gives you a number even where it has never been. A Gaussian process says "**I have no idea here**". That is why it is used when each measurement is expensive: drug mixtures, battery cells, machine settings, and the tuning of other models.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-Any set of points has a joint normal distribution, with a kernel as covariance:
+<Key>
 
 $$
-\mu_* = k_*^\top (K + \sigma^2 I)^{-1} y, \qquad \sigma_*^2 = k_{**} - k_*^\top (K + \sigma^2 I)^{-1} k_*
+k(x, x') = \sigma_f^2\, e^{-\frac{(x - x')^2}{2\ell^2}}
 $$
 
-- **Kernel** = what you believe: RBF (smooth), Matérn (rougher), periodic, linear. You may add and multiply them.
-- **Settings** by maximising the marginal likelihood, which balances fit and simplicity by itself.
-- **Cost** $n^3$: fine up to a few thousand points. Beyond that: inducing points.
-- **Next experiment:** expected improvement, or $\mu + \kappa\sigma$ (upper confidence bound).
-- The mean alone is **kernel ridge regression**.
+| Symbol | Meaning |
+|---|---|
+| $\ell$ | Length scale: the distance over which values stay similar |
+| $\sigma_f^2$ | Variance of the function values. It is 1 in this lesson |
 
-</Tools>
+</Key>
 
-<Terms>
+Close points have a covariance near $\sigma_f^2$, so their values are almost equal. Distant points have a covariance near 0, so they tell you nothing about each other.
 
-<Note term="Prior over functions">What curves look like before any data.</Note>
-<Note term="Length scale">How far the influence of one point reaches.</Note>
-<Note term="Acquisition">The rule for choosing the next point.</Note>
+The figure draws random curves from three kernels, before any data is seen. The kernel is your **prior** belief about the curve.
 
-</Terms>
+<KernelSamples />
 
-</Below>
+## Prediction
 
-<Recipe steps={["Choose a kernel and measure a few spread-out points", "Set length, height and noise by maximum marginal likelihood", "Work out mean and uncertainty everywhere", "Find the point with the largest expected improvement", "Measure there and add it to the data", "?Money or time left? | Yes: go back to step 2"]}>
+The data has $n$ inputs $\mathbf{x}$ with measurements $\mathbf{y}$, which contain noise with variance $\sigma_n^2$. The prediction at a new point $x_*$ follows from the formula for conditional normal distributions:
+
+<Key>
+
+$$
+\mu_* = \mathbf{k}_*^T\,(K + \sigma_n^2 I)^{-1}\,\mathbf{y}
+$$
+
+$$
+\sigma_*^2 = k(x_*, x_*) - \mathbf{k}_*^T\,(K + \sigma_n^2 I)^{-1}\,\mathbf{k}_*
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $K$ | The $n \times n$ matrix of the kernel between all measured points |
+| $\mathbf{k}_*$ | The kernel between $x_*$ and each measured point |
+| $\mu_*$, $\sigma_*$ | Mean and standard deviation of the function at $x_*$ |
+
+</Key>
+
+The mean is a weighted sum of the measurements, where similar points count more. The variance starts at the prior value and is reduced by what the data tells about $x_*$. Note that it depends only on **where** you measured, not on the values $\mathbf{y}$.
+
+<GpPosterior />
+
+The band is narrow near the points and wide in the gaps and at the right edge. Press the button to measure where the model is most unsure. This strategy is called **active learning**.
+
+## Choosing the length scale
+
+A length scale that is too short makes the curve fall back to 0 between the points. One that is too long makes it stiff and overconfident. The usual choice maximises the **log marginal likelihood**:
+
+$$
+\ln p(\mathbf{y}) = -\tfrac{1}{2}\mathbf{y}^T K_n^{-1}\mathbf{y} - \tfrac{1}{2}\ln|K_n| - \tfrac{n}{2}\ln 2\pi
+$$
+
+with $K_n = K + \sigma_n^2 I$. The first term rewards a good fit, and the second penalises flexible kernels. For the six points in the program, 1.5 is the best of the five length scales that were tried.
+
+## Assumptions
+
+- **The kernel fits the curve.** The RBF kernel expects a very smooth function. Use a Matérn kernel for rougher curves.
+- **Normally distributed noise** with the same variance everywhere.
+- **The prior mean is 0.** Subtract the average from the measurements first, because the prediction returns to 0 far from the data.
+- **The uncertainty is only as good as the kernel.** If the kernel is wrong, the band is wrong too.
+- **Not too much data.** The exact method costs about $n^3$ operations.
+
+## Solved example: one measurement
+
+**Problem.** A curve is measured once, without noise: $y = 2$ at $x = 0$. Use the RBF kernel with $\ell = 1$ and $\sigma_f = 1$. Predict the value at $x_* = 1$ and at $x_* = 3$.
+
+<Solve>
+
+<Do title="Calculate the kernel values">
+
+$$
+K = k(0, 0) = 1
+$$
+
+$$
+\begin{aligned}
+k(0, 1) &= e^{-1/2} = 0.607 \\
+k(0, 3) &= e^{-9/2} = 0.011
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Predict at x = 1">
+
+$$
+\mu_* = 0.607 \times 1^{-1} \times 2 = 1.213
+$$
+
+$$
+\sigma_*^2 = 1 - 0.607^2 = 0.632, \qquad \sigma_* = 0.795
+$$
+
+</Do>
+
+<Do title="Predict at x = 3">
+
+$$
+\begin{aligned}
+\mu_* &= 0.011 \times 2 = 0.022 \\
+\sigma_* &= \sqrt{1 - 0.011^2} = 1.000
+\end{aligned}
+$$
+
+This point is three length scales away. The measurement says almost nothing about it, so the prediction returns to the prior: mean 0 and standard deviation 1.
+
+</Do>
+
+</Solve>
+
+## Use: Bayesian optimisation
+
+Suppose that you want the best temperature for a reaction, and each experiment takes a day. Fit a Gaussian process to the results so far. Then choose the next temperature where the predicted value is high **or** the uncertainty is large. This finds a good value with few experiments. The same method is used for [tuning hyperparameters](/topics/hyperparameter-tuning/). In geology, the prediction method is called **kriging**, after Danie Krige, who estimated gold reserves in the 1950s.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Build the kernel matrix with noise">
+
+$$
+K_n = K + \sigma_n^2 I
+$$
+
+```python
+K = rbf(x, x, length) + noise ** 2 * np.eye(len(x))
+```
+
+</Line>
+
+<Line title="Factorise it">
+
+The Cholesky factor $L$ with $K_n = LL^T$ is faster and more stable than the inverse.
+
+```python
+L = np.linalg.cholesky(K)
+alpha = np.linalg.solve(L.T, np.linalg.solve(L, y))
+```
+
+</Line>
+
+<Line title="Mean at the new points">
+
+$$
+\mu_* = \mathbf{k}_*^T K_n^{-1}\mathbf{y}
+$$
+
+```python
+k_new = rbf(x, new, length)
+mean = k_new.T @ alpha
+```
+
+</Line>
+
+<Line title="Variance at the new points">
+
+$$
+\sigma_*^2 = 1 - \lVert L^{-1}\mathbf{k}_* \rVert^2
+$$
+
+```python
+v = np.linalg.solve(L, k_new)
+variance = 1 - np.sum(v ** 2, axis=0)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import RBF
 
-def kernel(a, b, reach=1.0):
-    return np.exp(-(a[:, None] - b) ** 2 / (2 * reach**2))
+def rbf(a, b, length):
+    return np.exp(-(a[:, None] - b[None, :]) ** 2 / (2 * length ** 2))
 
-secret = lambda x: np.sin(1.5 * x) + 0.4 * x - 0.06 * x**2       # costs a day to measure
-grid = np.linspace(0, 10, 501)
-x = np.array([1.0, 9.0]); y = secret(x)
+def predict(x, y, new, length, noise):
+    K = rbf(x, x, length) + noise ** 2 * np.eye(len(x))
+    L = np.linalg.cholesky(K)
+    alpha = np.linalg.solve(L.T, np.linalg.solve(L, y))
+    k_new = rbf(x, new, length)
+    mean = k_new.T @ alpha
+    v = np.linalg.solve(L, k_new)
+    variance = 1 - np.sum(v ** 2, axis=0)
+    log_likelihood = -0.5 * y @ alpha - np.sum(np.log(np.diag(L))) - len(x) / 2 * np.log(2 * np.pi)
+    return mean, np.sqrt(np.maximum(variance, 0)), log_likelihood
 
-for day in range(1, 9):
-    K = kernel(x, x) + 1e-6 * np.eye(len(x))
-    ks = kernel(grid, x)
-    mean = ks @ np.linalg.solve(K, y)
-    var = 1 - (ks * np.linalg.solve(K, ks.T).T).sum(1)
-    pick = grid[np.argmax(mean + 2 * np.sqrt(np.maximum(var, 0)))]
-    x, y = np.append(x, pick), np.append(y, secret(pick))
+# One measurement by hand: y = 2 at x = 0, length scale 1, no noise
+new = np.array([0.0, 1.0, 3.0])
+mean, sd, _ = predict(np.array([0.0]), np.array([2.0]), new, length=1, noise=0)
+for q, m, s in zip(new, mean, sd):
+    print(f"x = {q}: mean {m:.3f}, standard deviation {s:.3f}")
 
-print("tried:", x.round(1))
-print(f"best found {y.max():.3f} at {x[y.argmax()]:.2f} | true best {secret(grid).max():.3f} at {grid[secret(grid).argmax()]:.2f}")
+# Six measurements of a curve
+x = np.array([1.0, 3.0, 5.0, 6.0, 7.0, 8.0])
+y = np.sin(x)
+mean, sd, _ = predict(x, y, np.array([4.0, 6.5, 10.0]), length=1.5, noise=0.1)
+print("at 4, 6.5 and 10:", mean.round(3), "+/-", sd.round(3), "| true:", np.sin([4.0, 6.5, 10.0]).round(3))
+
+# The same with scikit-learn (fixed kernel)
+gp = GaussianProcessRegressor(RBF(1.5), alpha=0.1 ** 2, optimizer=None).fit(x[:, None], y)
+print("scikit-learn:   ", gp.predict(np.array([[4.0], [6.5], [10.0]])).round(3))
+
+# Choose the length scale by the log marginal likelihood
+for length in (0.3, 0.8, 1.5, 3.0, 6.0):
+    print(f"length {length}: log likelihood {predict(x, y, new, length, 0.1)[2]:.2f}")
 ```
 
 ```text
-tried: [1.  9.  2.1 0.  5.6 4.5 6.8 5.1 1.4 5.2]
-best found 1.459 at 5.10 | true best 1.460 at 5.14
+x = 0.0: mean 2.000, standard deviation 0.000
+x = 1.0: mean 1.213, standard deviation 0.795
+x = 3.0: mean 0.022, standard deviation 1.000
+at 4, 6.5 and 10: [-0.669  0.218  0.314] +/- [0.201 0.086 0.824] | true: [-0.757  0.215 -0.544]
+scikit-learn:    [-0.669  0.218  0.314]
+length 0.3: log likelihood -7.09
+length 0.8: log likelihood -6.49
+length 1.5: log likelihood -4.85
+length 3.0: log likelihood -13.31
+length 6.0: log likelihood -43.98
 ```
 
-</Recipe>
+At $x = 10$, the prediction is far from the true value. But the standard deviation of 0.82 warns you: this point lies outside the data.
+
+## Common mistakes
+
+- **Leaving out the noise term.** Without it, the curve must pass through every point, and the matrix can become impossible to factorise.
+- **Forgetting to centre the data.** With a prior mean of 0, the prediction falls towards 0 in the gaps.
+- **Trusting predictions outside the data.** They return to the prior.
+- **Not scaling the inputs.** One length scale for features with different units does not work.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, what are the mean and the standard deviation at x = 2?</summary>
+
+$k = e^{-4/2} = 0.135$. The mean is $0.135 \times 2 = 0.27$, and the standard deviation is $\sqrt{1 - 0.135^2} = 0.99$.
+
+</details>
+
+<details class="check">
+<summary>2. The single measurement now has noise with variance 1. What is the prediction at x = 0?</summary>
+
+$K_n = 1 + 1 = 2$. The mean is $1 \times \frac{1}{2} \times 2 = 1$, and the variance is $1 - \frac{1}{2} = 0.5$. The noisy measurement is trusted only halfway.
+
+</details>
+
+<details class="check">
+<summary>3. You double the number of measurements. How much longer does the exact calculation take?</summary>
+
+About $2^3 = 8$ times as long.
+
+</details>
+
+## Further reading
+
+- **Rasmussen and Williams**, *Gaussian Processes for Machine Learning*, 2006. Free online.
+
+Next lesson: [Decision trees](/topics/decision-trees/).

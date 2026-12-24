@@ -1,0 +1,24 @@
+---
+// Averaging repeated trials: the response stays, and the noise falls with the square root of the number of trials.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="trialaverage" title="Average many trials to find a small response" alt="One noisy trial, the average of many trials and the true response">
+  <Fragment slot="controls"><Slide k="k" label="Trials averaged K" min={1} max={200} value={1} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, C } from '../../lib/fig.js';
+  figure('trialaverage', (el, $) => {
+    legend(el, [['One trial', C.pale, 'line'], ['Average of K trials', C.main, 'line'], ['True response', C.gold, 'line']]);
+    const z = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()), n = 200, s = Array.from({ length: n }, (_, i) => { const t = i / n; return Math.sin(6 * Math.PI * t) * Math.exp(-4 * t); }), sums = [Array(n).fill(0)]; let first;
+    for (let k = 1; k <= 200; k++) { const tr = s.map((q) => q + z()); first ??= tr; sums.push(sums[k - 1].map((q, i) => q + tr[i])); }
+    const c = chart({ x: [0, 1], y: [-3, 3], xl: 'Time after the stimulus (seconds)', yl: 'Amplitude (simulated)', xt: [0, 0.25, 0.5, 0.75, 1], yt: [-3, -2, -1, 0, 1, 2, 3], fy: (q) => String(q).replace('-', '−') }), [v] = controls(el, () => draw());
+    const line = (y, col, w) => trace(y.map((q, i) => [c.X(i / (n - 1)), c.Y(Math.max(-3, Math.min(3, q)))]), col, w);
+    function draw() {
+      const a = sums[v.k].map((q) => q / v.k), e = Math.sqrt(a.reduce((p, q, i) => p + (q - s[i]) ** 2, 0) / n);
+      $('[data-main]').innerHTML = c.base + line(first, C.pale, 1.5) + line(a, C.main, 2.5) + line(s, C.gold, 3);
+      $('[data-says]').textContent = `Each trial has noise with a standard deviation of 1. After averaging ${v.k} ${v.k === 1 ? 'trial' : 'trials'}, the noise is ${e.toFixed(2)}. Theory gives 1/√${v.k} = ${(1 / Math.sqrt(v.k)).toFixed(2)}.`;
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,30 @@
+---
+// k nearest neighbours on the iris petals: drag the new flower and change k.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="neighbourvote" title="The nearest flowers vote" box="0 0 600 420" alt="Iris flowers by petal length and width, the regions of the classifier, and a new flower with its neighbours">
+  <Fragment slot="controls">
+    <Slide k="k" label="Neighbours k" min={1} max={75} step={2} value={5} />
+    <Slide k="x" label="Petal length" min={1} max={7} step={0.1} value={4.9} unit=" cm" dp={1} />
+    <Slide k="y" label="Petal width" min={0} max={2.6} step={0.1} value={1.7} unit=" cm" dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, rect, seg, grip, draggable, clamp, C } from '../../lib/fig.js';
+  import data from '../../data/classics.json';
+  figure('neighbourvote', (el, $) => {
+    const N = ['Setosa', 'Versicolor', 'Virginica'], K = [C.blue, C.gold, C.red], c = chart({ h: 420, x: [0.8, 7.2], y: [0, 2.7], xl: 'Petal length (cm)', yl: 'Petal width (cm)', xt: [1, 2, 3, 4, 5, 6, 7], yt: [0, 0.5, 1, 1.5, 2, 2.5] });
+    legend(el, [...N.map((n, i) => [n, K[i]]), ['New flower, drag it', C.ink]]);
+    const near = (x, y, k) => data.iris.map((d) => [(d[0] - x) ** 2 + (d[1] - y) ** 2, d]).sort((a, b) => a[0] - b[0]).slice(0, k), vote = (q) => { const n = [0, 0, 0]; q.forEach(([, d]) => n[d[2]]++); return n; }, top = (n) => n.indexOf(Math.max(...n));
+    let bg = '', bk = 0; const [v, set] = controls(el, () => draw());
+    function draw() {
+      if (bk !== v.k) { bk = v.k; bg = ''; for (let x = 0.8; x < 7.15; x += 0.16) for (let y = 0; y < 2.65; y += 0.09) bg += rect(c.X(x), c.Y(y + 0.09), c.X(0.16) - c.X(0) + 0.6, c.Y(0) - c.Y(0.09) + 0.6, K[top(vote(near(x + 0.08, y + 0.045, v.k)))]); bg = `<g opacity=".16">${bg}</g>`; }
+      const q = near(v.x, v.y, v.k), n = vote(q), px = c.X(v.x), py = c.Y(v.y);
+      $('[data-main]').innerHTML = bg + c.base + q.map(([, d]) => seg(px, py, c.X(d[0]), c.Y(d[1]), C.ink, 1.2, 'opacity=".5"')).join('') + data.iris.map((d) => dot(c.X(d[0]), c.Y(d[1]), 5, K[d[2]], 'stroke="#fff" stroke-width="1"')).join('') + grip('q', px, py, C.ink);
+      $('[data-says]').textContent = `Of the ${v.k} nearest ${v.k === 1 ? 'flower' : 'flowers'}, ${n.map((z, i) => (z ? `${z} ${z === 1 ? 'is' : 'are'} ${N[i].toLowerCase()}` : '')).filter(Boolean).join(' and ')}. The prediction is ${N[top(n)].toLowerCase()}.`;
+    }
+    draggable($('[data-main]'), (_, x, y) => { set('x', clamp(0.8 + ((x - 58) / 524) * 6.4, 1, 7)); set('y', clamp(((362 - y) / 324) * 2.7, 0, 2.6)); draw(); });
+    draw();
+  });
+</script>

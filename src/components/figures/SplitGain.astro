@@ -1,0 +1,29 @@
+---
+// The second-order gain of every split on ten points, with the penalties lambda and gamma.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="splitgain" title="Is this split worth its price?" box="0 0 600 460" alt="Ten points with the prediction of the leaves, and the gain of every possible split below">
+  <Fragment slot="controls">
+    <Slide k="l" label="Leaf penalty λ" min={0} max={20} step={0.5} value={1} dp={1} />
+    <Slide k="g" label="Price of a split γ" min={0} max={60} value={5} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, rect, label, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  figure('splitgain', (el, $) => {
+    const Y = [2, 4, 3, 5, 4, 9, 11, 10, 13, 9], m = 7, g = Y.map((y) => m - y);
+    legend(el, [['Data', C.ink], ['Current prediction, 7', C.grey, 'dash'], ['New prediction', C.main, 'line'], ['Gain of a split', C.gold, 'box']]);
+    const a = chart({ h: 460, x: [0.5, 10.5], y: [0, 14], xl: '', yl: 'y', yt: [0, 5, 10], b: 230 }), b = chart({ h: 460, x: [0.5, 10.5], y: [-20, 62], xl: 'x', yl: '', xt: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], yt: [-20, 0, 20, 40, 60], t: 272, fy: minus });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const s = (q) => q.reduce((x, z) => x + z, 0), sc = (q) => s(q) ** 2 / (q.length + v.l), G = Array.from({ length: 9 }, (_, i) => 0.5 * (sc(g.slice(0, i + 1)) + sc(g.slice(i + 1)) - sc(g)) - v.g), k = G.indexOf(Math.max(...G)), ok = G[k] > 0, wl = -s(g.slice(0, k + 1)) / (k + 1 + v.l), wr = -s(g.slice(k + 1)) / (9 - k + v.l), cut = k + 1.5, y0 = b.Y(0), P = (q) => b.Y(Math.max(-20, q));
+      $('[data-main]').innerHTML = a.base + `<text x="4" y="252" class="axis" font-size="14">Gain of a split at this place</text>` + b.base.replace(/<text[^>]*class="axis"><\/text>/, '') + seg(a.X(0.5), a.Y(m), a.X(10.5), a.Y(m), C.grey, 2, 'stroke-dasharray="6 5"')
+        + (ok ? seg(a.X(0.5), a.Y(m + wl), a.X(cut), a.Y(m + wl), C.main, 4) + seg(a.X(cut), a.Y(m + wr), a.X(10.5), a.Y(m + wr), C.main, 4) + seg(a.X(cut), a.Y(m + wl), a.X(cut), a.Y(m + wr), C.main, 1.5, 'stroke-dasharray="4 4"') : seg(a.X(0.5), a.Y(m), a.X(10.5), a.Y(m), C.main, 4)) + Y.map((y, i) => dot(a.X(i + 1), a.Y(y), 6, C.ink)).join('')
+        + G.map((q, i) => rect(b.X(i + 1.5) - 15, Math.min(y0, P(q)), 30, Math.abs(P(q) - y0), i === k && ok ? C.main : q > 0 ? C.gold : C.pale)).join('') + seg(b.X(0.5), y0, b.X(10.5), y0, C.ink, 1.5);
+      $('[data-says]').textContent = ok ? `The best split is at x = ${cut}, with a gain of ${G[k].toFixed(1)}. The leaf values are ${minus(wl.toFixed(2))} and +${wr.toFixed(2)}, added to the current prediction of 7. A larger λ pulls them towards 0.` : `The best split would have a gain of ${minus(G[k].toFixed(1))}. It does not pay its price γ = ${v.g}, so the tree does not grow.`;
+    }
+    draw();
+  });
+</script>

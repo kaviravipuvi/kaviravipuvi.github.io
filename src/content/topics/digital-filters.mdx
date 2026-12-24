@@ -1,0 +1,322 @@
+---
+title: "Digital filters"
+summary: "Remove unwanted frequencies from sampled data with a few multiplications per sample."
+notes: true
+date: 2026-12-24
+remember:
+  - "FIR filters use only input samples. They are always stable and can have a linear phase."
+  - "IIR filters also use past outputs. They need fewer coefficients, but they can become unstable."
+  - "Choose the filter by its frequency response, and check what it does to the shape of the signal."
+example: "An average over 10 samples at 500 Hz covers one full period of 50 Hz, and removes it completely."
+questions:
+  - q: "What is the difference between FIR and IIR filters?"
+    a: "An FIR filter uses only present and past inputs, so its impulse response ends. An IIR filter also uses past outputs, so its impulse response never ends exactly. FIR filters are always stable. IIR filters reach a sharp cutoff with fewer coefficients."
+  - q: "What does linear phase mean, and why is it useful?"
+    a: "All frequencies are delayed by the same time, so the shape of the signal in the passband is kept. FIR filters with symmetric coefficients have this property."
+  - q: "How do you remove 50 Hz hum?"
+    a: "With a notch filter: a pair of zeros on the unit circle at 50 Hz, and a pair of poles just inside the circle, so that the other frequencies are hardly changed."
+  - q: "What is zero-phase filtering?"
+    a: "Filter the data forwards and then backwards, as filtfilt does. The delays cancel. It needs the complete recording, so it does not work in real time."
+  - q: "What is the cutoff frequency?"
+    a: "Usually the frequency at which the gain has fallen to 1/√2 = 0.707, which is −3 dB. The power is then halved."
+---
+
+## Definition
+
+<Definition>
+
+A **digital filter** is a discrete-time system that changes the frequency content of a sampled signal. It calculates each output sample from input samples and, in some filters, from earlier output samples.
+
+</Definition>
+
+| Type | Passes | Example of use |
+|---|---|---|
+| Low-pass | Low frequencies | Smoothing a noisy sensor |
+| High-pass | High frequencies | Removing slow drift |
+| Band-pass | A range of frequencies | Selecting one radio channel |
+| Notch | Everything except one narrow range | Removing 50 Hz hum |
+
+## The difference equation
+
+<Key>
+
+$$
+y[n] = \sum_{k=0}^{M} b_k\,x[n-k] - \sum_{k=1}^{N} a_k\,y[n-k]
+$$
+
+$$
+H(z) = \frac{\sum_{k=0}^{M} b_k z^{-k}}{1 + \sum_{k=1}^{N} a_k z^{-k}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $b_k$ | Weights of the input samples |
+| $a_k$ | Weights of the earlier outputs (feedback) |
+| $H(z)$ | Transfer function, from the [z-transform](/topics/z-transform/) |
+
+</Key>
+
+- **FIR** (finite impulse response): all $a_k = 0$. The impulse response is simply the list of the $b_k$.
+- **IIR** (infinite impulse response): at least one $a_k \ne 0$. The output feeds back into the filter.
+
+| | FIR | IIR |
+|---|---|---|
+| Stable | Always | Only if all poles are inside the unit circle |
+| Phase | Linear, if the coefficients are symmetric | Not linear |
+| Coefficients needed for a sharp cutoff | Many | Few |
+| Origin | Designed directly for digital use | Often copied from analogue filters |
+
+## The frequency response
+
+Put $z = e^{j\omega}$ with $\omega = 2\pi f/f_s$. The magnitude $|H|$ is the **gain** at the frequency $f$. A gain of 1 leaves it unchanged, and a gain of 0 removes it.
+
+The figure shows a **simulated** heartbeat signal. It is not a recording from a person. It contains 50 Hz hum from the power line and a slow drift from breathing. Try the filters and compare the green output with the yellow true signal.
+
+<FilterBench />
+
+No filter is free of side effects. If the useful signal and the disturbance share the same frequencies, a filter cannot separate them.
+
+## Assumptions
+
+- **The signal and the disturbance occupy different frequencies**, at least mostly.
+- **The filter is linear and time-invariant.** Single extreme values are better removed with a median filter, which is not linear.
+- **The signal was sampled correctly.** A digital filter cannot remove [aliasing](/topics/sampling/).
+- **The start of the output is not reliable.** The filter needs some samples before it settles.
+
+## Solved example 1: a moving average
+
+**Problem.** Data is sampled at 500 Hz. A moving average uses the last 10 samples. What is its gain at 0 Hz, 25 Hz and 50 Hz?
+
+<Solve>
+
+<Do title="Write the frequency response">
+
+All $b_k = 1/10$. The sum is a geometric series with the magnitude
+
+$$
+|H| = \left|\frac{\sin(10\,\omega/2)}{10\,\sin(\omega/2)}\right|, \qquad \omega = \frac{2\pi f}{500}
+$$
+
+</Do>
+
+<Do title="0 Hz">
+
+The average of a constant is the same constant, so $|H| = 1$.
+
+</Do>
+
+<Do title="25 Hz">
+
+$\omega = 0.1\pi$. So $|H| = \frac{\sin(0.5\pi)}{10\sin(0.05\pi)} = \frac{1}{1.564} = 0.639$.
+
+</Do>
+
+<Do title="50 Hz">
+
+$\omega = 0.2\pi$. So the numerator is $\sin(\pi) = 0$ and $|H| = 0$. Ten samples cover exactly one period of 50 Hz, and the average over a period is zero.
+
+</Do>
+
+</Solve>
+
+The filter delays the signal by $(10 - 1)/2 = 4.5$ samples, which is 9 ms.
+
+## Solved example 2: an analogue filter becomes digital
+
+**Problem.** Turn the first-order low-pass filter $H(s) = \frac{a}{s + a}$ into a digital filter with a cutoff of 40 Hz at $f_s = 500$ Hz.
+
+<Solve>
+
+<Do title="Correct the cutoff frequency">
+
+The bilinear transform bends the frequency axis. To get the cutoff exactly right, use a corrected value (**prewarping**):
+
+$$
+\begin{aligned}
+a &= 2f_s \tan\left(\frac{\pi f_c}{f_s}\right) \\
+&= 1000\tan(0.2513) = 256.8 \text{ rad/s}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Replace s">
+
+With $K = 2f_s = 1000$ and $s = K\frac{1 - z^{-1}}{1 + z^{-1}}$:
+
+$$
+H(z) = \frac{a(1 + z^{-1})}{(K + a) + (a - K)z^{-1}}
+$$
+
+</Do>
+
+<Do title="Divide by K + a">
+
+$$
+\begin{aligned}
+b_0 = b_1 &= \frac{256.8}{1256.8} = 0.2043 \\[4pt]
+a_1 &= \frac{256.8 - 1000}{1256.8} = -0.5914
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Write the difference equation">
+
+$$
+y[n] = 0.2043\,(x[n] + x[n-1]) + 0.5914\,y[n-1]
+$$
+
+The gain at 40 Hz is $0.7071$, as required.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="FIR: moving average">
+
+$$
+b_k = \frac{1}{10}
+$$
+
+```python
+b = np.ones(10) / 10
+```
+
+</Line>
+
+<Line title="IIR: prewarp the cutoff">
+
+$$
+a = 2f_s\tan\left(\frac{\pi f_c}{f_s}\right)
+$$
+
+```python
+a = 2 * fs * np.tan(np.pi * fc / fs)        # prewarped cutoff
+```
+
+</Line>
+
+<Line title="IIR: coefficients">
+
+$$
+b_0 = \frac{a}{K + a}, \quad a_1 = \frac{a - K}{K + a}
+$$
+
+```python
+b0 = a / (K + a)
+a1 = (a - K) / (K + a)
+```
+
+</Line>
+
+<Line title="Notch filter for 50 Hz">
+
+$Q$ is the centre frequency divided by the width of the notch. Here the width is 5 Hz.
+
+```python
+bn, an = signal.iirnotch(50, Q=10, fs=fs)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy import signal
+
+fs = 500                                    # samples per second
+
+# FIR: moving average over 10 samples
+b = np.ones(10) / 10
+f, H = signal.freqz(b, worN=[0, 25, 50, 100], fs=fs)
+print("moving average:", dict(zip(f.tolist(), np.abs(H).round(3).tolist())))
+
+# IIR: first-order low-pass at 40 Hz, from H(s) = a / (s + a) with the bilinear transform
+fc = 40
+a = 2 * fs * np.tan(np.pi * fc / fs)        # prewarped cutoff
+K = 2 * fs
+b0 = a / (K + a)
+a1 = (a - K) / (K + a)
+print(f"y[n] = {b0:.4f} (x[n] + x[n-1]) + {-a1:.4f} y[n-1]")
+b, den = signal.butter(1, fc, fs=fs)
+print("SciPy:", b.round(4), den.round(4))
+_, H = signal.freqz([b0, b0], [1, a1], worN=[fc], fs=fs)
+print(f"gain at {fc} Hz: {abs(H[0]):.4f}")
+
+# Remove 50 Hz hum from a simulated heartbeat
+t = np.arange(0, 10, 1 / fs)
+beat = np.exp(-((t % 0.8 - 0.4) / 0.012) ** 2)
+noisy = beat + 0.3 * np.sin(2 * np.pi * 50 * t)
+bn, an = signal.iirnotch(50, Q=10, fs=fs)
+rms = lambda e: np.sqrt(np.mean(e ** 2))
+keep = slice(fs, -fs)
+print(f"error before: {rms((noisy - beat)[keep]):.3f}")
+print(f"moving average: {rms((np.convolve(noisy, np.ones(10) / 10, 'same') - beat)[keep]):.3f}")
+print(f"notch filter: {rms((signal.filtfilt(bn, an, noisy) - beat)[keep]):.3f}")
+```
+
+```text
+moving average: {0.0: 1.0, 25.0: 0.639, 50.0: 0.0, 100.0: 0.0}
+y[n] = 0.2043 (x[n] + x[n-1]) + 0.5914 y[n-1]
+SciPy: [0.2043 0.2043] [ 1.     -0.5914]
+gain at 40 Hz: 0.7071
+error before: 0.212
+moving average: 0.025
+notch filter: 0.002
+```
+
+The moving average removes the hum, but it also lowers the sharp peaks. The notch filter keeps the shape better, so its error is smaller.
+
+## Common mistakes
+
+- **Choosing the cutoff only by the noise.** Check which frequencies your signal needs.
+- **Forgetting the delay.** A filtered signal arrives later. Use `filtfilt` for recorded data if the timing matters.
+- **Using `filtfilt` in a real-time system.** It needs future samples.
+- **Giving the frequency in the wrong unit.** SciPy expects a fraction of the Nyquist frequency, unless you pass `fs`.
+- **Using IIR filters of high order in the `b, a` form.** Rounding errors can make them unstable. Use `output='sos'`.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The mains frequency is 60 Hz and the sampling rate is 480 Hz. Which moving average removes it?</summary>
+
+One period has $480/60 = 8$ samples, so use an average of 8 samples, or a multiple of 8.
+
+</details>
+
+<details class="check">
+<summary>2. Is y[n] = 0.1x[n] + 0.9y[n − 1] an FIR or an IIR filter? What is its gain at 0 Hz?</summary>
+
+It is IIR, because it uses a past output. At 0 Hz, $z = 1$: $H = 0.1/(1 - 0.9) = 1$. It is a low-pass filter called exponential smoothing.
+
+</details>
+
+<details class="check">
+<summary>3. What does y[n] = x[n] − x[n − 1] do?</summary>
+
+At 0 Hz, the gain is $1 - 1 = 0$. At the highest frequency, $z = -1$, it is 2. It is a high-pass filter.
+
+</details>
+
+<details class="check">
+<summary>4. A symmetric FIR filter has 101 coefficients at 1000 Hz. How large is its delay?</summary>
+
+$(101 - 1)/2 = 50$ samples, which is 50 ms.
+
+</details>
+
+## Further reading
+
+- **Oppenheim and Schafer**, *Discrete-Time Signal Processing*, chapter on filter design.
+- **Smith**, *The Scientist and Engineer's Guide to Digital Signal Processing*. Free online, with very little mathematics.
+- [The Kalman filter](/topics/kalman-filter/) removes noise with a model of how the system moves.
+
+Next lesson: [Random signals](/topics/random-signals/).

@@ -1,0 +1,268 @@
+---
+title: "Files, errors and modules"
+summary: "Read and write data, deal with things that go wrong, and use code from libraries."
+notes: true
+date: 2026-12-24
+remember:
+  - "Open files with `with open(path) as f:`. Python then closes the file for you."
+  - "`try` runs the code, and `except SomeError` handles one kind of problem. Name the error you expect."
+  - "`import` makes the code of a module available. Python comes with many, and `pip install` adds more."
+example: "A CSV file with one faulty line is read completely. The faulty line is reported and skipped."
+questions:
+  - q: "Why should you open files with a with block?"
+    a: "The file is closed at the end of the block, even if an error occurs. Otherwise data may not be written to the disk, and the file can stay locked."
+  - q: "What is wrong with a bare except?"
+    a: "It catches every problem, also typing errors in your own code and Ctrl+C. The program continues with wrong data and you never see why. Name the exception you expect."
+  - q: "What is the difference between CSV and JSON?"
+    a: "CSV stores a table as text, one line per row, and every value is read as text. JSON stores nested structures of dictionaries, lists, numbers, strings and truth values, and keeps their types."
+  - q: "What does if __name__ == \"__main__\" do?"
+    a: "The block runs only when the file is started as a program, not when another file imports it."
+---
+
+## Definition
+
+<Definition>
+
+A **file** stores data permanently on a disk. An **exception** is an error that occurs while a program runs. A **module** is a file with Python code that other programs can import.
+
+</Definition>
+
+The three belong together in practice. Real data comes from files, files are often missing or faulty, and the tools to read them are in modules.
+
+## Reading and writing
+
+<Key>
+
+```py
+with open(path, "r", encoding="utf8") as f:
+    text = f.read()
+```
+
+| Part | Meaning |
+|---|---|
+| `with` | Closes the file at the end of the block, also after an error |
+| `path` | Name of the file, for example `"data/readings.csv"` |
+| `"r"` | Mode: `"r"` read, `"w"` write (deletes the old content), `"a"` append |
+| `encoding="utf8"` | How letters are stored. Always state it |
+| `f` | The open file |
+
+</Key>
+
+To go through a large file, use `for line in f:`. It reads one line at a time and needs little memory.
+
+| Format | Module | Read | Write |
+|---|---|---|---|
+| Table as text (CSV) | `csv` | `csv.DictReader(f)` | `csv.writer(f)` |
+| Nested data (JSON) | `json` | `json.load(f)` | `json.dump(data, f)` |
+| Large tables | [pandas](/topics/pandas-tables/) | `pd.read_csv(path)` | `df.to_csv(path)` |
+
+## Exceptions
+
+If something goes wrong, Python **raises** an exception. Without treatment, the program stops with an error message. With `try` and `except`, you decide what happens.
+
+Choose one of the three situations and see which lines run.
+
+<TryFlow />
+
+| Block | When it runs |
+|---|---|
+| `try` | Always, until the first error |
+| `except` | Only if an error of the named type occurred |
+| `else` | Only if no error occurred |
+| `finally` | Always, at the end |
+
+Common exceptions are `FileNotFoundError`, `ValueError` (a value that makes no sense), `TypeError` (a wrong type), `KeyError`, `IndexError` and `ZeroDivisionError`.
+
+With `raise ValueError("age must be positive")`, your own code can report a problem.
+
+## Modules
+
+| Code | How you use it |
+|---|---|
+| `import math` | `math.sqrt(2)` |
+| `import numpy as np` | `np.sqrt(2)` |
+| `from math import sqrt` | `sqrt(2)` |
+
+Python's **standard library** contains modules such as `math`, `random`, `datetime`, `json` and `pathlib`. Other packages must be installed once, for example with `pip install numpy`. Your own file `tools.py` is also a module: `import tools` works in the same folder.
+
+## Good to know
+
+- **Everything in a text file is text.** A CSV file contains `"36.8"`, not 36.8. Convert it with `float`.
+- **`pathlib.Path` works on every system.** Write `Path("data") / "readings.csv"` instead of joining text with slashes.
+- **Use a virtual environment for each project**, so that different projects can use different versions of a package.
+
+## Solved example: read a faulty CSV file
+
+**Problem.** A file contains one temperature per day, but some entries are not numbers. Calculate the mean of the valid values and report the faulty ones.
+
+| day | temp |
+|---|---|
+| Mon | 36.8 |
+| Tue | error |
+| Wed | 38.1 |
+
+<Solve>
+
+<Do title="Read row by row">
+
+`csv.DictReader` uses the first line as the names of the columns. Each row is a dictionary, such as `{"day": "Mon", "temp": "36.8"}`.
+
+</Do>
+
+<Do title="Try to convert">
+
+`float("36.8")` works. `float("error")` raises a `ValueError`. Put only this one line into the `try` block.
+
+</Do>
+
+<Do title="Handle the error">
+
+In `except ValueError`, print the day and the faulty text. Do not skip it silently.
+
+</Do>
+
+<Do title="Calculate the mean">
+
+$$
+\frac{36.8 + 38.1}{2} = 37.45
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Open the file and read rows">
+
+```python
+with open(path, encoding="utf8") as f:
+    for row in csv.DictReader(f):
+```
+
+</Line>
+
+<Line title="Try to convert the text">
+
+```python
+try:
+    value = float(row["temp"])
+```
+
+</Line>
+
+<Line title="Report faulty values">
+
+```python
+except ValueError:
+    print("skipped", row["day"], "because of", repr(row["temp"]))
+```
+
+</Line>
+
+<Line title="Keep good values">
+
+```python
+else:
+    temps[row["day"]] = value
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program creates its own small file in a temporary folder and deletes it at the end.
+
+```python
+import csv
+import json
+import tempfile
+from pathlib import Path
+
+folder = Path(tempfile.mkdtemp())
+path = folder / "readings.csv"
+
+# Write a small CSV file
+rows = [("day", "temp"), ("Mon", "36.8"), ("Tue", "error"), ("Wed", "38.1")]
+with open(path, "w", newline="", encoding="utf8") as f:
+    csv.writer(f).writerows(rows)
+
+# Read it, and skip the lines that are not numbers
+temps = {}
+with open(path, encoding="utf8") as f:
+    for row in csv.DictReader(f):
+        try:
+            value = float(row["temp"])
+        except ValueError:
+            print("skipped", row["day"], "because of", repr(row["temp"]))
+        else:
+            temps[row["day"]] = value
+print(temps, "mean", round(sum(temps.values()) / len(temps), 2))
+
+# Save the result as JSON and load it again
+out = folder / "result.json"
+out.write_text(json.dumps(temps), encoding="utf8")
+print("the same after loading:", json.loads(out.read_text(encoding="utf8")) == temps)
+
+# A missing file
+try:
+    open(folder / "missing.csv")
+except FileNotFoundError:
+    print("missing.csv does not exist")
+
+# Remove the temporary files
+for file in folder.iterdir():
+    file.unlink()
+folder.rmdir()
+print("cleaned up:", not folder.exists())
+```
+
+```text
+skipped Tue because of 'error'
+{'Mon': 36.8, 'Wed': 38.1} mean 37.45
+the same after loading: True
+missing.csv does not exist
+cleaned up: True
+```
+
+## Common mistakes
+
+- **Opening an existing file with `"w"`.** Its content is deleted at once. Use `"a"` to add lines.
+- **A bare `except:`.** It hides every mistake, including typing errors in your own code.
+- **Too many lines in `try`.** You then do not know which line failed.
+- **Giving your file the name of a module.** If your program is called `random.py`, then `import random` imports your own file.
+- **Loading pickle files from strangers.** `pickle` can run any code while loading. Use JSON or CSV for data from others.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Which exception does each of these raise? int("3.5"), [1, 2][5], dict(a=1)["b"], "2" + 2</summary>
+
+`ValueError`, `IndexError`, `KeyError` and `TypeError`.
+
+</details>
+
+<details class="check">
+<summary>2. How do you count the lines of a very large file?</summary>
+
+`with open(path, encoding="utf8") as f: n = sum(1 for line in f)`. It reads one line at a time, so the file never has to fit into memory.
+
+</details>
+
+<details class="check">
+<summary>3. After an error in try, does the rest of the try block still run?</summary>
+
+No. Python leaves the block at the line with the error and goes to the matching `except`.
+
+</details>
+
+## Further reading
+
+- **The Python Tutorial** at docs.python.org, chapters "Input and Output", "Errors and Exceptions" and "Modules".
+- **Al Sweigart**, *Automate the Boring Stuff with Python*. Many practical examples with files, free online.
+
+Next lesson: [NumPy arrays](/topics/numpy-arrays/).

@@ -1,0 +1,277 @@
+---
+title: "Sampling and quantisation"
+summary: "Turn a continuous signal into numbers without losing information."
+notes: true
+date: 2026-12-24
+remember:
+  - "Sampling theorem: a signal without frequencies above $f_{max}$ is fully described by its samples if $f_s > 2f_{max}$."
+  - "If the rate is too low, a high frequency looks like a low one. This is aliasing, and it cannot be repaired afterwards."
+  - "Each extra bit improves the signal-to-noise ratio by about 6 dB."
+example: "Sampled at 64 Hz, a signal of 44 Hz gives exactly the same samples as one of 20 Hz."
+questions:
+  - q: "State the sampling theorem."
+    a: "A signal that contains no frequencies at or above B can be reconstructed exactly from samples taken at a rate greater than 2B. The rate 2B is called the Nyquist rate."
+  - q: "What is aliasing, and how do you prevent it?"
+    a: "Frequencies above half the sampling rate appear as lower frequencies. Prevent it with an analogue low-pass filter before the sampler, or with a higher sampling rate. After sampling it is too late."
+  - q: "What is the difference between sampling and quantisation?"
+    a: "Sampling makes time discrete, and loses nothing if the rate is high enough. Quantisation makes the values discrete, and always adds a small error."
+  - q: "How do you reconstruct a signal from its samples?"
+    a: "In theory with an ideal low-pass filter, which adds a sinc function for each sample. In practice, a converter holds each value until the next sample, and a low-pass filter smooths the steps."
+---
+
+## Definition
+
+<Definition>
+
+**Sampling** measures a continuous signal $x(t)$ at regular times and gives the sequence $x[n] = x(nT_s)$. **Quantisation** rounds each measured value to one of a limited number of levels. Together they are called **digitisation**.
+
+</Definition>
+
+$T_s$ is the sampling period, and $f_s = 1/T_s$ is the **sampling rate** in samples per second, or hertz. Music on a CD has 44,100 samples per second with 16 bits each.
+
+## The sampling theorem
+
+<Key>
+
+$$
+f_s > 2 f_{max}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $f_{max}$ | The highest frequency in the signal |
+| $2 f_{max}$ | The **Nyquist rate**: the sampling rate must be higher than this |
+| $f_s/2$ | The **Nyquist frequency**: the highest frequency that the samples can represent |
+
+</Key>
+
+If this condition holds, the samples contain everything, and the signal can be reconstructed exactly. Harry Nyquist and Claude Shannon are most often named for this result. Shannon published it in 1949.
+
+## Aliasing
+
+If the rate is too low, a high frequency produces the same samples as a lower one. This false frequency is called an **alias**:
+
+<Key>
+
+$$
+f_{alias} = |f - k f_s|
+$$
+
+where $k$ is the whole number that brings the result into the range from 0 to $f_s/2$.
+
+</Key>
+
+Start with a signal of 3 Hz and lower the sampling rate below 6 Hz. Then try a signal of 15 Hz with a rate of 16 Hz.
+
+<Aliasing />
+
+You have seen aliasing in films, when the wheels of a car seem to turn slowly backwards. The camera takes too few pictures per second.
+
+Sampling repeats the spectrum of the signal at every multiple of $f_s$. If $f_s > 2f_{max}$, these copies do not touch, and a low-pass filter can separate the original. Otherwise they overlap, and nobody can tell which part came from which copy.
+
+## Reconstruction
+
+The ideal reconstruction adds one sinc function per sample:
+
+$$
+x(t) = \sum_{n=-\infty}^{\infty} x[n]\,\text{sinc}\left(\frac{t - nT_s}{T_s}\right), \qquad \text{sinc}(u) = \frac{\sin \pi u}{\pi u}
+$$
+
+Real converters use the **zero-order hold**, which keeps each value until the next sample arrives. A low-pass filter then smooths the steps. This is easier if the sampling rate is well above the Nyquist rate.
+
+## Quantisation
+
+A converter with $B$ bits has $2^B$ levels. For a range from $-A$ to $A$, the distance between two levels is $q = 2A/2^B$. The rounding error is at most $q/2$.
+
+<QuantizeSteps />
+
+For a sinusoid that uses the full range, the signal-to-noise ratio is approximately
+
+$$
+\text{SNR} \approx 6.02\,B + 1.76 \text{ dB}
+$$
+
+It follows from the power of the signal, $A^2/2$, and the power of an error spread evenly over $\pm q/2$, which is $q^2/12$.
+
+## Assumptions
+
+- **The signal is band-limited.** Real signals never are, exactly. So put an analogue low-pass filter, the **anti-aliasing filter**, before the sampler.
+- **The samples are evenly spaced.** Timing errors, called jitter, add noise.
+- **The signal uses most of the range of the converter**, but does not exceed it. A weak signal uses only a few levels, and a signal that is too strong is cut off.
+
+## Solved example
+
+**Problem.** A signal contains components at 20 Hz, 44 Hz and 70 Hz. It is sampled at 64 Hz without a filter. Which frequencies appear in the samples? Which sampling rate would have been enough?
+
+<Solve>
+
+<Do title="Find the Nyquist frequency">
+
+$f_s/2 = 32$ Hz. Everything above it is aliased.
+
+</Do>
+
+<Do title="20 Hz">
+
+It is below 32 Hz, so it stays at 20 Hz.
+
+</Do>
+
+<Do title="44 Hz">
+
+$$
+|44 - 1 \times 64| = 20 \text{ Hz}
+$$
+
+It falls on top of the real 20 Hz component. The two cannot be separated any more.
+
+</Do>
+
+<Do title="70 Hz">
+
+$$
+|70 - 1 \times 64| = 6 \text{ Hz}
+$$
+
+</Do>
+
+<Do title="Find a sufficient rate">
+
+The highest frequency is 70 Hz, so $f_s$ must be greater than 140 Hz. In practice, choose more, such as 200 Hz, to leave room for the anti-aliasing filter.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the alias">
+
+Subtract the nearest multiple of the sampling rate:
+
+$$
+f_{alias} = \left|f - f_s \cdot \text{round}\left(\frac{f}{f_s}\right)\right|
+$$
+
+```python
+return abs(f - fs * round(f / fs))
+```
+
+</Line>
+
+<Line title="Reconstruct between the samples">
+
+$$
+x(t) = \sum_n x[n]\,\text{sinc}(f_s t - n)
+$$
+
+```python
+x = np.sum(samples * np.sinc(fs * t - k))
+```
+
+</Line>
+
+<Line title="Quantise">
+
+$$
+x_q = q \cdot \text{round}(x/q)
+$$
+
+```python
+q = 2 / 2 ** bits
+error = np.round(x / q) * q - x
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+def alias(f, fs):
+    return abs(f - fs * round(f / fs))
+
+for f in (20, 44, 70):
+    print(f"{f} Hz sampled at 64 Hz looks like {alias(f, 64)} Hz")
+
+# The samples of 44 Hz and 20 Hz are identical
+n = np.arange(64)
+print("same samples:", np.allclose(np.cos(2 * np.pi * 44 * n / 64), np.cos(2 * np.pi * 20 * n / 64)))
+
+# Reconstruction with sinc functions: 3 Hz sampled at 10 Hz
+fs, f = 10, 3
+k = np.arange(-2000, 2001)
+samples = np.cos(2 * np.pi * f * k / fs)
+for t in (0.03, 0.123):
+    x = np.sum(samples * np.sinc(fs * t - k))
+    print(f"t = {t}: reconstructed {x:.3f}, true {np.cos(2 * np.pi * f * t):.3f}")
+
+# Quantisation: signal-to-noise ratio of a full-scale sine
+x = np.sin(2 * np.pi * 0.01234567 * np.arange(200_000))
+for bits in (8, 12, 16):
+    q = 2 / 2 ** bits
+    error = np.round(x / q) * q - x
+    snr = 10 * np.log10(np.mean(x ** 2) / np.mean(error ** 2))
+    print(f"{bits} bits: SNR {snr:.1f} dB, rule {6.02 * bits + 1.76:.1f} dB")
+```
+
+```text
+20 Hz sampled at 64 Hz looks like 20 Hz
+44 Hz sampled at 64 Hz looks like 20 Hz
+70 Hz sampled at 64 Hz looks like 6 Hz
+same samples: True
+t = 0.03: reconstructed 0.844, true 0.844
+t = 0.123: reconstructed -0.680, true -0.680
+8 bits: SNR 50.3 dB, rule 49.9 dB
+12 bits: SNR 74.0 dB, rule 74.0 dB
+16 bits: SNR 98.1 dB, rule 98.1 dB
+```
+
+## Common mistakes
+
+- **Filtering after sampling to remove aliases.** By then, they look like real low frequencies.
+- **Sampling at exactly $2f_{max}$.** A sine that is zero at all sampling times then disappears.
+- **Thinking of the useful frequency only.** Noise above $f_s/2$ is also aliased into your signal.
+- **Dropping samples to shorten a file.** Keeping every fourth sample lowers the rate by 4. Apply a low-pass filter first.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An ECG has useful frequencies up to 150 Hz. What is the lowest acceptable sampling rate?</summary>
+
+More than 300 Hz. In practice, 500 Hz is a common choice.
+
+</details>
+
+<details class="check">
+<summary>2. A 60 Hz disturbance is sampled at 50 Hz. Where does it appear?</summary>
+
+$|60 - 50| = 10$ Hz.
+
+</details>
+
+<details class="check">
+<summary>3. A 12-bit converter has a range from −5 V to 5 V. What is the step, and what is the largest rounding error?</summary>
+
+$q = 10/4096 = 2.44$ mV, and the error is at most 1.22 mV.
+
+</details>
+
+<details class="check">
+<summary>4. How many bits do you need for a signal-to-noise ratio of at least 90 dB?</summary>
+
+$B \ge (90 - 1.76)/6.02 = 14.7$, so 15 bits.
+
+</details>
+
+## Further reading
+
+- **Shannon**, "Communication in the Presence of Noise", *Proceedings of the IRE*, 1949.
+- **Oppenheim and Willsky**, *Signals and Systems*, chapter 7.
+
+Next lesson: [The discrete Fourier transform](/topics/discrete-fourier-transform/).

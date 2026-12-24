@@ -1,0 +1,29 @@
+---
+// Beta prior, binomial data, beta posterior, and the 95% credible interval.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="betaupdate" title="Prior, likelihood and posterior for a proportion" alt="Three curves over the possible values of a proportion, with the credible interval shaded">
+  <Fragment slot="controls">
+    <Slide k="a" label="Prior successes a" min={1} max={30} value={5} />
+    <Slide k="b" label="Prior failures b" min={1} max={100} value={95} />
+    <Slide k="n" label="Observed trials n" min={0} max={300} step={5} value={85} />
+    <Slide k="k" label="Observed successes k" min={0} max={300} value={10} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, C } from '../../lib/fig.js';
+  import { betaPdf, betaCdf, quantile, area } from '../../lib/dist.js';
+  figure('betaupdate', (el, $) => {
+    legend(el, [['Prior', C.gold, 'line'], ['Likelihood (rescaled)', C.blue, 'dash'], ['Posterior', C.main, 'line'], ['95% credible interval', C.main, 'box']]);
+    const [v, set] = controls(el, (k) => { if (k === 'k' && v.k > v.n) set('n', Math.ceil(v.k / 5) * 5); if (k === 'n' && v.k > v.n) set('k', v.n); draw(); });
+    function draw() {
+      const { a, b, n, k } = v, A = a + k, B = b + n - k, q = (p) => quantile((x) => betaCdf(x, A, B), p, 0, 1), lo = q(0.025), hi = q(0.975), top0 = (s, t) => { let m = 0; for (let i = 1; i < 500; i++) m = Math.max(m, betaPdf(i / 500, s, t)); return m; };
+      const R = Math.min(1, Math.max(0.4, Math.ceil((hi + 0.12) * 5) / 5)), top = Math.max(top0(a, b), top0(A, B), n ? top0(k + 1, n - k + 1) : 0) * 1.1, f = (s, t) => (x) => betaPdf(Math.min(0.99999, Math.max(1e-5, x)), s, t);
+      const c = chart({ x: [0, R], y: [0, top], xl: 'Proportion p', yl: 'Density', xt: [0, 1, 2, 3, 4].map((i) => +((R * i) / 4).toFixed(2)), l: 24 });
+      $('[data-main]').innerHTML = c.base + area(c, f(A, B), lo, hi, C.main, 0.22) + plot(c, f(a, b), 0, R, C.gold, 3, '', 400) + (n ? plot(c, f(k + 1, n - k + 1), 0, R, C.blue, 2.5, 'stroke-dasharray="7 5"', 400) : '') + plot(c, f(A, B), 0, R, C.main, 4, '', 400);
+      $('[data-says]').textContent = `Posterior: Beta(${a} + ${k}, ${b} + ${n - k}) = Beta(${A}, ${B}). The prior mean is ${(a / (a + b)).toFixed(3)}, ${n ? `the share in the data is ${(k / n).toFixed(3)}, ` : ''}and the posterior mean is ${(A / (A + B)).toFixed(3)}. With 95% probability, p is between ${lo.toFixed(3)} and ${hi.toFixed(3)}.`;
+    }
+    draw();
+  });
+</script>

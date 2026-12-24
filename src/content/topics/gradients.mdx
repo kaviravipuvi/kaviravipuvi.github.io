@@ -1,19 +1,22 @@
 ---
 title: "Gradients and gradient descent"
-ask: "How do you find the valley in thick fog?"
-summary: "Feel which way is steepest down, take a step, and feel again."
-date: 2026-12-23
+summary: "Find the minimum of a function with one or many variables by following the slope downhill."
+notes: true
+date: 2026-12-24
 remember:
-  - "The gradient points uphill and is perpendicular to the level lines."
-  - "A step above 2 divided by the largest curvature makes it diverge."
-  - "Badly scaled inputs make long narrow valleys. Scale them first."
-example: "In a valley that is 8 times steeper one way than the other, steps above 0.25 blow up."
-source: "The method is by Cauchy (1847)."
+  - "At a minimum, the slope is zero and the curvature is positive."
+  - "The gradient $\\nabla f$ points in the direction of steepest ascent, so step the other way: $\\mathbf{w} \\leftarrow \\mathbf{w} - \\eta\\,\\nabla f(\\mathbf{w})$."
+  - "If the learning rate η is too small, the method is slow. If it is too large, it diverges."
+example: "The function w² + 16/w has its minimum at w = 2, where the slope is 0 and the second derivative is 6."
 questions:
   - q: "Why does feature scaling help gradient descent?"
     a: "It makes the curvature similar in every direction, so one learning rate suits all of them and the path stops zigzagging."
   - q: "What is the difference between a local minimum and a saddle point?"
     a: "Both have zero gradient. At a minimum every direction goes up. At a saddle some go up and some go down. In high dimensions saddles are far more common."
+  - q: "How do you check that a point with zero gradient is a minimum?"
+    a: "With one variable, the second derivative must be positive. With several, all eigenvalues of the Hessian matrix must be positive."
+  - q: "What does convexity guarantee?"
+    a: "Every local minimum of a convex function is a global minimum, so gradient descent cannot get stuck in a worse one."
 tough:
   - kind: Maths
     q: "You minimise $f(w) = \\frac{1}{2}\\left(w_1^2 + 100\\,w_2^2\\right)$ with gradient descent.\n\nWhat is the best single step size? How many steps until the error is 100 times smaller?"
@@ -24,108 +27,351 @@ tough:
     a: "Balance the two: $1 - \\eta = 100\\eta - 1$, so $\\eta = 2/101 \\approx 0.0198$.\n\nEach step multiplies the error by $\\frac{99}{101} = 0.980$. You need $k = \\frac{\\ln 0.01}{\\ln 0.980} \\approx$ **230 steps**.\n\nIf you scaled the inputs so both curvatures were equal, it would take **one** step.\n\n**What a strong candidate adds:** the number of steps grows in proportion to the condition number. Momentum reduces that to its square root, so about 10 times fewer here."
 ---
 
-<Story fig="maths/descent">
+## Definition
 
-<Step do={{"r": 0.05, "n": 0}}>
+<Definition>
 
-### You only feel the slope
+**Optimisation** means finding the input that makes a function as small (or as large) as possible. The **gradient** of a function is the vector of its partial derivatives. **Gradient descent** finds a minimum by repeatedly taking a small step against the gradient.
 
-Each ring joins points at the same height. The red arrow is the steepest way down, and it is always at a **right angle to the ring**.
+</Definition>
 
-</Step>
+Training a model is an optimisation problem. The input is the vector of weights $\mathbf{w}$, and the function is the loss, which measures the error on the training data. Maximising $f$ is the same as minimising $-f$, so we only need to discuss minima.
 
-<Step do={{"r": 0.05, "n": 40, "ms": 2500}}>
+## One variable
 
-### Small steps
+At the lowest point of a smooth curve, the tangent is horizontal. This gives two conditions:
 
-It drops into the valley quickly, then crawls along the floor. The floor is nearly flat, so the steps are tiny.
-
-</Step>
-
-<Step do={{"r": 0.22, "n": 40, "ms": 2500}}>
-
-### Bigger steps
-
-Now it bounces between the walls while it moves along. Faster here, but only just safe.
-
-</Step>
-
-<Step do={{"r": 0.26, "n": 14, "ms": 1800}}>
-
-### Too big
-
-Soon every step lands higher than the last. If your training loss shoots to infinity, this is why.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find the best step size. It is a compromise: the **steep** direction limits it, and the **flat** one suffers.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The steepest way down **does not point at the bottom**. It points at the nearest wall. That is why long narrow valleys are slow, why we scale the inputs, and why momentum and Adam were invented.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\nabla f = \left(\frac{\partial f}{\partial x_1}, \dots, \frac{\partial f}{\partial x_n}\right), \qquad w \leftarrow w - \eta\,\nabla f(w)
+f'(w^*) = 0
 $$
 
-- **Hessian:** the table of second derivatives. Its eigenvalues are the curvatures.
-- Safe step size: $\eta < 2/\lambda_{\max}$.
-- Speed depends on the condition number $\lambda_{\max}/\lambda_{\min}$. Here it is 8.
-- **Newton's method** uses the Hessian and heads straight for the bottom, but costs $n^3$ per step.
+$$
+f''(w^*) > 0
+$$
 
-</Tools>
+The first condition finds the candidates, called **critical points**. The second checks that the curve bends upwards there.
 
-<Terms>
+</Key>
 
-<Note term="Gradient">The direction of steepest climb, with its slope as the length.</Note>
-<Note term="Learning rate">The step size, written η.</Note>
-<Note term="Saddle point">Flat, but uphill one way and downhill another.</Note>
+| Second derivative at a critical point | Type of point | Example at $w = 0$ |
+|---|---|---|
+| $f'' > 0$ | Minimum | $w^2$ |
+| $f'' < 0$ | Maximum | $-w^2$ |
+| $f'' = 0$ | Look at higher derivatives | $w^3$ (neither), $w^4$ (minimum) |
 
-</Terms>
+If the first derivative that is not zero has an **even** order $n$, the point is a minimum (positive value) or a maximum (negative value). If $n$ is **odd**, it is an inflection point.
 
-</Below>
+Often $f'(w) = 0$ cannot be solved by hand. Then we start at some point and walk downhill:
 
-<Recipe steps={["Start somewhere, with a step size η", "Work out the gradient here", "Move: w ← w − η · gradient", "?Is the gradient nearly zero? | No: go back to step 2", "Stop. You are at a flat point."]}>
+<Key>
+
+$$
+w_{t+1} = w_t - \eta\, f'(w_t)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $w_t$ | The present point, after $t$ steps |
+| $f'(w_t)$ | The slope at this point |
+| $\eta$ | The learning rate, a small positive number. Read "eta" |
+
+</Key>
+
+If the slope is positive, the minimum is to the left, and the minus sign moves $w$ to the left. Near the minimum, the slope becomes small, so the steps become small too.
+
+Take single steps in the figure. Then choose a large learning rate, and then the function with two minima.
+
+<DescentCurve />
+
+With two minima, the start decides where the method ends. It finds a **local minimum**, which is not always the lowest one.
+
+## Many variables
+
+A function of $n$ variables has a slope in each direction. Collect them in one vector:
+
+<Key>
+
+$$
+\nabla f = \left(\frac{\partial f}{\partial w_1},\; \frac{\partial f}{\partial w_2},\; \dots,\; \frac{\partial f}{\partial w_n}\right)
+$$
+
+$$
+\mathbf{w}_{t+1} = \mathbf{w}_t - \eta\,\nabla f(\mathbf{w}_t)
+$$
+
+</Key>
+
+The gradient has two useful properties:
+
+- It points in the direction in which $f$ **rises fastest**, so $-\nabla f$ is the direction of steepest descent.
+- It is **perpendicular to the contour line** through the point. Along a contour line, $f$ does not change.
+
+At a minimum, $\nabla f = \mathbf{0}$. The second derivatives form the **Hessian matrix** $H$, with the entries $\frac{\partial^2 f}{\partial w_i\,\partial w_j}$. The point is a minimum if all [eigenvalues](/topics/eigenvectors/) of $H$ are positive, and a maximum if all are negative. If some are positive and some negative, it is a **saddle point**.
+
+## The learning rate
+
+The figure shows the contour lines of $f(x, y) = \frac{1}{2}(x^2 + k y^2)$. The path starts on the right. Increase the learning rate until the method diverges.
+
+<DescentContour />
+
+For a quadratic function, the largest eigenvalue $\lambda_{\max}$ of the Hessian sets the limit:
+
+<Key>
+
+$$
+\eta < \frac{2}{\lambda_{\max}}
+$$
+
+</Key>
+
+The ratio $\lambda_{\max}/\lambda_{\min}$ is the **condition number**. If it is large, the valley is long and narrow. The learning rate must be small enough for the steep direction, and then the progress along the flat direction is slow. Two remedies are common:
+
+- **Scale the input features** to mean 0 and standard deviation 1. The contour lines then become almost round.
+- **Momentum** adds a share $\beta$ of the previous step to each new step: $\mathbf{v} \leftarrow \beta\mathbf{v} - \eta\nabla f$, then $\mathbf{w} \leftarrow \mathbf{w} + \mathbf{v}$. The zigzag cancels out, and the movement along the valley adds up. The lesson on [optimisers](/topics/optimisers/) explains this and other improvements.
+
+## Convex functions
+
+A function is **convex** if the line between any two points of its graph never lies below the graph, like a bowl. For a convex function, every local minimum is a global minimum. The losses of [linear regression](/topics/linear-regression/) and [logistic regression](/topics/logistic-regression/) are convex. The loss of a [neural network](/topics/neural-networks/) is not.
+
+## Assumptions
+
+- **The function is differentiable**, at least almost everywhere.
+- **The learning rate is small enough** for the curvature of the function.
+- **A zero gradient does not prove a global minimum**, unless the function is convex.
+- **There are no constraints** on the variables. With constraints, see [constrained optimisation](/topics/constrained-optimisation/).
+
+## Solved example 1: one variable
+
+**Problem.** Find the minimum of $f(w) = w^2 + \frac{16}{w}$ for $w > 0$. Then take one step of gradient descent from $w_0 = 1$ with $\eta = 0.1$.
+
+<Solve>
+
+<Do title="Set the derivative to zero">
+
+$$
+f'(w) = 2w - \frac{16}{w^2} = 0
+$$
+
+So $w^3 = 8$ and $w^* = 2$.
+
+</Do>
+
+<Do title="Check the second derivative">
+
+$$
+f''(w) = 2 + \frac{32}{w^3}, \qquad f''(2) = 6 > 0
+$$
+
+The point is a minimum, with $f(2) = 4 + 8 = 12$.
+
+</Do>
+
+<Do title="Take one step from 1">
+
+The slope at 1 is $f'(1) = 2 - 16 = -14$. So
+
+$$
+w_1 = 1 - 0.1 \times (-14) = 2.4
+$$
+
+The step goes in the right direction but a little too far. The following steps correct this.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: two variables
+
+**Problem.** Find and classify the critical point of $f(x, y) = x^2 + xy + y^2 - 3x$.
+
+<Solve>
+
+<Do title="Set both partial derivatives to zero">
+
+$$
+\frac{\partial f}{\partial x} = 2x + y - 3 = 0, \qquad \frac{\partial f}{\partial y} = x + 2y = 0
+$$
+
+The second equation gives $x = -2y$. Then the first gives $-3y = 3$, so $y = -1$ and $x = 2$.
+
+</Do>
+
+<Do title="Look at the Hessian">
+
+$$
+H = \begin{pmatrix} 2 & 1 \\ 1 & 2 \end{pmatrix}
+$$
+
+Its eigenvalues are 1 and 3. Both are positive, so $(2, -1)$ is a minimum, with $f = -3$. The function is convex, so it is the global minimum.
+
+</Do>
+
+</Solve>
+
+## Newton's method
+
+Gradient descent uses only the slope. **Newton's method** also uses the curvature:
+
+$$
+\mathbf{w}_{t+1} = \mathbf{w}_t - H^{-1}\,\nabla f(\mathbf{w}_t)
+$$
+
+It needs no learning rate, and it reaches the minimum of a quadratic function in one step. But with $n$ weights, the Hessian has $n^2$ entries. For a model with millions of weights, this is impossible, so large models are trained with gradients only.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate the gradient">
+
+For $f(x, y) = x^2 + 10y^2$:
+
+$$
+\nabla f = (2x,\; 20y)
+$$
+
+```python
+return np.array([2 * p[0], 20 * p[1]])
+```
+
+</Line>
+
+<Line title="Update the velocity">
+
+$$
+\mathbf{v} \leftarrow \beta\mathbf{v} - \eta\,\nabla f
+$$
+
+With $\beta = 0$, this is plain gradient descent.
+
+```python
+v = momentum * v - rate * gradient(p)
+```
+
+</Line>
+
+<Line title="Take the step">
+
+$$
+\mathbf{w} \leftarrow \mathbf{w} + \mathbf{v}
+$$
+
+```python
+p = p + v
+```
+
+</Line>
+
+<Line title="Stop when the point is close enough">
+
+In practice the minimum is unknown, so stop when the gradient or the change of the loss is small.
+
+```python
+if np.linalg.norm(p) < 0.01:
+    return f"{step} steps"
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-def grad(w):                      # of (w1² + 8·w2²) / 2
-    return np.array([1, 8]) * w
+# One variable: f(w) = w^2 + 16/w for w > 0
+def slope(w):
+    return 2 * w - 16 / w ** 2
 
-def descend(rate, steps=40):
-    w = np.array([-4.0, 1.6])
-    for _ in range(steps):
-        w = w - rate * grad(w)
-    return (w**2 * [1, 8]).sum() / 2
+w = 1.0
+for step in range(60):
+    w = w - 0.1 * slope(w)
+print(f"one variable: w = {w:.4f}, f = {w ** 2 + 16 / w:.4f}, slope = {abs(slope(w)):.4f}")
+print(f"second derivative at the minimum: {2 + 32 / w ** 3:.1f}")
 
-print(descend(0.05).round(3))
-print(descend(0.22).round(3))
-print(descend(0.26) > 1000)
-print(descend(0.30) > 1000)
+# Two variables: f(x, y) = x^2 + 10 y^2, with its minimum at (0, 0)
+def gradient(p):
+    return np.array([2 * p[0], 20 * p[1]])
+
+H = np.array([[2, 0], [0, 20]])
+print("eigenvalues of the Hessian:", np.linalg.eigvalsh(H))
+
+def descend(rate, momentum=0.0):
+    p, v = np.array([10.0, 1.0]), np.zeros(2)
+    for step in range(1, 2001):
+        v = momentum * v - rate * gradient(p)
+        p = p + v
+        if np.linalg.norm(p) > 1e6:
+            return "diverges"
+        if np.linalg.norm(p) < 0.01:
+            return f"{step} steps"
+    return "not finished"
+
+for rate in (0.01, 0.05, 0.09, 0.11):
+    print(f"rate {rate}: {descend(rate)}")
+print(f"rate 0.05 with momentum 0.5: {descend(0.05, 0.5)}")
+
+# Newton's method uses the curvature and needs one step here
+p = np.array([10.0, 1.0])
+print("Newton:", p - np.linalg.solve(H, gradient(p)))
 ```
 
 ```text
-0.132
-0.0
-True
-True
+one variable: w = 2.0000, f = 12.0000, slope = 0.0000
+second derivative at the minimum: 6.0
+eigenvalues of the Hessian: [ 2. 20.]
+rate 0.01: 342 steps
+rate 0.05: 66 steps
+rate 0.09: 35 steps
+rate 0.11: diverges
+rate 0.05 with momentum 0.5: 18 steps
+Newton: [0. 0.]
 ```
 
-</Recipe>
+The largest eigenvalue is 20, so the learning rate must stay below $2/20 = 0.1$. The program confirms it: 0.09 works, and 0.11 diverges.
+
+## Common mistakes
+
+- **Stopping at $f' = 0$.** A maximum and a saddle point also have a zero gradient. Check the second derivatives.
+- **Adding the gradient instead of subtracting it.** The loss then rises.
+- **Using features with very different scales.** Scale them first.
+- **Never plotting the loss.** A loss that rises or jumps up and down usually means that the learning rate is too large.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Find the minimum of f(w) = 3w² − 12w + 5.</summary>
+
+$f' = 6w - 12 = 0$ gives $w = 2$. $f'' = 6 > 0$, so it is a minimum, with $f(2) = 12 - 24 + 5 = -7$.
+
+</details>
+
+<details class="check">
+<summary>2. Take two steps of gradient descent on f(w) = w² from w = 4 with η = 0.25.</summary>
+
+The slope is $2w$, so each step gives $w - 0.5w = 0.5w$. The points are 2 and then 1.
+
+</details>
+
+<details class="check">
+<summary>3. For which learning rates does gradient descent converge on f(w) = w²?</summary>
+
+Each step multiplies $w$ by $1 - 2\eta$. This must lie between −1 and 1, so $0 < \eta < 1$. The formula agrees: $f'' = 2$, so the limit is $2/2 = 1$.
+
+</details>
+
+<details class="check">
+<summary>4. What kind of point is (0, 0) for f(x, y) = x² − y²?</summary>
+
+The gradient $(2x, -2y)$ is zero there. The Hessian has the eigenvalues 2 and −2, so it is a saddle point.
+
+</details>
+
+## Further reading
+
+- **Boyd and Vandenberghe**, *Convex Optimization*. Free online from the authors.
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapters 4 and 8. Free online.
+- **Nocedal and Wright**, *Numerical Optimization*, for methods between gradient descent and Newton.

@@ -1,0 +1,296 @@
+---
+title: "Gaussian elimination and LU decomposition"
+summary: "Solve a system of linear equations step by step, and store the steps so that they can be reused."
+notes: true
+date: 2026-12-24
+remember:
+  - "Forward elimination makes the matrix triangular. Back substitution then finds the unknowns from the last to the first."
+  - "$A = LU$: $U$ is the triangle, and $L$ stores the multipliers. With $L$ and $U$, each new right side is cheap."
+  - "Always use partial pivoting: swap rows so that the largest number becomes the pivot."
+example: "With a pivot of 10⁻²⁰, elimination without pivoting returns (0, 1). The correct answer is (1, 1)."
+questions:
+  - q: "What is the cost of Gaussian elimination?"
+    a: "About 2n³/3 operations for the elimination and n² for the back substitution. Twice as many unknowns need about 8 times the work."
+  - q: "Why is LU better than calculating the inverse?"
+    a: "It needs about a third of the work and is more accurate. Once L and U are known, every new right side costs only about 2n² operations."
+  - q: "Why is pivoting necessary?"
+    a: "A zero pivot stops the method, and a tiny pivot gives huge multipliers that destroy the other numbers by rounding. Swapping rows so that the largest entry is the pivot keeps all multipliers at most 1 in size."
+  - q: "What does the condition number tell you?"
+    a: "How strongly relative errors in the data can be magnified in the solution. With a condition number of 10 to the power k, you may lose about k digits. No algorithm can repair an ill-conditioned problem."
+  - q: "When do you use Cholesky instead of LU?"
+    a: "When the matrix is symmetric and positive definite, as for covariance matrices. It needs half the work and no pivoting."
+---
+
+## Definition
+
+<Definition>
+
+**Gaussian elimination** solves the linear system $A\mathbf{x} = \mathbf{b}$ by subtracting multiples of rows until the matrix is upper triangular. **LU decomposition** writes the same calculation as a product of two triangular matrices, $A = LU$.
+
+</Definition>
+
+The lesson on [linear systems](/topics/linear-systems/) explains when a system has one solution, none, or infinitely many. Here we look at how a computer finds the solution.
+
+## The method
+
+A triangular system is easy to solve. The last equation has only one unknown, the one before has two, and so on. So the work has two parts: **forward elimination** and **back substitution**.
+
+<Key>
+
+$$
+\begin{aligned}
+\text{Multiplier:} \quad & m_{ik} = \frac{a_{ik}}{a_{kk}} \\[4pt]
+\text{Elimination:} \quad & \text{row}_i \leftarrow \text{row}_i - m_{ik}\,\text{row}_k \\[4pt]
+\text{Back substitution:} \quad & x_i = \frac{1}{a_{ii}}\left(b_i - \sum_{j > i} a_{ij}\,x_j\right)
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $a_{kk}$ | The **pivot**: the diagonal element of the present column |
+| $m_{ik}$ | How many times row $k$ is subtracted from row $i$ |
+
+</Key>
+
+Step through the solved example in the figure. The matrix on the right collects the multipliers.
+
+<EliminationSteps />
+
+## LU decomposition
+
+The multipliers are not waste. Put them below the diagonal of an identity matrix, and you get $L$. The triangle that remains is $U$. Then
+
+<Key>
+
+$$
+A = LU
+$$
+
+To solve $A\mathbf{x} = \mathbf{b}$, solve two triangular systems:
+
+$$
+L\mathbf{y} = \mathbf{b} \quad \text{(forward)}, \qquad U\mathbf{x} = \mathbf{y} \quad \text{(backward)}
+$$
+
+</Key>
+
+The decomposition needs about $\frac{2}{3}n^3$ operations, and the two triangular systems only about $2n^2$. This is useful when the same matrix appears with many right sides, for example when a structure is tested under many loads.
+
+The determinant is also a by-product. It is the product of the pivots, with a minus sign for each row swap.
+
+## Pivoting
+
+If a pivot is zero, the method cannot divide by it. A very small pivot is almost as bad, because the multipliers become huge and [round-off errors](/topics/numerical-errors/) grow with them.
+
+**Partial pivoting** solves this. Before each step, look down the present column and swap the row with the largest absolute value into the pivot position. Every library does this, and the result is written as $PA = LU$, where $P$ records the swaps.
+
+## Assumptions
+
+- **$A$ is square and has an inverse.** Otherwise a pivot becomes zero, even with pivoting.
+- **$A$ is well-conditioned.** Pivoting controls the errors of the method. It cannot help if the problem itself is sensitive.
+- **$A$ is dense and not too large.** For large systems with mostly zeros, use sparse solvers or [iterative methods](/topics/iterative-solvers/).
+
+### Ill-conditioned systems
+
+With two unknowns, each equation is a line and the solution is their intersection. If the lines are almost parallel, a tiny shift moves the intersection far away. The **condition number** measures this effect. Make the angle small in the figure.
+
+<TwoLineCondition />
+
+## Solved example: three equations
+
+**Problem.** Solve the system and find its LU decomposition:
+
+$$
+\begin{aligned}
+2x + y + z &= 7 \\
+4x + 4y + 3z &= 21 \\
+6x + 7y + 8z &= 44
+\end{aligned}
+$$
+
+<Solve>
+
+<Do title="Clear the first column">
+
+The pivot is 2. The multipliers are $m_{21} = 4/2 = 2$ and $m_{31} = 6/2 = 3$:
+
+$$
+\left(\begin{array}{ccc|c} 2 & 1 & 1 & 7 \\ 0 & 2 & 1 & 7 \\ 0 & 4 & 5 & 23 \end{array}\right)
+$$
+
+</Do>
+
+<Do title="Clear the second column">
+
+The pivot is 2, and the multiplier is $m_{32} = 4/2 = 2$:
+
+$$
+\left(\begin{array}{ccc|c} 2 & 1 & 1 & 7 \\ 0 & 2 & 1 & 7 \\ 0 & 0 & 3 & 9 \end{array}\right)
+$$
+
+</Do>
+
+<Do title="Substitute back">
+
+$$
+z = \frac{9}{3} = 3, \quad y = \frac{7 - 3}{2} = 2, \quad x = \frac{7 - 2 - 3}{2} = 1
+$$
+
+</Do>
+
+<Do title="Write down L and U">
+
+$$
+L = \begin{pmatrix} 1 & 0 & 0 \\ 2 & 1 & 0 \\ 3 & 2 & 1 \end{pmatrix}, \quad U = \begin{pmatrix} 2 & 1 & 1 \\ 0 & 2 & 1 \\ 0 & 0 & 3 \end{pmatrix}
+$$
+
+The determinant is $2 \times 2 \times 3 = 12$.
+
+</Do>
+
+</Solve>
+
+We did not swap rows here, to keep the numbers simple. A program would start with the pivot 6.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Partial pivoting">
+
+Find the largest number in the column and swap its row to the top.
+
+```python
+p = k + np.argmax(np.abs(A[k:, k]))
+A[[k, p]], b[[k, p]] = A[[p, k]], b[[p, k]]
+```
+
+</Line>
+
+<Line title="Forward elimination">
+
+$$
+\text{row}_i \leftarrow \text{row}_i - \frac{a_{ik}}{a_{kk}}\,\text{row}_k
+$$
+
+```python
+m = A[i, k] / A[k, k]
+A[i, k:] -= m * A[k, k:]
+b[i] -= m * b[k]
+```
+
+</Line>
+
+<Line title="Back substitution">
+
+$$
+x_i = \frac{b_i - \sum_{j>i} a_{ij}x_j}{a_{ii}}
+$$
+
+```python
+x[i] = (b[i] - A[i, i + 1:] @ x[i + 1:]) / A[i, i]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy.linalg import lu_factor, lu_solve
+
+def solve(A, b, pivot=True):
+    A, b = A.astype(float).copy(), b.astype(float).copy()
+    n = len(b)
+    for k in range(n - 1):
+        if pivot:
+            p = k + np.argmax(np.abs(A[k:, k]))
+            A[[k, p]], b[[k, p]] = A[[p, k]], b[[p, k]]
+        for i in range(k + 1, n):
+            m = A[i, k] / A[k, k]
+            A[i, k:] -= m * A[k, k:]
+            b[i] -= m * b[k]
+    x = np.zeros(n)
+    for i in range(n - 1, -1, -1):
+        x[i] = (b[i] - A[i, i + 1:] @ x[i + 1:]) / A[i, i]
+    return x
+
+A = np.array([[2, 1, 1], [4, 4, 3], [6, 7, 8]])
+b = np.array([7, 21, 44])
+print("solution:", solve(A, b).round(6), "| NumPy:", np.linalg.solve(A, b).round(6))
+
+# LU: check the factors found by hand, then reuse a factorisation for a new right side
+L = np.array([[1, 0, 0], [2, 1, 0], [3, 2, 1]])
+U = np.array([[2, 1, 1], [0, 2, 1], [0, 0, 3]])
+print("L U equals A:", np.array_equal(L @ U, A), "| determinant:", np.prod(np.diag(U)))
+factors = lu_factor(A)
+print("new right side:", lu_solve(factors, [4, 11, 21]).round(6))
+
+# A tiny pivot destroys the answer. The true solution is very close to (1, 1)
+T = np.array([[1e-20, 1], [1, 1]])
+r = np.array([1, 2])
+print("without pivoting:", solve(T, r, pivot=False), "| with pivoting:", solve(T, r))
+
+# An ill-conditioned system: a tiny change in b changes the answer completely
+H = np.array([[1, 1], [1, 1.0001]])
+print("condition number:", round(np.linalg.cond(H)))
+print(np.linalg.solve(H, [2, 2.0001]).round(4), np.linalg.solve(H, [2, 2.0002]).round(4))
+```
+
+```text
+solution: [1. 2. 3.] | NumPy: [1. 2. 3.]
+L U equals A: True | determinant: 12
+new right side: [1. 1. 1.]
+without pivoting: [0. 1.] | with pivoting: [1. 1.]
+condition number: 40002
+[1. 1.] [0. 2.]
+```
+
+## Common mistakes
+
+- **Calculating $A^{-1}$ to solve a system.** Use `np.linalg.solve`. It is faster and more accurate.
+- **Leaving out pivoting.** The method may work in tests and fail for one special matrix.
+- **Forgetting the right side.** Every row operation also changes $\mathbf{b}$.
+- **Checking only the residual $\mathbf{b} - A\mathbf{x}$.** For an ill-conditioned system, it can be tiny although $\mathbf{x}$ is wrong.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Solve 3x + 2y = 12 and 6x + 7y = 33 by elimination.</summary>
+
+The multiplier is 2. The second row becomes $3y = 9$, so $y = 3$ and $x = (12 - 6)/3 = 2$.
+
+</details>
+
+<details class="check">
+<summary>2. Write the LU decomposition of the matrix in problem 1, and find its determinant.</summary>
+
+$L = \begin{pmatrix} 1 & 0 \\ 2 & 1 \end{pmatrix}$ and $U = \begin{pmatrix} 3 & 2 \\ 0 & 3 \end{pmatrix}$. The determinant is $3 \times 3 = 9$.
+
+</details>
+
+<details class="check">
+<summary>3. A system with 1,000 unknowns takes 0.05 seconds. How long will 4,000 unknowns take?</summary>
+
+The work grows with $n^3$, so it takes about $4^3 = 64$ times as long: 3.2 seconds.
+
+</details>
+
+<details class="check">
+<summary>4. Use L and U from the solved example to solve the system with the right side (4, 11, 21).</summary>
+
+Forward: $y_1 = 4$, $y_2 = 11 - 2 \cdot 4 = 3$, $y_3 = 21 - 3 \cdot 4 - 2 \cdot 3 = 3$.
+
+Backward: $z = 3/3 = 1$, $y = (3 - 1)/2 = 1$, $x = (4 - 1 - 1)/2 = 1$.
+
+</details>
+
+## Further reading
+
+- **Trefethen and Bau**, *Numerical Linear Algebra*. Short lectures on elimination, pivoting and conditioning.
+- **Strang**, *Introduction to Linear Algebra*, chapters on elimination and $A = LU$.
+- The [singular value decomposition](/topics/svd/) handles systems that are singular or almost singular.
+
+Next lesson: [Cholesky and QR decomposition](/topics/matrix-factorisations/).

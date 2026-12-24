@@ -1,20 +1,22 @@
 ---
-title: "Overfitting"
-summary: "Learning the answers by heart is not the same as understanding."
-date: 2026-12-23
+title: "Overfitting and the bias-variance trade-off"
+summary: "Why a model that fits its training data perfectly can fail on new data, and how to find the right flexibility."
+notes: true
+date: 2026-12-24
 remember:
-  - "Underfitting: bad on training data and bad on new data. Too simple."
-  - "Overfitting: great on training data, bad on new data. It learned the noise."
-  - "Fix it with more data, a simpler model, regularisation or stopping earlier."
-example: "Ten points, a curve with ten free numbers: zero error on those points, and nonsense between them."
-source: "The polynomial curve-fitting example from Christopher Bishop, Pattern Recognition and Machine Learning (2006), chapter 1. The points here are newly generated."
+  - "Underfitting: a high error on both training and new data. Overfitting: a low training error, but a high error on new data."
+  - "Expected error = bias² + variance + noise."
+  - "Always judge a model on data that was not used to fit it."
+example: "A polynomial of degree 9 passes through all 10 training points, but its error on new data is larger than that of a cubic."
 questions:
-  - q: How do you tell that a model is overfitting?
-    a: Its training error is much lower than its error on validation data it has not seen. The gap between them is the signal.
-  - q: What is the bias-variance trade-off?
-    a: Bias is error from a model that is too simple to follow the pattern. Variance is error from a model that changes too much with the particular training data. Making a model more flexible lowers bias and raises variance, and the best model balances the two.
-  - q: What is regularisation?
-    a: A penalty on complexity that is added to the error, such as the size of the weights. L2 shrinks all weights. L1 can push some to exactly zero, which also selects features.
+  - q: "How do you tell that a model is overfitting?"
+    a: "Its training error is much lower than its error on validation data that it has not seen. The gap between them is the signal."
+  - q: "What is the bias-variance trade-off?"
+    a: "Bias is error from a model that is too simple to follow the pattern. Variance is error from a model that changes too much with the particular training data. More flexibility lowers the bias and raises the variance. The best model balances the two."
+  - q: "How can you reduce overfitting?"
+    a: "Collect more data, use a simpler model or fewer inputs, add regularisation, stop training earlier, or average many models."
+  - q: "Does more data help an underfitting model?"
+    a: "No. More data reduces the variance, but not the bias. An underfitting model needs more flexibility or better inputs."
 tough:
   - kind: Maths
     q: "All your models truly get **80%**. You try 500 variants and test each on the same 1,000 validation rows.\n\nWhat score does the \"winner\" show? What should you tell your boss?"
@@ -25,91 +27,271 @@ tough:
     a: "The spread is **1.26 points**. The best of 500 lies about 3.04 spreads up: $80 + 3.8 =$ **83.8%**. A gain of nearly 4 points from nothing.\n\n(Variants of one model resemble each other, so in reality somewhat less.)\n\n**Tell the boss:** the number from a test set that was used *once*, with its uncertainty: 80% ± 2.5 for 1,000 rows. Until then you do not know the quality, only that the winner is probably not worse than the rest.\n\n**What a strong candidate adds:** the validation set is worn out by use, like a soap. The more you try, the larger it must be. Remedies: choose the simplest model within one standard error of the best, nested cross-validation, and a strict count of how often the test set was opened. The same effect explains brilliant back-tests of trading strategies: someone tried 500."
 ---
 
-We have **10 noisy points**. Behind them is a smooth wave that the model cannot see. We fit a curve and choose how flexible it may be. How much freedom is too much?
+## Definition
+
+<Definition>
+
+A model **overfits** if it learns the random noise in its training data as if it were a pattern. It then predicts the training data very well and new data badly. A model **underfits** if it is too simple to learn the real pattern.
+
+</Definition>
+
+The goal of a model is to predict data that it has not seen. The error on the training data does not measure this. A flexible model can always lower it, even if the inputs are useless.
+
+## Training error and test error
+
+<Key>
+
+$$
+\text{Training error} = \frac{1}{n}\sum_{i \in \text{train}} (y_i - \hat{y}_i)^2
+$$
+
+$$
+\text{Test error} = \frac{1}{m}\sum_{i \in \text{test}} (y_i - \hat{y}_i)^2
+$$
+
+The two formulas look the same. The difference is the data: the test data was **not** used to fit the model.
+
+</Key>
+
+The figure fits polynomials to 10 noisy points from a sine curve. The degree controls the flexibility. Raise it slowly and compare the two errors on the right.
 
 <Overfit />
 
-## Try this
+| | Training error | Test error | What to do |
+|---|---|---|---|
+| Underfitting | High | High | More flexibility, better inputs |
+| Good fit | Low | Slightly higher | Keep the model |
+| Overfitting | Very low | Much higher | More data, simpler model, regularisation |
 
-1. At **1**, the curve is a straight line. Too stiff.
-2. At **3 to 6**, it finds the wave.
-3. At **9**, it touches all 10 points and swings wildly in between. Watch the gold line on the right shoot up.
+## Bias and variance
 
-## What is going on
+Suppose you could collect many training sets and fit the same model to each of them. For a new point $x_0$ with $y = f(x_0) + \varepsilon$, the expected squared error splits into three parts:
 
-On the right, the error on the 10 points only ever **falls**. That makes it a bad judge. The error on **new** points falls and then climbs, and its lowest part is the model you want.
-
-This is why we always keep some data aside for testing.
-
-<Maths>
-
-The curve is a polynomial of degree $M$, chosen to make the squared error as small as possible:
+<Key>
 
 $$
-y(x) = w_0 + w_1 x + \dots + w_M x^M, \qquad E = \sum_n \big(y(x_n) - t_n\big)^2
+E\left[(y - \hat{f}(x_0))^2\right] = \underbrace{\left(E[\hat{f}(x_0)] - f(x_0)\right)^2}_{\text{bias}^2} + \underbrace{\text{Var}(\hat{f}(x_0))}_{\text{variance}} + \underbrace{\sigma^2}_{\text{noise}}
 $$
 
-With 10 points and $M = 9$ there are 10 weights, enough to pass through every point exactly.
+| Term | Meaning |
+|---|---|
+| Bias | How far the **average** model is from the truth |
+| Variance | How much the model changes from one training set to another |
+| $\sigma^2$ | The variance of the noise $\varepsilon$. No model can remove it |
 
-**Regularisation** adds a price for large weights, which keeps the curve calm:
+</Key>
 
-$$
-E + \lambda \sum_j w_j^2
-$$
+The figure does exactly this. It draws 100 samples from the same curve and fits the same model to each. The distance from the thick average curve to the dashed truth is the bias. The spread of the grey curves is the variance.
 
-</Maths>
+<BiasVariance />
 
-<Below>
+Straight lines agree with each other, but all of them are wrong. Polynomials of a high degree are right on average, but each single one is unreliable. Now raise the number of points: the variance falls, but the bias stays.
 
-<Insight>
+### Where the formula comes from
 
-A model that makes no mistakes on the training data has learned the data **and their accidents**. The aim was never to explain yesterday. So the only honest question is: how good is it on data that had no say in any of your decisions?
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+Write $\hat{f}$ for the prediction and $\bar{f}$ for its average over all training sets. Then
 
 $$
-\text{Error} = \text{bias}^2 + \text{variance} + \text{noise}
+\begin{aligned}
+E[(y - \hat{f})^2] &= E\left[\left((f - \bar{f}) + (\bar{f} - \hat{f}) + \varepsilon\right)^2\right] \\
+&= (f - \bar{f})^2 + E[(\hat{f} - \bar{f})^2] + E[\varepsilon^2]
+\end{aligned}
 $$
 
-- **Bias:** wrong on average, too simple. **Variance:** changes with each sample, too flexible.
-- **Three parts:** training to fit, validation to choose, test to report, once.
-- **Cures:** more data, simpler model, regularisation, early stopping, averaging, augmentation.
-- **Learning curve:** gap between training and validation closes with more data = variance.
+The mixed terms vanish, because $\hat{f} - \bar{f}$ and $\varepsilon$ both have mean 0 and are independent of each other.
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **Training and test data come from the same distribution.** If the future differs from the past, even a good test error is misleading.
+- **The test data is independent of the training data.** Copies, or several rows from the same patient, make the test too easy. This is called [leakage](/topics/leakage/).
+- **The test data is used only once**, at the end. If you use it to choose the model, it becomes training data. Use [cross-validation](/topics/cross-validation/) for the choice.
 
-<Note term="Generalisation">Being right on what you have not seen.</Note>
-<Note term="Validation set">Data for choosing between models.</Note>
+## Solved example: which model is better?
 
-</Terms>
+**Problem.** Two models were fitted to the same 100 training values. The noise in the data has a variance of 4. Decide what is wrong with each model.
 
-</Below>
+| Model | Training error (MSE) | Test error (MSE) |
+|---|---|---|
+| A | 9.8 | 10.4 |
+| B | 0.6 | 13.1 |
 
-<Recipe steps={["Split off data the model never sees", "Fit models from simple to complex", "Measure the error on both parts", "?Training good, test bad? | Overfitting: more data, simpler model, or regularisation", "?Both bad? | Underfitting: better features or a richer model", "Choose the lowest error on the held-out part"]}>
+<Solve>
+
+<Do title="Compare with the noise">
+
+A perfect model would have a test error of about 4. Both models are far from it.
+
+</Do>
+
+<Do title="Model A">
+
+Training and test error are close to each other, and both are high. So the variance is small and the bias is large. Model A **underfits**.
+
+</Do>
+
+<Do title="Model B">
+
+The training error is below the noise variance of 4. This is only possible if the model has learned the noise. The test error is 22 times larger. Model B **overfits**.
+
+</Do>
+
+<Do title="Decide">
+
+Neither is good. Try a model with a flexibility between A and B, or add [regularisation](/topics/regularisation/) to B.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Split the data">
+
+Here we can generate new test data. With real data, set aside a random part.
+
+```python
+y_test = truth(x_test) + rng.normal(0, 0.3, 1000)
+```
+
+</Line>
+
+<Line title="Fit models of different flexibility">
+
+```python
+for degree in (0, 1, 3, 6, 9):
+    coef = np.polyfit(x, y, degree)
+```
+
+</Line>
+
+<Line title="Measure both errors">
+
+$$
+\text{RMSE} = \sqrt{\tfrac{1}{n}\sum (y_i - \hat{y}_i)^2}
+$$
+
+```python
+return np.sqrt(np.mean((np.polyval(coef, x) - y) ** 2))
+```
+
+</Line>
+
+<Line title="Bias and variance, by repeating the experiment">
+
+$$
+\text{bias}^2 = (\bar{f} - f)^2, \quad \text{variance} = \text{Var}(\hat{f})
+$$
+
+```python
+bias2 = (pred.mean() - target) ** 2
+variance = pred.var()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from numpy.polynomial import Polynomial
 
-rng = np.random.default_rng(3)
-truth = lambda x: np.sin(2 * x)
-x = np.linspace(0, 3, 10); y = truth(x) + rng.normal(0, 0.2, 10)
-X = np.linspace(0.05, 2.95, 200); Y = truth(X) + rng.normal(0, 0.2, 200)
-for degree in (1, 4, 9):
-    f = Polynomial.fit(x, y, degree)
-    print(f"degree {degree}: training error {np.sqrt(np.mean((f(x) - y)**2)):.2f}, new data {np.sqrt(np.mean((f(X) - Y)**2)):.2f}")
+def truth(x):
+    return np.sin(2 * np.pi * x)
+
+rng = np.random.default_rng(1)
+x = np.linspace(0, 1, 10)
+y = truth(x) + rng.normal(0, 0.3, 10)
+x_test = rng.random(1000)
+y_test = truth(x_test) + rng.normal(0, 0.3, 1000)
+
+def rmse(coef, x, y):
+    return np.sqrt(np.mean((np.polyval(coef, x) - y) ** 2))
+
+print("degree  training error  test error")
+for degree in (0, 1, 3, 6, 9):
+    coef = np.polyfit(x, y, degree)
+    print(f"{degree:>6}  {rmse(coef, x, y):>14.3f}  {rmse(coef, x_test, y_test):>10.3f}")
+
+# Bias and variance: repeat the experiment 2,000 times and look at x = 0.25
+x0, target = 0.25, truth(0.25)
+print("degree  bias^2  variance  sum")
+for degree in (0, 1, 3, 6):
+    pred = np.empty(2000)
+    for i in range(2000):
+        ys = truth(x) + rng.normal(0, 0.3, 10)
+        pred[i] = np.polyval(np.polyfit(x, ys, degree), x0)
+    bias2 = (pred.mean() - target) ** 2
+    variance = pred.var()
+    print(f"{degree:>6}  {bias2:>6.3f}  {variance:>8.3f}  {bias2 + variance:.3f}")
+
+# More data is the best cure for degree 9
+for n in (10, 15, 100):
+    xs = np.linspace(0, 1, n)
+    coef = np.polyfit(xs, truth(xs) + rng.normal(0, 0.3, n), 9)
+    print(f"degree 9 with {n:>3} points: test error {rmse(coef, x_test, y_test):.3f}")
 ```
 
 ```text
-degree 1: training error 0.62, new data 0.48
-degree 4: training error 0.21, new data 0.27
-degree 9: training error 0.00, new data 0.42
+degree  training error  test error
+     0           0.677       0.761
+     1           0.520       0.550
+     3           0.182       0.325
+     6           0.153       0.337
+     9           0.000       0.516
+degree  bias^2  variance  sum
+     0   1.005     0.009  1.013
+     1   0.447     0.014  0.461
+     3   0.002     0.028  0.030
+     6   0.000     0.053  0.053
+degree 9 with  10 points: test error 0.614
+degree 9 with  15 points: test error 0.382
+degree 9 with 100 points: test error 0.320
 ```
 
-</Recipe>
+The noise has a standard deviation of 0.3, so no model can reach a test error far below 0.3.
+
+## Common mistakes
+
+- **Reporting the training error as the quality of the model.**
+- **Choosing the model with the test data**, and then reporting the same test error. It is too optimistic.
+- **Collecting more data for an underfitting model.** Look at the training error first. If it is already too high, more data will not help.
+- **Believing that a complex model always overfits.** With enough data or a good penalty, flexible models are often the best.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A polynomial of degree 9 has zero error on 10 points with different x values. Why?</summary>
+
+It has 10 coefficients, one for each point. So there is exactly one such polynomial through all 10 points, whatever the values are, even if they are pure noise.
+
+</details>
+
+<details class="check">
+<summary>2. At one point, a model has a bias of 0.3 and a variance of 0.05, and the noise variance is 0.09. What is the expected squared error?</summary>
+
+$0.3^2 + 0.05 + 0.09 = 0.23$.
+
+</details>
+
+<details class="check">
+<summary>3. In k-nearest neighbours, does a small k give high bias or high variance?</summary>
+
+High variance. With $k = 1$, each prediction depends on a single noisy value. A large $k$ averages over many neighbours, which lowers the variance but raises the bias.
+
+</details>
+
+<details class="check">
+<summary>4. You average 10 models with the same bias and independent errors. What happens to the bias and the variance?</summary>
+
+The bias stays the same, and the variance falls to one tenth. This is the idea of [bagging](/topics/bagging/). In practice, the errors are correlated, so the gain is smaller.
+
+</details>
+
+## Further reading
+
+- **Bishop**, *Pattern Recognition and Machine Learning*, chapter 1. The sine curve with polynomials is his example. The points here are newly generated.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter 2. Free online.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter 7.

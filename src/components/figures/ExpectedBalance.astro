@@ -1,0 +1,36 @@
+---
+// The expected value is the balance point of the probabilities. The arrow under the axis is one standard deviation each way.
+import Fig from '../Fig.astro';
+---
+<Fig name="expectedbalance" title="The expected value is the balance point" alt="Bars for the probability of each value, balanced on the expected value">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">Fair die</button>
+    <button class="btn plain" type="button" data-i="1">Loaded die</button>
+    <button class="btn plain" type="button" data-i="2">Bits in error</button>
+    <button class="btn plain" type="button" data-i="3">Roulette bet</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, rect, seg, arrow, label, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  figure('expectedbalance', (el, $) => {
+    const D = [
+      { n: 'Number shown by a fair die', x: [1, 2, 3, 4, 5, 6], p: Array(6).fill(1 / 6), r: [0, 7] },
+      { n: 'Number shown by a die that favours 6', x: [1, 2, 3, 4, 5, 6], p: [0.1, 0.1, 0.1, 0.1, 0.1, 0.5], r: [0, 7] },
+      { n: 'Bits in error among four', x: [0, 1, 2, 3, 4], p: [0.6561, 0.2916, 0.0486, 0.0036, 0.0001], r: [-1, 5] },
+      { n: 'Win or loss of a $1 bet on red (American roulette)', x: [-1, 1], p: [20 / 38, 18 / 38], r: [-2, 2] },
+    ];
+    legend(el, [['Probability of each value', C.main, 'box'], ['Expected value', C.gold, 'line'], ['One standard deviation to each side', C.blue, 'line']]);
+    const show = (i) => {
+      const d = D[i], E = d.x.reduce((s, x, j) => s + x * d.p[j], 0), sd = Math.sqrt(d.x.reduce((s, x, j) => s + (x - E) ** 2 * d.p[j], 0)), top = Math.max(...d.p) * 1.25;
+      const c = chart({ x: d.r, y: [0, top], xl: d.n, yl: 'Probability', xt: d.x, yt: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7].filter((q) => q < top && (top < 0.4 || Math.round(q * 10) % 2 === 0)), b: 92, fx: minus });
+      const w = Math.min(60, (c.X(1) - c.X(0)) * 0.7), y = c.Y(0), m = c.X(E);
+      $('[data-main]').innerHTML = c.base + d.x.map((x, j) => rect(c.X(x) - w / 2, c.Y(d.p[j]), w, y - c.Y(d.p[j]), C.main) + label(c.X(x), c.Y(d.p[j]) - 7, d.p[j] < 0.001 ? '0.0001' : d.p[j].toFixed(3), C.ink, 13)).join('')
+        + seg(m, y, m, 34, C.gold, 2.5, 'stroke-dasharray="7 5"') + `<polygon points="${m},${y + 2} ${m - 13},${y + 24} ${m + 13},${y + 24}" fill="${C.gold}"/>` + arrow(m, y + 38, c.X(E - sd), y + 38, C.blue, 3) + arrow(m, y + 38, c.X(E + sd), y + 38, C.blue, 3);
+      $('[data-says]').textContent = `E[X] = ${d.x.slice(0, 3).map((x, j) => `${minus(x)} × ${d.p[j].toFixed(3)}`).join(' + ')}${d.x.length > 3 ? ' + …' : ''} = ${minus(E.toFixed(i === 3 ? 3 : 2))}. The standard deviation is ${sd.toFixed(2)}.`;
+      el.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('plain', +b.dataset.i !== i));
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

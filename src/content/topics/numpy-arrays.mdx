@@ -1,0 +1,282 @@
+---
+title: "NumPy arrays"
+summary: "Calculate with whole tables of numbers at once, without writing loops."
+notes: true
+date: 2026-12-24
+remember:
+  - "An array holds numbers of one type in a grid. `shape` gives its size along each axis."
+  - "`axis=0` combines the rows and leaves one value per column. `axis=1` leaves one value per row."
+  - "Broadcasting: two sizes fit if they are equal or if one of them is 1. Compare them from the right."
+example: "`(marks - marks.mean(axis=0)) / marks.std(axis=0, ddof=1)` standardises every column of a table in one line."
+questions:
+  - q: "Why is NumPy faster than a Python loop?"
+    a: "The numbers lie next to each other in memory with one fixed type, and the loop runs in compiled code. In a Python list, each number is a separate object whose type is checked in every round."
+  - q: "What does axis=0 mean?"
+    a: "The operation runs along axis 0, over the rows, and this axis disappears from the shape. For a table, you get one result per column."
+  - q: "State the broadcasting rule."
+    a: "Compare the shapes from the right. Two sizes are compatible if they are equal or if one of them is 1. Missing sizes on the left count as 1. An axis of size 1 is repeated."
+  - q: "What is the difference between a view and a copy?"
+    a: "A view shows the same memory, so changing it changes the original. Slices are views. Selecting with a condition or with a list of positions gives a copy. Use .copy() to be safe."
+  - q: "What is the difference between * and @?"
+    a: "* multiplies element by element. @ is matrix multiplication."
+---
+
+## Definition
+
+<Definition>
+
+A **NumPy array** (`ndarray`) is a grid of values that all have the same type. It supports calculations on all values at once, called **vectorised** operations.
+
+</Definition>
+
+A list of numbers and an array look similar, but they behave differently: `[1, 2] * 2` is `[1, 2, 1, 2]`, while `np.array([1, 2]) * 2` is `[2, 4]`. Pandas, SciPy, scikit-learn and most other scientific packages are built on NumPy.
+
+## Creating arrays and reading their shape
+
+<Key>
+
+| Code | Result |
+|---|---|
+| `np.array([[1, 2], [3, 4]])` | An array from a list |
+| `np.zeros((2, 3))`, `np.ones(4)` | Filled with 0 or 1 |
+| `np.arange(0, 10, 2)` | `[0 2 4 6 8]`, the stop is not included |
+| `np.linspace(0, 1, 5)` | 5 equally spaced values, both ends included |
+| `a.shape` | Size along each axis: (rows, columns) for a table |
+| `a.ndim`, `a.size`, `a.dtype` | Number of axes, number of values, type |
+| `a.reshape(2, 6)`, `a.T` | The same values in another shape, transposed |
+
+</Key>
+
+## Selecting values
+
+| Code | Selects |
+|---|---|
+| `a[0, 2]` | Row 0, column 2 |
+| `a[0]` | The first row |
+| `a[:, 1]` | The second column |
+| `a[1:3, :2]` | Rows 1 and 2, and the first two columns |
+| `a[a > 85]` | All values above 85 |
+
+The last form is called a **mask**: `a > 85` is an array of `True` and `False`, and only the values with `True` are selected.
+
+## Axes
+
+Functions such as `sum`, `mean`, `std` and `max` work on the whole array or along one axis. The axis you name is the one that **disappears**.
+
+<AxisReduce />
+
+## Broadcasting
+
+What happens if two arrays have different shapes? NumPy compares the shapes **from the right**. Two sizes fit if they are equal, or if one of them is 1. An axis of size 1 is then repeated.
+
+<Broadcasting />
+
+This makes many formulas very short. If `marks` has the shape (4, 3), its column means have the shape (3,). So `marks - marks.mean(axis=0)` subtracts the right mean from every column.
+
+## Good to know
+
+- **Slices are views, not copies.** If you change `first = marks[0]`, you also change `marks`. Use `marks[0].copy()` to avoid this.
+- **One type for all values.** `np.array([1, 2.5])` becomes an array of floats. If you store 3.7 in an array of integers, it becomes 3.
+- **Whole numbers have limits.** Unlike Python's `int`, a 64-bit integer in NumPy overflows above about $9.2 \times 10^{18}$.
+- **`np.std` divides by $n$.** Use `ddof=1` for the [sample standard deviation](/topics/describing-data/).
+
+## Solved example: exam results
+
+**Problem.** Four students wrote three exams with weights of 20%, 30% and 50%. Find the weighted total of each student.
+
+| | Exam 1 | Exam 2 | Exam 3 |
+|---|---|---|---|
+| Student 0 | 62 | 71 | 80 |
+| Student 1 | 90 | 85 | 95 |
+| Student 2 | 55 | 60 | 50 |
+| Student 3 | 73 | 88 | 75 |
+
+<Solve>
+
+<Do title="Write it as a matrix and a vector">
+
+The marks form a matrix $M$ with 4 rows and 3 columns. The weights form a vector $w = (0.2, 0.3, 0.5)$.
+
+</Do>
+
+<Do title="Multiply">
+
+$t = Mw$. For student 0:
+
+$$
+\begin{aligned}
+& 0.2 \times 62 + 0.3 \times 71 + 0.5 \times 80 \\
+&= 12.4 + 21.3 + 40 = 73.7
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="All students at once">
+
+`marks @ weights` gives 73.7, 91.0, 54.0 and 78.5. The shapes (4, 3) and (3,) give (4,): one total per student.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Mean and standard deviation of each column">
+
+$$
+\bar{x}_j = \frac{1}{n}\sum_i x_{ij}
+$$
+
+```python
+mean = marks.mean(axis=0)
+sd = marks.std(axis=0, ddof=1)
+```
+
+</Line>
+
+<Line title="Standardise with broadcasting">
+
+$$
+z_{ij} = \frac{x_{ij} - \bar{x}_j}{s_j}
+$$
+
+```python
+z = (marks - mean) / sd
+```
+
+</Line>
+
+<Line title="Weighted totals">
+
+$$
+t = Mw
+$$
+
+```python
+total = marks @ weights
+```
+
+</Line>
+
+<Line title="Select with a mask">
+
+```python
+print("marks above 85:", marks[marks > 85])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+# Marks of 4 students (rows) in 3 exams (columns)
+marks = np.array([[62, 71, 80],
+                  [90, 85, 95],
+                  [55, 60, 50],
+                  [73, 88, 75]])
+print("shape", marks.shape, "| type", marks.dtype.kind, "| dimensions", marks.ndim)
+
+print("mean of each exam:   ", marks.mean(axis=0))
+print("mean of each student:", marks.mean(axis=1).round(2))
+
+# Broadcasting: standardise each column
+mean = marks.mean(axis=0)
+sd = marks.std(axis=0, ddof=1)
+z = (marks - mean) / sd
+print(z.round(2))
+
+# Weighted total: a matrix times a vector
+weights = np.array([0.2, 0.3, 0.5])
+total = marks @ weights
+print("totals:", total)
+
+# Select with a condition
+print("passed (60 or more):", np.where(total >= 60)[0])
+print("marks above 85:", marks[marks > 85])
+
+# Creating and reshaping
+print(np.arange(0, 1, 0.25), np.linspace(0, 1, 5))
+print(np.arange(6).reshape(2, 3).tolist())
+
+# A slice is a view of the same data
+first = marks[0]
+first[0] = 0
+print("marks[0, 0] is now", marks[0, 0])
+
+# The loop and the array give the same result
+x = np.linspace(0, 1, 1001)
+loop = 0.0
+for v in x:
+    loop += v * v
+print("same result:", np.isclose(loop, np.sum(x ** 2)))
+```
+
+```text
+shape (4, 3) | type i | dimensions 2
+mean of each exam:    [70. 76. 75.]
+mean of each student: [71.   90.   55.   78.67]
+[[-0.52 -0.38  0.27]
+ [ 1.31  0.69  1.07]
+ [-0.98 -1.23 -1.34]
+ [ 0.2   0.92  0.  ]]
+totals: [73.7 91.  54.  78.5]
+passed (60 or more): [0 1 3]
+marks above 85: [90 95 88]
+[0.   0.25 0.5  0.75] [0.   0.25 0.5  0.75 1.  ]
+[[0, 1, 2], [3, 4, 5]]
+marks[0, 0] is now 0
+same result: True
+```
+
+## Common mistakes
+
+- **Using `*` for a matrix product.** `*` works element by element. Use `@`.
+- **Choosing the wrong axis.** Check the shape of the result. One value per column means `axis=0`.
+- **Mixing up shapes (3,) and (3, 1).** Adding them gives a 3 × 3 table by broadcasting, without any error message.
+- **Combining conditions with `and`.** Use `&` and brackets: `a[(a > 60) & (a < 80)]`.
+- **Changing a slice by accident.** Use `.copy()`.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An array has the shape (100, 8). What are the shapes of a.mean(axis=0), a.mean(axis=1) and a.T?</summary>
+
+(8,), (100,) and (8, 100).
+
+</details>
+
+<details class="check">
+<summary>2. Can you add arrays with the shapes (5, 1, 4) and (3, 1)?</summary>
+
+Yes. From the right: 4 and 1 fit, 1 and 3 fit, and 5 has no partner. The result has the shape (5, 3, 4).
+
+</details>
+
+<details class="check">
+<summary>3. Calculate the sum of the squares of 1 to 100 without a loop.</summary>
+
+`np.sum(np.arange(1, 101) ** 2)`, which is 338,350.
+
+</details>
+
+<details class="check">
+<summary>4. How do you replace all negative values of a with 0?</summary>
+
+`a[a < 0] = 0`, or `np.maximum(a, 0)` for a new array. In deep learning, this function is called ReLU.
+
+</details>
+
+## Further reading
+
+- **NumPy: the absolute basics for beginners** at numpy.org.
+- **Harris and others**, "Array Programming with NumPy", *Nature*, 2020.
+- **Jake VanderPlas**, *Python Data Science Handbook*, free online.
+
+Next lesson: [Tables with pandas](/topics/pandas-tables/).

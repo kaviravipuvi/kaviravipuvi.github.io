@@ -1,0 +1,41 @@
+---
+// Project two iris species on a line that you can turn, and measure how well the projections separate them.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="fisheraxis" title="Look for the direction that separates best">
+  <Fragment slot="controls">
+    <Slide k="a" label="Direction" min={-90} max={90} value={0} unit="°" />
+    <button class="btn plain" type="button" data-go="lda">LDA direction</button>
+    <button class="btn plain" type="button" data-go="pca">PCA direction</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Two iris species by petal length and width, with a line to project on"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Histograms of the projected points"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, rect, clamp, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  import data from '../../data/classics.json';
+  figure('fisheraxis', (el, $) => {
+    legend(el, [['Versicolor', C.gold], ['Virginica', C.blue], ['Direction', C.ink, 'line']]);
+    const A = data.iris.filter((d) => d[2] === 1), B = data.iris.filter((d) => d[2] === 2), mean = (q) => [0, 1].map((k) => q.reduce((s, d) => s + d[k], 0) / q.length), ma = mean(A), mb = mean(B), mm = mean([...A, ...B]);
+    const cov = (q, m) => q.reduce((s, d) => { const x = d[0] - m[0], y = d[1] - m[1]; return [s[0] + x * x, s[1] + x * y, s[2] + y * y]; }, [0, 0, 0]), w = cov(A, ma).map((q, i) => q + cov(B, mb)[i]), t = cov([...A, ...B], mm), dx = mb[0] - ma[0], dy = mb[1] - ma[1], deg = 180 / Math.PI;
+    const best = { lda: Math.atan2(w[0] * dy - w[1] * dx, w[2] * dx - w[1] * dy) * deg, pca: (Math.atan2(2 * t[1], t[0] - t[2]) / 2) * deg };
+    // Equal scales on both axes, so that right angles look right.
+    const a = chart({ w: 400, h: 330, x: [2.7, 7.3], y: [-0.2, 3.216], xl: 'Petal length (cm)', yl: 'Petal width (cm)', xt: [3, 4, 5, 6, 7], yt: [0, 1, 2, 3], l: 44, r: 18 });
+    const J = (g) => { const u = [Math.cos(g / deg), Math.sin(g / deg)], d = dx * u[0] + dy * u[1], s = w[0] * u[0] ** 2 + 2 * w[1] * u[0] * u[1] + w[2] * u[1] ** 2; return (d * d) / s; }, top = J(best.lda);
+    const [v, set] = controls(el, () => draw());
+    function draw() {
+      const g = v.a / deg, u = [Math.cos(g), Math.sin(g)], pr = (d) => (d[0] - mm[0]) * u[0] + (d[1] - mm[1]) * u[1], at = (s) => [a.X(mm[0] + u[0] * s), a.Y(mm[1] + u[1] * s)], [x1, y1] = at(-9), [x2, y2] = at(9);
+      $('[data-a]').innerHTML = a.base + '<defs><clipPath id="fa-clip"><rect x="44" y="38" width="338" height="234"/></clipPath></defs><g clip-path="url(#fa-clip)">' + seg(x1, y1, x2, y2, C.ink, 3) + [...A, ...B].map((d) => { const [p, q] = at(pr(d)); return seg(a.X(d[0]).toFixed(1), a.Y(d[1]).toFixed(1), p.toFixed(1), q.toFixed(1), C.grey, 0.8, 'opacity=".5"'); }).join('') + '</g>' + A.map((d) => dot(a.X(d[0]), a.Y(d[1]), 4, C.gold)).join('') + B.map((d) => dot(a.X(d[0]), a.Y(d[1]), 4, C.blue)).join('');
+      const bins = (q) => { const h = Array(24).fill(0); q.forEach((d) => { h[clamp(Math.floor((pr(d) + 2.4) / 0.2), 0, 23)]++; }); return h; }, ha = bins(A), hb = bins(B), c = chart({ w: 400, h: 330, x: [-2.4, 2.4], y: [0, 26], xl: 'Position along the direction', yl: 'Flowers', xt: [-2, -1, 0, 1, 2], yt: [0, 10, 20], l: 34, fx: minus });
+      const bar = (h, col) => h.map((q, i) => (q ? rect(c.X(-2.4 + i * 0.2) + 0.5, c.Y(Math.min(26, q)), c.X(0.2) - c.X(0) - 1, c.Y(0) - c.Y(Math.min(26, q)), col, 'opacity=".6"') : '')).join('');
+      $('[data-b]').innerHTML = c.base + bar(ha, C.gold) + bar(hb, C.blue);
+      $('[data-says]').textContent = `Direction ${minus(v.a)}°. Fisher's criterion J is ${((J(v.a) / top) * 100).toFixed(0)}% of its maximum. LDA chooses ${best.lda.toFixed(0)}°, and PCA would choose ${best.pca.toFixed(0)}°, the direction of the largest spread.`;
+    }
+    el.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { set('a', Math.round(best[b.dataset.go])); draw(); }));
+    draw();
+  });
+</script>

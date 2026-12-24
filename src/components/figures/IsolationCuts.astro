@@ -1,0 +1,27 @@
+---
+// Isolation forest: random cuts separate an outlier much sooner than a point in the crowd.
+import Fig from '../Fig.astro';
+---
+<Fig name="isolationcuts" title="Random cuts isolate an outlier quickly">
+  <Fragment slot="controls"><button class="btn" type="button" data-go>New random cuts</button></Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Random cuts around a point in the crowd"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Random cuts around an outlier"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, legend, dot, seg, rect, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('isolationcuts', (el, $) => {
+    const r = rng(3), P = Array.from({ length: 80 }, () => [140 + 38 * gauss(r), 205 + 34 * gauss(r)]); P.push([335, 60]); let near = 0; P.forEach((p, i) => { if (i < 80 && Math.hypot(p[0] - 140, p[1] - 205) < Math.hypot(P[near][0] - 140, P[near][1] - 205)) near = i; });
+    legend(el, [['Point in the crowd', C.main], ['Outlier', C.red], ['Random cut', C.gold, 'line']]);
+    const cut = (t) => { let S = P.map((_, i) => i), B = [10, 10, 390, 320]; const out = []; while (S.length > 1 && out.length < 60) { const k = Math.random() < 0.5 ? 0 : 1, a = S.map((i) => P[i][k]), lo = Math.min(...a), hi = Math.max(...a), q = lo + Math.random() * (hi - lo); out.push(k ? [B[0], q, B[2], q] : [q, B[1], q, B[3]]); const less = P[t][k] < q; S = S.filter((i) => P[i][k] < q === less); B = [...B]; B[less ? k + 2 : k] = q; } return { out, B }; };
+    const draw = () => {
+      const res = [near, 80].map((t) => cut(t));
+      ['a', 'b'].forEach((id, j) => { const { out, B } = res[j], t = j ? 80 : near, col = j ? C.red : C.main; $(`[data-${id}]`).innerHTML = rect(10, 10, 380, 310, C.panel, `stroke="${C.line}"`) + rect(B[0], B[1], B[2] - B[0], B[3] - B[1], col, 'opacity=".25"') + out.map((l) => seg(...l.map((q) => +q.toFixed(1)), C.gold, 2)).join('') + P.map((p, i) => (i === t ? '' : dot(p[0], p[1], 4, C.grey))).join('') + dot(P[t][0], P[t][1], 8, col, 'stroke="#fff" stroke-width="2"'); });
+      const avg = [near, 80].map((t) => { let s = 0; for (let i = 0; i < 300; i++) s += cut(t).out.length; return s / 300; });
+      $('[data-says]').textContent = `This time, the point in the crowd needed ${res[0].out.length} cuts and the outlier needed ${res[1].out.length}. The average over 300 tries is ${avg[0].toFixed(1)} against ${avg[1].toFixed(1)}. A short path means a likely anomaly.`;
+    };
+    $('[data-go]').addEventListener('click', draw); draw();
+  });
+</script>

@@ -1,0 +1,285 @@
+---
+title: "The discrete Fourier transform and the FFT"
+summary: "Calculate the spectrum of measured data, and read it correctly."
+notes: true
+date: 2026-12-24
+remember:
+  - "The DFT turns $N$ samples into $N$ frequency values. Bin $k$ belongs to the frequency $k f_s/N$."
+  - "The resolution is $1/T$, where $T$ is the length of the recording. Only a longer recording improves it."
+  - "If the signal does not complete whole cycles in the block, energy leaks into other bins. A window reduces this."
+example: "At 8 samples per second, 16 samples of a 1 Hz sine give a single peak in bin 2."
+questions:
+  - q: "What is the difference between the DFT and the FFT?"
+    a: "The DFT is the transform. The FFT is a fast algorithm that calculates it, with about N log N operations instead of N². The results are the same."
+  - q: "How do you find the frequency of bin k?"
+    a: "It is k·fs/N. For real signals, only the bins from 0 to N/2 are independent. The others are their mirror image."
+  - q: "What is spectral leakage?"
+    a: "The DFT treats the block as one period of a signal that repeats forever. If the signal does not complete whole cycles, the ends do not match, and its energy spreads over many bins."
+  - q: "Does zero padding improve the frequency resolution?"
+    a: "No. It calculates more points of the same smooth spectrum. To separate two close frequencies, you need a longer recording."
+  - q: "What is the price of a window?"
+    a: "It lowers the leakage far from the peak, but makes the main peak wider. So close frequencies are harder to separate."
+---
+
+## Definition
+
+<Definition>
+
+The **discrete Fourier transform** (DFT) turns a block of $N$ samples into $N$ complex numbers, one for each of $N$ evenly spaced frequencies. The **fast Fourier transform** (FFT) is an algorithm that calculates the DFT quickly.
+
+</Definition>
+
+A computer can only store a finite number of samples and a finite number of frequencies. The DFT is the version of the [Fourier transform](/topics/fourier-transform/) for this case.
+
+## The formulas
+
+<Key>
+
+$$
+\begin{aligned}
+\text{DFT:} \quad & X[k] = \sum_{n=0}^{N-1} x[n]\,e^{-j2\pi kn/N} \\[4pt]
+\text{Inverse:} \quad & x[n] = \frac{1}{N}\sum_{k=0}^{N-1} X[k]\,e^{j2\pi kn/N}
+\end{aligned}
+$$
+
+$$
+f_k = k\,\frac{f_s}{N}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | The number of samples in the block |
+| $k$ | The frequency **bin**, from 0 to $N - 1$ |
+| $f_k$ | The frequency of bin $k$ in hertz |
+| $f_s/N$ | The distance between two bins. It equals $1/T$, where $T = N/f_s$ is the length of the block |
+
+</Key>
+
+For a real signal, the second half of the DFT mirrors the first half. So look only at the bins from 0 to $N/2$. A sinusoid with amplitude $A$ that falls exactly on a bin gives $|X[k]| = AN/2$.
+
+## Leakage
+
+The DFT treats the block as **one period** of a signal that repeats forever. If the signal completes whole cycles in the block, all its energy falls into one bin. If not, there is a jump where the end meets the beginning, and the energy spreads. This is **spectral leakage**.
+
+Start at 1 Hz, then move to 1.25 Hz. Add the window, and then make the block longer.
+
+<DftLeakage />
+
+The grey curve is the spectrum of the block at all frequencies. The DFT only takes samples of it. At 1 Hz, the other samples happen to fall exactly on its zeros.
+
+### Windows
+
+A **window** makes the signal fade out at both ends, so that there is no jump. The Hann window is a common choice:
+
+$$
+w[n] = \frac{1}{2} - \frac{1}{2}\cos\frac{2\pi n}{N}
+$$
+
+It strongly reduces the leakage far from the peak. The price is a main peak that is twice as wide.
+
+### Resolution
+
+To separate two frequencies, their distance must be at least about $1/T$. With a recording of 2 seconds, this is 0.5 Hz. Neither a higher sampling rate nor adding zeros to the block (**zero padding**) can change this. Zero padding only gives more points on the same grey curve.
+
+## Assumptions
+
+- **The signal was sampled fast enough.** The DFT cannot detect [aliasing](/topics/sampling/).
+- **The signal does not change its character within the block.** If it does, divide it into short blocks. This gives a spectrogram.
+- **The block represents one period.** Leakage is the result when this is not true.
+
+## Solved example
+
+**Problem.** A 1 Hz sine is sampled at $f_s = 8$ Hz for 2 seconds. Which bin contains it, and how large is the DFT there? What changes for 1.25 Hz?
+
+<Solve>
+
+<Do title="Find N and the distance between the bins">
+
+$$
+N = 8 \times 2 = 16, \qquad \frac{f_s}{N} = \frac{8}{16} = 0.5 \text{ Hz}
+$$
+
+</Do>
+
+<Do title="Find the bin of 1 Hz">
+
+$$
+k = \frac{1}{0.5} = 2
+$$
+
+The sine completes 2 whole cycles, so there is no leakage. The magnitude is $|X[2]| = AN/2 = 1 \times 16/2 = 8$, and bins 0 to 8 are zero except for bin 2. The mirror image is at $k = 14$.
+
+</Do>
+
+<Do title="Find the bin of 1.25 Hz">
+
+$$
+k = \frac{1.25}{0.5} = 2.5
+$$
+
+There is no such bin. The largest values are in bins 2 and 3, with 5.49 and 4.81, and all other bins contain some energy.
+
+</Do>
+
+</Solve>
+
+## The FFT
+
+The DFT needs $N^2$ complex multiplications. The FFT splits the sum into even and odd samples, and does this again and again. It then needs only about $\frac{N}{2}\log_2 N$.
+
+| $N$ | DFT | FFT |
+|---|---|---|
+| 1,024 | about 1 million | 5,120 |
+| 1,048,576 | about 1.1 trillion | about 10 million |
+
+James Cooley and John Tukey published the algorithm in 1965. Later it was found that Gauss had already used the idea in 1805.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Build the matrix of complex exponentials">
+
+$$
+W_{kn} = e^{-j2\pi kn/N}
+$$
+
+```python
+n = np.arange(N)
+k = n.reshape(-1, 1)
+W = np.exp(-2j * np.pi * k * n / N)
+```
+
+</Line>
+
+<Line title="Multiply by the samples">
+
+$$
+X = W x
+$$
+
+```python
+return W @ x
+```
+
+</Line>
+
+<Line title="Frequencies of the bins">
+
+$$
+f_k = k\,\frac{f_s}{N}
+$$
+
+```python
+f = np.fft.rfftfreq(N, 1 / fs)
+```
+
+</Line>
+
+<Line title="Apply a window before the FFT">
+
+```python
+A = np.abs(np.fft.rfft(x * w))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+def dft(x):
+    N = len(x)
+    n = np.arange(N)
+    k = n.reshape(-1, 1)
+    W = np.exp(-2j * np.pi * k * n / N)
+    return W @ x
+
+fs, N = 8, 16
+n = np.arange(N)
+
+x = np.sin(2 * np.pi * 1.0 * n / fs)
+X = dft(x)
+print("1 Hz:   ", np.abs(X[:9]).round(2))
+print("same as FFT:", np.allclose(X, np.fft.fft(x)))
+print("frequencies:", np.fft.rfftfreq(N, 1 / fs))
+
+# 1.25 Hz lies between two bins: the energy leaks into its neighbours
+x = np.sin(2 * np.pi * 1.25 * n / fs)
+print("1.25 Hz:", np.abs(dft(x)[:9]).round(2))
+
+# A window lowers the far leakage
+fs, N = 1000, 256
+n = np.arange(N)
+x = np.sin(2 * np.pi * 85 * n / fs)
+f = np.fft.rfftfreq(N, 1 / fs)
+for name, w in (("none", np.ones(N)), ("Hann", np.hanning(N))):
+    A = np.abs(np.fft.rfft(x * w))
+    A = A / A.max()
+    far = A[np.abs(f - 85) > 50].max()
+    print(f"window {name}: peak at {f[A.argmax()]:.1f} Hz, leakage beyond 50 Hz {20 * np.log10(far):.0f} dB")
+
+# Number of multiplications for N = 1,048,576
+N = 2 ** 20
+print(f"DFT {N ** 2:.1e}, FFT {N / 2 * np.log2(N):.1e}")
+```
+
+```text
+1 Hz:    [0. 0. 8. 0. 0. 0. 0. 0. 0.]
+same as FFT: True
+frequencies: [0.  0.5 1.  1.5 2.  2.5 3.  3.5 4. ]
+1.25 Hz: [1.87 2.26 5.49 4.81 1.5  0.89 0.66 0.56 0.53]
+window none: peak at 85.9 Hz, leakage beyond 50 Hz -33 dB
+window Hann: peak at 85.9 Hz, leakage beyond 50 Hz -79 dB
+DFT 1.1e+12, FFT 1.0e+07
+```
+
+The 85 Hz signal shows its peak at 85.9 Hz, because this is the nearest bin. The bins are $1000/256 = 3.9$ Hz apart.
+
+## Common mistakes
+
+- **Plotting against $k$ instead of frequency.** Convert with $f_k = k f_s/N$.
+- **Reading the mirror image as a real frequency.** Use `rfft` for real signals.
+- **Forgetting to scale.** The amplitude of a sinusoid is $2|X[k]|/N$. With a window, divide by the sum of the window instead of $N$.
+- **Not removing the mean.** A large constant value in bin 0 leaks into the low frequencies.
+- **Adding zeros and expecting a better resolution.**
+
+## Practice problems
+
+<details class="check">
+<summary>1. You record 4 seconds at 250 Hz. What are N, the distance between the bins and the highest frequency?</summary>
+
+$N = 1000$, the bins are $1/4 = 0.25$ Hz apart, and the highest frequency is 125 Hz.
+
+</details>
+
+<details class="check">
+<summary>2. In this recording, which bin contains 10 Hz?</summary>
+
+$k = 10/0.25 = 40$.
+
+</details>
+
+<details class="check">
+<summary>3. Two tones lie at 100 Hz and 100.2 Hz. How long must you record to separate them?</summary>
+
+At least about $1/0.2 = 5$ seconds, and longer if you use a window.
+
+</details>
+
+<details class="check">
+<summary>4. Calculate the DFT of [1, 0, 0, 0].</summary>
+
+Only $n = 0$ contributes, so $X[k] = 1$ for all $k$. An impulse contains all frequencies equally.
+
+</details>
+
+## Further reading
+
+- **Cooley and Tukey**, "An Algorithm for the Machine Calculation of Complex Fourier Series", *Mathematics of Computation*, 1965.
+- **Oppenheim and Schafer**, *Discrete-Time Signal Processing*, chapters on the DFT.
+
+Next lesson: [The z-transform](/topics/z-transform/).

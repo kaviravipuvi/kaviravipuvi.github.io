@@ -1,18 +1,22 @@
 ---
 title: "Cross-validation"
-ask: "Your test score was 0.91. What if you had split differently?"
-summary: "Give every row one turn in the test. Then you see how much was luck."
-date: 2026-12-23
+summary: "Estimate how well a model predicts new data by testing it on every part of the data in turn."
+notes: true
+date: 2026-12-24
 remember:
-  - "Each row is tested exactly once."
-  - "The split must copy how the model will be used."
-  - "Fit all preparation inside the training part only."
-example: "Five parts: train on four, test on the fifth, five times. The mean is your score, the spread is your doubt."
+  - "Split the data into $K$ folds. Train on $K - 1$ of them, test on the last one, and repeat until each fold was the test part once."
+  - "The average of the $K$ errors estimates the error on new data."
+  - "Do all preparation, such as scaling or choosing inputs, inside the training part only."
+example: "On the diabetes data, 5-fold cross-validation gives linear regression an error of 54.6, and the best nearest-neighbour model 56.0."
 questions:
   - q: "Why is choosing features before cross-validation a mistake?"
-    a: "The choice has already seen the test rows. With many columns, random ones that fit by luck get chosen, and the score looks good on pure noise."
+    a: "The choice has already seen the test rows. With many columns, random ones that fit by luck get chosen, and the score looks good even on pure noise."
   - q: "When would you not use k-fold?"
-    a: "With time series, with very large data where one hold-out is precise enough, or with expensive models. Use walk-forward or a single split."
+    a: "With time series, with very large data where one hold-out set is precise enough, or with expensive models. Use walk-forward validation or a single split."
+  - q: "What is leave-one-out cross-validation?"
+    a: "K-fold with K = n: each value is the test set once. It has little bias, but it needs n fits, and its results can vary more, because the training sets are almost identical."
+  - q: "What is nested cross-validation?"
+    a: "An inner loop chooses the hyperparameters, and an outer loop measures the error of the whole procedure. Without it, the score of the chosen model is slightly too optimistic."
 tough:
   - kind: Case
     q: "You have scans of **200 patients from 4 hospitals**, about 50 scans each. Random 5-fold gives **0.98**. In a fifth hospital it reaches **0.70**.\n\nWhat did the model learn? Which split would have warned you? What do you do now?"
@@ -23,102 +27,256 @@ tough:
     a: "Two shortcuts:\n1. **The patient.** With 50 scans each, almost every test scan has siblings in training. The model recognises the body.\n2. **The hospital.** If one hospital treats the severe cases, then its machine, its text labels and its contrast *predict the illness*.\n\n**Splits that warn you:** by patient removes the first. **Leave one hospital out** removes both, and is what the fifth hospital really is. It would have shown about 0.70.\n\n**Now:** crop the text and borders, use the same brightness scale, vary contrast in training. Balance ill and healthy within each hospital. Check with heat maps where the model looks. Collect a few cases from every new site to test before use.\n\n**What a strong candidate adds:** you have 4 hospitals, so the leave-one-out score rests on **four** numbers, not 10,000 scans. Report the worst one. And say openly that more hospitals would help much more than more scans."
 ---
 
-<Story fig="stats/folds">
+## Definition
 
-<Step do={{"k": 5, "kind": "shuffled"}}>
+<Definition>
 
-### Five rounds
+**K-fold cross-validation** divides the data into $K$ parts of about equal size, called **folds**. Each fold is used once as test data, while the model is trained on the others. The average of the $K$ test errors estimates the error on new data.
 
-Each row is gold exactly **once**. Five scores instead of one.
+</Definition>
 
-</Step>
+A model must be judged on data that it has not seen, as the lesson on [overfitting](/topics/overfitting/) shows. The simplest way is to set aside one test set. But then the result depends on which rows happen to be in it. For the diabetes data below, 300 different random splits gave errors between 45 and 63 for the same model. Cross-validation uses every row for testing once, so the result depends much less on luck.
 
-<Step do={{"k": 2, "kind": "shuffled"}}>
+## The formula
 
-### Two parts
+<Key>
 
-Fast, but each model sees only half the data, so the score is too low.
+$$
+CV_{(K)} = \frac{1}{K}\sum_{k=1}^{K} \text{Error}_k
+$$
 
-</Step>
+$$
+SE \approx \frac{s_K}{\sqrt{K}}
+$$
 
-<Step do={{"k": 5, "kind": "by group"}}>
+| Symbol | Meaning |
+|---|---|
+| $K$ | The number of folds, usually 5 or 10 |
+| $\text{Error}_k$ | The error on fold $k$, for a model trained on all the other folds |
+| $s_K$ | The standard deviation of the $K$ errors |
 
-### The same patient twice
+The standard error is only a rough guide, because the training sets overlap and the errors are not independent.
 
-Three rows per patient. If one patient is in both train and test, the model recognises the **person**, not the illness. Keep groups together.
+</Key>
 
-</Step>
+The figure uses real results: linear regression on 442 patients.
 
-<Step do={{"k": 5, "kind": "time series"}}>
+<FoldGrid />
 
-### Time only runs forwards
+### How many folds?
 
-Never train on tomorrow to predict yesterday.
+| $K$ | Advantage | Disadvantage |
+|---|---|---|
+| 5 or 10 | A good compromise, and fast | The model is trained on slightly less data |
+| $n$ (leave-one-out) | Uses almost all the data for training | $n$ fits, and the results can vary more |
 
-</Step>
+## Choosing a model
 
-<Step do={{"free": 1}}>
+Cross-validation is also the standard way to choose a **hyperparameter**, which is a setting that you fix before training. Examples are the number of neighbours or the strength of a penalty.
 
-### Your turn
+The figure shows [k-nearest neighbours](/topics/k-nearest-neighbours/) on the same patients. For $k = 1$, the training error is 0, because each patient is their own nearest neighbour. The cross-validation error shows the truth.
 
-For each of your datasets, which picture is the right one?
+<KnnValidation />
 
-</Step>
+A common choice is the **one-standard-error rule**: take the simplest model whose error is within one standard error of the best. After the choice, fit the model again on **all** the data.
 
-</Story>
+## Assumptions
 
-<Below>
+- **The rows are independent.** If a patient has several rows, all of them must be in the same fold (**grouped** cross-validation).
+- **The order does not matter.** For time series, never train on the future. Train on the past and test on the next period (**walk-forward** validation).
+- **The folds are similar.** For rare classes, keep the share of each class the same in every fold (**stratified** cross-validation).
+- **The data is shuffled first**, if the rows are sorted in some way.
 
-<Insight>
+## Solved example: cross-validation by hand
 
-The split is a **model of your future**. Ask: when this runs for real, what will be new? New customers: split by customer. New months: split by time. New hospitals: split by hospital. If the split is easier than reality, the score is a promise you cannot keep.
+**Problem.** Use 3-fold cross-validation to estimate the error of the simplest model, which always predicts the training mean. The data is $y$ = 2, 4 | 6, 8 | 10, 12, and the bars separate the folds.
 
-</Insight>
+<Solve>
 
-<Tools>
+<Do title="Round 1: test on 2 and 4">
 
-## The tools you need
+The training mean is $(6 + 8 + 10 + 12)/4 = 9$. The squared errors are 49 and 25, with a mean of 37.
 
-- **k-fold:** 5 or 10 parts. **Stratified:** keep the share of each class. **Leave-one-out:** $k = n$, slow.
-- **Nested:** an outer loop to judge, an inner one to tune. Otherwise tuning leaks into the score.
-- Everything that learns from data belongs **inside** the loop: scaling, filling gaps, choosing features, oversampling.
-- The five scores are related, since the training sets overlap. So $\text{sd}/\sqrt 5$ is too optimistic.
-- **Time:** leave a gap when labels look ahead ("cancels within 30 days").
+</Do>
 
-</Tools>
+<Do title="Round 2: test on 6 and 8">
 
-<Terms>
+The training mean is $(2 + 4 + 10 + 12)/4 = 7$. The squared errors are 1 and 1, with a mean of 1.
 
-<Note term="Fold">One of the parts.</Note>
-<Note term="Pipeline">Preparation and model bundled, so they are fitted together.</Note>
-<Note term="Hold-out set">Data kept back until the very end.</Note>
+</Do>
 
-</Terms>
+<Do title="Round 3: test on 10 and 12">
 
-</Below>
+The training mean is $(2 + 4 + 6 + 8)/4 = 5$. The squared errors are 25 and 49, with a mean of 37.
 
-<Recipe steps={["Ask what will be new when the model is used", "Split accordingly: by row, by group or by time", "Take one part away as the test", "Fit preparation and model on the rest, score on the test part", "?Has every part been the test? | No: go back to step 3", "Report the mean and the spread", "Fit the final model on all data"]}>
+</Do>
+
+<Do title="Average">
+
+$$
+CV_{(3)} = \frac{37 + 1 + 37}{3} = 25
+$$
+
+The training error on all six values is only 11.7. The folds were not shuffled here: the data is sorted, so the first and the last fold are very different from the rest. This makes the estimate too high.
+
+</Do>
+
+</Solve>
+
+## Real data: diabetes patients
+
+<Source>
+
+442 patients with diabetes: age, sex, body mass index, blood pressure and six blood values, with the progression of the disease after one year. From B. Efron, T. Hastie, I. Johnstone and R. Tibshirani, "Least Angle Regression", *Annals of Statistics*, 2004. Included with scikit-learn.
+
+</Source>
+
+The program below writes cross-validation by hand and compares linear regression with nearest neighbours. Linear regression wins with an error of 54.6.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Shuffle, and split into K folds">
+
+```python
+order = rng.permutation(n)
+folds = np.array_split(order, K)
+```
+
+</Line>
+
+<Line title="Hold out one fold and train on the others">
+
+```python
+test = folds[k]
+train = np.concatenate([folds[j] for j in range(K) if j != k])
+model = make_model().fit(X[train], y[train])
+```
+
+</Line>
+
+<Line title="Measure the error on the held-out fold">
+
+$$
+\text{Error}_k = \sqrt{\frac{1}{n_k}\sum_{i \in \text{fold } k} (y_i - \hat{y}_i)^2}
+$$
+
+```python
+mse = np.mean((y[test] - model.predict(X[test])) ** 2)
+errors.append(np.sqrt(mse))
+```
+
+</Line>
+
+<Line title="Average over the folds">
+
+$$
+CV = \frac{1}{K}\sum \text{Error}_k, \quad SE = \frac{s_K}{\sqrt{K}}
+$$
+
+```python
+return np.mean(errors), np.std(errors, ddof=1) / np.sqrt(K)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.feature_selection import SelectKBest
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_score
-from sklearn.pipeline import make_pipeline
+from sklearn.datasets import load_diabetes
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold, cross_val_score
+from sklearn.neighbors import KNeighborsRegressor
+
+# 442 patients with diabetes, 10 measurements, disease progression after one year
+X, y = load_diabetes(return_X_y=True)
+n = len(y)
+K = 5
 
 rng = np.random.default_rng(0)
-X, y = rng.normal(size=(100, 5000)), rng.integers(0, 2, 100)     # pure noise
+order = rng.permutation(n)
+folds = np.array_split(order, K)
 
-chosen = SelectKBest(k=20).fit_transform(X, y)                   # saw all the labels
-print("wrong order:", cross_val_score(LogisticRegression(), chosen, y, cv=5).mean().round(2))
+def cv_error(make_model):
+    errors = []
+    for k in range(K):
+        test = folds[k]
+        train = np.concatenate([folds[j] for j in range(K) if j != k])
+        model = make_model().fit(X[train], y[train])
+        mse = np.mean((y[test] - model.predict(X[test])) ** 2)
+        errors.append(np.sqrt(mse))
+    return np.mean(errors), np.std(errors, ddof=1) / np.sqrt(K)
 
-pipe = make_pipeline(SelectKBest(k=20), LogisticRegression())
-print("in the loop:", cross_val_score(pipe, X, y, cv=5).mean().round(2), "(the truth is 0.50)")
+print("fold sizes:", [len(f) for f in folds])
+mean, se = cv_error(LinearRegression)
+print(f"linear regression: {mean:.1f}, standard error {se:.1f}")
+for k in (1, 5, 20, 100):
+    mean, se = cv_error(lambda: KNeighborsRegressor(k))
+    print(f"{k:>3} nearest neighbours: {mean:.1f}, standard error {se:.1f}")
+
+# The error on the training data is far too optimistic
+one = KNeighborsRegressor(1).fit(X, y)
+print(f"1 neighbour, error on its own training data: {np.sqrt(np.mean((y - one.predict(X)) ** 2)):.1f}")
+
+# The same with scikit-learn
+split = KFold(5, shuffle=True, random_state=0)
+score = cross_val_score(LinearRegression(), X, y, cv=split, scoring="neg_root_mean_squared_error")
+print(f"scikit-learn: {-score.mean():.1f}")
 ```
 
 ```text
-wrong order: 0.85
-in the loop: 0.48 (the truth is 0.50)
+fold sizes: [89, 89, 88, 88, 88]
+linear regression: 54.6, standard error 0.7
+  1 nearest neighbours: 77.7, standard error 2.6
+  5 nearest neighbours: 59.2, standard error 1.2
+ 20 nearest neighbours: 56.8, standard error 0.9
+100 nearest neighbours: 60.1, standard error 1.0
+1 neighbour, error on its own training data: 0.0
+scikit-learn: 54.5
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Scaling or choosing inputs before the split.** The test rows then influence the training. In scikit-learn, put all steps into a `Pipeline`.
+- **Splitting rows of the same person across folds.** The model recognises the person instead of learning the pattern.
+- **Shuffling a time series.** The model sees the future, and the score is far too good.
+- **Reporting the best of many cross-validation scores as the final error.** The best score is partly luck. Use a separate test set or nested cross-validation.
+
+## Practice problems
+
+<details class="check">
+<summary>1. You compare 6 settings of a model with 10-fold cross-validation. How many times is the model trained, including the final fit?</summary>
+
+$6 \times 10 = 60$ times, plus the final fit on all the data: 61.
+
+</details>
+
+<details class="check">
+<summary>2. In 10-fold cross-validation with 442 patients, how many patients are in the training part?</summary>
+
+Each test fold has 44 or 45 patients, so the training part has 398 or 397.
+
+</details>
+
+<details class="check">
+<summary>3. You predict tomorrow's electricity demand from four years of data. How do you validate?</summary>
+
+Walk forward: train on years 1 and 2, and test on the first months of year 3. Then extend the training data and test on the next months, and so on.
+
+</details>
+
+<details class="check">
+<summary>4. A dataset has 1,000 rows from 50 patients, and 2% of the rows are positive. Which kind of cross-validation fits?</summary>
+
+Grouped by patient, and stratified as well as possible, so that every fold contains positive cases. Scikit-learn offers `StratifiedGroupKFold`.
+
+</details>
+
+## Further reading
+
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter 5.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter 7. Section 7.10 explains the wrong and the right way to do cross-validation.

@@ -1,0 +1,37 @@
+---
+// Fourier series: build a periodic signal from its harmonics, with the line spectrum next to it.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="harmonicsum" title="Build a periodic signal from sinusoids">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">Square</button>
+    <button class="btn plain" type="button" data-i="1">Sawtooth</button>
+    <button class="btn plain" type="button" data-i="2">Triangle</button>
+    <Slide k="K" label="Highest harmonic K" min={1} max={49} value={5} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The signal and the sum of its first harmonics"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="The amplitude of each harmonic"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, seg, dot, C } from '../../lib/fig.js';
+  figure('harmonicsum', (el, $) => {
+    legend(el, [['Signal', C.grey, 'line'], ['Sum of the harmonics up to K', C.main, 'line'], ['Highest harmonic used', C.gold, 'line']]);
+    const P = Math.PI, W = [{ f: (u) => (u % 1 < 0.5 ? 1 : -1), b: (k) => (k % 2 ? 4 / (P * k) : 0), n: 'The square wave has only odd harmonics, with amplitudes 4/(πk)' }, { f: (u) => 1 - 2 * (u % 1), b: (k) => 2 / (P * k), n: 'The sawtooth has all harmonics, with amplitudes 2/(πk)' }, { f: (u) => { const q = u % 1; return q < 0.25 ? 4 * q : q < 0.75 ? 2 - 4 * q : 4 * q - 4; }, b: (k) => (k % 2 ? ((k % 4 === 1 ? 1 : -1) * 8) / (P * P * k * k) : 0), n: 'The triangle wave is smooth without jumps, so its harmonics fall much faster, with 1/k²' }];
+    let i = 0; const [v] = controls(el, () => draw());
+    function draw() {
+      const w = W[i], a = chart({ w: 400, h: 330, x: [0, 2], y: [-1.4, 1.4], xl: 'Time (periods)', yl: 'x(t)', xt: [0, 0.5, 1, 1.5, 2], yt: [-1, 0, 1], l: 36, fy: (q) => String(q).replace('-', '−') }), t = Array.from({ length: 801 }, (_, j) => j / 400), ks = Array.from({ length: v.K }, (_, k) => k + 1);
+      let last = v.K; while (last > 1 && !w.b(last)) last--; const S = (u) => ks.reduce((s, k) => s + w.b(k) * Math.sin(2 * P * k * u), 0);
+      $('[data-a]').innerHTML = a.base + trace(t.map((u) => [a.X(u), a.Y(w.f(Math.min(u, 1.99999)))]), C.grey, 2.5) + trace(t.map((u) => [a.X(u), a.Y(w.b(last) * Math.sin(2 * P * last * u))]), C.gold, 1.5) + trace(t.map((u) => [a.X(u), a.Y(S(u))]), C.main, 3);
+      const b = chart({ w: 400, h: 330, x: [0, 25], y: [0, 1.4], xl: 'Harmonic k', yl: 'Amplitude', xt: [1, 5, 9, 13, 17, 21, 25], yt: [0, 0.5, 1], l: 36 });
+      $('[data-b]').innerHTML = b.base + Array.from({ length: 25 }, (_, k) => k + 1).filter((k) => w.b(k)).map((k) => { const h = Math.abs(w.b(k)), col = k === last ? C.gold : k <= v.K ? C.main : C.pale; return seg(b.X(k), b.Y(0), b.X(k), b.Y(h), col, 3.5) + dot(b.X(k), b.Y(h), 4.5, col); }).join('');
+      let e = 0; for (let j = 0; j < 1000; j++) { const u = (j + 0.5) / 1000; e += (w.f(u) - S(u)) ** 2 / 1000; }
+      $('[data-says]').textContent = `${w.n}. With harmonics up to ${v.K}, the mean squared error is ${e.toFixed(4)}.` + (i < 2 && v.K > 8 ? ' The sum still overshoots at each jump. This is the Gibbs phenomenon.' : '');
+      el.querySelectorAll('[data-i]').forEach((q) => q.classList.toggle('plain', +q.dataset.i !== i));
+    }
+    el.querySelectorAll('[data-i]').forEach((q) => q.addEventListener('click', () => { i = +q.dataset.i; draw(); }));
+    draw();
+  });
+</script>

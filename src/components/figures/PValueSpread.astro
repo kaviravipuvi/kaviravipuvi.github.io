@@ -1,0 +1,27 @@
+---
+// The p-values of 2,000 repeated experiments, with or without a real effect.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="pvaluespread" title="Repeat the experiment 2,000 times" alt="Histogram of the p-values of repeated experiments">
+  <Fragment slot="controls">
+    <Slide k="m" label="True mean" min={50} max={51.5} step={0.1} value={50} dp={1} />
+    <button class="btn" type="button" data-go>Repeat</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, C } from '../../lib/fig.js';
+  import { normCdf, randn } from '../../lib/dist.js';
+  figure('pvaluespread', (el, $) => {
+    legend(el, [['p below 0.05: H₀ is rejected', C.red, 'box'], ['p of 0.05 or more', C.main, 'box'], ['Expected if H₀ is true', C.ink, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const h = Array(20).fill(0); for (let i = 0; i < 2000; i++) h[Math.min(19, Math.floor(40 * normCdf(-Math.abs((v.m - 50) / 0.4 + randn()))))]++;
+      const top = Math.max(200, Math.ceil((Math.max(...h) * 1.1) / 200) * 200), c = chart({ x: [0, 1], y: [0, top], xl: 'p-value', yl: 'Number of experiments', xt: [0, 0.2, 0.4, 0.6, 0.8, 1], yt: [0, top / 2, top] });
+      $('[data-main]').innerHTML = c.base + h.map((q, i) => rect(c.X(i / 20) + 1, c.Y(q), c.X(0.05) - c.X(0) - 2, c.Y(0) - c.Y(q), i ? C.main : C.red)).join('') + seg(c.X(0), c.Y(100), c.X(1), c.Y(100), C.ink, 2, 'stroke-dasharray="7 5"');
+      const s = ((h[0] / 2000) * 100).toFixed(1);
+      $('[data-says]').textContent = v.m === 50 ? `H₀ is true: the mean is 50. Every p-value is equally likely, and ${s}% of the experiments reject H₀ by mistake. This is the type I error.` : `H₀ is false: the true mean is ${v.m.toFixed(1)}. Now small p-values are common, and ${s}% of the experiments reject H₀. This share is the power of the test.`;
+    }
+    $('[data-go]').addEventListener('click', draw); draw();
+  });
+</script>

@@ -1,0 +1,46 @@
+---
+// The central limit theorem: a population on the left, the means of many samples on the right.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="samplingdistribution" title="From a population to the distribution of the sample mean">
+  <Fragment slot="controls">
+    <label>Population <select data-k="pop"><option value="skew">Skewed (waiting times)</option><option value="uni">Flat (uniform)</option><option value="two">Two groups</option><option value="norm">Normal</option></select></label>
+    <Slide k="n" label="Sample size n" min={1} max={60} value={5} />
+    <button class="btn" type="button" data-n="1">Take one sample</button>
+    <button class="btn" type="button" data-n="5000">Take 5,000 samples</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The population, with the latest sample and its mean"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Histogram of the sample means with the normal curve"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, plot, C } from '../../lib/fig.js';
+  import { normPdf, randn, area } from '../../lib/dist.js';
+  figure('samplingdistribution', (el, $) => {
+    const P = {
+      skew: { m: 2, s: 2, f: (x) => (x < 0 ? 0 : Math.exp(-x / 2) / 2), d: () => -2 * Math.log(1 - Math.random()), t: 0.55 },
+      uni: { m: 4, s: 8 / Math.sqrt(12), f: (x) => (x < 0 || x > 8 ? 0 : 1 / 8), d: () => 8 * Math.random(), t: 0.2 },
+      two: { m: 4, s: Math.sqrt(6.25 + 0.25), f: (x) => (normPdf(x, 1.5, 0.5) + normPdf(x, 6.5, 0.5)) / 2, d: () => (Math.random() < 0.5 ? 1.5 : 6.5) + 0.5 * randn(), t: 0.48 },
+      norm: { m: 4, s: 1.2, f: (x) => normPdf(x, 4, 1.2), d: () => 4 + 1.2 * randn(), t: 0.4 },
+    };
+    legend(el, [['Population', C.main, 'box'], ['Latest sample', C.ink], ['Sample mean', C.gold, 'box'], ['Normal curve with sd σ/√n', C.ink, 'line']]);
+    let means = [], last = [];
+    const [v] = controls(el, () => { means = []; last = []; draw(); });
+    function draw() {
+      const p = P[v.pop], se = p.s / Math.sqrt(v.n), a = chart({ w: 400, h: 330, x: [0, 8], y: [0, p.t], xl: 'Single value x', yl: 'Population', xt: [0, 2, 4, 6, 8], l: 20 });
+      const mean = means.at(-1);
+      $('[data-a]').innerHTML = a.base + area(a, p.f, 0, 8, C.main, 0.35) + plot(a, p.f, 0, 8, C.main, 3) + last.filter((x) => x >= 0 && x <= 8).map((x) => dot(a.X(x), a.Y(0) - 8, 4.5, C.ink, 'opacity=".6"')).join('') + (last.length ? seg(a.X(Math.min(8, mean)), a.Y(0), a.X(Math.min(8, mean)), a.Y(p.t * 0.9), C.gold, 4) : '');
+      const lo = Math.max(0, p.m - 4.5 * se), hi = Math.min(8, p.m + 4.5 * se), n = 36, w = (hi - lo) / n, h = Array(n).fill(0); means.forEach((q) => { const i = Math.floor((q - lo) / w); if (i >= 0 && i < n) h[i]++; });
+      const N = means.length, few = N < 60, dens = h.map((q) => q / Math.max(1, N) / w), top = few ? 6 : Math.max(...dens, normPdf(0, 0, se)) * 1.15, st = hi - lo > 5 ? 2 : hi - lo > 2.4 ? 1 : 0.5;
+      const xt = []; for (let q = Math.ceil(lo / st) * st; q <= hi + 1e-9; q += st) xt.push(+q.toFixed(1));
+      const b = chart({ w: 400, h: 330, x: [lo, hi], y: [0, top], xl: 'Mean of a sample', yl: `${N.toLocaleString('en-US')} sample ${N === 1 ? 'mean' : 'means'}`, xt, l: 20 });
+      $('[data-b]').innerHTML = b.base + h.map((q, i) => { const y = Math.min(top, few ? q : dens[i]); return y ? rect(b.X(lo + i * w) + 0.5, b.Y(y), b.X(lo + w) - b.X(lo) - 1, b.Y(0) - b.Y(y), C.gold) : ''; }).join('') + (few ? '' : plot(b, (x) => normPdf(x, p.m, se), lo, hi, C.ink, 3));
+      const m = means.reduce((x, y) => x + y, 0) / (N || 1), sd = Math.sqrt(means.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(1, N - 1));
+      $('[data-says]').textContent = !N ? 'Take one sample a few times and watch where its mean lands. Then take 5,000.' : few ? `The latest sample of ${v.n} has the mean ${mean.toFixed(2)}. The population mean is ${p.m.toFixed(2)}.` : `The sample means have an average of ${m.toFixed(2)} and a standard deviation of ${sd.toFixed(3)}. Theory: μ = ${p.m.toFixed(2)} and σ/√n = ${p.s.toFixed(2)}/√${v.n} = ${se.toFixed(3)}.`;
+    }
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.n; for (let i = 0; i < k; i++) { last = Array.from({ length: v.n }, P[v.pop].d); means.push(last.reduce((x, y) => x + y) / v.n); } draw(); }));
+    draw();
+  });
+</script>

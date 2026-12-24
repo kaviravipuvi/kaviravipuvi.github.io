@@ -1,18 +1,22 @@
 ---
 title: "Activation functions"
-ask: "Why bend the signal at all?"
-summary: "Without a bend, a hundred layers can do no more than one."
-date: 2026-12-23
+summary: "Compare sigmoid, tanh, ReLU and its relatives, and see how their slopes decide whether a network can learn."
+notes: true
+date: 2026-12-24
 remember:
-  - "Without nonlinearity, all layers collapse into one."
-  - "Sigmoids saturate and gradients vanish. ReLU passes them on."
-  - "Use softmax or sigmoid only at the output."
-example: "The steepest slope of a sigmoid is 0.25. After ten layers, one millionth of the gradient is left."
+  - "An activation function makes a network nonlinear. Its slope decides how much gradient passes back."
+  - "Sigmoid: slope $a(1-a)$, at most 0.25. Tanh: slope $1 - a^2$, at most 1. ReLU: slope 0 or 1."
+  - "Use ReLU or GELU in hidden layers. Use sigmoid or softmax only at the output."
+example: "After 10 sigmoid layers, at most 0.25¹⁰, or one millionth, of the gradient is left."
 questions:
   - q: "Why is ReLU better than sigmoid in hidden layers?"
-    a: "Its slope is 1 for positive inputs, so gradients do not shrink layer by layer. It is also cheap and gives sparse activity."
+    a: "Its slope is 1 for positive inputs, so gradients do not shrink layer by layer. It is also cheap to calculate and gives sparse activity."
   - q: "What do you do about dying ReLUs?"
     a: "Lower the learning rate, start the weights properly (He), normalise, or use Leaky ReLU or GELU."
+  - q: "When do you use sigmoid and when softmax at the output?"
+    a: "Sigmoid for one yes-or-no question, or for several independent ones. Softmax when exactly one of several classes is correct, because its outputs add up to 1."
+  - q: "What does it mean that a unit is saturated?"
+    a: "Its input is so large or so negative that the activation is almost flat there. The slope is close to zero, and the weights of the unit hardly change."
 tough:
   - kind: Maths
     q: "How many straight pieces can a ReLU network with **one input** and one hidden layer of $n$ neurons have? And one with $L$ layers of 2 neurons each, built cleverly?\n\nWhat does that say about depth?"
@@ -23,109 +27,285 @@ tough:
     a: "**One layer:** each neuron adds one bend, so at most $n + 1$ pieces.\n\n**Deep:** the tent $t(x) = 2\\,\\mathrm{ReLU}(x) - 4\\,\\mathrm{ReLU}(x - \\frac12)$ needs 2 neurons and has 2 pieces. Applied to itself, it has 4 teeth halves, then 8: after $L$ layers $2^L$ pieces.\n\nSo 20 layers with 40 neurons make a **million** pieces. One layer would need a million neurons.\n\n**What a strong candidate adds:** this shows what depth *can* do, not what training finds. Random or trained networks have far fewer pieces than the maximum. Depth helps in practice because real things are built in stages: edges, parts, objects."
 ---
 
-<Story fig="deep/bend">
+## Definition
 
-<Step do={{"a": "sigmoid", "z": 0, "n": 1}}>
+<Definition>
 
-### A soft switch
+An **activation function** $g$ is a nonlinear function that is applied to the weighted sum $z$ of a unit: $a = g(z)$.
 
-The **sigmoid** squeezes any number into 0 to 1. The gold curve is its slope, at most 0.25.
+</Definition>
 
-</Step>
+It has two jobs. In the forward pass, it makes the network nonlinear. Without it, any number of layers would be equal to one [linear layer](/topics/neural-networks/). In the backward pass, its **slope** $g'(z)$ multiplies the gradient. If the slope is close to zero, the weights before it hardly learn.
 
-<Step do={{"a": "sigmoid", "z": 0, "n": 10}}>
+## The common functions
 
-### Ten layers later
+<Key>
 
-Every layer multiplies the gradient by at most 0.25. After ten, nothing is left. The first layers **stop learning**.
+| Name | $g(z)$ | Slope $g'(z)$ | Output range |
+|---|---|---|---|
+| Sigmoid | $\dfrac{1}{1 + e^{-z}}$ | $a(1 - a)$ | 0 to 1 |
+| Tanh | $\dfrac{e^z - e^{-z}}{e^z + e^{-z}}$ | $1 - a^2$ | −1 to 1 |
+| ReLU | $\max(0, z)$ | 1 if $z > 0$, else 0 | 0 to ∞ |
+| Leaky ReLU | $\max(0.01z, z)$ | 1 if $z > 0$, else 0.01 | −∞ to ∞ |
+| GELU | $z\,\Phi(z)$ | $\Phi(z) + z\varphi(z)$ | about −0.17 to ∞ |
 
-</Step>
+$a = g(z)$ is the output of the unit. $\Phi$ and $\varphi$ are the distribution function and the density of the standard [normal distribution](/topics/normal-distribution/).
 
-<Step do={{"a": "ReLU", "z": 2, "n": 20}}>
+</Key>
 
-### A hard bend
+Choose a function in the figure and move $z$. The left side shows the function with its tangent, and the right side shows the slope of this tangent.
 
-**ReLU**: zero below, straight above. Its slope is 1, so the gradient passes through untouched. This helped make deep networks possible.
+<ActivationCurves />
 
-</Step>
+At $z = 0$, ReLU has a corner and no slope in the strict sense. Programs simply use 0 there.
 
-<Step do={{"a": "ReLU", "z": -2, "n": 1}}>
+## Vanishing gradients
 
-### But it can die
+In [backpropagation](/topics/backpropagation/), the gradient is multiplied by one slope for every layer it passes. The slope of the sigmoid is at most 0.25. So after $L$ layers, at most $0.25^L$ of the gradient is left, apart from the effect of the weights.
 
-Below zero the slope is 0. A neuron stuck there never recovers.
+<GradientLayers />
 
-</Step>
+This is the **vanishing gradient problem**. It is the main reason why deep networks with sigmoid units were hard to train. For active ReLU units the slope is exactly 1, so this cause of shrinking disappears.
 
-<Step do={{"a": "GELU", "z": 1, "n": 6, "free": 1}}>
+## Dead ReLU units
 
-### Your turn
+ReLU has its own weakness. If a unit gets a negative $z$ for every training example, its output and its slope are always 0. It then receives no gradient and cannot recover. Such a unit is called **dead**. A learning rate that is too large is the usual cause. Leaky ReLU and GELU keep a small slope for negative inputs.
 
-**GELU** is a smooth ReLU. Transformers use it, or its cousin SiLU.
+## Softmax for several classes
 
-</Step>
+At the output, softmax turns the scores $z_1, \dots, z_K$ of $K$ classes into probabilities:
 
-</Story>
+<Key>
 
-<Below>
+$$
+p_k = \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}
+$$
 
-<Insight>
+All $p_k$ are positive and add up to 1. For two classes, softmax is the same as a sigmoid of the difference $z_1 - z_2$.
 
-Two straight lines in a row are still **one straight line**: $W_2(W_1x) = (W_2W_1)x$. The bend between them is where all the power comes from. With enough bends, you can copy any continuous curve, like folding a stiff ruler into a circle.
+</Key>
 
-</Insight>
+## Which one to use
 
-<Tools>
+| Place | Choice |
+|---|---|
+| Hidden layers | ReLU as a first choice. GELU is common in transformers |
+| Output, regression | None |
+| Output, yes or no | Sigmoid |
+| Output, one of several classes | Softmax |
+| Gates in recurrent networks | Sigmoid and tanh |
 
-## The tools you need
+## Assumptions
 
-| Function | Formula | Use |
-|---|---|---|
-| Sigmoid | $\frac{1}{1 + e^{-z}}$ | Output for yes/no, gates |
-| Tanh | $\frac{e^z - e^{-z}}{e^z + e^{-z}}$ | Inside LSTMs |
-| ReLU | $\max(0, z)$ | Safe default, CNNs |
-| Leaky ReLU | $\max(0.01z, z)$ | When neurons die |
-| GELU, SiLU | $z\,\Phi(z)$, $\;z\,\sigma(z)$ | Transformers |
-| Softmax | $e^{z_i}/\sum_j e^{z_j}$ | Output for several classes |
+- **The inputs $z$ must have a reasonable size.** This depends on the starting weights. Use variance $2/n$ for ReLU (He initialisation) and about $1/n$ for tanh (Xavier or Glorot initialisation), where $n$ is the number of inputs of the unit. See [initialisation and normalisation](/topics/normalisation/).
+- **The estimate $0.25^L$ ignores the weights.** Large weights can make up for small slopes, but they also push the units into saturation.
 
-- **Universal approximation:** one hidden layer is enough in theory. Depth needs far fewer neurons.
-- **SwiGLU:** one half of the layer decides how much of the other half passes. Common in language models.
+## Solved example: slopes by hand
 
-</Tools>
+**Problem.** For $z = 2$, calculate the output and the slope of sigmoid, tanh and ReLU. Then find the best case for the gradient after 5 sigmoid layers.
 
-<Terms>
+<Solve>
 
-<Note term="Saturation">The flat part, where the slope is nearly zero.</Note>
-<Note term="Dead neuron">A ReLU that is always below zero.</Note>
-<Note term="Logit">The number before softmax or sigmoid.</Note>
+<Do title="Sigmoid">
 
-</Terms>
+$$
+a = \frac{1}{1 + e^{-2}} = 0.881, \qquad a(1 - a) = 0.105
+$$
 
-</Below>
+</Do>
 
-<Recipe steps={["What kind of layer is it?", "?Output layer? | No: ReLU, or GELU in a transformer", "?Yes or no? | Yes: sigmoid", "?One of many classes? | Yes: softmax", "A number: no activation at all"]}>
+<Do title="Tanh">
+
+$$
+a = \tanh(2) = 0.964, \qquad 1 - a^2 = 0.071
+$$
+
+</Do>
+
+<Do title="ReLU">
+
+$a = 2$, and the slope is 1.
+
+</Do>
+
+<Do title="Five sigmoid layers">
+
+The slope is largest at $z = 0$, where it is 0.25. So at best
+
+$$
+0.25^5 = 0.00098
+$$
+
+of the gradient is left, about one thousandth.
+
+</Do>
+
+</Solve>
+
+### Where the slope of the sigmoid comes from
+
+With $a = (1 + e^{-z})^{-1}$, the chain rule gives
+
+$$
+\frac{da}{dz} = \frac{e^{-z}}{(1 + e^{-z})^2} = \frac{1}{1 + e^{-z}} \cdot \frac{e^{-z}}{1 + e^{-z}} = a(1 - a)
+$$
+
+This is convenient, because the forward pass has already calculated $a$.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="The functions">
+
+```python
+return 1 / (1 + np.exp(-z))
+```
+
+```python
+return np.maximum(0, z)
+```
+
+</Line>
+
+<Line title="Their slopes">
+
+$$
+a(1 - a), \quad 1 - a^2, \quad 1 \text{ if } z > 0
+$$
+
+```python
+"sigmoid": sigmoid(z) * (1 - sigmoid(z)),
+"tanh": 1 - np.tanh(z) ** 2,
+"ReLU": (z > 0).astype(float),
+```
+
+</Line>
+
+<Line title="Softmax">
+
+Subtract the largest score first. This does not change the result, but it prevents numbers that are too large for the computer.
+
+```python
+e = np.exp(scores - scores.max())
+```
+
+</Line>
+
+<Line title="Send a gradient back through the layers">
+
+Multiply by the slope of the activation, and then by the transposed weight matrix.
+
+$$
+\mathbf{g} \leftarrow W^T(\mathbf{g} \odot g'(\mathbf{z}))
+$$
+
+```python
+g = W.T @ (g * d)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(0)
-acts = {"sigmoid": (lambda z: 1 / (1 + np.exp(-z)), lambda z, a: a * (1 - a)),
-        "tanh":    (np.tanh, lambda z, a: 1 - a**2),
-        "ReLU":    (lambda z: np.maximum(z, 0), lambda z, a: (z > 0) * 1.0)}
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
 
-for name, (f, d) in acts.items():
-    x, grads = rng.normal(size=(500, 100)), []
-    for layer in range(20):
-        gain = 2 if name == "ReLU" else 1
-        z = x @ rng.normal(0, np.sqrt(gain / 100), (100, 100)); x = f(z)
-        grads.append(np.sqrt(gain * (d(z, x) ** 2).mean()))
-    print(f"{name:7}: gradient left after 20 layers {np.prod(grads):.1e}")
+def relu(z):
+    return np.maximum(0, z)
+
+z = np.array([-2.0, 0.0, 2.0])
+slopes = {
+    "sigmoid": sigmoid(z) * (1 - sigmoid(z)),
+    "tanh": 1 - np.tanh(z) ** 2,
+    "ReLU": (z > 0).astype(float),
+}
+print("sigmoid:", sigmoid(z).round(3), "| tanh:", np.tanh(z).round(3), "| ReLU:", relu(z))
+for name, s in slopes.items():
+    print(f"slope of {name}:", s.round(3))
+
+# Softmax turns scores into probabilities
+scores = np.array([2.0, 1.0, 0.1])
+e = np.exp(scores - scores.max())
+print("softmax:", (e / e.sum()).round(3))
+
+# How much gradient arrives at the first of 10 layers with 100 units?
+def first_gradient(kind, layers=10, n=100):
+    rng = np.random.default_rng(0)
+    scale = {"sigmoid": 1, "tanh": 1, "ReLU": 2}[kind]
+    a, saved = rng.normal(size=n), []
+    for layer in range(layers):
+        W = rng.normal(0, np.sqrt(scale / n), size=(n, n))
+        z = W @ a
+        a = {"sigmoid": sigmoid, "tanh": np.tanh, "ReLU": relu}[kind](z)
+        d = {"sigmoid": a * (1 - a), "tanh": 1 - a ** 2, "ReLU": (z > 0) * 1.0}[kind]
+        saved.append((W, d))
+    g = np.ones(n)
+    start = np.linalg.norm(g)
+    for W, d in reversed(saved):
+        g = W.T @ (g * d)
+    return np.linalg.norm(g) / start
+
+for kind in ("sigmoid", "tanh", "ReLU"):
+    print(f"{kind}: {first_gradient(kind):.1e} of the gradient is left")
 ```
 
 ```text
-sigmoid: gradient left after 20 layers 2.6e-13
-tanh   : gradient left after 20 layers 2.0e-01
-ReLU   : gradient left after 20 layers 1.3e+00
+sigmoid: [0.119 0.5   0.881] | tanh: [-0.964  0.     0.964] | ReLU: [0. 0. 2.]
+slope of sigmoid: [0.105 0.25  0.105]
+slope of tanh: [0.071 1.    0.071]
+slope of ReLU: [0. 0. 1.]
+softmax: [0.659 0.242 0.099]
+sigmoid: 3.7e-07 of the gradient is left
+tanh: 2.3e-01 of the gradient is left
+ReLU: 3.3e+00 of the gradient is left
 ```
 
-</Recipe>
+After 10 layers with random weights, less than one millionth of the gradient reaches the first sigmoid layer. With ReLU and He initialisation, the gradient keeps its order of magnitude.
+
+## Common mistakes
+
+- **Using sigmoid in the hidden layers of a deep network.** The first layers then learn extremely slowly.
+- **Applying softmax twice.** Many libraries, such as PyTorch with `CrossEntropyLoss`, expect the raw scores and apply softmax themselves.
+- **Using ReLU at the output for regression.** The network can then never predict a negative value.
+- **Using softmax when several labels can be true at the same time.** Use one sigmoid per label.
+
+## Practice problems
+
+<details class="check">
+<summary>1. At which input is the slope of the sigmoid largest, and what is it?</summary>
+
+$a(1 - a)$ is largest for $a = 0.5$, which means $z = 0$. The slope there is 0.25.
+
+</details>
+
+<details class="check">
+<summary>2. Calculate the softmax of the scores (1, 1, 1) and of (2, 0).</summary>
+
+Equal scores give $(1/3, 1/3, 1/3)$. For $(2, 0)$: $e^2/(e^2 + 1) = 0.881$ and $0.119$. This is the sigmoid of 2, as expected for two classes.
+
+</details>
+
+<details class="check">
+<summary>3. Show that tanh(z) = 2σ(2z) − 1.</summary>
+
+$$
+\frac{2}{1 + e^{-2z}} - 1 = \frac{1 - e^{-2z}}{1 + e^{-2z}} = \frac{e^z - e^{-z}}{e^z + e^{-z}} = \tanh(z)
+$$
+
+So tanh is a sigmoid that is stretched and moved to be centred on 0.
+
+</details>
+
+## Further reading
+
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapter 6. Free online.
+- **Glorot and Bengio**, "Understanding the Difficulty of Training Deep Feedforward Neural Networks", 2010.
+- **Nair and Hinton**, "Rectified Linear Units Improve Restricted Boltzmann Machines", 2010.
+
+Next lesson: [Backpropagation](/topics/backpropagation/).

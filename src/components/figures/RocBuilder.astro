@@ -1,0 +1,46 @@
+---
+// The ROC curve of one measurement, with a point for the chosen threshold. Data: Wisconsin breast cancer.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="rocbuilder" title="Every threshold is a point on the ROC curve">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">Radius</button>
+    <button class="btn plain" type="button" data-i="1">Texture</button>
+    <button class="btn plain" type="button" data-i="2">Smoothness</button>
+    <Slide k="q" label="Share flagged" min={0} max={100} value={30} unit="%" />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Distributions of the measurement for both groups, with the threshold"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="ROC curves"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, trace, C } from '../../lib/fig.js';
+  import { area } from '../../lib/dist.js';
+  import data from '../../data/breast.json';
+  figure('rocbuilder', (el, $) => {
+    const N = ['mean radius', 'mean texture', 'mean smoothness'], P = 212, Q = 357, tick = [0, 0.25, 0.5, 0.75, 1]; let i = 0;
+    legend(el, [['Benign', C.blue, 'box'], ['Malignant', C.red, 'box'], ['ROC curve', C.main, 'line'], ['Guessing', C.grey, 'dash']]);
+    const M = [0, 1, 2].map((k) => {
+      const s = [...data].sort((a, b) => b[k] - a[k]), pts = [[0, 0]]; let tp = 0, fp = 0, auc = 0;
+      for (let j = 0; j < s.length; ) { const v = s[j][k], f0 = fp, t0 = tp; while (j < s.length && s[j][k] === v) { s[j][3] ? tp++ : fp++; j++; } auc += ((fp - f0) / Q) * ((tp + t0) / 2 / P); pts.push([fp / Q, tp / P]); }
+      const all = s.map((d) => d[k]), lo = Math.min(...all), hi = Math.max(...all), w = (hi - lo) / 22;
+      const kde = (c) => { const x = data.filter((d) => d[3] === c).map((d) => d[k]); return (u) => x.reduce((a, q) => a + Math.exp(-(((u - q) / w) ** 2) / 2), 0) / (x.length * w * 2.5066); };
+      const fs = [0, 1].map((c) => { const g = kde(c), y = Array.from({ length: 91 }, (_, j) => g(lo + ((hi - lo) * j) / 90)); return (u) => y[Math.max(0, Math.min(90, Math.round(((u - lo) / (hi - lo)) * 90)))]; });
+      return { s, pts, auc, lo, hi, fs, top: Math.max(...Array.from({ length: 91 }, (_, j) => Math.max(fs[0](lo + ((hi - lo) * j) / 90), fs[1](lo + ((hi - lo) * j) / 90)))) * 1.1 };
+    });
+    const b = chart({ w: 400, h: 330, x: [0, 1], y: [0, 1], xl: 'False positive rate', yl: 'True positive rate', xt: tick, yt: tick, l: 44 });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const m = M[i], n = Math.round((v.q / 100) * 569), t = n ? m.s[n - 1][i] : m.hi * 1.001, fl = data.filter((d) => d[i] >= t), tp = fl.filter((d) => d[3]).length, fp = fl.length - tp;
+      const a = chart({ w: 400, h: 330, x: [m.lo, m.hi], y: [0, m.top], xl: N[i][0].toUpperCase() + N[i].slice(1), yl: 'Density', xt: [0, 1, 2, 3].map((q) => m.lo + ((m.hi - m.lo) * (q + 0.5)) / 4), fx: (q) => (i === 2 ? q.toFixed(2) : q.toFixed(0)), l: 22 }), T = Math.min(t, m.hi);
+      $('[data-a]').innerHTML = a.base + area(a, m.fs[0], m.lo, m.hi, C.blue, 0.4) + area(a, m.fs[1], m.lo, m.hi, C.red, 0.4) + seg(a.X(T), a.Y(0), a.X(T), 34, C.ink, 3);
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(0), b.X(1), b.Y(1), C.grey, 2, 'stroke-dasharray="6 5"') + `<path d="M${b.X(0)} ${b.Y(0)}${m.pts.map(([x, y]) => `L${b.X(x).toFixed(1)} ${b.Y(y).toFixed(1)}`).join('')}L${b.X(1)} ${b.Y(0)}Z" fill="${C.main}" opacity=".13"/>` + trace(m.pts.map(([x, y]) => [b.X(x), b.Y(y)]), C.main, 3.5) + dot(b.X(fp / Q), b.Y(tp / P), 8, C.ink);
+      $('[data-says]').textContent = `Flag every tumour with a ${N[i]} of ${i === 2 ? T.toFixed(3) : T.toFixed(1)} or more. True positive rate ${(tp / P).toFixed(2)}, false positive rate ${(fp / Q).toFixed(2)}. The shaded area is the AUC: ${m.auc.toFixed(3)}.`;
+      el.querySelectorAll('[data-i]').forEach((q) => q.classList.toggle('plain', +q.dataset.i !== i));
+    }
+    el.querySelectorAll('[data-i]').forEach((q) => q.addEventListener('click', () => { i = +q.dataset.i; draw(); }));
+    draw();
+  });
+</script>

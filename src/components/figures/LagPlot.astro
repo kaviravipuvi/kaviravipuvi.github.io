@@ -1,0 +1,28 @@
+---
+// Autocorrelation of the sunspot numbers: the series against itself k years earlier, and the autocorrelation function.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="lagplot" title="Sunspots: compare each year with an earlier year">
+  <Fragment slot="controls"><Slide k="k" label="Lag k" min={1} max={24} value={1} /></Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Scatter plot of the value in a year against the value k years earlier"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Autocorrelation for lags 0 to 24"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, rect, C } from '../../lib/fig.js';
+  import y from '../../data/sunspots.json';
+  figure('lagplot', (el, $) => {
+    const n = y.length, m = y.reduce((a, b) => a + b) / n, V = y.reduce((a, b) => a + (b - m) ** 2, 0), r = Array.from({ length: 25 }, (_, k) => { let s = 0; for (let t = k; t < n; t++) s += (y[t] - m) * (y[t - k] - m); return s / V; }), lim = 1.96 / Math.sqrt(n), F = (q) => String(q).replace('-', '−');
+    legend(el, [['One year', C.main], ['Selected lag', C.gold, 'box'], ['95% limits for no autocorrelation', C.red, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const k = v.k, a = chart({ w: 400, h: 330, x: [0, 150], y: [0, 150], xl: `Sunspots ${k} ${k === 1 ? 'year' : 'years'} earlier`, yl: 'Sunspots this year', xt: [0, 50, 100, 150], yt: [0, 50, 100, 150], l: 44 }), b = chart({ w: 400, h: 330, x: [-0.8, 24.8], y: [-1, 1], xl: 'Lag (years)', yl: 'Autocorrelation', xt: [0, 5, 11, 16, 22], yt: [-1, -0.5, 0, 0.5, 1], fy: F, l: 44 });
+      $('[data-a]').innerHTML = a.base + y.slice(k).map((q, i) => dot(a.X(y[i]), a.Y(q), 4.5, C.main, 'opacity=".6"')).join('');
+      $('[data-b]').innerHTML = b.base + r.map((q, i) => rect(b.X(i) - 4, Math.min(b.Y(0), b.Y(q)), 8, Math.abs(b.Y(q) - b.Y(0)), i === k ? C.gold : C.main)).join('') + seg(b.X(-0.8), b.Y(0), b.X(24.8), b.Y(0), C.ink, 1.5) + [lim, -lim].map((q) => seg(b.X(-0.8), b.Y(q), b.X(24.8), b.Y(q), C.red, 1.8, 'stroke-dasharray="5 4"')).join('');
+      $('[data-says]').textContent = `The autocorrelation at lag ${k} is ${F(r[k].toFixed(2))}. ` + (Math.abs(r[k]) < lim ? 'It is inside the limits, so it could be chance.' : r[k] > 0 ? 'Years this far apart tend to be on the same side of the mean.' : 'Years this far apart tend to be on opposite sides of the mean.') + (k === 11 ? ' The sunspot cycle lasts about 11 years.' : '');
+    }
+    draw();
+  });
+</script>

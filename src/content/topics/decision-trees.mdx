@@ -1,20 +1,22 @@
 ---
 title: "Decision trees"
-summary: "Name a flower with two yes-or-no questions."
-date: 2026-12-23
+summary: "Predict with a series of simple questions, each chosen to separate the classes as well as possible."
+notes: true
+date: 2026-12-24
 remember:
-  - "Asks yes-or-no questions, always the one that separates the classes best."
-  - "Easy to explain, and inputs need no scaling."
-  - "Deep trees memorise. Limit the depth, or combine many trees."
-example: "Petal under 2.45 cm: setosa. If not, petal width under 1.75 cm: versicolor, else virginica. That gets 144 of 150 right."
-source: "The iris data, R. A. Fisher (1936), collected by Edgar Anderson. The tree method follows Breiman and others, Classification and Regression Trees (1984)."
+  - "A tree splits the data with one question at a time. Each leaf gives a prediction."
+  - "The best split gives the largest drop in impurity, measured with Gini or entropy."
+  - "Deep trees overfit. Limit the depth, prune the tree, or combine many trees."
+example: "Two questions about the petals classify 144 of 150 iris flowers correctly."
 questions:
-  - q: How does a decision tree choose where to split?
-    a: It tries the possible splits and keeps the one that makes the two sides purest, measured by Gini impurity or entropy for classes, or by squared error for numbers.
-  - q: Why do single decision trees overfit?
-    a: With enough depth a tree can give nearly every training point its own leaf, which includes the noise. Limit the depth or leaf size, prune it, or use an ensemble.
-  - q: Do decision trees need scaled features?
-    a: No. A split only compares one feature with a threshold, so its scale does not matter.
+  - q: "How does a decision tree choose where to split?"
+    a: "It tries the possible splits and keeps the one that makes the two sides purest, measured by Gini impurity or entropy for classes, or by squared error for numbers."
+  - q: "Why do single decision trees overfit?"
+    a: "With enough depth a tree can give nearly every training point its own leaf, which includes the noise. Limit the depth or leaf size, prune it, or use an ensemble."
+  - q: "Do decision trees need scaled features?"
+    a: "No. A split only compares one feature with a threshold, so its scale does not matter."
+  - q: "What is information gain?"
+    a: "The entropy before a split minus the weighted average entropy after it. It measures how much the answer to the question reduces the uncertainty about the class."
 tough:
   - kind: Why
     q: "A result depends on two yes/no columns like this: **yes if exactly one of them is true**. There are also 20 random columns. A decision tree of depth 2 fails, although two questions would be enough.\n\nWhy does it not find them? Does a random forest or boosting help?"
@@ -25,98 +27,308 @@ tough:
     a: "Take column A alone: among \"A true\" half are yes, among \"A false\" half as well. **The gain is zero.** The same for B. Only *together* do they say everything.\n\nThe tree is greedy. It takes the cut with the best gain *now*, and by sheer luck one of the 20 random columns has a tiny gain above zero. So it cuts there, and starts to learn noise.\n\n**A deeper tree** can stumble on it: once it has cut on A by accident, B suddenly has a huge gain. **A forest** helps a little: with random column choices some trees must start with A or B. **Boosting** with stumps (depth 1) can *never* learn it, since a sum of single-column effects has no interaction. With depth 2 or more it can, if a first cut lands right.\n\n**What a strong candidate adds:** real data are rarely perfectly balanced, so A usually shows a trace of its effect. But the lesson stays: **a column with no effect of its own may still matter**. So do not throw out columns because each alone looks useless. If you suspect such a pair, build it as a column: A ≠ B."
 ---
 
-In 1936 Ronald Fisher published measurements of **150 iris flowers** from three species. You are handed a new flower and a ruler. What should you measure first?
+## Definition
+
+<Definition>
+
+A **decision tree** predicts by asking a series of questions about the features. Each inner node holds one question, each branch is an answer, and each **leaf** gives the prediction.
+
+</Definition>
+
+For classification, a leaf predicts the most frequent class of the training cases that end there. For regression, it predicts their mean. Trees are easy to explain, because you can read the path of questions that led to a decision.
+
+## Measuring impurity
+
+A good question leaves groups that contain mostly one class. Two measures describe how mixed a group is:
+
+<Key>
+
+$$
+\text{Gini} = 1 - \sum_{c} p_c^2
+$$
+
+$$
+\text{Entropy} = -\sum_{c} p_c \log_2 p_c
+$$
+
+$p_c$ is the share of class $c$ in the group. Both are 0 for a pure group. For two equally large classes, the Gini impurity is 0.5 and the entropy is 1 bit.
+
+</Key>
+
+The quality of a split is the drop in impurity from the parent to its children, weighted by their sizes:
+
+$$
+\text{Gain} = I(\text{parent}) - \sum_{j} \frac{n_j}{n}\,I(\text{child}_j)
+$$
+
+With entropy, this is called the **information gain**. For a number such as a length, the tree tries every threshold between two neighbouring values and keeps the best one.
+
+<Source>
+
+Data on iris flowers from R. A. Fisher, 1936, collected by Edgar Anderson.
+
+</Source>
+
+<SplitSearch />
+
+The curve has its lowest point at a petal width of 1.75 cm. The tree chooses this split, and then repeats the search in each part.
+
+## Growing the tree
+
+The figure shows how the tree divides the plane into rectangles. Each question adds one cut, parallel to an axis.
 
 <IrisTree />
 
-## Try this
+## Assumptions
 
-1. At **1** question, all 50 setosa are separated perfectly.
-2. At **2**, almost every flower is right.
-3. At **3**, new cuts appear just to fix one or two flowers. That is overfitting beginning.
+Decision trees need few assumptions. The features can have any scale or distribution, and the relationship can be curved. But note these points:
 
-## What is going on
+- **The cases are independent**, and similar to the future cases.
+- **The borders are parallel to the axes.** A diagonal border needs many small steps.
+- **The search is greedy.** Each split is the best one at that moment. The final tree is not always the best possible tree.
+- **Trees are unstable.** A small change in the data can change the first split, and with it the whole tree.
 
-Each question cuts the picture once, straight up or straight across. The tree tries **every** possible cut and keeps the one that leaves the two sides most pure.
+## Solved example: playing tennis
 
-You can read the result aloud: *petal shorter than 2.45 cm? Setosa. If not, petal narrower than 1.75 cm? Versicolor. Otherwise virginica.* Few other models can explain themselves that simply.
+<Source>
 
-<Maths>
+Data from J. R. Quinlan, "Induction of Decision Trees", *Machine Learning*, 1986. It is one of the best-known examples in the field.
 
-Purity is measured by **Gini impurity**, where $p_k$ is the share of class $k$:
+</Source>
+
+**Problem.** On 14 days, it was recorded whether a match was played. It took place on 9 days, and on 5 it did not. For the outlook, the counts are: sunny 2 yes and 3 no, overcast 4 yes and 0 no, rain 3 yes and 2 no. Find the information gain of the outlook.
+
+<Solve>
+
+<Do title="Entropy before the split">
 
 $$
-G = 1 - \sum_k p_k^2
+-\frac{9}{14}\log_2\frac{9}{14} - \frac{5}{14}\log_2\frac{5}{14} = 0.410 + 0.531 = 0.940
 $$
 
-At the top, with 50 of each species, $G = 1 - 3 \times (1/3)^2 = 0.667$. A pure group has $G = 0$.
+The rounded parts add up to 0.941. The exact value is 0.940.
 
-The tree picks the cut that lowers the average impurity the most:
+</Do>
+
+<Do title="Entropy in each group">
+
+| Outlook | Yes | No | Entropy |
+|---|---|---|---|
+| Sunny | 2 | 3 | 0.971 |
+| Overcast | 4 | 0 | 0 |
+| Rain | 3 | 2 | 0.971 |
+
+</Do>
+
+<Do title="Weighted average after the split">
 
 $$
-\text{gain} = G_{\text{parent}} - \frac{n_L}{n} G_L - \frac{n_R}{n} G_R
+\frac{5}{14}(0.971) + \frac{4}{14}(0) + \frac{5}{14}(0.971) = 0.694
 $$
 
-</Maths>
+</Do>
 
-<Below>
+<Do title="Information gain">
 
-<Insight>
+$$
+0.940 - 0.694 = 0.247 \text{ bits}
+$$
 
-A tree is a game of twenty questions. It is the only model you can **hand to a person on paper**. The price: it can only cut parallel to the axes, it is greedy, and a few changed rows may give a completely different tree. That weakness is why forests exist.
+The difference of the rounded numbers is 0.246. The exact gain is 0.247.
 
-</Insight>
+</Do>
 
-<Tools>
+<Do title="Compare the four features">
 
-## The tools you need
+| Feature | Gain |
+|---|---|
+| **Outlook** | **0.247** |
+| Humidity | 0.152 |
+| Wind | 0.048 |
+| Temperature | 0.029 |
 
-- **Gini** $= 1 - \sum p_k^2$. **Entropy** $= -\sum p_k\log_2 p_k$. Hardly any difference in practice.
-- **Gain** = impurity before − weighted impurity after.
-- **Regression trees:** split where the squared error falls most, predict the average.
-- **Stop:** depth, smallest leaf, or grow fully and prune by cost $+ \alpha \times$ leaves.
-- **No scaling needed.** Only the order of the values counts.
-- **Cannot extrapolate:** beyond the data it repeats the last leaf.
+The outlook has the largest gain, so it becomes the first question. The overcast group is already pure. The tree continues with the other two groups.
 
-</Tools>
+</Do>
 
-<Terms>
+</Solve>
 
-<Note term="Impurity">How mixed a node is.</Note>
-<Note term="Greedy">Takes the best cut now and never looks ahead.</Note>
+## Overfitting and pruning
 
-</Terms>
+A tree can grow until every leaf is pure. It then fits the training data perfectly, including the noise. The program shows this with 30 measurements of 569 breast tumours:
 
-</Below>
+| Depth | Training accuracy | 10-fold cross-validation |
+|---|---|---|
+| 1 | 0.923 | 0.893 |
+| 2 | 0.942 | 0.921 |
+| 4 | 0.982 | 0.923 |
+| No limit | 1.000 | 0.917 |
 
-<Recipe steps={["Take all rows of this node", "Try every column and every cut", "Keep the cut that makes both sides purest (lowest Gini)", "?Pure enough, too small or too deep? | Yes: make it a leaf with the majority", "Otherwise do the same for the left and the right side"]}>
+Beyond a depth of 2, the training accuracy still rises, but the accuracy on new cases hardly changes. There are two ways to limit a tree:
+
+- **Stop early:** set a maximum depth or a minimum number of cases per leaf.
+- **Prune:** grow a large tree and cut back the branches that do not help. CART adds a price $\alpha$ for each leaf and chooses $\alpha$ with cross-validation.
+
+A single tree is rarely the most accurate model. [Bagging](/topics/bagging/), [random forests](/topics/random-forests/) and [boosting](/topics/boosting/) combine many trees and are much stronger.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Entropy of a group">
+
+$$
+H = -\sum_c p_c \log_2 p_c
+$$
+
+```python
+_, count = np.unique(labels, return_counts=True)
+p = count / count.sum()
+return -np.sum(p * np.log2(p))
+```
+
+</Line>
+
+<Line title="Weighted entropy after the split">
+
+$$
+\sum_j \frac{n_j}{n} H_j
+$$
+
+```python
+part = labels[column == value]
+left += len(part) / len(labels) * entropy(part)
+```
+
+</Line>
+
+<Line title="Information gain">
+
+```python
+return entropy(labels) - left
+```
+
+</Line>
+
+<Line title="Choose the best question and repeat">
+
+Do the same in each new group. Stop when a group is pure or a limit is reached. scikit-learn does this with yes-or-no questions and the Gini impurity:
+
+```python
+tree = DecisionTreeClassifier(max_depth=2, random_state=0).fit(iris.data[:, 2:], iris.target)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import load_iris
+from sklearn.datasets import load_breast_cancer, load_iris
+from sklearn.model_selection import cross_val_score
+from sklearn.tree import DecisionTreeClassifier, export_text
 
-X, y = load_iris(return_X_y=True); names = ["sepal length", "sepal width", "petal length", "petal width"]
-gini = lambda y: 1 - ((np.bincount(y) / len(y)) ** 2).sum()
+# Quinlan's 14 days (1986): outlook, temperature, humidity, wind, play?
+days = """sunny hot high weak no|sunny hot high strong no|overcast hot high weak yes
+rain mild high weak yes|rain cool normal weak yes|rain cool normal strong no
+overcast cool normal strong yes|sunny mild high weak no|sunny cool normal weak yes
+rain mild normal weak yes|sunny mild normal strong yes|overcast mild high strong yes
+overcast hot normal weak yes|rain mild high strong no"""
+table = np.array([d.split() for d in days.replace("\n", "|").split("|")])
+X, y = table[:, :4], table[:, 4]
 
-def grow(X, y, depth):
-    if depth == 0 or gini(y) == 0: return np.bincount(y).argmax()
-    best = min(((gini(y[l]) * l.mean() + gini(y[~l]) * (~l).mean(), j, c)
-                for j in range(X.shape[1]) for c in (np.unique(X[:, j])[1:] + np.unique(X[:, j])[:-1]) / 2
-                for l in [X[:, j] < c]))
-    _, j, c = best; l = X[:, j] < c
-    return j, c, grow(X[l], y[l], depth - 1), grow(X[~l], y[~l], depth - 1)
+def entropy(labels):
+    _, count = np.unique(labels, return_counts=True)
+    p = count / count.sum()
+    return -np.sum(p * np.log2(p))
 
-def ask(t, x):
-    while isinstance(t, tuple): t = t[2] if x[t[0]] < t[1] else t[3]
-    return t
-tree = grow(X, y, 2)
-print(f"first question: {names[tree[0]]} < {tree[1]:.2f}, second: {names[tree[3][0]]} < {tree[3][1]:.2f}")
-print("right:", sum(ask(tree, a) == b for a, b in zip(X, y)), "of 150")
+def gain(column, labels):
+    left = 0.0
+    for value in np.unique(column):
+        part = labels[column == value]
+        left += len(part) / len(labels) * entropy(part)
+    return entropy(labels) - left
+
+print(f"entropy at the start: {entropy(y):.3f}")
+for j, name in enumerate(["outlook", "temperature", "humidity", "wind"]):
+    print(f"gain for {name}: {gain(X[:, j], y):.3f}")
+
+# Iris: a tree with two levels
+iris = load_iris()
+tree = DecisionTreeClassifier(max_depth=2, random_state=0).fit(iris.data[:, 2:], iris.target)
+print(export_text(tree, feature_names=["petal length", "petal width"]).rstrip())
+print(f"correct: {np.sum(tree.predict(iris.data[:, 2:]) == iris.target)} of 150")
+
+# Depth and overfitting on the breast cancer data
+data = load_breast_cancer()
+for depth in (1, 2, 4, None):
+    model = DecisionTreeClassifier(max_depth=depth, random_state=0)
+    cv = cross_val_score(model, data.data, data.target, cv=10).mean()
+    print(f"depth {depth}: training {model.fit(data.data, data.target).score(data.data, data.target):.3f}, cross-validation {cv:.3f}")
 ```
 
 ```text
-first question: petal length < 2.45, second: petal width < 1.75
-right: 144 of 150
+entropy at the start: 0.940
+gain for outlook: 0.247
+gain for temperature: 0.029
+gain for humidity: 0.152
+gain for wind: 0.048
+|--- petal width <= 0.80
+|   |--- class: 0
+|--- petal width >  0.80
+|   |--- petal width <= 1.75
+|   |   |--- class: 1
+|   |--- petal width >  1.75
+|   |   |--- class: 2
+correct: 144 of 150
+depth 1: training 0.923, cross-validation 0.893
+depth 2: training 0.942, cross-validation 0.921
+depth 4: training 0.982, cross-validation 0.923
+depth None: training 1.000, cross-validation 0.917
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Letting the tree grow without a limit** and trusting the training accuracy.
+- **Reading the tree as a list of causes.** A split shows what helps to predict, not what causes the outcome.
+- **Trusting feature importance too much.** Features with many different values are chosen more often, even when they are only noise.
+- **Expecting predictions outside the range of the data.** A regression tree predicts a constant there.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A group has 8 cases of class A and 2 of class B. Find the Gini impurity and the entropy.</summary>
+
+Gini: $1 - 0.8^2 - 0.2^2 = 0.32$. Entropy: $-0.8\log_2 0.8 - 0.2\log_2 0.2 = 0.258 + 0.464 = 0.722$.
+
+</details>
+
+<details class="check">
+<summary>2. A split sends 50 cases to the left with Gini 0.1, and 150 to the right with Gini 0.4. The parent has Gini 0.48. How large is the drop?</summary>
+
+After the split: $0.25 \times 0.1 + 0.75 \times 0.4 = 0.325$. The drop is $0.48 - 0.325 = 0.155$.
+
+</details>
+
+<details class="check">
+<summary>3. In the iris figure, the best split leaves 49 versicolor and 5 virginica on the left, and 1 and 45 on the right. Check the weighted Gini impurity.</summary>
+
+Left: $1 - (49/54)^2 - (5/54)^2 = 0.168$. Right: $1 - (1/46)^2 - (45/46)^2 = 0.043$. Weighted: $0.54 \times 0.168 + 0.46 \times 0.043 = 0.110$.
+
+</details>
+
+<details class="check">
+<summary>4. A day number (1 to 14) would have the largest possible information gain in the tennis data. Why is it a useless question?</summary>
+
+Every group would hold one day and be pure, but the number says nothing about new days. Quinlan's gain ratio corrects for features with many values.
+
+</details>
+
+## Further reading
+
+- **Breiman, Friedman, Olshen and Stone**, *Classification and Regression Trees*, 1984.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter on tree-based methods. Free online.
+
+Next lesson: [Bagging](/topics/bagging/).

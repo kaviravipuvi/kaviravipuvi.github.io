@@ -1,0 +1,252 @@
+---
+title: "Tables with pandas"
+summary: "Load, select, group and join data that comes in rows and columns."
+notes: true
+date: 2026-12-24
+remember:
+  - "A DataFrame is a table with named columns. Each column is a Series with one type."
+  - "Select rows with a condition: `df[df[\"age\"] > 60]`. Use `loc` for labels and `iloc` for positions."
+  - "`groupby` splits the table, applies a function to each group, and combines the results."
+example: "`df.groupby(\"species\")[\"petal_length\"].mean()` gives 1.46, 4.26 and 5.55 cm for the three iris species."
+questions:
+  - q: "What is the difference between loc and iloc?"
+    a: "loc selects by label and includes the end of a slice. iloc selects by position and does not include the end, like a Python list."
+  - q: "What does groupby do?"
+    a: "It splits the rows into groups with the same key, applies a function to each group, and combines the results into a new table with one row per group."
+  - q: "What is the difference between an inner and a left join?"
+    a: "An inner join keeps only the rows whose key appears in both tables. A left join keeps all rows of the left table and fills in missing values where the right table has no match."
+  - q: "What should you check after a merge?"
+    a: "The number of rows. If a key appears several times in both tables, the rows multiply. The argument validate checks this for you."
+---
+
+## Definition
+
+<Definition>
+
+A **DataFrame** is a table with labelled rows and columns. Each column is a **Series**: a [NumPy array](/topics/numpy-arrays/) with an index. The package is called **pandas**.
+
+</Definition>
+
+A NumPy array holds numbers of one type. A real dataset has names, dates and numbers side by side, and some values are missing. This is what pandas is made for. In a tidy table, each row is one observation and each column is one variable.
+
+## The first look
+
+<Key>
+
+| Code | What it shows |
+|---|---|
+| `df = pd.read_csv("file.csv")` | Loads a table |
+| `df.shape` | Number of rows and columns |
+| `df.head()` | The first five rows |
+| `df.info()` | Type and number of values in each column |
+| `df.describe()` | Mean, standard deviation, quartiles |
+| `df.isna().sum()` | Missing values in each column |
+
+</Key>
+
+Do this with every new dataset, before any calculation.
+
+## Selecting
+
+| Code | Selects |
+|---|---|
+| `df["age"]` | One column, as a Series |
+| `df[["age", "sex"]]` | Two columns, as a table |
+| `df[df["age"] > 60]` | Rows that fulfil a condition |
+| `df[(df["age"] > 60) & (df["sex"] == "f")]` | Rows that fulfil both conditions |
+| `df.loc[5, "age"]` | The row with the label 5, column "age" |
+| `df.iloc[0, 1]` | The first row and second column, by position |
+
+A new column is an assignment: `df["bmi"] = df["weight"] / df["height"] ** 2`. No loop is needed.
+
+## Split, apply, combine
+
+The most useful operation is `groupby`. It answers questions of the form "what is the mean of … for each …?"
+
+<GroupBySteps />
+
+With `agg`, you can calculate several numbers at once: `df.groupby("group")["value"].agg(["count", "mean", "std"])`. Always include the count. A mean of 3 values is much less certain than a mean of 300.
+
+## Joining tables
+
+`left.merge(right, on="id", how="left")` combines two tables by a common column.
+
+| `how` | Keeps |
+|---|---|
+| `"inner"` | Rows with a match in both tables |
+| `"left"` | All rows of the left table |
+| `"outer"` | All rows of both tables |
+
+## Good to know
+
+- **Missing values are `NaN`.** Functions such as `mean` skip them. Before you fill or drop them, ask why they are missing. A value that is missing for a reason can distort the result.
+- **pandas divides by $n - 1$ in `std`**, but NumPy divides by $n$. The two results differ.
+- **Most methods return a new table.** `df.sort_values("age")` does not change `df`. Assign the result.
+
+## Solved example: iris species
+
+<Source>
+
+R. A. Fisher, "The Use of Multiple Measurements in Taxonomic Problems", *Annals of Eugenics*, 1936. The data is included with scikit-learn.
+
+</Source>
+
+**Problem.** The table has 150 flowers from three species. Compare the petal length of the species.
+
+<Solve>
+
+<Do title="Look at the table">
+
+`df.shape` is (150, 3): one row per flower, with petal length, petal width and species. No values are missing.
+
+</Do>
+
+<Do title="Group by species">
+
+Each species has 50 flowers. The mean petal lengths are 1.46 cm (setosa), 4.26 cm (versicolor) and 5.55 cm (virginica).
+
+</Do>
+
+<Do title="Compare with the spread">
+
+The standard deviations are 0.17, 0.47 and 0.55 cm. The gap between setosa and the others is many times larger than the spread. The gap between versicolor and virginica is only about 2.5 standard deviations, so these two overlap.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Select rows">
+
+```python
+large = df[df["petal_length"] > 6]
+```
+
+</Line>
+
+<Line title="Add a column">
+
+```python
+df["area"] = df["petal_length"] * df["petal_width"]
+```
+
+</Line>
+
+<Line title="Group and summarise">
+
+```python
+result = df.groupby("species")["petal_length"].agg(["count", "mean", "std"])
+```
+
+</Line>
+
+<Line title="Join another table">
+
+```python
+joined = df.merge(colour, on="species", how="left")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import pandas as pd
+from sklearn.datasets import load_iris
+
+data = load_iris(as_frame=True)
+df = data.frame.rename(columns={"petal length (cm)": "petal_length",
+                                "petal width (cm)": "petal_width"})
+df["species"] = data.target_names[data.target]
+df = df[["petal_length", "petal_width", "species"]]
+
+# First look
+print(df.shape)
+print(df.head(3).to_string())
+print("missing values:", int(df.isna().sum().sum()))
+
+# Select rows with a condition
+large = df[df["petal_length"] > 6]
+print("petals longer than 6 cm:", len(large), "all from", large["species"].unique()[0])
+
+# A new column
+df["area"] = df["petal_length"] * df["petal_width"]
+
+# Split, apply, combine
+result = df.groupby("species")["petal_length"].agg(["count", "mean", "std"])
+print(result.round(2).to_string())
+
+# Join two tables on a common column
+colour = pd.DataFrame({"species": ["setosa", "versicolor"], "label": ["A", "B"]})
+joined = df.merge(colour, on="species", how="left")
+print("rows without a label:", int(joined["label"].isna().sum()))
+
+# Missing values
+s = pd.Series([4.0, None, 8.0])
+print("mean", s.mean(), "| filled", s.fillna(s.median()).tolist())
+```
+
+```text
+(150, 3)
+   petal_length  petal_width species
+0           1.4          0.2  setosa
+1           1.4          0.2  setosa
+2           1.3          0.2  setosa
+missing values: 0
+petals longer than 6 cm: 9 all from virginica
+            count  mean   std
+species                      
+setosa         50  1.46  0.17
+versicolor     50  4.26  0.47
+virginica      50  5.55  0.55
+rows without a label: 50
+mean 6.0 | filled [4.0, 6.0, 8.0]
+```
+
+## Common mistakes
+
+- **Using `and` between conditions.** Use `&`, `|` and brackets around each condition.
+- **Looping over rows.** `for i, row in df.iterrows()` is very slow. Calculate with whole columns.
+- **Changing a selection.** `df[df["age"] > 60]["group"] = "old"` may not change `df`. Write `df.loc[df["age"] > 60, "group"] = "old"`.
+- **Not checking the number of rows after a merge.** Duplicate keys multiply the rows without a warning.
+- **Dropping all rows with missing values without thinking.** You can lose most of the data, and the rest may no longer be representative.
+
+## Practice problems
+
+<details class="check">
+<summary>1. How do you find the mean salary for each city, sorted from high to low?</summary>
+
+Group, average and sort:
+
+```py
+means = df.groupby("city")["salary"].mean()
+means.sort_values(ascending=False)
+```
+
+</details>
+
+<details class="check">
+<summary>2. A table of 100 orders is joined with a table of customers, and the result has 120 rows. What happened?</summary>
+
+Some customer numbers appear more than once in the customer table. Each of their orders was repeated. Remove the duplicates, or use `validate="many_to_one"` to get an error.
+
+</details>
+
+<details class="check">
+<summary>3. A series contains 4, NaN and 8. What are its mean, its count and its length?</summary>
+
+The mean is 6, because `NaN` is skipped. `count()` is 2, and `len()` is 3.
+
+</details>
+
+## Further reading
+
+- **Wes McKinney**, *Python for Data Analysis*. Written by the creator of pandas, free online.
+- **Hadley Wickham**, "Tidy Data", *Journal of Statistical Software*, 2014.
+
+Next lesson: [Plotting data](/topics/plotting-data/).

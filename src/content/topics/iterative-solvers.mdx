@@ -1,0 +1,282 @@
+---
+title: "Iterative solvers: Jacobi and Gauss-Seidel"
+summary: "Solve a large linear system by starting with a guess and improving one unknown at a time."
+notes: true
+date: 2026-12-24
+remember:
+  - "Solve each equation for its diagonal unknown, and repeat."
+  - "Jacobi uses only old values. Gauss-Seidel uses each new value at once, and usually needs fewer rounds."
+  - "Both converge if the matrix is strictly diagonally dominant."
+example: "For a small test system, Jacobi needs 34 rounds for six decimals, and Gauss-Seidel needs 10."
+questions:
+  - q: "What is the difference between Jacobi and Gauss-Seidel?"
+    a: "Jacobi calculates all new values from the previous round. Gauss-Seidel uses each new value as soon as it is available. Jacobi is easier to run in parallel, while Gauss-Seidel usually needs fewer rounds."
+  - q: "When do these methods converge?"
+    a: "Always, for any start, if and only if the spectral radius of the iteration matrix is below 1. Strict diagonal dominance guarantees this for both methods. Gauss-Seidel also converges for symmetric positive definite matrices."
+  - q: "Why use an iterative method instead of elimination?"
+    a: "For large sparse matrices. Elimination fills the zeros with new numbers and needs much memory. An iterative method only multiplies with the nonzero entries, and you can stop when the answer is good enough."
+  - q: "What do people use in practice?"
+    a: "For symmetric positive definite systems, the conjugate gradient method with a preconditioner. For general systems, GMRES or BiCGSTAB. Gauss-Seidel is still used inside multigrid methods."
+---
+
+## Definition
+
+<Definition>
+
+An **iterative method** for $A\mathbf{x} = \mathbf{b}$ starts with a guess $\mathbf{x}^{(0)}$ and produces better and better approximations $\mathbf{x}^{(1)}, \mathbf{x}^{(2)}, \dots$
+
+</Definition>
+
+[Gaussian elimination](/topics/gaussian-elimination/) finds the solution after a fixed number of operations, but this number grows with $n^3$. Models of heat, flow or tissue often have millions of unknowns, and each equation contains only a few of them. For such **sparse** systems, iterative methods are often the better choice.
+
+## The formulas
+
+Solve equation $i$ for its diagonal unknown $x_i$:
+
+<Key>
+
+$$
+\begin{aligned}
+\text{Jacobi:}\quad x_i^{\text{new}} &= \frac{1}{a_{ii}}\Big(b_i - \sum_{j \ne i} a_{ij}\,x_j^{\text{old}}\Big) \\[6pt]
+\text{Gauss-Seidel:}\quad x_i^{\text{new}} &= \frac{1}{a_{ii}}\Big(b_i - \sum_{j < i} a_{ij}\,x_j^{\text{new}} - \sum_{j > i} a_{ij}\,x_j^{\text{old}}\Big)
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $a_{ii}$ | The diagonal element, which must not be zero |
+| $x_j^{\text{old}}$ | The value from the previous round |
+| $x_j^{\text{new}}$ | The value already calculated in this round |
+
+</Key>
+
+With two unknowns, you can see the method. Each equation is a line. Gauss-Seidel moves horizontally to the first line, and then vertically to the second. The figure uses the equations $x + qy = 2 + 2q$ and $qx + y = 2q + 2$, which have the solution $(2, 2)$.
+
+<IterativePath />
+
+Increase $q$. When the off-diagonal number $q$ is larger than the diagonal number 1, the path moves away from the solution.
+
+## When does it converge?
+
+<Key>
+
+A matrix is **strictly diagonally dominant** if, in every row, the diagonal element is larger in size than all the others together:
+
+$$
+|a_{ii}| > \sum_{j \ne i} |a_{ij}| \quad \text{for every } i
+$$
+
+Then Jacobi and Gauss-Seidel converge from any start.
+
+</Key>
+
+This condition is sufficient, but not necessary. The exact condition uses the matrix $G$ in $\mathbf{x}^{\text{new}} = G\,\mathbf{x}^{\text{old}} + \mathbf{c}$. The method converges from every start exactly when the **spectral radius** $\rho(G)$, the largest absolute value of its [eigenvalues](/topics/eigenvectors/), is below 1. After many rounds, each round multiplies the error by about $\rho(G)$.
+
+## Assumptions
+
+- **No zeros on the diagonal.** Reorder the equations if necessary.
+- **Diagonal dominance, or another reason for convergence.** Matrices from heat and diffusion problems usually have such a structure.
+- **A sensible stopping rule.** The change per round is only an estimate of the error. If the convergence is slow, the true error is much larger than the change.
+
+## Solved example: three equations
+
+**Problem.** Solve this system with Gauss-Seidel. Start at $(0, 0, 0)$:
+
+$$
+\begin{aligned}
+4x + y + z &= 9 \\
+x + 5y + 2z &= 17 \\
+x + 2y + 4z &= 17
+\end{aligned}
+$$
+
+<Solve>
+
+<Do title="Check diagonal dominance">
+
+$4 > 1 + 1$, $5 > 1 + 2$ and $4 > 1 + 2$. The method will converge.
+
+</Do>
+
+<Do title="Solve each equation for its diagonal unknown">
+
+$$
+\begin{aligned}
+x &= \frac{9 - y - z}{4} \\[4pt]
+y &= \frac{17 - x - 2z}{5} \\[4pt]
+z &= \frac{17 - x - 2y}{4}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="First round">
+
+$$
+\begin{aligned}
+x &= \frac{9 - 0 - 0}{4} = 2.25 \\
+y &= \frac{17 - 2.25 - 0}{5} = 2.95 \\
+z &= \frac{17 - 2.25 - 5.9}{4} = 2.2125
+\end{aligned}
+$$
+
+Notice that $y$ already uses the new $x$, and $z$ uses both new values.
+
+</Do>
+
+<Do title="Continue">
+
+| Round | $x$ | $y$ | $z$ |
+|---|---|---|---|
+| 1 | 2.2500 | 2.9500 | 2.2125 |
+| 2 | 0.9594 | 2.3231 | 2.8486 |
+| 3 | 0.9571 | 2.0691 | 2.9762 |
+| 10 | 1.0000 | 2.0000 | 3.0000 |
+
+The solution is $(1, 2, 3)$.
+
+</Do>
+
+</Solve>
+
+Here $\rho(G)$ is 0.63 for Jacobi and 0.16 for Gauss-Seidel. This explains why Jacobi needs more than three times as many rounds.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Jacobi: all unknowns at once">
+
+$A\mathbf{x} - D\mathbf{x}$ is the sum over $j \ne i$, where $D$ is the diagonal part of $A$.
+
+```python
+new = (b - A @ x + d * x) / d
+```
+
+</Line>
+
+<Line title="Gauss-Seidel: one unknown after the other">
+
+`x[:i]` holds new values, and `x[i + 1:]` still holds old ones.
+
+```python
+x[i] = (b[i] - A[i, :i] @ x[:i] - A[i, i + 1:] @ x[i + 1:]) / A[i, i]
+```
+
+</Line>
+
+<Line title="Stop when nothing changes">
+
+$$
+\max_i \left|x_i^{\text{new}} - x_i^{\text{old}}\right| < \text{tolerance}
+$$
+
+```python
+if np.max(np.abs(x - old)) < tol:
+    return x, k
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+A = np.array([[4.0, 1, 1], [1, 5, 2], [1, 2, 4]])
+b = np.array([9.0, 17, 17])
+
+def jacobi(A, b, tol=1e-6, most=500):
+    x = np.zeros(len(b))
+    d = np.diag(A)
+    for k in range(1, most + 1):
+        new = (b - A @ x + d * x) / d
+        if np.max(np.abs(new - x)) < tol:
+            return new, k
+        x = new
+    return x, None
+
+def gauss_seidel(A, b, tol=1e-6, most=500, show=0):
+    x = np.zeros(len(b))
+    for k in range(1, most + 1):
+        old = x.copy()
+        for i in range(len(b)):
+            x[i] = (b[i] - A[i, :i] @ x[:i] - A[i, i + 1:] @ x[i + 1:]) / A[i, i]
+        if k <= show:
+            print(f"  round {k}: {x.round(4)}")
+        if np.max(np.abs(x - old)) < tol:
+            return x, k
+    return x, None
+
+x, k = jacobi(A, b)
+print(f"Jacobi: {x.round(5)} after {k} rounds")
+x, k = gauss_seidel(A, b, show=3)
+print(f"Gauss-Seidel: {x.round(5)} after {k} rounds")
+
+# Convergence is decided by the spectral radius of the iteration matrix
+D, L, U = np.diag(np.diag(A)), np.tril(A, -1), np.triu(A, 1)
+radius = lambda M: max(abs(np.linalg.eigvals(M)))
+print(f"spectral radius: Jacobi {radius(-np.linalg.solve(D, L + U)):.3f}, "
+      f"Gauss-Seidel {radius(-np.linalg.solve(D + L, U)):.3f}")
+
+# Not diagonally dominant: the same equations in another order diverge
+B, c = A[[1, 0, 2]], b[[1, 0, 2]]
+with np.errstate(all="ignore"):
+    print("rows swapped, converged:", gauss_seidel(B, c, most=50)[1] is not None)
+```
+
+```text
+Jacobi: [1. 2. 3.] after 34 rounds
+  round 1: [2.25   2.95   2.2125]
+  round 2: [0.9594 2.3231 2.8486]
+  round 3: [0.9571 2.0691 2.9762]
+Gauss-Seidel: [1. 2. 3.] after 10 rounds
+spectral radius: Jacobi 0.626, Gauss-Seidel 0.158
+rows swapped, converged: False
+```
+
+## Common mistakes
+
+- **Overwriting values in Jacobi.** Jacobi needs a copy of the old values. Without the copy, you have written Gauss-Seidel.
+- **Ignoring the order of the equations.** The same system converges in one order and diverges in another. Put the largest coefficients on the diagonal.
+- **Having no limit on the number of rounds.** A diverging loop never ends.
+- **Using these methods for small dense systems.** Elimination is faster there.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Is the matrix with rows (3, 1, 1), (1, 4, 2), (2, 2, 4) strictly diagonally dominant?</summary>
+
+Rows 1 and 2 are: $3 > 2$ and $4 > 3$. In row 3, $4 = 2 + 2$, which is not strictly larger. So it is not strictly diagonally dominant. The methods may still converge.
+
+</details>
+
+<details class="check">
+<summary>2. Do one round of Jacobi for the solved example, from (0, 0, 0).</summary>
+
+$x = 9/4 = 2.25$, $y = 17/5 = 3.4$, $z = 17/4 = 4.25$. All three use only the old zeros.
+
+</details>
+
+<details class="check">
+<summary>3. Each round multiplies the error by 0.63. How many rounds reduce it by a factor of one million?</summary>
+
+$0.63^k = 10^{-6}$, so $k = \frac{\ln 10^{-6}}{\ln 0.63} = 29.9$, about 30 rounds.
+
+</details>
+
+<details class="check">
+<summary>4. Rewrite the system 2x + 9y = 20 and 7x + 2y = 16 so that Gauss-Seidel converges.</summary>
+
+Swap the equations: $7x + 2y = 16$ and $2x + 9y = 20$. Now $7 > 2$ and $9 > 2$.
+
+</details>
+
+## Further reading
+
+- **Chapra and Canale**, *Numerical Methods for Engineers*, chapter on Gauss-Seidel.
+- **Saad**, *Iterative Methods for Sparse Linear Systems*. The standard text, free on the author's website.
+
+Next lesson: [Systems of nonlinear equations](/topics/nonlinear-systems/).

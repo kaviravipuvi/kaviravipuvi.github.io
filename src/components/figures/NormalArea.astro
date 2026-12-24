@@ -1,0 +1,36 @@
+---
+// The area under a normal curve, with the original axis x and the standard axis z underneath.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="normalarea" title="Probability is the area under the curve" box="0 0 600 400" alt="A normal curve with a shaded area, and the axes x and z">
+  <Fragment slot="controls">
+    <Slide k="m" label="Mean μ" min={6} max={14} step={0.5} value={10} dp={1} />
+    <Slide k="s" label="Standard deviation σ" min={1} max={4} step={0.1} value={2} dp={1} />
+    <Slide k="a" label="From" min={0} max={20} step={0.1} value={9} dp={1} />
+    <Slide k="b" label="To" min={0} max={20} step={0.1} value={11} dp={1} />
+    <button class="btn plain" type="button" data-w="1">μ ± 1σ</button>
+    <button class="btn plain" type="button" data-w="2">μ ± 2σ</button>
+    <button class="btn plain" type="button" data-w="3">μ ± 3σ</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, plot, label, text, C } from '../../lib/fig.js';
+  import { normPdf, normCdf, area, minus } from '../../lib/dist.js';
+  figure('normalarea', (el, $) => {
+    legend(el, [['Density f(x)', C.ink, 'line'], ['Probability', C.main, 'box'], ['Mean', C.gold, 'dash']]);
+    const [v, set] = controls(el, (k) => { if (k === 'a' && v.a > v.b) set('b', v.a); if (k === 'b' && v.b < v.a) set('a', v.b); draw(); });
+    function draw() {
+      const { m, s } = v, f = (x) => normPdf(x, m, s), top = Math.max(0.25, normPdf(0, 0, s) * 1.15);
+      const c = chart({ h: 400, x: [0, 20], y: [0, top], xl: 'x', yl: 'Density', xt: [0, 4, 8, 12, 16, 20], b: 110, l: 20 });
+      let o = c.base.replace(/<text[^>]*class="axis">x<\/text>/, '') + area(c, f, v.a, v.b, C.main, 0.6) + plot(c, f, 0, 20, C.ink, 3) + seg(c.X(m), c.Y(0), c.X(m), c.Y(f(m)), C.gold, 2.5, 'stroke-dasharray="6 5"');
+      const y = c.Y(0) + 56; o += seg(20, y, 582, y, C.blue, 2) + text(4, c.Y(0) + 40, 'x', `style="fill:${C.ink}"`) + `<text x="4" y="${y + 24}" font-size="14" fill="${C.blue}">z</text>`;
+      for (let z = -5; z <= 5; z++) { const x = m + z * s; if (x >= 0.3 && x <= 19.7) o += seg(c.X(x), y - 5, c.X(x), y + 5, C.blue, 2) + label(c.X(x), y + 24, minus(z), C.blue, 14); }
+      $('[data-main]').innerHTML = o;
+      const za = (v.a - m) / s, zb = (v.b - m) / s;
+      $('[data-says]').textContent = `P(${v.a.toFixed(1)} < X < ${v.b.toFixed(1)}) = P(${minus(za.toFixed(2))} < Z < ${minus(zb.toFixed(2))}) = ${(normCdf(zb) - normCdf(za)).toFixed(4)}.`;
+    }
+    el.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { const w = +b.dataset.w; if (v.s * w > 6) set('s', 2); if (v.m - v.s * w < 0 || v.m + v.s * w > 20) set('m', 10); set('a', v.m - w * v.s); set('b', v.m + w * v.s); draw(); }));
+    draw();
+  });
+</script>

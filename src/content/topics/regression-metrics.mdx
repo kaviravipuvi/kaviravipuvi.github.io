@@ -1,18 +1,20 @@
 ---
-title: "Regression metrics and R²"
-ask: "How wrong is the forecast?"
-summary: "MAE, RMSE and R² answer different questions. Choose the one that hurts like reality does."
-date: 2026-12-23
+title: "Regression metrics: MAE, RMSE and R²"
+summary: "Measure how far predicted numbers are from the actual numbers, and choose the measure that fits the cost of an error."
+notes: true
+date: 2026-12-24
 remember:
-  - "MAE treats errors equally, RMSE punishes large ones."
-  - "R² is the share of variance explained, compared with predicting the average."
-  - "Squared error predicts the mean, absolute error the median."
-example: "Eight days: MAE 0.35, RMSE 0.47, R² 0.98. One day off by 10 makes it 2.15, 3.28 and 0.66."
+  - "MAE is the average size of the errors. RMSE squares them first, so large errors count more."
+  - "$R^2 = 1 - SSE/SST$ compares the model with always predicting the mean. On new data it can be negative."
+  - "The squared error is smallest at the mean, and the absolute error at the median."
+example: "Errors of −1, 0, 1, −2 and 1 give an MAE of 1.00, an RMSE of 1.18 and an R² of 0.897."
 questions:
   - q: "Can R² be negative?"
     a: "Yes, on new data, or without an intercept. The model is then worse than always predicting the average."
   - q: "R² is 0.95. Is the model good?"
     a: "Not necessarily. Trends alone give a high R², it may leak, and it says nothing about whether the error is small enough for the job. Compare with a naive baseline."
+  - q: "When do you prefer MAE to RMSE?"
+    a: "When an error twice as large is only twice as bad, or when the data contains outliers that should not dominate the result. RMSE fits when large errors are especially costly."
 tough:
   - kind: Case
     q: "A bakery loses **₹30** for each loaf it is short, and **₹10** for each loaf left over. Your model predicts the **average** demand with a very good RMSE.\n\nWhy does the bakery still lose money? What should you predict?"
@@ -23,101 +25,275 @@ tough:
     a: "Baking the average runs out on about half of all days, and being short is **three times** as expensive as a leftover.\n\nBake one more loaf as long as $30 \\cdot P(\\text{sold}) > 10 \\cdot P(\\text{left over})$. The balance is at\n\n$$q = \\frac{30}{30 + 10} = 0.75$$\n\nSo predict the **75% quantile** of demand. Train with the pinball loss at $q = 0.75$, with gradient boosting or quantile regression.\n\n**What a strong candidate adds:** judge it by money: replay the last 90 days and add up the losses. And beware of the data: on days when the bread ran out, sales were *lower* than demand. A model trained on sales learns to bake too little, sells out, and learns to bake even less."
 ---
 
-<Story fig="stats/errors">
+## Definition
 
-<Step do={{"o": 0, "m": "the fitted line"}}>
+<Definition>
 
-### The errors
+A **regression metric** summarises the errors $y_i - \hat{y}_i$ between the actual values and the predictions of a model in one number.
 
-Red lines are the errors. The red squares are what **RMSE** adds up. **MAE** adds the lengths.
+</Definition>
 
-</Step>
+The errors themselves can be positive or negative, so their plain average can be zero for a bad model. Every metric therefore removes the sign, by taking the absolute value or by squaring.
 
-<Step do={{"o": 0, "m": "always the average"}}>
+## The formulas
 
-### The lazy forecast
-
-Always predict the average. That gives **R² = 0**. R² asks: how much of those squares did my model remove?
-
-</Step>
-
-<Step do={{"o": 10, "m": "the fitted line"}}>
-
-### One bad day
-
-One point goes wrong. Its square is bigger than all the others together. RMSE explodes, MAE grows less, and the **line itself** is pulled over.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Which measure would you want for a hospital? And for a shop?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The measure you train on decides **what your model predicts**. Squared error gives the *mean*, absolute error the *median*. For lopsided data these are far apart. So a sales model trained on MAE will predict too little in total, every single month, and nobody will find the bug.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-| Measure | Formula | Good to know |
-|---|---|---|
-| MAE | mean of absolute errors | Same unit. Calm with outliers. |
-| RMSE | $\sqrt{\text{mean}(e^2)}$ | Same unit. Large errors count more. |
-| MAPE | mean of $\lvert e / y \rvert$ | Breaks near 0. Favours low forecasts. |
-| MASE | MAE / MAE of a naive forecast | Below 1 beats naive |
-| Pinball | $\max(q e, (q - 1)e)$ | For quantiles |
+<Key>
 
 $$
-R^2 = 1 - \frac{\sum (y - \hat y)^2}{\sum (y - \bar y)^2}
+MAE = \frac{1}{n}\sum_{i=1}^{n} |y_i - \hat{y}_i|
 $$
 
-- On training data, R² can only rise when you add columns. **Adjusted R²** charges for each one: $1 - (1 - R^2)\frac{n - 1}{n - p - 1}$.
-- On new data R² can be **negative**: worse than the average.
+$$
+RMSE = \sqrt{\frac{1}{n}\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}
+$$
 
-</Tools>
+$$
+R^2 = 1 - \frac{\sum (y_i - \hat{y}_i)^2}{\sum (y_i - \bar{y})^2}
+$$
 
-<Terms>
+| Metric | Name | Unit | Meaning |
+|---|---|---|---|
+| $MAE$ | Mean absolute error | Same as $y$ | The average size of an error |
+| $RMSE$ | Root mean squared error | Same as $y$ | Like MAE, but large errors count more |
+| $R^2$ | Coefficient of determination | None | The share of the variation that the model explains |
 
-<Note term="Residual">True value minus prediction.</Note>
-<Note term="Baseline">The simplest forecast you must beat.</Note>
-<Note term="Bias of a forecast">The average error. Is it always too high or too low?</Note>
+</Key>
 
-</Terms>
+Here, $y_i$ is an actual value, $\hat{y}_i$ is its prediction, and $\bar{y}$ is the mean of the actual values.
 
-</Below>
+The **MSE** is the RMSE without the square root. It is used for training, but its unit is squared, so it is hard to read.
 
-<Recipe steps={["Predict data the model has not seen", "Work out the errors: truth minus prediction", "Compute MAE and RMSE, and the same for a naive forecast", "?Is RMSE much larger than MAE? | Yes: a few errors are huge. Look at them.", "Plot the errors against time and against the prediction", "?Is there a pattern? | Yes: the model is missing something"]}>
+## Large errors
+
+The figure shows the five cases from the solved example. Increase the error of the last prediction. MAE rises in a straight line. RMSE rises faster, because it squares the errors.
+
+<ErrorOutlier />
+
+RMSE is never smaller than MAE. They are equal only if all errors have the same size. So a large gap between the two tells you that a few errors are much larger than the rest.
+
+## What each error rewards
+
+Suppose you must predict the same number for every case. Which number is best? It depends on the metric.
+
+<BestConstant />
+
+The squared error is smallest at the **mean**, and the absolute error at the **median**. The same is true for models with inputs. A model trained on the squared error predicts the conditional mean, and a model trained on the absolute error predicts the conditional median. For skewed values such as house prices, these are quite different.
+
+## Reading R²
+
+$R^2$ compares the model with a simple baseline that always predicts $\bar{y}$:
+
+- $R^2 = 1$: every prediction is exactly right.
+- $R^2 = 0$: the model is as good as predicting the mean.
+- $R^2 < 0$: the model is worse than predicting the mean. This can happen on new data.
+
+For [linear regression](/topics/linear-regression/) with an intercept, evaluated on its own training data, $R^2$ is always between 0 and 1.
+
+## Assumptions
+
+- **The metric is calculated on data that was not used for training.** Otherwise it is too optimistic.
+- **The metric fits the cost.** RMSE assumes that an error twice as large is four times as bad.
+- **All cases count equally.** If some matter more, use weights.
+- **For $R^2$, the spread of the test data matters.** The same RMSE gives a lower $R^2$ in a group with little variation.
+
+## Solved example: five predictions
+
+**Problem.** The actual values are 10, 12, 15, 18 and 20. The model predicts 11, 12, 14, 20 and 19. Find MAE, RMSE and $R^2$.
+
+<Solve>
+
+<Do title="Find the errors">
+
+| $y_i$ | $\hat{y}_i$ | $y_i - \hat{y}_i$ | $\lvert y_i - \hat{y}_i \rvert$ | $(y_i - \hat{y}_i)^2$ | $(y_i - \bar{y})^2$ |
+|---|---|---|---|---|---|
+| 10 | 11 | −1 | 1 | 1 | 25 |
+| 12 | 12 | 0 | 0 | 0 | 9 |
+| 15 | 14 | 1 | 1 | 1 | 0 |
+| 18 | 20 | −2 | 2 | 4 | 9 |
+| 20 | 19 | 1 | 1 | 1 | 25 |
+| **Sum** | | **−1** | **5** | **7** | **68** |
+
+The mean of the actual values is $\bar{y} = 75/5 = 15$.
+
+</Do>
+
+<Do title="MAE and RMSE">
+
+$$
+MAE = \frac{5}{5} = 1.00
+$$
+
+$$
+RMSE = \sqrt{\frac{7}{5}} = 1.18
+$$
+
+</Do>
+
+<Do title="R squared">
+
+$$
+R^2 = 1 - \frac{7}{68} = 0.897
+$$
+
+</Do>
+
+<Do title="Make the last prediction 10 instead of 19">
+
+The last error is now 10. MAE becomes $14/5 = 2.80$, RMSE becomes $\sqrt{106/5} = 4.60$, and $R^2 = 1 - 106/68 = -0.56$. One bad prediction makes the model worse than the mean.
+
+</Do>
+
+</Solve>
+
+## Real data: diabetes progression
+
+<Source>
+
+Data on 442 patients from B. Efron, T. Hastie, I. Johnstone and R. Tibshirani, "Least Angle Regression", *Annals of Statistics*, 2004. It is included in scikit-learn.
+
+</Source>
+
+The task is to predict how far the illness has progressed after one year, from ten measurements at the start. The program uses 10-fold [cross-validation](/topics/cross-validation/):
+
+| Model | MAE | RMSE | $R^2$ |
+|---|---|---|---|
+| Always the mean | 65.9 | 77.2 | −0.006 |
+| Linear regression | 44.2 | 54.8 | 0.494 |
+
+The linear model explains about half of the variation. Its errors are still about 44 points on average. Without the first row, you could not judge whether that is good.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the errors">
+
+$$
+e_i = y_i - \hat{y}_i
+$$
+
+```python
+error = y - y_hat
+```
+
+</Line>
+
+<Line title="Average the absolute errors">
+
+$$
+MAE = \frac{1}{n}\sum |e_i|
+$$
+
+```python
+mae = np.mean(np.abs(error))
+```
+
+</Line>
+
+<Line title="Square, average and take the root">
+
+$$
+RMSE = \sqrt{\frac{1}{n}\sum e_i^2}
+$$
+
+```python
+rmse = np.sqrt(np.mean(error ** 2))
+```
+
+</Line>
+
+<Line title="Compare with the mean">
+
+$$
+R^2 = 1 - \frac{SSE}{SST}
+$$
+
+```python
+r2 = 1 - np.sum(error ** 2) / np.sum((y - y.mean()) ** 2)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_diabetes
+from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
+from sklearn.model_selection import cross_val_predict
 
-rng = np.random.default_rng(0)
-sales = rng.lognormal(3, 1, 100_000)                    # lopsided, as sales are
+def report(y, y_hat):
+    error = y - y_hat
+    mae = np.mean(np.abs(error))
+    rmse = np.sqrt(np.mean(error ** 2))
+    r2 = 1 - np.sum(error ** 2) / np.sum((y - y.mean()) ** 2)
+    return mae, rmse, r2
 
-guesses = np.linspace(1, 80, 791)
-best_square = guesses[[((sales - g) ** 2).mean() for g in guesses].index(min(((sales - g) ** 2).mean() for g in guesses))]
-best_abs = guesses[np.argmin([abs(sales - g).mean() for g in guesses])]
-print(f"best single guess: squared error {best_square:.1f}, absolute error {best_abs:.1f}")
-print(f"mean {sales.mean():.1f}, median {np.median(sales):.1f}")
-print(f"stock ordered with the median covers {best_abs / sales.mean():.0%} of total demand")
+# Five predictions by hand
+y = np.array([10, 12, 15, 18, 20])
+y_hat = np.array([11, 12, 14, 20, 19])
+mae, rmse, r2 = report(y, y_hat)
+print(f"MAE {mae:.2f}, RMSE {rmse:.2f}, R2 {r2:.3f}")
+print(f"scikit-learn: {mean_absolute_error(y, y_hat):.2f}, "
+      f"{root_mean_squared_error(y, y_hat):.2f}, {r2_score(y, y_hat):.3f}")
+
+# The last prediction is wrong by 10 instead of 1
+mae, rmse, r2 = report(y, np.array([11, 12, 14, 20, 10]))
+print(f"with one large error: MAE {mae:.2f}, RMSE {rmse:.2f}, R2 {r2:.3f}")
+
+# Diabetes data: 442 patients, predictions from 10-fold cross-validation
+X, target = load_diabetes(return_X_y=True)
+for name, model in (("mean", DummyRegressor()), ("linear", LinearRegression())):
+    guess = cross_val_predict(model, X, target, cv=10)
+    mae, rmse, r2 = report(target, guess)
+    print(f"{name:>6}: MAE {mae:.1f}, RMSE {rmse:.1f}, R2 {r2:.3f}")
 ```
 
 ```text
-best single guess: squared error 33.1, absolute error 20.0
-mean 33.1, median 20.0
-stock ordered with the median covers 60% of total demand
+MAE 1.00, RMSE 1.18, R2 0.897
+scikit-learn: 1.00, 1.18, 0.897
+with one large error: MAE 2.80, RMSE 4.60, R2 -0.559
+  mean: MAE 65.9, RMSE 77.2, R2 -0.006
+linear: MAE 44.2, RMSE 54.8, R2 0.494
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reporting an error without a baseline.** Always compare with the mean, or with yesterday's value for a time series.
+- **Comparing RMSE between targets with different units.** An RMSE of 5 °C and one of 5 euros have nothing in common.
+- **Using percentage errors near zero.** $|y - \hat{y}|/|y|$ explodes when $y$ is close to 0, and it favours predictions that are too low.
+- **Believing that a high $R^2$ proves a good model.** Two series that both rise over time give a high $R^2$ without any real connection.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The errors of a model are 3, −3, 3 and −3. Find MAE and RMSE.</summary>
+
+Both are 3, because all errors have the same size.
+
+</details>
+
+<details class="check">
+<summary>2. Model A has the errors 2, 2, 2, 2. Model B has 0, 0, 0, 6. Which is better by MAE, and which by RMSE?</summary>
+
+MAE: A has 2 and B has 1.5, so B is better. RMSE: A has 2 and B has $\sqrt{36/4} = 3$, so A is better. If a single large error is dangerous, choose A.
+
+</details>
+
+<details class="check">
+<summary>3. The actual values have a variance of 100 (divided by n), and the RMSE of a model is 4. What is R²?</summary>
+
+$R^2 = 1 - MSE/\text{variance} = 1 - 16/100 = 0.84$.
+
+</details>
+
+## Further reading
+
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on linear regression.
+- **Hyndman and Athanasopoulos**, *Forecasting: Principles and Practice*, section on forecast accuracy. Free online.
+
+Next lesson: [Cross-validation](/topics/cross-validation/).

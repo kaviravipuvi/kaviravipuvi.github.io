@@ -1,0 +1,34 @@
+---
+// Gradient descent on a function of one variable: the tangent gives the direction, the learning rate the step.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="descentcurve" title="Follow the slope downhill" alt="A curve with the points visited by gradient descent and the tangent at the present point">
+  <Fragment slot="controls">
+    <label>Function <select data-k="f"><option value="a">One minimum: w² + 16/w</option><option value="b">Two minima</option></select></label>
+    <Slide k="w" label="Start" min={0.8} max={5.8} step={0.1} value={5} dp={1} />
+    <Slide k="r" label="Learning rate" min={0.01} max={0.4} step={0.01} value={0.1} dp={2} />
+    <button class="btn" type="button" data-go="1">One step</button>
+    <button class="btn" type="button" data-go="30">30 steps</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, dot, arrow, C } from '../../lib/fig.js';
+  figure('descentcurve', (el, $) => {
+    const F = {
+      a: { f: (w) => w * w + 16 / w, d: (w) => 2 * w - 16 / w ** 2, y: [0, 42], yt: [0, 10, 20, 30, 40] },
+      b: { f: (w) => ((w - 3) ** 2 - 4) ** 2 / 4 + 1.2 * (w - 3) + 8, d: (w) => ((w - 3) ** 2 - 4) * (w - 3) + 1.2, y: [0, 20], yt: [0, 5, 10, 15, 20] },
+    };
+    legend(el, [['f(w)', C.ink, 'line'], ['Visited points', C.main], ['Tangent', C.gold, 'line'], ['Next step', C.red, 'line']]);
+    let path = [], out = false; const [v] = controls(el, () => { path = [v.w]; out = false; draw(); });
+    function draw() {
+      const g = F[v.f], c = chart({ x: [0.4, 6.2], y: g.y, xl: 'Weight w', yl: 'Loss f(w)', xt: [1, 2, 3, 4, 5, 6], yt: g.yt }), Y = (y) => c.Y(Math.max(g.y[0], Math.min(g.y[1], y))), w = path.at(-1), d = g.d(w), next = w - v.r * d;
+      let s = c.base + plot(c, (x) => Math.min(g.y[1], g.f(x)), 0.41, 6.2, C.ink, 3) + path.map((q, i) => dot(c.X(q), Y(g.f(q)), i === path.length - 1 ? 8 : 5, C.main, i === path.length - 1 ? 'stroke="#fff" stroke-width="2"' : 'opacity=".5"')).join('');
+      if (!out) { const h = Math.min(0.8, 9 / (1 + Math.abs(d))); s += seg(c.X(w - h), c.Y(g.f(w) - h * d), c.X(w + h), c.Y(g.f(w) + h * d), C.gold, 3) + arrow(c.X(w), c.Y(0) - 8, c.X(Math.max(0.4, Math.min(6.2, next))), c.Y(0) - 8, C.red, 3); }
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = out ? 'The step left the picture. The learning rate is too large, so the method diverges.' : `Step ${path.length - 1}: w = ${w.toFixed(3)}, slope ${d.toFixed(2).replace('-', '−')}. Next: w − ${v.r.toFixed(2)} × slope = ${next.toFixed(3).replace('-', '−')}.` + (Math.abs(d) < 0.005 ? ' The slope is zero, so the method has found a minimum.' + (v.f === 'b' && w > 3 ? ' But the other minimum, on the left, is lower.' : '') : '');
+    }
+    el.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { for (let i = 0; i < +b.dataset.go && !out; i++) { const w = path.at(-1), n = w - v.r * F[v.f].d(w); if (!(n > 0.4 && n < 6.2)) out = true; else path.push(n); } draw(); }));
+    path = [v.w]; draw();
+  });
+</script>

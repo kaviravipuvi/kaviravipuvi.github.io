@@ -1,0 +1,41 @@
+---
+// Bisection, Newton and secant on the same function, one step at a time.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="rootsteps" title="Three ways to find the root of x³ − 2x − 5" alt="The curve with the points and lines used by the selected method">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="0">Bisection</button>
+    <button class="btn plain" type="button" data-m="1">Newton</button>
+    <button class="btn plain" type="button" data-m="2">Secant</button>
+    <Slide k="n" label="Step" min={0} max={5} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, dot, rect, label, C } from '../../lib/fig.js';
+  figure('rootsteps', (el, $) => {
+    const f = (x) => x ** 3 - 2 * x - 5, d = (x) => 3 * x * x - 2, R = 2.0945514815423265;
+    const c = chart({ x: [1.4, 3.1], y: [-7, 20], xl: 'x', yl: 'f(x)', xt: [1.5, 2, 2.5, 3], yt: [-5, 0, 5, 10, 15, 20], fy: (q) => String(q).replace('-', '−') });
+    let m = 0; const [v] = controls(el, () => draw()), clip = (x, y, x2, y2, col) => seg(c.X(x), c.Y(y), c.X(x2), c.Y(y2), col, 2.5);
+    function draw() {
+      const n = v.n; let s = c.base + seg(c.X(1.4), c.Y(0), c.X(3.1), c.Y(0), C.ink, 1.5) + plot(c, f, 1.4, 3.02, C.main, 3.5), x, says;
+      if (m === 0) {
+        let a = 1.5, b = 3; for (let i = 0; i < n; i++) { const q = (a + b) / 2; if (f(a) * f(q) <= 0) b = q; else a = q; } x = (a + b) / 2;
+        s = rect(c.X(a), c.Y(20), c.X(b) - c.X(a), c.Y(-7) - c.Y(20), C.gold, 'opacity=".22"') + s + [a, b].map((q) => seg(c.X(q), c.Y(0), c.X(q), c.Y(f(q)), C.gold, 2, 'stroke-dasharray="5 4"') + dot(c.X(q), c.Y(f(q)), 6, C.gold)).join('');
+        says = `The root lies between ${a.toFixed(4)} and ${b.toFixed(4)}, because f changes its sign there. The next guess is the middle, ${x.toFixed(4)}.`;
+      } else if (m === 1) {
+        x = 3; for (let i = 0; i < n; i++) { const q = x - f(x) / d(x); if (i === n - 1) s += seg(c.X(x), c.Y(0), c.X(x), c.Y(f(x)), C.gold, 2, 'stroke-dasharray="5 4"') + clip(x, f(x), q, 0, C.gold) + dot(c.X(x), c.Y(f(x)), 6, C.gold); x = q; }
+        says = n ? `The tangent at the last guess meets the x-axis at ${x.toFixed(6)}.` : 'Newton starts with one guess, x = 3.';
+      } else {
+        let a = 1.5; x = 3; for (let i = 0; i < n; i++) { const q = x - (f(x) * (x - a)) / (f(x) - f(a)); if (i === n - 1) { const l = Math.min(a, x, q), r = Math.max(a, x, q), k = (f(x) - f(a)) / (x - a); s += clip(l, f(x) + k * (l - x), r, f(x) + k * (r - x), C.gold) + dot(c.X(a), c.Y(f(a)), 6, C.gold) + dot(c.X(x), c.Y(f(x)), 6, C.gold); } a = x; x = q; }
+        says = n ? `The line through the last two points meets the x-axis at ${x.toFixed(6)}.` : 'The secant method starts with two guesses, x = 1.5 and x = 3.';
+      }
+      legend(el, [['f(x)', C.main, 'line'], [['Interval that contains the root', 'Tangent', 'Secant line'][m], C.gold, m ? 'line' : 'box'], ['New estimate', C.ink]]);
+      $('[data-main]').innerHTML = s + dot(c.X(x), c.Y(0), 7, C.ink, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `Step ${n}. ${says} The error is ${Math.abs(x - R) < 1e-10 ? 'below 0.0000000001' : Math.abs(x - R).toFixed(Math.abs(x - R) > 1e-4 ? 5 : 10)}.`;
+      el.querySelectorAll('[data-m]').forEach((b) => b.classList.toggle('plain', +b.dataset.m !== m));
+    }
+    el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { m = +b.dataset.m; draw(); }));
+    draw();
+  });
+</script>

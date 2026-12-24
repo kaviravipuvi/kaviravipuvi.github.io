@@ -1,19 +1,22 @@
 ---
-title: "Optimisers: SGD, momentum, Adam"
-ask: "Same valley, three hikers. Who arrives first?"
-summary: "One only sees the slope. One has momentum. One adjusts the step for each direction."
-date: 2026-12-23
+title: "Optimisers: SGD, momentum and Adam"
+summary: "Improve gradient descent with mini-batches, a memory of past steps, and a separate step size for each weight."
+notes: true
+date: 2026-12-24
 remember:
-  - "Momentum averages gradients and rolls through small dips."
-  - "Adam scales each weight's step by its own gradient size."
-  - "Default: AdamW with warm-up and cosine decay."
-example: "After 60 steps plain descent is stuck in a dip at a loss of 0.56. Momentum and Adam have reached −0.22 and −0.21."
-source: "Momentum: Polyak (1964). Adam: Kingma and Ba (2015). AdamW: Loshchilov and Hutter (2019)."
+  - "SGD uses the gradient of a small random batch: noisy, but very cheap."
+  - "Momentum averages past gradients, so zigzags cancel out and steady progress adds up."
+  - "Adam also divides by the typical size of each gradient, so every weight gets its own step size."
+example: "On handwritten digits, SGD reaches a loss of 0.379 after 10 epochs. With momentum it reaches 0.117."
 questions:
   - q: "What is the difference between Adam and AdamW?"
     a: "In Adam an L2 penalty goes through the gradient and is rescaled, so weights with large gradients decay less. AdamW shrinks all weights by the same factor."
   - q: "Why warm up the learning rate?"
     a: "At the start gradients are large and Adam's averages are unreliable. Small first steps prevent damage that is hard to undo."
+  - q: "Why use mini-batches instead of all the data?"
+    a: "The gradient of a batch is an unbiased estimate of the full gradient, at a small share of the cost. Many slightly noisy steps make more progress than a few exact ones."
+  - q: "What do the bias corrections in Adam do?"
+    a: "The running averages start at zero, so they are too small in the first steps. Dividing by 1 − βᵗ corrects this exactly."
 tough:
   - kind: Maths
     q: "With momentum $\\beta = 0.9$ and a **constant** gradient $g$, how large does the step become in the end? A colleague switches from plain SGD to momentum 0.9 and keeps the learning rate. The loss explodes. Why?\n\nHow many past gradients does the average roughly cover?"
@@ -24,107 +27,335 @@ tough:
     a: "$v \\to \\frac{g}{1 - 0.9} = 10g$. In a steady direction momentum steps are **ten times** larger. Keeping the learning rate means multiplying it by 10. Divide it by 10 when switching, or use the form $v \\leftarrow \\beta v + (1 - \\beta)g$.\n\nIt remembers about $\\frac{1}{1-\\beta} = 10$ steps. With 0.99 it is 100.\n\n**What a strong candidate adds:** in directions where the gradient flips sign each step, the sum becomes $\\frac{g}{1 + \\beta} \\approx 0.53g$: smaller. So momentum speeds up along the valley and damps the bouncing across it. For Adam, $\\beta_2 = 0.999$ means the size estimate looks back 1,000 steps, so after a sudden jump in gradient size its steps are wrong for a while."
 ---
 
-<Story fig="deep/race">
+## Definition
 
-<Step do={{"n": 0, "lr": 0.3}}>
+<Definition>
 
-### Ready
+An **optimiser** is the rule that turns gradients into updates of the weights. **Stochastic gradient descent** (SGD) is the basic rule. **Momentum** and **Adam** extend it with a memory of past gradients.
 
-A long narrow valley with small dips in its floor. All start at the same place.
+</Definition>
 
-</Step>
+Plain [gradient descent](/topics/gradients/) has two problems with neural networks. The exact gradient needs a pass through all the training data for every single step. And one learning rate must fit all directions, although some are steep and others are flat.
 
-<Step do={{"n": 20, "lr": 0.3, "ms": 2000}}>
+## Mini-batches
 
-### Plain
+Instead of all $N$ examples, take a random **batch** $\mathcal{B}$ of $m$ examples, often 32 to 512:
 
-Plain descent goes down fast, then crawls. In the first dip its slope is zero, so it **stops**.
-
-</Step>
-
-<Step do={{"n": 60, "lr": 0.3, "ms": 3500}}>
-
-### Momentum
-
-The gold one is a heavy ball. It keeps some of its speed and rolls **through** the dip. Adam also gives each direction its own step size.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Raise the learning rate. Who gets nervous first?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Adam divides by the usual size of the gradient. So its step is about the learning rate, **whatever the units**. That is why it works at once on almost anything. The price: for image networks, well-tuned SGD with momentum often ends in a slightly better place.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Momentum:** $\;v \leftarrow \beta v + g, \quad w \leftarrow w - \eta v$
-
-**Adam:**
+<Key>
 
 $$
-m \leftarrow \beta_1 m + (1 - \beta_1)g, \quad v \leftarrow \beta_2 v + (1 - \beta_2)g^2, \quad w \leftarrow w - \eta\,\frac{m/(1 - \beta_1^t)}{\sqrt{v/(1 - \beta_2^t)} + \epsilon}
+\mathbf{g} = \frac{1}{m}\sum_{i \in \mathcal{B}} \nabla L_i(\mathbf{w})
 $$
 
-- **AdamW:** weight decay is applied directly to the weights, not through the gradient. The default for transformers.
-- **Batch size:** a larger one gives less noise. Rule of thumb: raise the learning rate with it.
-- **Schedule:** warm up for a few hundred steps, then a cosine down to near zero.
-- **Clip** the gradient's length, for example at 1.
+$$
+\mathbf{w} \leftarrow \mathbf{w} - \eta\,\mathbf{g}
+$$
 
-</Tools>
+One pass through all the training data is called an **epoch**. It has $N/m$ steps.
 
-<Terms>
+</Key>
 
-<Note term="Mini-batch">A few examples used for one step.</Note>
-<Note term="Epoch">One pass over all data.</Note>
-<Note term="Warm-up">Starting with small steps.</Note>
+The batch gradient is right on average, and its noise falls with $1/\sqrt{m}$, like the [standard error](/topics/central-limit/) of any mean. Four times the batch size costs four times as much but only halves the noise. This is why small batches are efficient.
 
-</Terms>
+## Momentum
 
-</Below>
+<Key>
 
-<Recipe steps={["Take a mini-batch and compute the gradient", "Update the running mean of the gradient (direction)", "Update the running mean of its square (size)", "Correct both for starting at zero", "Step = learning rate · mean / √square, plus weight decay", "?Loss explodes? | Yes: lower the learning rate, clip, warm up longer", "Next batch, following the schedule"]}>
+$$
+\mathbf{v} \leftarrow \beta\,\mathbf{v} + \mathbf{g}
+$$
+
+$$
+\mathbf{w} \leftarrow \mathbf{w} - \eta\,\mathbf{v}
+$$
+
+$\mathbf{v}$ is the velocity, and $\beta$ is usually 0.9.
+
+</Key>
+
+Each gradient keeps acting in later steps, with a weight that falls by the factor $\beta$ each time. If all gradients point the same way, the velocity grows to $\frac{1}{1-\beta}$ times the gradient, which is 10 times for $\beta = 0.9$. If they alternate in sign, they cancel out.
+
+## Adam
+
+Adam ("adaptive moment estimation") keeps two running averages for each weight: of the gradient, and of its square.
+
+<Key>
+
+$$
+\begin{aligned}
+\mathbf{m} &\leftarrow \beta_1\mathbf{m} + (1 - \beta_1)\,\mathbf{g} \\[3pt]
+\mathbf{s} &\leftarrow \beta_2\mathbf{s} + (1 - \beta_2)\,\mathbf{g}^2 \\[3pt]
+\hat{\mathbf{m}} &= \frac{\mathbf{m}}{1 - \beta_1^t}, \qquad \hat{\mathbf{s}} = \frac{\mathbf{s}}{1 - \beta_2^t} \\[3pt]
+\mathbf{w} &\leftarrow \mathbf{w} - \eta\,\frac{\hat{\mathbf{m}}}{\sqrt{\hat{\mathbf{s}}} + \varepsilon}
+\end{aligned}
+$$
+
+| Symbol | Meaning | Usual value |
+|---|---|---|
+| $\eta$ | Learning rate | 0.001 |
+| $\beta_1$, $\beta_2$ | How slowly the two averages change | 0.9 and 0.999 |
+| $t$ | Number of the step | 1, 2, 3, … |
+| $\varepsilon$ | Prevents a division by zero | $10^{-8}$ |
+
+All operations are done for each weight separately.
+
+</Key>
+
+The division by $\sqrt{\hat{\mathbf{s}}}$ removes the scale of the gradient. A weight with small gradients and a weight with large gradients take steps of similar size, close to $\eta$.
+
+## The three in one picture
+
+All three start at the same point in a long, narrow valley. It is 25 times steeper across than along. Move the steps slowly from 0.
+
+<OptimiserRace />
+
+SGD is limited by the steep direction and creeps along the valley. Momentum moves quickly, but overshoots and swings back. Adam moves equally fast in both directions. Then switch on the noise. With a constant learning rate, no method settles at the minimum. All of them keep moving around it.
+
+## Learning rate schedules
+
+This is why the learning rate usually **falls** during training. Large steps make fast progress at the start, and small steps settle down at the end. Many schedules also begin with a **warm-up**, because the first gradients are large and unreliable.
+
+<RateSchedule />
+
+## Assumptions
+
+- **Batches are random samples** of the training data. Shuffle the data in every epoch. If the data is sorted by class, the gradients are biased.
+- **The loss is differentiable**, at least almost everywhere.
+- **No optimiser guarantees the global minimum** for a loss that is not convex. In practice, large networks usually find a good solution.
+
+## Solved example: two steps of each method
+
+**Problem.** Minimise $f(w) = w^2$ from $w = 1$ with $\eta = 0.1$. The gradient is $g = 2w$. Do two steps with SGD, with momentum ($\beta = 0.9$) and with Adam.
+
+<Solve>
+
+<Do title="SGD">
+
+$$
+\begin{aligned}
+w_1 &= 1 - 0.1 \times 2 = 0.8 \\[3pt]
+w_2 &= 0.8 - 0.1 \times 1.6 = 0.64
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Momentum">
+
+First step: $v = 2$ and $w_1 = 0.8$. Second step: the gradient is 1.6, so
+
+$$
+\begin{aligned}
+v &= 0.9 \times 2 + 1.6 = 3.4 \\[3pt]
+w_2 &= 0.8 - 0.1 \times 3.4 = 0.46
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Adam, first step">
+
+$m = 0.1 \times 2 = 0.2$ and $s = 0.001 \times 4 = 0.004$. The corrections give
+
+$$
+\hat{m} = \frac{0.2}{0.1} = 2, \qquad \hat{s} = \frac{0.004}{0.001} = 4
+$$
+
+$$
+w_1 = 1 - 0.1 \times \frac{2}{\sqrt{4}} = 0.9
+$$
+
+The first step of Adam always has the size $\eta$, whatever the size of the gradient.
+
+</Do>
+
+<Do title="Adam, second step">
+
+With $g = 1.8$: $m = 0.18 + 0.18 = 0.36$ and $s = 0.003996 + 0.00324 = 0.007236$. So
+
+$$
+\hat{m} = \frac{0.36}{0.19} = 1.895, \qquad \hat{s} = \frac{0.007236}{0.001999} = 3.620
+$$
+
+$$
+w_2 = 0.9 - 0.1 \times \frac{1.895}{1.903} = 0.8004
+$$
+
+</Do>
+
+</Solve>
+
+On this simple function, Adam is not the fastest. Its strength shows when the weights have gradients of very different sizes.
+
+## Which one to use
+
+| Situation | Common choice |
+|---|---|
+| First try on a new problem | Adam or AdamW with a learning rate near 0.001 |
+| Transformers and language models | AdamW with warm-up and decay |
+| Image classification with convolutional networks | SGD with momentum and a schedule, often slightly better at the end |
+
+**AdamW** separates the weight decay from the gradient. It shrinks all weights by the same factor in each step, which works better than an L2 penalty inside Adam.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="SGD">
+
+$$
+\mathbf{w} \leftarrow \mathbf{w} - \eta\,\mathbf{g}
+$$
+
+```python
+return w - rate * g
+```
+
+</Line>
+
+<Line title="Momentum">
+
+$$
+\mathbf{v} \leftarrow \beta\mathbf{v} + \mathbf{g}
+$$
+
+```python
+state["v"] = beta * state.get("v", 0) + g
+return w - rate * state["v"]
+```
+
+</Line>
+
+<Line title="Adam: the two averages">
+
+```python
+state["m"] = b1 * state.get("m", 0) + (1 - b1) * g
+state["s"] = b2 * state.get("s", 0) + (1 - b2) * g ** 2
+```
+
+</Line>
+
+<Line title="Adam: correct and step">
+
+```python
+m_hat = state["m"] / (1 - b1 ** state["t"])
+s_hat = state["s"] / (1 - b2 ** state["t"])
+return w - rate * m_hat / (np.sqrt(s_hat) + eps)
+```
+
+</Line>
+
+<Line title="Mini-batches">
+
+Shuffle in each epoch and take 32 examples at a time.
+
+```python
+order = rng.permutation(len(X))
+for k in range(0, len(X), 32):
+    batch = order[k:k + 32]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_digits
 
-curvature = np.array([1.0, 1000.0])                  # one direction 1,000 times steeper
-grad = lambda w: curvature * w
+def sgd(w, g, state, rate):
+    return w - rate * g
 
-def run(rule, lr, steps=500):
-    w, m, v = np.array([1.0, 1.0]), np.zeros(2), np.zeros(2)
-    for t in range(1, steps + 1):
-        g = grad(w)
-        if rule == "sgd": w = w - lr * g
-        elif rule == "momentum": m = 0.95 * m + g; w = w - lr * m
-        else:
-            m, v = 0.9 * m + 0.1 * g, 0.999 * v + 0.001 * g**2
-            decay = 0.5 * (1 + np.cos(np.pi * t / steps))
-            w = w - lr * decay * (m / (1 - 0.9**t)) / (np.sqrt(v / (1 - 0.999**t)) + 1e-8)
-    return 0.5 * (curvature * w**2).sum()
+def momentum(w, g, state, rate, beta=0.9):
+    state["v"] = beta * state.get("v", 0) + g
+    return w - rate * state["v"]
 
-for rule, lr in (("sgd", 0.0019), ("momentum", 0.0019), ("adam", 0.02)):
-    print(f"{rule:8}: loss {run(rule, lr):.1e}")
+def adam(w, g, state, rate, b1=0.9, b2=0.999, eps=1e-8):
+    state["t"] = state.get("t", 0) + 1
+    state["m"] = b1 * state.get("m", 0) + (1 - b1) * g
+    state["s"] = b2 * state.get("s", 0) + (1 - b2) * g ** 2
+    m_hat = state["m"] / (1 - b1 ** state["t"])
+    s_hat = state["s"] / (1 - b2 ** state["t"])
+    return w - rate * m_hat / (np.sqrt(s_hat) + eps)
+
+# Solved example: two steps of each on f(w) = w^2, starting at w = 1
+for name, rule in (("SGD", sgd), ("momentum", momentum), ("Adam", adam)):
+    w, state, path = 1.0, {}, []
+    for step in range(2):
+        w = rule(w, 2 * w, state, 0.1)
+        path.append(round(float(w), 4))
+    print(f"{name}: {path}")
+
+# Softmax regression on handwritten digits, with mini-batches of 32
+X, digit = load_digits(return_X_y=True)
+X, Y = np.column_stack([X / 16, np.ones(len(X))]), np.eye(10)[digit]
+
+def probabilities(W, X):
+    S = X @ W
+    P = np.exp(S - S.max(axis=1, keepdims=True))
+    return P / P.sum(axis=1, keepdims=True)
+
+for name, rule, rate in (("SGD", sgd, 0.1), ("momentum", momentum, 0.1), ("Adam", adam, 0.01)):
+    rng = np.random.default_rng(0)
+    W, state, losses = np.zeros((65, 10)), {}, []
+    for epoch in range(10):
+        order = rng.permutation(len(X))
+        for k in range(0, len(X), 32):
+            batch = order[k:k + 32]
+            g = X[batch].T @ (probabilities(W, X[batch]) - Y[batch]) / len(batch)
+            W = rule(W, g, state, rate)
+        losses.append(-np.mean(np.log(probabilities(W, X)[Y == 1])))
+    print(f"{name}: loss after 1 epoch {losses[0]:.3f}, after 10 epochs {losses[-1]:.3f}")
 ```
 
 ```text
-sgd     : loss 7.5e-02
-momentum: loss 5.3e-09
-adam    : loss 9.4e-14
+SGD: [0.8, 0.64]
+momentum: [0.8, 0.46]
+Adam: [0.9, 0.8004]
+SGD: loss after 1 epoch 1.485, after 10 epochs 0.379
+momentum: loss after 1 epoch 0.362, after 10 epochs 0.117
+Adam: loss after 1 epoch 0.764, after 10 epochs 0.150
 ```
 
-</Recipe>
+Do not read this as a ranking of the methods. Each has its own learning rate, and with other values the order can change.
+
+## Common mistakes
+
+- **Comparing optimisers at the same learning rate.** Tune the learning rate for each one.
+- **Forgetting to shuffle the data.**
+- **Keeping the learning rate constant until the end.** A decay almost always lowers the final loss.
+- **Changing the batch size without the learning rate.** A larger batch has less noise and usually allows a larger learning rate.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A data set has 50,000 examples and the batch size is 100. How many steps are in 10 epochs?</summary>
+
+$50{,}000/100 = 500$ steps per epoch, so 5,000 steps.
+
+</details>
+
+<details class="check">
+<summary>2. With momentum β = 0.9 and a constant gradient of 1, what does the velocity approach?</summary>
+
+$v = 1 + 0.9 + 0.81 + \dots = \frac{1}{1 - 0.9} = 10$.
+
+</details>
+
+<details class="check">
+<summary>3. A weight has the gradient 0.0001 in the first step, and another weight has 100. How large is the first Adam step for each, with η = 0.001?</summary>
+
+Both are about 0.001, because $\hat{m}/\sqrt{\hat{s}} = g/\lvert g \rvert = 1$. SGD would change the second weight a million times more than the first.
+
+</details>
+
+## Further reading
+
+- **Kingma and Ba**, "Adam: A Method for Stochastic Optimization", 2015.
+- **Goh**, "Why Momentum Really Works", *Distill*, 2017. An interactive article.
+- **Loshchilov and Hutter**, "Decoupled Weight Decay Regularization", 2019. The paper on AdamW.
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapter 8. Free online.
+
+Next lesson: [Initialisation and normalisation](/topics/normalisation/).

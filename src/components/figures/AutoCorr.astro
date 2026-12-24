@@ -1,0 +1,32 @@
+---
+// Three random signals with their autocorrelation functions.
+import Fig from '../Fig.astro';
+---
+<Fig name="autocorr" title="Autocorrelation: how similar is a signal to its delayed copy?">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">White noise</button>
+    <button class="btn plain" type="button" data-i="1">Filtered noise</button>
+    <button class="btn plain" type="button" data-i="2">Sinusoid in noise</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="The random signal"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Its normalised autocorrelation against the lag"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, seg, dot, C } from '../../lib/fig.js';
+  figure('autocorr', (el, $) => {
+    legend(el, [['Signal', C.main, 'line'], ['Autocorrelation, divided by its value at lag 0', C.gold]]);
+    const z = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()), m = (q) => String(q).replace('-', '−'), N = 4000;
+    const M = ['Each sample is independent, so only lag 0 gives a high value.', 'Each sample is 0.9 times the previous one plus new noise. Neighbours are similar, and the autocorrelation falls as 0.9 to the power of the lag.', 'You can hardly see the sinusoid in the signal. The autocorrelation repeats with its period of 20 samples and reveals it.'];
+    const show = (i) => {
+      const x = []; for (let n = 0; n < N; n++) x.push(i === 0 ? z() : i === 1 ? 0.9 * (x[n - 1] || 0) + z() * 0.436 : z() + 0.9 * Math.sin((2 * Math.PI * n) / 20));
+      const mu = x.reduce((a, b) => a + b) / N, r = Array.from({ length: 61 }, (_, k) => { let s = 0; for (let n = 0; n < N - k; n++) s += (x[n] - mu) * (x[n + k] - mu); return s / N; }), a = chart({ w: 400, h: 330, x: [0, 200], y: [-4.5, 4.5], xl: 'Sample n', yl: 'x[n]', xt: [0, 50, 100, 150, 200], yt: [-4, -2, 0, 2, 4], fy: m, l: 36 }), b = chart({ w: 400, h: 330, x: [0, 60], y: [-0.5, 1.05], xl: 'Lag m', yl: 'Autocorrelation', xt: [0, 20, 40, 60], yt: [-0.5, 0, 0.5, 1], fy: m, l: 42 });
+      $('[data-a]').innerHTML = a.base + trace(x.slice(0, 201).map((q, n) => [a.X(n), a.Y(Math.max(-4.5, Math.min(4.5, q)))]), C.main, 1.8);
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(0), b.X(60), b.Y(0), C.grey, 1.5) + r.map((q, k) => seg(b.X(k), b.Y(0), b.X(k), b.Y(q / r[0]), C.gold, 2) + dot(b.X(k), b.Y(q / r[0]), 3, C.gold)).join('');
+      $('[data-says]').textContent = M[i]; el.querySelectorAll('[data-i]').forEach((q) => q.classList.toggle('plain', +q.dataset.i !== i));
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

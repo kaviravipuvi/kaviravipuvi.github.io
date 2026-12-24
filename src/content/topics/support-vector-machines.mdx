@@ -1,19 +1,22 @@
 ---
 title: "Support vector machines"
-ask: "Many lines separate the groups. Which is best?"
-summary: "The one with the widest street. Only the houses at the kerb matter."
-date: 2026-12-23
+summary: "Separate two classes with the line that has the widest margin, and use kernels for curved borders."
+notes: true
+date: 2026-12-24
 remember:
-  - "Find the separating line with the widest margin."
-  - "Only the support vectors matter."
-  - "Kernels give curved borders at the price of a dot product."
-example: "With strictness 0.1 the street is 1.79 wide and rests on 18 points. With 100 it is 0.65 wide and rests on two."
-source: "Vapnik and Chervonenkis (1960s), Boser, Guyon and Vapnik (1992), Cortes and Vapnik (1995)."
+  - "An SVM chooses the separating line with the widest margin, $2/\\lVert w \\rVert$."
+  - "Only the support vectors, the points on or inside the margin, decide where the line lies."
+  - "$C$ sets the price of margin violations. A kernel gives curved borders."
+example: "The petals of iris setosa and versicolor can be separated with a margin of 1.30 cm, fixed by only two flowers."
 questions:
   - q: "What does C do?"
     a: "It sets the price of points on the wrong side of the margin. Large C fits the training data strictly, small C allows mistakes for a wider margin."
   - q: "How does an SVM differ from logistic regression?"
     a: "Hinge loss is exactly zero for points well on the right side, so only the border points matter. Logistic loss uses all points and gives probabilities."
+  - q: "What is the kernel trick?"
+    a: "The SVM needs only dot products between points. A kernel computes the dot product in a space with more features, without calculating those features. The border is a plane there and a curve in the original space."
+  - q: "What does gamma do in an RBF kernel?"
+    a: "It sets how far the influence of one training point reaches. A large gamma gives a border that bends around single points and overfits. A small gamma gives a smooth border."
 tough:
   - kind: Maths
     q: "Show that the kernel $K(x, z) = (x^\\top z)^2$ in **two** dimensions is an ordinary dot product in **three**. How many dimensions would $(x^\\top z)^5$ have for inputs with 1,000 columns?"
@@ -24,99 +27,287 @@ tough:
     a: "$(x_1z_1 + x_2z_2)^2 = x_1^2z_1^2 + 2x_1x_2z_1z_2 + x_2^2z_2^2 = \\phi(x)^\\top\\phi(z)$ with\n\n$$\\phi(x) = \\left(x_1^2,\\; \\sqrt2\\,x_1x_2,\\; x_2^2\\right)$$\n\nFor degree 5 and 1,000 columns: $\\binom{1004}{5} \\approx 8.4 \\times 10^{12}$ dimensions. The kernel gets the same dot product with 1,000 multiplications and one power.\n\n**What a strong candidate adds:** not every similarity is allowed. The matrix of all $K(x_i, x_j)$ must have no negative eigenvalue (Mercer), otherwise there is no such space and the optimisation is no longer convex. And the trick has a cost: you need all pairs of points, $n^2$, which is why deep networks, that learn $\\phi$ themselves, took over for large data."
 ---
 
-<Story fig="ml/street">
+## Definition
 
-<Step do={{"c": 0}}>
+<Definition>
 
-### As wide as possible
+A **support vector machine** (SVM) is a classifier that separates two classes with the line or plane that has the largest distance to the nearest points of both classes. The empty strip between those points is called the **margin**.
 
-Put a street between the groups and make it as wide as you can. New points then have the most room for error.
+</Definition>
 
-</Step>
+If two classes can be separated by a line, there are infinitely many such lines. A line that passes very close to some points will probably misclassify new points nearby. The line in the middle of the widest gap is the safest choice.
 
-<Step do={{"c": -1}}>
+## The widest margin
 
-### Forgive more
+The classes are coded as $y_i = +1$ and $y_i = -1$. A new point $\mathbf{x}$ is classified by the sign of $\mathbf{w}\cdot\mathbf{x} + b$.
 
-Allow some points onto the street. It gets wider, and one odd point can no longer turn it.
-
-</Step>
-
-<Step do={{"c": 2}}>
-
-### Forgive nothing
-
-A narrow street, held by just a few points. Move one of them and everything turns.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-The ringed points are the **support vectors**. Delete all the others, and the line would not move.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The answer depends only on **dot products** between points. So you may replace them by any similarity function you like: a **kernel**. It is as if the points were lifted into a space with infinitely many dimensions, where a flat cut separates them, and you never have to compute a single coordinate there.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\min_{w, b}\; \frac{1}{2}\lVert w \rVert^2 + C\sum_i \max\bigl(0,\; 1 - y_i(w^\top x_i + b)\bigr)
+\begin{aligned}
+\text{Line:} \quad & \mathbf{w} \cdot \mathbf{x} + b = 0 \\
+\text{Edges of the margin:} \quad & \mathbf{w} \cdot \mathbf{x} + b = \pm 1 \\
+\text{Width:} \quad & \frac{2}{\lVert \mathbf{w} \rVert}
+\end{aligned}
 $$
 
-- Width of the street: $2/\lVert w\rVert$. The second part is the **hinge loss**.
-- $C$ large: strict, narrow. $C$ small: forgiving, wide.
-- **Kernels:** linear $x^\top z$, polynomial $(x^\top z + 1)^d$, RBF $e^{-\gamma\lVert x - z\rVert^2}$.
-- RBF: large $\gamma$ means each point only reaches its close surroundings, so it overfits.
-- **Decision:** $\text{sign}\bigl(\sum_i \alpha_i y_i K(x_i, x) + b\bigr)$, only over the support vectors.
-- Scale first. Training costs between $n^2$ and $n^3$, so beyond about 100,000 rows use a linear one.
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{w}$ | The vector perpendicular to the line |
+| $b$ | The offset of the line |
+| $\lVert \mathbf{w} \rVert$ | The length of $\mathbf{w}$ |
 
-</Tools>
+</Key>
 
-<Terms>
+A wide margin means a short $\mathbf{w}$. So the SVM solves this problem, called the **hard margin**:
 
-<Note term="Margin">The distance from the line to the closest points.</Note>
-<Note term="Support vector">A point that holds the street in place.</Note>
-<Note term="Kernel trick">Using similarities instead of coordinates.</Note>
+$$
+\min_{\mathbf{w}, b}\; \tfrac{1}{2}\lVert \mathbf{w} \rVert^2 \quad \text{subject to} \quad y_i(\mathbf{w} \cdot \mathbf{x}_i + b) \ge 1
+$$
 
-</Terms>
+<Source>
 
-</Below>
+Data on iris flowers from R. A. Fisher, 1936, collected by Edgar Anderson.
 
-<Recipe steps={["Scale all columns", "?Many columns, or very many rows? | Yes: use a linear kernel. Otherwise: RBF.", "Try C and γ on a log scale with cross-validation", "Fit. Keep only the support vectors.", "?Nearly every point is a support vector? | Yes: γ is too large, or the classes overlap", "New point: add up its similarity to each support vector"]}>
+</Source>
+
+Turn the line in the figure and look for the widest margin. The points marked in red touch its edges. They are the **support vectors**.
+
+<MarginStreet />
+
+If you remove any other flower, the solution stays the same. Only the support vectors matter.
+
+## The soft margin
+
+Real classes usually overlap, and then no line fulfils all the conditions. The **soft margin** allows violations but charges a price for each:
+
+<Key>
+
+$$
+\min_{\mathbf{w}, b}\; \tfrac{1}{2}\lVert \mathbf{w} \rVert^2 + C\sum_{i=1}^{n} \max\left(0,\; 1 - y_i(\mathbf{w} \cdot \mathbf{x}_i + b)\right)
+$$
+
+The last term is the **hinge loss**. It is 0 for points beyond the correct edge of the margin, and it grows in a straight line for all others. $C$ is the price of a violation.
+
+</Key>
+
+The next figure uses two iris species that overlap.
+
+<SoftMargin />
+
+- A **small $C$** gives a wide margin with many violations. The model is simpler.
+- A **large $C$** gives a narrow margin and follows the training data closely. It may overfit.
+
+Choose $C$ with [cross-validation](/topics/cross-validation/).
+
+## Kernels: curved borders
+
+Sometimes no straight line can work. But the classes may become separable after you add a new feature that is calculated from the old ones.
+
+<KernelLift />
+
+An SVM needs only the dot products between points. A **kernel** $K(\mathbf{x}, \mathbf{z})$ gives the dot product in the larger space directly, without calculating the new features. This is the **kernel trick**.
+
+| Kernel | Formula | Border |
+|---|---|---|
+| Linear | $\mathbf{x} \cdot \mathbf{z}$ | Straight |
+| Polynomial | $(\mathbf{x} \cdot \mathbf{z} + 1)^d$ | Polynomial of degree $d$ |
+| RBF (Gaussian) | $e^{-\gamma \lVert \mathbf{x} - \mathbf{z} \rVert^2}$ | Smooth curves of any shape |
+
+In the program below, one class forms a ring around the other. A linear SVM gets 56% right, and an RBF kernel gets 99.7%.
+
+## Assumptions
+
+- **The features have comparable scales.** The margin is a distance, so standardise the features first.
+- **The border between the classes is a line, or fits the chosen kernel.**
+- **The cases are independent**, and similar to the cases that you will classify.
+- The basic method handles **two classes**. For more classes, several SVMs are combined.
+
+## Solved example: three points by hand
+
+**Problem.** Class $+1$ has the points $(3, 3)$ and $(4, 3)$. Class $-1$ has the point $(1, 1)$. Find the line with the widest margin.
+
+<Solve>
+
+<Do title="Find the closest points">
+
+The points $(1, 1)$ and $(3, 3)$ are the closest pair of opposite classes. The widest margin runs perpendicular to the line between them, so $\mathbf{w}$ points in the direction $(1, 1)$. Write $\mathbf{w} = (a, a)$.
+
+</Do>
+
+<Do title="Put both points on the edges of the margin">
+
+$$
+\begin{aligned}
+(3, 3): \quad & 3a + 3a + b = 1 \\
+(1, 1): \quad & a + a + b = -1
+\end{aligned}
+$$
+
+Subtracting gives $4a = 2$, so $a = 0.5$ and $b = -2$.
+
+</Do>
+
+<Do title="Check the third point">
+
+For $(4, 3)$: $0.5 \times 4 + 0.5 \times 3 - 2 = 1.5 \ge 1$. It lies outside the margin, so it is not a support vector.
+
+</Do>
+
+<Do title="Write down the result">
+
+The line is $0.5x_1 + 0.5x_2 - 2 = 0$, or $x_1 + x_2 = 4$. The width of the margin is
+
+$$
+\frac{2}{\sqrt{0.5^2 + 0.5^2}} = 2.83
+$$
+
+This is exactly the distance between $(1, 1)$ and $(3, 3)$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+Programs for SVMs usually solve a quadratic optimisation problem. But the soft margin can also be trained with subgradient descent, just like [linear regression](/topics/linear-regression/) with gradient descent. Here, the objective is divided by $nC$, which does not change the solution.
+
+<Algo>
+
+<Line title="Find the points that violate the margin">
+
+$$
+y_i(\mathbf{w} \cdot \mathbf{x}_i + b) < 1
+$$
+
+```python
+inside = y * (X @ w + b) < 1
+```
+
+</Line>
+
+<Line title="Calculate the gradient">
+
+$$
+\frac{\mathbf{w}}{nC} - \frac{1}{n}\sum_{\text{inside}} y_i\mathbf{x}_i
+$$
+
+```python
+grad_w = w / (n * C) - y[inside] @ X[inside] / n
+grad_b = -np.sum(y[inside]) / n
+```
+
+</Line>
+
+<Line title="Take a small step and repeat">
+
+```python
+w = w - rate * grad_w
+b = b - rate * grad_b
+```
+
+</Line>
+
+<Line title="Classify">
+
+The predicted class is the sign of $\mathbf{w} \cdot \mathbf{x} + b$.
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import make_moons
-from sklearn.preprocessing import StandardScaler
+from sklearn.datasets import load_breast_cancer, make_circles
+from sklearn.model_selection import cross_val_score
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-X, y = make_moons(400, noise=0.2, random_state=0)
-Xt, yt = make_moons(2000, noise=0.2, random_state=1)
+# Three points by hand
+X = np.array([[3, 3], [4, 3], [1, 1]])
+y = np.array([1, 1, -1])
+model = SVC(kernel="linear", C=1e6).fit(X, y)
+w, b = model.coef_[0], model.intercept_[0]
+print("w =", w.round(3), "b =", round(b, 3))
+print("margin width:", round(2 / np.linalg.norm(w), 3))
+print("support vectors:", model.support_vectors_.tolist())
 
-for kernel, gamma in (("linear", "scale"), ("rbf", 1), ("rbf", 200)):
-    m = make_pipeline(StandardScaler(), SVC(kernel=kernel, gamma=gamma)).fit(X, y)
-    print(f"{kernel:6} γ={gamma!s:5}: train {m.score(X, y):.1%}, new {m.score(Xt, yt):.1%},"
-          f" support vectors {m[-1].n_support_.sum()}")
+def train(X, y, C, rate=0.1, steps=2000):
+    n, d = X.shape
+    w, b = np.zeros(d), 0.0
+    for _ in range(steps):
+        inside = y * (X @ w + b) < 1
+        grad_w = w / (n * C) - y[inside] @ X[inside] / n
+        grad_b = -np.sum(y[inside]) / n
+        w = w - rate * grad_w
+        b = b - rate * grad_b
+    return w, b
+
+data = load_breast_cancer()
+Z = StandardScaler().fit_transform(data.data)
+label = np.where(data.target == 1, 1, -1)
+w, b = train(Z, label, C=1.0)
+print(f"own training loop: accuracy {np.mean(np.sign(Z @ w + b) == label):.3f}")
+
+# Cross-validated accuracy with scikit-learn
+for kernel in ("linear", "rbf"):
+    model = make_pipeline(StandardScaler(), SVC(kernel=kernel, C=1))
+    print(f"breast cancer, {kernel}: {cross_val_score(model, data.data, data.target, cv=5).mean():.3f}")
+
+rings, side = make_circles(300, factor=0.4, noise=0.1, random_state=0)
+for kernel in ("linear", "rbf"):
+    print(f"two rings, {kernel}: {cross_val_score(SVC(kernel=kernel), rings, side, cv=5).mean():.3f}")
 ```
 
 ```text
-linear γ=scale: train 88.0%, new 87.0%, support vectors 124
-rbf    γ=1    : train 95.2%, new 97.0%, support vectors 82
-rbf    γ=200  : train 99.5%, new 89.0%, support vectors 384
+w = [0.5 0.5] b = -2.0
+margin width: 2.828
+support vectors: [[1.0, 1.0], [3.0, 3.0]]
+own training loop: accuracy 0.988
+breast cancer, linear: 0.972
+breast cancer, rbf: 0.974
+two rings, linear: 0.557
+two rings, rbf: 0.997
 ```
 
-</Recipe>
+The accuracy of the training loop is measured on its own training data. The other values come from 5-fold cross-validation, so they are the fair ones.
+
+## Common mistakes
+
+- **Not scaling the features.** A feature with large numbers then dominates the margin.
+- **Using the output as a probability.** $\mathbf{w} \cdot \mathbf{x} + b$ is a signed score, not a probability.
+- **Tuning only $C$ for an RBF kernel.** $C$ and $\gamma$ influence each other, so search for both together.
+- **Using a kernel SVM on hundreds of thousands of cases.** Training becomes very slow. Use a linear SVM or another method.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An SVM has w = (3, 4) and b = −5. How wide is the margin, and what is the class of (1, 1)?</summary>
+
+$\lVert \mathbf{w} \rVert = 5$, so the width is $2/5 = 0.4$. For $(1, 1)$: $3 + 4 - 5 = 2 > 0$, so the class is $+1$.
+
+</details>
+
+<details class="check">
+<summary>2. What is the hinge loss of a point with class +1 and the score 0.3? And with the score 2, and −1?</summary>
+
+$\max(0, 1 - 0.3) = 0.7$. For the score 2 it is 0. For −1 it is 2. The first point is on the right side, but inside the margin, so it still costs something.
+
+</details>
+
+<details class="check">
+<summary>3. You remove a training point that is not a support vector. What happens to the line?</summary>
+
+Nothing. Such points have no influence on the solution.
+
+</details>
+
+## Further reading
+
+- **Cortes and Vapnik**, "Support-Vector Networks", *Machine Learning*, 1995.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on support vector machines. Free online.
+
+Next lesson: [Gaussian processes](/topics/gaussian-processes/).

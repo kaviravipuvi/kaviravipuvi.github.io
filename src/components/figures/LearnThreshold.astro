@@ -1,0 +1,29 @@
+---
+// The smallest learning problem: find the threshold that separates two kinds of iris with the fewest errors.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="learnthreshold" title="Learning means finding the parameter with the smallest loss" box="0 0 600 420" alt="Petal widths of two iris species with a movable threshold, and the share of errors for each threshold">
+  <Fragment slot="controls">
+    <Slide k="t" label="Threshold t (cm)" min={1.05} max={2.45} step={0.1} value={1.25} dp={2} />
+    <button class="btn" type="button" data-learn>Learn from the data</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, trace, label, glide, C } from '../../lib/fig.js';
+  import data from '../../data/classics.json';
+  figure('learnthreshold', (el, $) => {
+    const D = data.iris.filter((q) => q[2] > 0).map((q) => [q[1], q[2] - 1]), wrong = (t) => D.filter(([w, y]) => (w > t ? 1 : 0) !== y).length, T = Array.from({ length: 15 }, (_, i) => +(1.05 + i * 0.1).toFixed(2)), L = T.map(wrong), best = T[L.indexOf(Math.min(...L))];
+    legend(el, [['Versicolor', C.blue], ['Virginica', C.gold], ['Wrong prediction', C.red, 'ring'], ['Errors for each threshold', C.main, 'line']]);
+    const [v, set] = controls(el, () => draw()), c = chart({ h: 420, x: [0.9, 2.6], y: [0, 50], xl: 'Petal width (cm)', yl: '', xt: [1, 1.5, 2, 2.5], yt: [0, 25, 50], t: 220, fx: (q) => q.toFixed(1) });
+    function draw() {
+      const t = v.t, x = c.X(t), n = {}; let s = label(c.X(0.98) + 30, 26, '← versicolor', C.blue, 14, `opacity="${t > 1.2 ? 1 : 0}"`) + label(c.X(2.45) - 14, 26, 'virginica →', '#8f6308', 14);
+      D.forEach(([w, y]) => { const k = `${w},${y}`, i = (n[k] = (n[k] || 0) + 1) - 1, bad = (w > t ? 1 : 0) !== y, px = c.X(w) + (y ? 5 : -5), py = 178 - i * 9.5; s += dot(px, py, 4.2, y ? C.gold : C.blue, bad ? `stroke="${C.red}" stroke-width="2.5"` : ''); });
+      s += c.base + trace(T.map((q, i) => [c.X(q), c.Y(L[i])]), C.main, 3) + T.map((q, i) => dot(c.X(q), c.Y(L[i]), 3.5, C.main)).join('') + seg(x, 34, x, c.Y(0), C.ink, 2.5, 'stroke-dasharray="6 5"') + dot(x, c.Y(wrong(t)), 8, C.ink) + `<text x="4" y="206" font-size="14" fill="${C.ink}" class="halo" style="stroke:#fff;stroke-width:7px">Wrong predictions among 100 flowers</text>`;
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Rule: predict virginica if the petal is wider than ${t.toFixed(2)} cm. It makes ${wrong(t)} mistakes on 100 flowers.${Math.abs(t - best) < 0.01 ? ' No other threshold makes fewer.' : ''}`;
+    }
+    $('[data-learn]').addEventListener('click', () => { const a = v.t; glide('learn', 900, (q) => { set('t', a + (best - a) * q); draw(); }); });
+    draw();
+  });
+</script>

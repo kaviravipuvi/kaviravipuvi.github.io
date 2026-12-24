@@ -1,0 +1,25 @@
+---
+// Forecast the sunspots with AR(2) from a chosen year. The band grows with the horizon.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="arforecast" title="AR(2) forecast from a chosen year" alt="Observed sunspot numbers, the forecast for ten years and its 95% interval">
+  <Fragment slot="controls"><Slide k="o" label="Last known year" min={1924} max={1934} value={1924} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, dot, seg, C } from '../../lib/fig.js';
+  import y from '../../data/sunspots.json';
+  figure('arforecast', (el, $) => {
+    const c0 = 15.59, p1 = 1.322, p2 = -0.66, sd = 15.6, H = 10, mean = c0 / (1 - p1 - p2), c = chart({ x: [1895, 1945], y: [-30, 170], xl: 'Year', yl: 'Sunspot number', xt: [1900, 1910, 1920, 1930, 1940], yt: [0, 50, 100, 150] });
+    legend(el, [['Known', C.main, 'line'], ['Observed later', C.grey], ['Forecast', C.gold, 'line'], ['95% interval', C.gold, 'box'], ['Mean of the process', C.ink, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const o = v.o - 1825, f = [y[o - 1], y[o]], w = [1, p1]; for (let h = 1; h <= H; h++) { f.push(c0 + p1 * f[h] + p2 * f[h - 1]); w.push(p1 * w[h] + p2 * w[h - 1]); }
+      const P = Array.from({ length: H + 1 }, (_, h) => { const s = sd * Math.sqrt(w.slice(0, h).reduce((a, q) => a + q * q, 0)); return [v.o + h, f[h + 1], 1.96 * s]; }), pt = (x, q) => [c.X(x), c.Y(Math.max(-30, Math.min(170, q)))];
+      const band = [...P.map(([x, q, s]) => pt(x, q + s)), ...P.map(([x, q, s]) => pt(x, q - s)).reverse()];
+      $('[data-main]').innerHTML = c.base + `<path d="M${band.map((q) => q.map((z) => z.toFixed(1)).join(' ')).join('L')}Z" fill="${C.gold}" opacity=".2"/>` + seg(c.X(1895), c.Y(mean), c.X(1945), c.Y(mean), C.ink, 1.5, 'stroke-dasharray="6 5"') + trace(y.slice(70, o + 1).map((q, i) => pt(1895 + i, q)), C.main, 3) + y.slice(o + 1).map((q, i) => dot(...pt(v.o + 1 + i, q), 4.5, C.grey)).join('') + trace(P.map(([x, q]) => pt(x, q)), C.gold, 3.5);
+      $('[data-says]').textContent = `Forecast for ${v.o + 1}: ${P[1][1].toFixed(0)} ± ${P[1][2].toFixed(0)}, observed ${y[o + 1]}. Ten years ahead, the interval is ± ${P[H][2].toFixed(0)}. The forecast returns to the mean of ${mean.toFixed(0)}, because old values lose their influence.`;
+    }
+    draw();
+  });
+</script>

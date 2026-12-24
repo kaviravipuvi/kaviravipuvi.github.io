@@ -1,0 +1,39 @@
+---
+// Agglomerative clustering of nine points, the dendrogram, and a movable cut.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dendrogramcut" title="Join the closest clusters, then cut the tree">
+  <Fragment slot="controls">
+    <label>Linkage <select data-k="m"><option value="average">Average</option><option value="single">Single</option><option value="complete">Complete</option></select></label>
+    <Slide k="h" label="Cut at height" min={0} max={9} step={0.1} value={3} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Nine points coloured by cluster"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="The dendrogram with the cut"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, label, SET, C } from '../../lib/fig.js';
+  figure('dendrogramcut', (el, $) => {
+    const P = [[1, 1.2], [1.8, 1], [1.5, 2.2], [3.6, 2.4], [5.6, 5], [6.4, 5.6], [6, 4], [8.6, 1], [9.2, 1.9]], N = 'ABCDEFGHI', col = [...SET, '#2f7d5b', '#7b5a2e', '#b04a86', '#4a5a6a'];
+    const [v] = controls(el, () => draw()), dist = (i, j) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
+    const a = chart({ w: 400, h: 330, x: [0, 10], y: [0, 7], xl: 'x₁', yl: 'x₂', xt: [0, 2, 4, 6, 8, 10], yt: [0, 2, 4, 6], l: 30 });
+    function tree(m) {
+      let c = P.map((_, i) => ({ ids: [i], h: 0 }));
+      while (c.length > 1) { let b = null; for (let i = 0; i < c.length; i++) for (let j = 0; j < i; j++) { const d = c[i].ids.flatMap((p) => c[j].ids.map((q) => dist(p, q))), h = m === 'single' ? Math.min(...d) : m === 'complete' ? Math.max(...d) : d.reduce((x, y) => x + y) / d.length; if (!b || h < b.h) b = { h, i, j }; } const n = { h: b.h, l: c[b.j], r: c[b.i], ids: [...c[b.j].ids, ...c[b.i].ids] }; c = c.filter((_, k) => k !== b.i && k !== b.j); c.push(n); }
+      return c[0];
+    }
+    function draw() {
+      const root = tree(v.m), order = root.ids, t = chart({ w: 400, h: 330, x: [-0.6, 8.6], y: [0, 9], xl: 'Points', yl: 'Height of the merge', yt: [0, 3, 6, 9], l: 30 }), lab = Array(9); let k = 0, s = '';
+      const groups = (n) => { if (n.h <= v.h || !n.l) { n.ids.forEach((i) => { lab[i] = k; }); n.k = k++; } else { groups(n.l); groups(n.r); } }; groups(root);
+      const go = (n, c) => { const q = n.k !== undefined ? col[n.k] : c; if (!n.l) return { x: t.X(order.indexOf(n.ids[0])), y: t.Y(0), q }; const A = go(n.l, q), B = go(n.r, q), y = t.Y(n.h); s += seg(A.x, A.y, A.x, y, A.q, 3) + seg(B.x, B.y, B.x, y, B.q, 3) + seg(A.x, y, B.x, y, q, 3); return { x: (A.x + B.x) / 2, y, q }; };
+      go(root, C.ink);
+      $('[data-b]').innerHTML = t.base + s + order.map((i, j) => label(t.X(j), t.Y(0) + 20, N[i], C.ink, 14)).join('') + seg(t.X(-0.6), t.Y(v.h), t.X(8.6), t.Y(v.h), C.red, 2.5, 'stroke-dasharray="7 5"');
+      $('[data-a]').innerHTML = a.base + P.map((p, i) => dot(a.X(p[0]), a.Y(p[1]), 11, col[lab[i]]) + label(a.X(p[0]), a.Y(p[1]) + 4.5, N[i], '#fff', 13, 'font-weight="600"')).join('');
+      legend(el, [['Cluster, one colour each', C.main], ['Cut', C.red, 'dash']]);
+      $('[data-says]').textContent = `The cut at height ${v.h.toFixed(1)} gives ${k} ${k === 1 ? 'cluster' : 'clusters'}. The last merge happens at height ${root.h.toFixed(2)} with ${v.m} linkage.`;
+    }
+    draw();
+  });
+</script>

@@ -1,18 +1,22 @@
 ---
 title: "Feature engineering"
-ask: "Is 23:00 far away from 01:00?"
-summary: "For the model, yes: 22 apart. Unless you tell it that the day is a circle."
-date: 2026-12-23
+summary: "Turn raw data into inputs that a model can use: scaling, encoding, transforming and combining."
+notes: true
+date: 2026-12-24
 remember:
-  - "Features put knowledge into a form the model can use."
-  - "Everything that learns from the target must stay inside the folds."
-  - "Only use what is known at the moment of prediction."
-example: "As plain numbers 23 and 1 are 22 apart. As sine and cosine they are as close as 11 and 13."
+  - "Standardise inputs for models that use distances or penalties. Trees do not need it."
+  - "Encode categories as 0/1 columns, and cyclic values such as hours as sine and cosine."
+  - "Learn every transformation from the training data only."
+example: "Standardising 13 chemical measurements raises the accuracy of a nearest-neighbour model for wines from 69% to 95%."
 questions:
   - q: "Which models need scaling?"
-    a: "Those that use distances or penalties: k-NN, SVM, PCA, k-means, ridge, lasso, neural networks. Trees and tree ensembles do not."
-  - q: "What is target encoding and its danger?"
-    a: "Replacing a category with the average target of its rows. If a row's own target is included, it leaks. Compute it from other folds and shrink rare categories."
+    a: "Those that use distances or penalties, or are trained with gradient descent: k-nearest neighbours, support vector machines, PCA, k-means, ridge, lasso and neural networks. Trees and tree ensembles do not."
+  - q: "What is one-hot encoding?"
+    a: "One 0/1 column for each category. It avoids a false order between the categories. For a linear model with an intercept, leave one column out."
+  - q: "What is target encoding, and what is its danger?"
+    a: "Replacing a category with the average target of its rows. If a row's own target is included, it leaks. Calculate it from other folds, and pull rare categories towards the overall mean."
+  - q: "When do you take the logarithm of an input?"
+    a: "When it is positive and spreads over several powers of ten, or when effects are multiplicative. The logarithm reduces the influence of large values and turns power laws into straight lines."
 tough:
   - kind: Why
     q: "You add a column `days_since_last_login` to a churn model. Its importance is huge and the offline score jumps. In production it does **nothing**.\n\nGive three different explanations and a check for each."
@@ -23,109 +27,283 @@ tough:
     a: "1. **It looks into the future.** The table was built today, so for people who left in March the value is 250 days. On the prediction day in February it was 2. *Check:* recompute it as of the prediction day.\n2. **It is the label in disguise.** If \"churned\" is defined as \"no login for 30 days\", the column **is** the definition, one step early. *Check:* read how the label is made. Leave a gap between the features and the label period.\n3. **Skew.** Offline it comes from a clean nightly table, online from a cache that is 3 days old, or counts app opens as logins. *Check:* log the online values and compare them row by row with the offline ones.\n\n**What a strong candidate adds:** a sudden large jump from one column is a **bug report** until proven otherwise. Train a model on that column alone. If it gets nearly the full score, ask how the business managed without it for so long."
 ---
 
-<Story fig="stats/clock">
+## Definition
 
-<Step do={{"h": 23, "v": "the number"}}>
+<Definition>
 
-### The day as a line
+A **feature** is an input variable of a model. **Feature engineering** is the work of creating, transforming and choosing features, so that a model can find the pattern more easily.
 
-23:00 and 01:00 sit at opposite ends. The model must learn midnight twice.
+</Definition>
 
-</Step>
+A model sees only numbers. It does not know that 23:00 and 01:00 are close in time, or that postcode 600036 is not larger than 600020. Good features add this knowledge. For tables of data, they often improve the result more than a more complicated model.
 
-<Step do={{"h": 23, "v": "sine and cosine"}}>
+## Scaling
 
-### The day as a circle
+<Key>
 
-Two numbers instead of one: $\sin$ and $\cos$ of the angle. Now midnight has no edge.
+$$
+\text{Standardise:}\quad z = \frac{x - \bar{x}}{s}
+$$
 
-</Step>
+$$
+\text{Min-max:}\quad x' = \frac{x - x_{\min}}{x_{\max} - x_{\min}}
+$$
 
-<Step do={{"h": 11, "v": "sine and cosine"}}>
+After standardising, each feature has mean 0 and standard deviation 1. After min-max scaling, it lies between 0 and 1.
 
-### Any hour
+</Key>
 
-Two hours are the same distance everywhere. Do the same for weekdays, months and wind direction.
+Models that use distances treat a difference of 1 the same in every feature. The figure shows 178 Italian wines with two measurements. Alcohol varies by a few percent, and proline (an amino acid) by more than 1,000 mg/l. In raw units, the distance is almost only the difference in proline.
 
-</Step>
+<ScalingNeighbours />
 
-<Step do={{"free": 1}}>
+In raw units, the neighbours lie in a flat band: they have the same proline, but any alcohol content. After standardising, they are close in both.
 
-### Your turn
+## Categories
 
-Which other column of yours means something different from what the number says?
+A model cannot calculate with the word "Delhi". Giving the cities the numbers 1, 2 and 3 creates an order that does not exist. Instead, use **one-hot encoding** with one column per category:
 
-</Step>
+| City | Chennai | Delhi | Mumbai |
+|---|---|---|---|
+| Chennai | 1 | 0 | 0 |
+| Delhi | 0 | 1 | 0 |
+| Mumbai | 0 | 0 | 1 |
 
-</Story>
+Use whole numbers in order only if the categories have an order, such as small, medium and large.
 
-<Below>
+If there are hundreds of categories, one-hot encoding creates too many columns. **Target encoding** replaces each category with the average target of its rows. Calculate this average without the row itself, or the answer [leaks](/topics/leakage/) into the input.
 
-<Insight>
+## Cyclic values
 
-A feature is a **piece of knowledge you hand over** so the model need not discover it. The best ones come from asking someone who does the job: "how do *you* notice it?" One good ratio, such as debt divided by income, often beats a week of tuning.
+Hours, weekdays, months and wind directions start again after the last value. Place them on a circle:
 
-</Insight>
+<Key>
 
-<Tools>
+$$
+x_1 = \sin\left(\frac{2\pi h}{24}\right), \qquad x_2 = \cos\left(\frac{2\pi h}{24}\right)
+$$
 
-## The tools you need
+$h$ is the hour. For months, replace 24 by 12.
 
-| Column | What to do |
+</Key>
+
+<ClockCircle />
+
+You need both columns. With the sine alone, 3:00 and 9:00 would have the same value.
+
+## Other useful transformations
+
+| Situation | Feature |
 |---|---|
-| Numbers | Scale (linear models, networks, k-NN). Trees do not need it. |
-| Lopsided | Log, or ranks |
-| Few categories | One-hot |
-| Many categories | Target encoding (inside the folds), embeddings, hashing |
-| Dates | Hour, weekday, holiday, days since the last event |
-| Cycles | Sine and cosine |
-| Missing | Fill **and** add a column "was missing" |
-| Text, images | Embeddings from a trained model |
-| Events | Counts and sums over 7, 30, 90 days, only from the past |
+| Positive values over several powers of ten, such as income | $\ln x$, or $\ln(1 + x)$ if there are zeros |
+| A curved relationship in a linear model | $x^2$, or bins |
+| The effect of one input depends on another | The product $x_1 x_2$ |
+| A ratio with a meaning | Price per square metre, or weight / height² |
+| A date | Weekday, month, holiday, days since the last event |
+| Missing values | Fill with the median, and add a column "was missing" |
 
-- **Target encoding** with shrinkage: $\dfrac{n\,\bar y_c + m\,\bar y}{n + m}$
-- **Choosing:** remove what never changes and what is known only later. Then permutation importance, L1, or forward selection.
+## Assumptions
 
-</Tools>
+- **Every parameter of a transformation is learned from the training data.** This includes means, standard deviations, medians and category averages.
+- **The feature is known at the moment of prediction.**
+- **New data looks like the training data.** Decide what happens with a category that was never seen before.
+- **Which features help depends on the model.** Trees do not change when a feature is scaled or replaced by its logarithm, because they use only the order of the values.
 
-<Terms>
+## Solved example: standardise and encode by hand
 
-<Note term="One-hot">One 0/1 column per category.</Note>
-<Note term="Interaction">A product or ratio of two columns.</Note>
-<Note term="Train-serve skew">A feature computed differently in training and in production.</Note>
+**Problem.** Five parcels weigh 2, 4, 4, 6 and 9 kg. Standardise the weights. A new parcel weighs 12 kg. What is its standardised value?
 
-</Terms>
+<Solve>
 
-</Below>
+<Do title="Find the mean and the standard deviation">
 
-<Recipe steps={["Write down the moment of prediction", "For each column ask: is it known by then? |", "Turn dates, cycles, categories and gaps into useful numbers", "Add ratios and past sums that an expert would look at", "Score with cross-validation", "?Did it improve by more than the noise? | No: remove it. Fewer features are easier to run.", "Use the same code for training and production"]}>
+$$
+\bar{x} = \frac{25}{5} = 5
+$$
+
+$$
+s = \sqrt{\frac{9 + 1 + 1 + 1 + 16}{5}} = \sqrt{5.6} = 2.37
+$$
+
+Scikit-learn divides by $n$ here, not by $n - 1$. For a model, this makes no real difference.
+
+</Do>
+
+<Do title="Standardise">
+
+The values become $-1.27$, $-0.42$, $-0.42$, $0.42$ and $1.69$.
+
+</Do>
+
+<Do title="Use the same numbers for new data">
+
+$$
+z = \frac{12 - 5}{2.37} = 2.96
+$$
+
+Do not calculate a new mean and standard deviation. The model has learned with the old ones.
+
+</Do>
+
+</Solve>
+
+## Classic example: Kepler's third law
+
+<Source>
+
+Distances and periods of the eight planets, in rounded modern values. J. Kepler found the law in 1618.
+
+</Source>
+
+The period of a planet grows with its distance from the Sun, but not along a straight line. A linear model of the raw values fits badly. With logarithms, the relationship is exactly linear:
+
+$$
+\ln(\text{period}) = 1.500\,\ln(\text{distance})
+$$
+
+So $\text{period}^2 = \text{distance}^3$, which is Kepler's third law. The right transformation turned a hard problem into a straight line.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Standardise">
+
+$$
+z = \frac{x - \bar{x}}{s}
+$$
+
+```python
+z = (x - x.mean()) / x.std()
+```
+
+</Line>
+
+<Line title="One-hot encoding">
+
+Compare each value with every category.
+
+```python
+names = np.unique(city)
+onehot = (city[:, None] == names).astype(int)
+```
+
+</Line>
+
+<Line title="Cyclic encoding">
+
+$$
+(\sin\tfrac{2\pi h}{24},\; \cos\tfrac{2\pi h}{24})
+$$
+
+```python
+angle = 2 * np.pi * hour / 24
+return np.array([np.sin(angle), np.cos(angle)])
+```
+
+</Line>
+
+<Line title="Combine scaling and model in a pipeline">
+
+The mean and standard deviation then come from each training part only.
+
+```python
+scaled = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(5)), X, y, cv=5).mean()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.linear_model import Ridge
+from sklearn.datasets import load_wine
+from sklearn.model_selection import cross_val_score
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-rng = np.random.default_rng(0)
-hour = rng.integers(0, 24, 5000)
-demand = 50 + 12 * np.cos((hour - 1) / 24 * 2 * np.pi) + rng.normal(0, 2, 5000)   # peak at 1 at night
+# Scaling by hand
+x = np.array([2.0, 4.0, 4.0, 6.0, 9.0])
+z = (x - x.mean()) / x.std()
+print("standardised:", z.round(2))
 
-plain = hour[:, None]
-angle = hour / 24 * 2 * np.pi
-circle = np.column_stack([np.sin(angle), np.cos(angle)])
-for name, X in (("hour as a number", plain), ("sine and cosine", circle)):
-    print(f"{name}: R² = {Ridge().fit(X[:4000], demand[:4000]).score(X[4000:], demand[4000:]):.2f}")
+# One-hot encoding by hand
+city = np.array(["Chennai", "Delhi", "Chennai", "Mumbai"])
+names = np.unique(city)
+onehot = (city[:, None] == names).astype(int)
+print(names, onehot.tolist())
 
-city = np.array(["a"] * 3 + ["b"] * 200)                    # a rare and a common city
-bought = np.array([1, 1, 1] + [1] * 60 + [0] * 140)
-for c in "ab":
-    y = bought[city == c]
-    print(c, "raw", round(y.mean(), 2), "| shrunk", round((y.sum() + 20 * bought.mean()) / (len(y) + 20), 2))
+# The hour of the day as a point on a circle
+def circle(hour):
+    angle = 2 * np.pi * hour / 24
+    return np.array([np.sin(angle), np.cos(angle)])
+
+print(f"distance 23 h to 1 h: {np.linalg.norm(circle(23) - circle(1)):.2f}, "
+      f"11 h to 13 h: {np.linalg.norm(circle(11) - circle(13)):.2f}")
+
+# Does scaling matter? 178 wines, 13 chemical measurements, 3 growers
+X, y = load_wine(return_X_y=True)
+raw = cross_val_score(KNeighborsClassifier(5), X, y, cv=5).mean()
+scaled = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(5)), X, y, cv=5).mean()
+print(f"wine, nearest neighbours: raw {raw:.2f}, standardised {scaled:.2f}")
+
+# A logarithm turns a power law into a straight line: planets, distance (au) and period (years)
+distance = np.array([0.387, 0.723, 1.000, 1.524, 5.203, 9.537, 19.19, 30.07])
+period = np.array([0.241, 0.615, 1.000, 1.881, 11.86, 29.45, 84.02, 164.8])
+slope, intercept = np.polyfit(np.log(distance), np.log(period), 1)
+print(f"log(period) = {slope:.3f} log(distance) + {abs(intercept):.3f}")
 ```
 
 ```text
-hour as a number: R² = 0.09
-sine and cosine: R² = 0.95
-a raw 1.0 | shrunk 0.4
-b raw 0.3 | shrunk 0.3
+standardised: [-1.27 -0.42 -0.42  0.42  1.69]
+['Chennai' 'Delhi' 'Mumbai'] [[1, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, 1]]
+distance 23 h to 1 h: 0.52, 11 h to 13 h: 0.52
+wine, nearest neighbours: raw 0.69, standardised 0.95
+log(period) = 1.500 log(distance) + 0.000
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Fitting the scaler on all the data**, or fitting a new one on the test data.
+- **Numbering categories without an order.** A linear model then assumes that Mumbai is three times Chennai.
+- **Using a postcode or an ID as a number.**
+- **Creating hundreds of features without checking them.** Many useless features increase the [variance](/topics/overfitting/) of the model. Test each group with cross-validation.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Scale 20, 35 and 50 with min-max scaling. What happens to a new value of 65?</summary>
+
+The values become 0, 0.5 and 1. The new value becomes $(65 - 20)/30 = 1.5$. It lies outside the range, and the model must be able to handle this.
+
+</details>
+
+<details class="check">
+<summary>2. Encode the month December (12) as a point on a circle, and compare it with January (1) and June (6).</summary>
+
+December is at the angle $2\pi$: $(0, 1)$. January is $(0.5, 0.87)$, which is close, at a distance of 0.52. June is $(0, -1)$, the opposite point, at a distance of 2.
+
+</details>
+
+<details class="check">
+<summary>3. A linear regression with intercept has the columns Chennai, Delhi and Mumbai. What is the problem?</summary>
+
+The three columns always add up to 1, which is the same as the intercept column. So the coefficients are not unique. Leave one city out. Its effect becomes part of the intercept, and the others are compared with it.
+
+</details>
+
+<details class="check">
+<summary>4. Does a decision tree give different predictions if you replace income by its logarithm?</summary>
+
+Practically no. A split such as income > 50,000 becomes log income > 10.8, and separates the same training rows. The result can differ slightly for new values between two training values, because the split point lies in the middle on another scale.
+
+</details>
+
+## Further reading
+
+- **Zheng and Casari**, *Feature Engineering for Machine Learning*.
+- **Kuhn and Johnson**, *Feature Engineering and Selection*. Free online.
+- **Wine data:** M. Forina and others, included with scikit-learn.

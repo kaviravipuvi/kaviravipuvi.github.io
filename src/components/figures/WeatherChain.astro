@@ -1,0 +1,30 @@
+---
+// The Land of Oz weather chain: walk through the states and count the days.
+import Fig from '../Fig.astro';
+---
+<Fig name="weatherchain" title="The weather in the Land of Oz" box="0 0 600 370" alt="Three weather states joined by arrows with transition probabilities, and the share of days in each state">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="1">Next day</button>
+    <button class="btn" type="button" data-n="100">100 days</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, legend, rect, seg, label, C } from '../../lib/fig.js';
+  figure('weatherchain', (el, $) => {
+    const P = [[0.5, 0.25, 0.25], [0.5, 0, 0.5], [0.25, 0.25, 0.5]], N = ['Rain', 'Nice', 'Snow'], K = [C.blue, C.gold, C.grey], at = [[80, 250], [190, 80], [300, 250]], pi = [0.4, 0.2, 0.4];
+    legend(el, [['Today', C.main, 'ring'], ['Share of days so far', C.main, 'box'], ['Long-run share', C.ink, 'dash']]);
+    let now = 0, cnt = [1, 0, 0], last = -1;
+    const edge = (i, j) => { const [x1, y1] = at[i], [x2, y2] = at[j], a = Math.atan2(y2 - y1, x2 - x1), ox = -9 * Math.sin(a), oy = 9 * Math.cos(a), r = 40, hot = last === i && now === j, col = hot ? C.main : '#8b918b', ax = x1 + r * Math.cos(a) + ox, ay = y1 + r * Math.sin(a) + oy, bx = x2 - (r + 2) * Math.cos(a) + ox, by = y2 - (r + 2) * Math.sin(a) + oy, h = (d) => `${(bx - 11 * Math.cos(a + d)).toFixed(1)},${(by - 11 * Math.sin(a + d)).toFixed(1)}`; return seg(ax, ay, bx, by, col, hot ? 4 : 2) + `<polygon points="${bx},${by} ${h(0.45)} ${h(-0.45)}" fill="${col}"/>` + label((ax + bx) / 2 + ox * 1.7, (ay + by) / 2 + oy * 1.7 + 5, String(P[i][j]), C.ink, 14); };
+    const loop = (i) => { if (!P[i][i]) return ''; const [x, y] = at[i], hot = last === i && now === i, d = i ? 1 : -1; return `<path d="M${x + d * 12} ${y + 40}C${x + d * 24} ${y + 92} ${x - d * 34} ${y + 92} ${x - d * 14} ${y + 42}" fill="none" stroke="${hot ? C.main : '#8b918b'}" stroke-width="${hot ? 4 : 2}"/>` + label(x, y + 98, String(P[i][i]), C.ink, 14); };
+    const draw = () => {
+      let s = ''; for (let i = 0; i < 3; i++) { s += loop(i); for (let j = 0; j < 3; j++) if (i !== j && P[i][j]) s += edge(i, j); }
+      at.forEach(([x, y], i) => { s += `<circle cx="${x}" cy="${y}" r="36" fill="${K[i]}" ${i === now ? `stroke="${C.main}" stroke-width="7"` : ''}/>` + label(x, y + 5, N[i], '#fff', 16, 'font-weight="600"'); });
+      const T = cnt.reduce((a, b) => a + b); cnt.forEach((q, i) => { const x = 415 + i * 62, h = (q / T) * 220; s += rect(x, 300 - h, 46, h, C.main) + seg(x - 6, 300 - pi[i] * 220, x + 52, 300 - pi[i] * 220, C.ink, 2.5, 'stroke-dasharray="6 4"') + label(x + 23, 322, N[i], C.ink, 14) + label(x + 23, 342, `${((q / T) * 100).toFixed(0)}%`, C.muted, 14); });
+      $('[data-main]').innerHTML = s + seg(405, 300, 595, 300, C.grey, 1.5);
+      $('[data-says]').textContent = T === 1 ? 'Day 1 is rainy. The numbers on the arrows are the probabilities for tomorrow, and they depend only on today.' : `Day ${T}: ${N[now].toLowerCase()}. Rain on ${cnt[0]}, nice weather on ${cnt[1]} and snow on ${cnt[2]} days. In the long run, the shares approach 40%, 20% and 40%.`;
+    };
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const n = +b.dataset.n; if (!n) { now = 0; cnt = [1, 0, 0]; last = -1; } for (let i = 0; i < n; i++) { let u = Math.random(), j = 0; while (u >= P[now][j]) u -= P[now][j++]; last = now; now = j; cnt[j]++; } draw(); }));
+    draw();
+  });
+</script>

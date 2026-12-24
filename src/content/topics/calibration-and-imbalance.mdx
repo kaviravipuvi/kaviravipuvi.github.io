@@ -1,18 +1,22 @@
 ---
 title: "Calibration and rare classes"
-ask: "When the model says 80%, does it rain on 80% of those days?"
-summary: "A good order is not enough. If money depends on the number, the number must be honest."
-date: 2026-12-23
+summary: "Check whether predicted probabilities are true, and make good decisions when one class is rare."
+notes: true
+date: 2026-12-24
 remember:
-  - "Calibration is about honest numbers, AUC about the order."
-  - "Resampling changes the predicted chances. Correct them."
-  - "Recalibrate on fresh data with one or two numbers."
-example: "An overconfident model says 80%, and it happens 65% of the time."
+  - "A model is calibrated if, among all cases with a predicted probability of 30%, about 30% are positive."
+  - "For a rare class, accuracy says little. Choose the threshold from the costs: $t = \\frac{c_{FP}}{c_{FP} + c_{FN}}$."
+  - "Oversampling or class weights distort the probabilities. Correct them afterwards."
+example: "In the program, naive Bayes says 99% on average for its most certain cases, but only 42% of them are positive."
 questions:
   - q: "How do you check calibration?"
-    a: "Put predictions into bins and compare the average prediction with the real share in each bin. Summarise with ECE or the Brier score."
+    a: "Put the predictions into bins and compare the mean prediction with the observed share in each bin. Summarise the gaps with the expected calibration error, or use the Brier score."
+  - q: "Can a model have a high AUC and bad calibration?"
+    a: "Yes. AUC depends only on the order of the predictions. If you divide all probabilities by 10, the AUC stays the same, but the probabilities are wrong."
   - q: "What do you do with 0.1% positives?"
-    a: "Use precision-recall measures, keep the natural distribution or undersample negatives and correct, choose the limit by cost, and look for better features and more positives first."
+    a: "Use precision and recall, keep the natural distribution or undersample the negatives and correct the probabilities, choose the threshold from the costs, and first look for better inputs and more positive cases."
+  - q: "How do Platt scaling and isotonic regression differ?"
+    a: "Platt scaling fits a logistic curve with two parameters, which works with little data. Isotonic regression fits any increasing step function, which is more flexible but needs about a thousand cases or more."
 tough:
   - kind: Maths
     q: "A fraud model was trained after keeping **all frauds and 1% of the normal payments**. For one payment it says **0.90**.\n\nWhat is the real chance? You block payments when a missed fraud costs 50 times as much as a wrongly blocked one. Block or not?"
@@ -23,113 +27,313 @@ tough:
     a: "Odds $= 9$, corrected $9/100 = 0.09$, so $p = 0.09/1.09 =$ **8.3%**.\n\nThe limit is $\\frac{c_{FP}}{c_{FP} + c_{FN}} = \\frac{1}{51} =$ **2.0%**. Since 8.3% is higher: **block**, even though it is probably an honest customer.\n\nOn the raw scale the same limit is $\\frac{100 \\times 0.02}{1 + 100 \\times 0.02}$, about 0.67. Many teams use 0.5 on the raw score without knowing that they have chosen a price.\n\n**What a strong candidate adds:** 50 times is a guess. The cost of blocking includes customers who leave after an embarrassing refusal. Instead of blocking, ask for a confirmation in the app: it costs far less, so the limit can be lower and annoys fewer people."
 ---
 
-<Story fig="stats/calib">
+## Definition
 
-<Step do={{"b": 2.2, "s": 0}}>
+<Definition>
 
-### Too sure of itself
+A classifier is **calibrated** if its predicted probabilities match the observed frequencies: among all cases with a prediction of $p$, a share of $p$ is positive.
 
-The gap to the dashed line is the lie. When it says 80%, it happens 65% of the time. Modern neural networks often look like this.
+</Definition>
 
-</Step>
+$$
+P(y = 1 \mid \hat{p} = p) = p \quad \text{for all } p
+$$
 
-<Step do={{"b": 1, "s": 0}}>
+Many decisions use the probability itself, not only the order of the cases. A doctor who hears "30% risk" and an insurer who sets a price both need a number that is true. [ROC curves and AUC](/topics/roc-auc/) do not check this, because they use only the order.
 
-### Honest
+## Measuring calibration
 
-On the diagonal: 80% means 80%. The **order** of the cases has not changed at all, so the AUC is the same.
+<Key>
 
-</Step>
+$$
+\text{Brier score} = \frac{1}{n}\sum_{i=1}^{n}(\hat{p}_i - y_i)^2
+$$
 
-<Step do={{"b": 0.5, "s": 0}}>
+$$
+\text{ECE} = \sum_{b=1}^{B} \frac{n_b}{n}\,\left|\bar{p}_b - \bar{y}_b\right|
+$$
 
-### Too shy
-
-Bagging and heavy regularisation can do this: averages rarely reach the extremes.
-
-</Step>
-
-<Step do={{"b": 1, "s": 1}}>
-
-### Shifted
-
-Trained on 50% positives, used where there are fewer: every number is too high.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-One number for the slope and one for the shift. Fixing them is a tiny logistic regression.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-With rare classes, people reach for oversampling. It mostly **moves the limit**, and it destroys calibration. Usually it is enough to train on the data as they are, get honest chances, and choose the limit by cost. Undersample to save time, then correct the numbers.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-- **Reliability curve:** sort into bins, compare the average prediction with the real share.
-- **ECE:** average gap over the bins. **Brier score:** $\frac{1}{n}\sum(p - y)^2$, order and honesty in one.
-
-| Fix | How |
+| Symbol | Meaning |
 |---|---|
-| Platt | Logistic regression on the score |
-| Temperature | Divide the logits by one number $T$ |
-| Isotonic | Any rising curve. Needs more data. |
+| $\hat{p}_i$, $y_i$ | The predicted probability and the true label (0 or 1) |
+| $n_b$ | The number of cases in bin $b$ |
+| $\bar{p}_b$ | The mean prediction in bin $b$ |
+| $\bar{y}_b$ | The share of positive cases in bin $b$ |
 
-- Fit it on data the model has **not** been trained on.
-- **After keeping only a share $\beta$ of the negatives:** $\;p = \dfrac{\beta\,p_s}{\beta\,p_s + 1 - p_s}$
-- **Class weights** and **focal loss** change the training focus, and also distort the chances.
-- **SMOTE** invents new rare cases between neighbours. Only inside the training folds.
+Both are better when smaller. The **expected calibration error** (ECE) measures only calibration. The **Brier score** also rewards a model that separates the classes well.
 
-</Tools>
+</Key>
 
-<Terms>
+A **reliability diagram** shows the bins as points. Points below the diagonal mean that the model says too much, and points above it mean that it says too little.
 
-<Note term="Calibrated">What it calls 80% happens 80% of the time.</Note>
-<Note term="Logit">The score before it is squeezed into 0 to 1.</Note>
-<Note term="Focal loss">Pays less attention to easy cases.</Note>
+<ReliabilityCurve />
 
-</Terms>
+Naive Bayes treats the inputs as independent. Here, many inputs repeat the same information, so it counts the evidence several times and becomes too certain. Recalibration repairs the probabilities without changing the order by much.
 
-</Below>
+## Recalibrating a model
 
-<Recipe steps={["Predict on data that was not used in training", "Sort into ten bins and compare the prediction with what happened", "?Is the gap small? | Yes: done", "Fit a tiny model from score to outcome (temperature or Platt)", "Check again on another part of the data", "Repeat it whenever the share of positives changes"]}>
+Learn a function that maps the predicted value to a true probability, on data that was not used for training:
+
+- **Platt scaling** fits a logistic curve with two parameters. It works with little data.
+- **Isotonic regression** fits any increasing step function. It needs more data.
+
+## Rare classes
+
+In fraud, rare illnesses or machine failures, the positive class may be 1% of the data or less. This causes three separate problems:
+
+1. **Accuracy is useless.** Always predicting "no" is 99% accurate. Use [precision and recall](/topics/precision-recall/).
+2. **The threshold 0.5 is wrong.** Few cases ever reach a probability of 0.5, although a risk of 10% may already justify an action.
+3. **There are few positive examples.** This is the real difficulty. Only more data or better inputs help.
+
+### The threshold follows from the costs
+
+Suppose a false alarm costs $c_{FP}$ and a missed case costs $c_{FN}$. An alarm is worth it if the expected cost of the alarm is smaller than that of silence:
+
+$$
+(1 - p)\,c_{FP} < p\,c_{FN}
+$$
+
+<Key>
+
+$$
+\text{Raise an alarm if}\quad p > \frac{c_{FP}}{c_{FP} + c_{FN}}
+$$
+
+</Key>
+
+If a missed case costs 20 times as much as a false alarm, the threshold is $1/21 = 0.048$. The formula needs calibrated probabilities.
+
+<CostThreshold />
+
+Here, the true minimum lies near 0.1, a little above the formula. The reason is that this model is not perfectly calibrated: where it says 13%, only 9% of the cases are positive. The formula is still far better than 0.5.
+
+### What oversampling does to the probabilities
+
+Many people copy the rare cases, or give them a higher weight, until both classes are equal. The model then believes that half of all cases are positive, and its probabilities are far too high. This is equivalent to moving the threshold, and it does not create new information. If you do it, correct the result. For a model trained with balanced classes and a true share $\pi$:
+
+$$
+p = \frac{q\,\pi}{q\,\pi + (1 - q)(1 - \pi)}
+$$
+
+where $q$ is the prediction of the balanced model. This is [Bayes' theorem](/topics/bayes/) with the true prior.
+
+## Assumptions
+
+- **The share of positives stays the same.** If an illness becomes more common, the old probabilities are too low.
+- **Calibration data is separate** from the training data.
+- **There are enough cases in each bin.** With 10 cases per bin, large gaps are only noise.
+- **Calibrated on average does not mean calibrated for every group.** Check important groups separately, such as age or hospital.
+
+## Solved example: check a weather forecast
+
+**Problem.** A forecaster gave a probability of rain on 100 days. Calculate the ECE.
+
+| Forecast | Days | Days with rain |
+|---|---|---|
+| 10% | 50 | 6 |
+| 50% | 30 | 15 |
+| 80% | 20 | 13 |
+
+<Solve>
+
+<Do title="Find the observed share in each bin">
+
+$6/50 = 0.12$, $15/30 = 0.50$ and $13/20 = 0.65$.
+
+</Do>
+
+<Do title="Find the gaps">
+
+$|0.10 - 0.12| = 0.02$, $|0.50 - 0.50| = 0$ and $|0.80 - 0.65| = 0.15$.
+
+</Do>
+
+<Do title="Weight them by the number of days">
+
+$$
+\text{ECE} = 0.5(0.02) + 0.3(0) + 0.2(0.15) = 0.04
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The forecaster is good for low and medium probabilities. At 80% they are too certain. But 20 days are few: with a true probability of 0.8, 13 or fewer rainy days would still happen in 9% of such samples.
+
+</Do>
+
+</Solve>
+
+Real weather services are among the best calibrated forecasters. G. W. Brier introduced his score in 1950 for exactly this purpose.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Brier score">
+
+$$
+\frac{1}{n}\sum (\hat{p}_i - y_i)^2
+$$
+
+```python
+return np.mean((p - y) ** 2)
+```
+
+</Line>
+
+<Line title="Expected calibration error">
+
+Find the bin of each prediction. Then add up the weighted gaps.
+
+```python
+index = np.minimum((p * bins).astype(int), bins - 1)
+total += inside.mean() * abs(p[inside].mean() - y[inside].mean())
+```
+
+</Line>
+
+<Line title="Choose the threshold from the costs">
+
+$$
+t = \frac{c_{FP}}{c_{FP} + c_{FN}} = \frac{1}{21}
+$$
+
+```python
+alarm = p >= t
+cost = 20 * np.sum(~alarm & (y_test == 1)) + np.sum(alarm & (y_test == 0))
+```
+
+</Line>
+
+<Line title="Correct a model trained on balanced classes">
+
+$$
+p = \frac{q\pi}{q\pi + (1-q)(1-\pi)}
+$$
+
+```python
+fixed = q * pi / (q * pi + (1 - q) * (1 - pi))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.datasets import make_classification
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import GaussianNB
 
-rng = np.random.default_rng(0)
-def world(n): 
-    x = rng.normal(size=(n, 1))
-    return x, rng.random(n) < 1 / (1 + np.exp(-(1.2 * x[:, 0] - 4.5)))
+# 40,000 cases, about 5% positive, with several inputs that repeat each other
+X, y = make_classification(40_000, n_features=20, n_informative=4, n_redundant=10,
+                           weights=[0.95], flip_y=0.01, random_state=1)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.5, stratify=y, random_state=0)
+print(f"share of positives: {y_test.mean():.3f}")
 
-X, y = world(400_000)
-keep = y | (rng.random(len(y)) < 0.02)                       # keep 2% of the negatives
-model = LogisticRegression().fit(X[keep], y[keep])
+def brier(y, p):
+    return np.mean((p - y) ** 2)
 
-Xt, yt = world(200_000)
-p = model.predict_proba(Xt)[:, 1]
-fixed = 0.02 * p / (0.02 * p + 1 - p)
-print(f"really positive {yt.mean():.2%} | model says {p.mean():.2%} | corrected {fixed.mean():.2%}")
-print("Brier before", ((p - yt) ** 2).mean().round(4), "after", ((fixed - yt) ** 2).mean().round(4))
+def ece(y, p, bins=10):
+    index = np.minimum((p * bins).astype(int), bins - 1)
+    total = 0
+    for b in range(bins):
+        inside = index == b
+        if inside.any():
+            total += inside.mean() * abs(p[inside].mean() - y[inside].mean())
+    return total
+
+models = {
+    "logistic regression": LogisticRegression(max_iter=1000),
+    "naive Bayes": GaussianNB(),
+    "naive Bayes, calibrated": CalibratedClassifierCV(GaussianNB(), method="isotonic", cv=5),
+    "logistic, balanced": LogisticRegression(max_iter=1000, class_weight="balanced"),
+}
+print(f"{'model':<25}{'mean p':>8}{'Brier':>8}{'ECE':>7}{'AUC':>7}")
+scores = {}
+for name, model in models.items():
+    p = model.fit(X_train, y_train).predict_proba(X_test)[:, 1]
+    scores[name] = p
+    print(f"{name:<25}{p.mean():>8.3f}{brier(y_test, p):>8.4f}{ece(y_test, p):>7.3f}{roc_auc_score(y_test, p):>7.3f}")
+
+# The best threshold follows from the costs: a missed case costs 20, a false alarm costs 1
+p = scores["logistic regression"]
+for t in (0.5, 1 / 21):
+    alarm = p >= t
+    cost = 20 * np.sum(~alarm & (y_test == 1)) + np.sum(alarm & (y_test == 0))
+    recall = alarm[y_test == 1].mean()
+    print(f"threshold {t:.3f}: recall {recall:.2f}, total cost {cost}")
+
+# Correct the probabilities of the balanced model back to the real share
+q = scores["logistic, balanced"]
+pi = y_train.mean()
+fixed = q * pi / (q * pi + (1 - q) * (1 - pi))
+print(f"balanced model after correction: mean p {fixed.mean():.3f}, Brier {brier(y_test, fixed):.4f}")
 ```
 
 ```text
-really positive 2.09% | model says 38.37% | corrected 2.05%
-Brier before 0.192 after 0.0196
+share of positives: 0.054
+model                      mean p   Brier    ECE    AUC
+logistic regression         0.055  0.0360  0.014  0.759
+naive Bayes                 0.101  0.0755  0.077  0.838
+naive Bayes, calibrated     0.055  0.0371  0.003  0.838
+logistic, balanced          0.393  0.1716  0.339  0.776
+threshold 0.500: recall 0.25, total cost 16293
+threshold 0.048: recall 0.68, total cost 11915
+balanced model after correction: mean p 0.048, Brier 0.0420
 ```
 
-</Recipe>
+Compare the two versions of naive Bayes. The AUC is almost the same, because the order hardly changes. The Brier score is halved. The threshold from the costs also saves about a quarter of the total cost.
+
+## Common mistakes
+
+- **Reading every model output as a probability.** The score of a support vector machine is not one, and the output of a deep network is often too certain.
+- **Oversampling before the split.** Copies of a case then land in both the training and the test part.
+- **Keeping the threshold at 0.5** without thinking about the costs.
+- **Judging a model for a rare class by its accuracy.**
+
+## Practice problems
+
+<details class="check">
+<summary>1. Three predictions are 0.9, 0.2 and 0.6, and the labels are 1, 0 and 0. Find the Brier score.</summary>
+
+$(0.1^2 + 0.2^2 + 0.6^2)/3 = (0.01 + 0.04 + 0.36)/3 = 0.137$.
+
+</details>
+
+<details class="check">
+<summary>2. 2% of all cases are positive. A model always predicts 0.02. Is it calibrated? Is it useful?</summary>
+
+It is perfectly calibrated: 2% of its cases are positive. But it cannot separate the cases, and its AUC is 0.5. Calibration alone is not enough.
+
+</details>
+
+<details class="check">
+<summary>3. An inspection costs 100, and a missed defect costs 2,400. Above which probability of a defect should you inspect?</summary>
+
+$t = 100/(100 + 2400) = 0.04$. This treats 100 as the cost of an unnecessary inspection. If a defect is found, the inspection has prevented the loss.
+
+</details>
+
+<details class="check">
+<summary>4. A model was trained on balanced classes and predicts 0.7. The true share of positives is 1%. What is the corrected probability?</summary>
+
+$$
+\frac{0.7 \times 0.01}{0.7 \times 0.01 + 0.3 \times 0.99} = \frac{0.007}{0.304} = 0.023
+$$
+
+About 2.3%. It is higher than the average of 1%, but far from 70%.
+
+</details>
+
+## Further reading
+
+- **Niculescu-Mizil and Caruana**, "Predicting Good Probabilities with Supervised Learning", 2005.
+- **Guo, Pleiss, Sun and Weinberger**, "On Calibration of Modern Neural Networks", 2017.
+- **Brier**, "Verification of Forecasts Expressed in Terms of Probability", 1950.

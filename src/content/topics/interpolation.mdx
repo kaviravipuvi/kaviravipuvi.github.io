@@ -1,0 +1,286 @@
+---
+title: "Interpolation: Lagrange, Newton and splines"
+summary: "Find a curve that passes exactly through given points, and read values between them."
+notes: true
+date: 2026-12-24
+remember:
+  - "Through $n + 1$ points with different $x$ there is exactly one polynomial of degree at most $n$."
+  - "Lagrange and Newton are two ways to write the same polynomial. Newton's form makes it easy to add a point."
+  - "Many equally spaced points make a high-degree polynomial swing near the ends. Use a cubic spline."
+example: "The parabola through (0, 1), (1, 3) and (3, 13) is x² + x + 1, so its value at x = 2 is 7."
+questions:
+  - q: "What is the difference between interpolation and regression?"
+    a: "An interpolating curve passes exactly through every point. A regression curve passes near the points and averages out noise. Use interpolation for exact values, such as a table, and regression for noisy measurements."
+  - q: "What is Runge's phenomenon?"
+    a: "A polynomial of high degree through equally spaced points can swing widely near the ends of the interval, and adding points makes it worse. Chebyshev points or splines avoid it."
+  - q: "What is a cubic spline?"
+    a: "A curve made of cubic polynomials, one between each pair of neighbouring points. The pieces join with equal value, slope and curvature."
+  - q: "Why are the Lagrange and Newton forms the same polynomial?"
+    a: "The difference of the two has degree at most n and is zero at n + 1 points. A nonzero polynomial of degree n has at most n zeros, so the difference is zero everywhere."
+---
+
+## Definition
+
+<Definition>
+
+**Interpolation** finds a function that passes exactly through given data points $(x_0, y_0), \dots, (x_n, y_n)$, and uses it to estimate values between them.
+
+</Definition>
+
+You need it to read a table between its rows, to resample a signal, or to draw a smooth curve through measured points. It also provides the formulas for [numerical integration](/topics/numerical-differentiation-integration/).
+
+Interpolation is different from [regression](/topics/linear-regression/). A regression line passes *near* noisy points. An interpolating curve passes *through* every point, including its errors.
+
+## Lagrange's form
+
+Through $n + 1$ points with different $x$-values, there is exactly one polynomial of degree at most $n$. Lagrange's form writes it down directly:
+
+<Key>
+
+$$
+p(x) = \sum_{i=0}^{n} y_i\,L_i(x), \qquad L_i(x) = \prod_{j \ne i} \frac{x - x_j}{x_i - x_j}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $(x_i, y_i)$ | The data points |
+| $L_i(x)$ | A **basis polynomial**: 1 at $x_i$ and 0 at all other points |
+
+</Key>
+
+Each basis polynomial takes care of one point and disappears at the others. Move the points in the figure. Only the curve of that point is stretched, and the sum follows.
+
+<LagrangeBasis />
+
+## Newton's form
+
+<Key>
+
+$$
+p(x) = c_0 + c_1(x - x_0) + c_2(x - x_0)(x - x_1) + \dots
+$$
+
+The coefficients are **divided differences**:
+
+$$
+\begin{aligned}
+c_0 &= y_0 \\
+c_1 = f[x_0, x_1] &= \frac{y_1 - y_0}{x_1 - x_0} \\
+c_2 = f[x_0, x_1, x_2] &= \frac{f[x_1, x_2] - f[x_0, x_1]}{x_2 - x_0}
+\end{aligned}
+$$
+
+</Key>
+
+It is the same polynomial. The advantage is that a new point adds one more term and leaves the old coefficients unchanged.
+
+## The error, and why more points can hurt
+
+If $f$ is smooth, there is a point $\xi$ in the interval with
+
+$$
+f(x) - p(x) = \frac{f^{(n+1)}(\xi)}{(n+1)!}\,\prod_{i=0}^{n}(x - x_i)
+$$
+
+For some functions, the high derivatives grow faster than the factorial. Carl Runge showed this in 1901 with $1/(1 + 25x^2)$:
+
+<RungePhenomenon />
+
+There are two remedies. **Chebyshev points** lie closer together near the ends. **Splines** avoid high degrees completely.
+
+## Cubic splines
+
+A cubic spline uses a separate cubic polynomial between each pair of neighbours. The pieces must agree at the points in value, in slope and in second derivative. The curve therefore looks smooth.
+
+Two more conditions are needed at the ends. A **natural** spline sets the second derivative to zero there. The **not-a-knot** condition, the default in SciPy, uses one cubic for the first two intervals and one for the last two.
+
+To find the spline, a program solves a tridiagonal linear system, which takes only about $n$ operations.
+
+## Assumptions
+
+- **The $x$-values are all different.**
+- **The data is exact**, or its noise is negligible. Interpolation copies the noise.
+- **The function is smooth between the points.** Data cannot show a peak that lies between two points.
+- **You stay inside the data range.** Outside of it, the method becomes *extrapolation*, and the error grows quickly.
+
+## Solved example: a parabola through three points
+
+**Problem.** A function has the values $f(0) = 1$, $f(1) = 3$ and $f(3) = 13$. Estimate $f(2)$ with both forms.
+
+<Solve>
+
+<Do title="Lagrange basis polynomials at x = 2">
+
+$$
+\begin{aligned}
+L_0(2) &= \frac{(2-1)(2-3)}{(0-1)(0-3)} = -\frac{1}{3} \\
+L_1(2) &= \frac{(2-0)(2-3)}{(1-0)(1-3)} = 1 \\
+L_2(2) &= \frac{(2-0)(2-1)}{(3-0)(3-1)} = \frac{1}{3}
+\end{aligned}
+$$
+
+They add up to 1, which is a useful check.
+
+</Do>
+
+<Do title="Multiply by the y-values and add">
+
+$$
+p(2) = 1\left(-\frac{1}{3}\right) + 3(1) + 13\left(\frac{1}{3}\right) = 7
+$$
+
+</Do>
+
+<Do title="Divided differences">
+
+| $x$ | $y$ | First | Second |
+|---|---|---|---|
+| 0 | **1** | | |
+| 1 | 3 | $\frac{3-1}{1-0} = \mathbf{2}$ | |
+| 3 | 13 | $\frac{13-3}{3-1} = 5$ | $\frac{5-2}{3-0} = \mathbf{1}$ |
+
+</Do>
+
+<Do title="Newton's form">
+
+$$
+\begin{aligned}
+p(x) &= 1 + 2(x - 0) \\
+&\quad + 1(x - 0)(x - 1) \\
+&= x^2 + x + 1
+\end{aligned}
+$$
+
+So $p(2) = 4 + 2 + 1 = 7$, as before.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Lagrange: build each basis polynomial">
+
+$$
+L_i(x) = \prod_{j \ne i}\frac{x - x_j}{x_i - x_j}
+$$
+
+```python
+basis = basis * (x - xs[j]) / (xs[i] - xs[j])
+```
+
+</Line>
+
+<Line title="Add the scaled basis polynomials">
+
+$$
+p(x) = \sum y_i L_i(x)
+$$
+
+```python
+total = total + ys[i] * basis
+```
+
+</Line>
+
+<Line title="Newton: divided differences, column by column">
+
+$$
+f[x_i, \dots, x_{i+k}] = \frac{f[x_{i+1}, \dots] - f[x_i, \dots]}{x_{i+k} - x_i}
+$$
+
+```python
+c[k:] = (c[k:] - c[k - 1:-1]) / (xs[k:] - xs[:-k])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy.interpolate import CubicSpline
+
+def lagrange(xs, ys, x):
+    total = 0.0
+    for i in range(len(xs)):
+        basis = 1.0
+        for j in range(len(xs)):
+            if j != i:
+                basis = basis * (x - xs[j]) / (xs[i] - xs[j])
+        total = total + ys[i] * basis
+    return total
+
+def divided_differences(xs, ys):
+    c = np.array(ys, dtype=float)
+    for k in range(1, len(xs)):
+        c[k:] = (c[k:] - c[k - 1:-1]) / (xs[k:] - xs[:-k])
+    return c
+
+xs, ys = np.array([0.0, 1, 3]), np.array([1.0, 3, 13])
+print("Lagrange at x = 2:", round(lagrange(xs, ys, 2.0), 6))
+c = divided_differences(xs, ys)
+print("Newton coefficients:", c.tolist())
+print("Newton at x = 2:", c[0] + c[1] * (2 - 0) + c[2] * (2 - 0) * (2 - 1))
+
+# Runge's example: more equally spaced points make the polynomial worse
+f = lambda x: 1 / (1 + 25 * x ** 2)
+grid = np.linspace(-1, 1, 2001)
+for n in (5, 11, 21):
+    even = np.linspace(-1, 1, n)
+    cheb = np.cos((2 * np.arange(n) + 1) * np.pi / (2 * n))
+    worst = lambda g: np.max(np.abs(g - f(grid)))
+    print(f"{n:>2} points, largest error: polynomial {worst(lagrange(even, f(even), grid)):.3f}, "
+          f"Chebyshev points {worst(lagrange(cheb, f(cheb), grid)):.3f}, "
+          f"spline {worst(CubicSpline(even, f(even))(grid)):.4f}")
+```
+
+```text
+Lagrange at x = 2: 7.0
+Newton coefficients: [1.0, 2.0, 1.0]
+Newton at x = 2: 7.0
+ 5 points, largest error: polynomial 0.438, Chebyshev points 0.402, spline 0.3171
+11 points, largest error: polynomial 1.916, Chebyshev points 0.109, spline 0.0220
+21 points, largest error: polynomial 59.822, Chebyshev points 0.015, spline 0.0032
+```
+
+## Common mistakes
+
+- **Using one high-degree polynomial for many points.** Above about 6 to 8 equally spaced points, use a spline.
+- **Interpolating noisy data.** Fit a smooth curve with regression instead.
+- **Extrapolating.** A polynomial that fits well inside the range can give absurd values just outside of it.
+- **Solving for the coefficients of $1, x, x^2, \dots$ directly.** The matrix of this system (Vandermonde) is ill-conditioned for many points.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A table gives log₁₀(2) = 0.3010 and log₁₀(3) = 0.4771. Estimate log₁₀(2.5) by linear interpolation.</summary>
+
+The point lies halfway between the two: $(0.3010 + 0.4771)/2 = 0.3891$. The exact value is 0.3979.
+
+</details>
+
+<details class="check">
+<summary>2. Add the point (2, 9) to the solved example. Find the next Newton coefficient.</summary>
+
+The old polynomial gives $p(2) = 7$, so the difference is 2. The new term is $c_3\,x(x-1)(x-3)$, which at $x = 2$ is $c_3 \cdot 2 \cdot 1 \cdot (-1) = -2c_3$. So $c_3 = -1$. The other coefficients stay the same.
+
+</details>
+
+<details class="check">
+<summary>3. How many conditions does a cubic spline through 5 points need, and how many come from the points and the smooth joins?</summary>
+
+There are 4 pieces with 4 coefficients each, so 16 unknowns. The values at both ends of each piece give 8 conditions. Equal slopes and equal second derivatives at the 3 inner points give 6. That makes 14, and the 2 end conditions complete the set.
+
+</details>
+
+## Further reading
+
+- **Burden and Faires**, *Numerical Analysis*, chapter on interpolation.
+- **Trefethen**, *Approximation Theory and Approximation Practice*. It explains why Chebyshev points work so well.
+
+Next lesson: [Numerical differentiation and integration](/topics/numerical-differentiation-integration/).

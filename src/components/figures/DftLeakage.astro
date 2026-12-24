@@ -1,0 +1,30 @@
+---
+// The DFT of a sinusoid, with and without a window. Between two bins the energy leaks.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dftleakage" title="Where the DFT puts the energy" box="0 0 600 470" alt="A block of samples and the magnitude of its DFT">
+  <Fragment slot="controls">
+    <Slide k="f" label="Frequency" min={0.5} max={3.5} step={0.05} value={1} unit=" Hz" dp={2} />
+    <Slide k="d" label="Block length" min={1} max={8} value={2} unit=" s" />
+    <label><input type="checkbox" data-k="w" /> Hann window</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, trace, seg, dot, label, C } from '../../lib/fig.js';
+  figure('dftleakage', (el, $) => {
+    legend(el, [['Samples, 8 per second', C.ink], ['DFT values', C.main], ['DTFT, the spectrum between the bins', C.grey, 'line'], ['True frequency', C.gold, 'dash']]);
+    const fs = 8, P = 2 * Math.PI, [v] = controls(el, () => draw());
+    function draw() {
+      const N = fs * v.d, w = Array.from({ length: N }, (_, n) => (v.w ? 0.5 - 0.5 * Math.cos((P * n) / N) : 1)), x = w.map((q, n) => q * Math.sin((P * v.f * n) / fs)), W = w.reduce((a, b) => a + b), mag = (f) => { let a = 0, b = 0; x.forEach((q, n) => { a += q * Math.cos((P * f * n) / fs); b -= q * Math.sin((P * f * n) / fs); }); return (2 * Math.hypot(a, b)) / W; };
+      const X = (t) => 50 + (t / 8) * 530, A = (y) => 85 - y * 55, F = (f) => 50 + (f / 4) * 530, B = (y) => 420 - y * 185, D = Array.from({ length: 401 }, (_, i) => i / 100);
+      let s = `<text x="4" y="16" font-size="14" fill="${C.ink}">Samples x[n]</text><text x="4" y="186" font-size="14" fill="${C.ink}">Magnitude (scaled, so that a full match is 1)</text>` + seg(50, 85, 580, 85, C.line, 1.5) + trace(Array.from({ length: 401 }, (_, i) => (i / 400) * v.d).map((t) => [X(t), A(Math.sin(P * v.f * t) * (v.w ? 0.5 - 0.5 * Math.cos((P * t) / v.d) : 1))]), C.pale, 2.5) + x.map((q, n) => seg(X(n / fs), 85, X(n / fs), A(q), C.ink, 1.5) + dot(X(n / fs), A(q), 3.5, C.ink)).join('') + [0, 2, 4, 6, 8].map((t) => label(X(t), 160, `${t} s`, C.muted, 13)).join('');
+      s += [0, 0.5, 1].map((q) => seg(50, B(q), 580, B(q), C.line, 1) + label(30, B(q) + 5, String(q), C.muted, 13)).join('') + seg(F(v.f), 420, F(v.f), 212, C.gold, 2.5, 'stroke-dasharray="6 5"') + trace(D.map((f) => [F(f), B(Math.min(1.1, mag(f)))]), C.grey, 2);
+      let big = 0; for (let k = 0; k <= N / 2; k++) { const f = (k * fs) / N, m = mag(f) * (k === 0 || k === N / 2 ? 0.5 : 1); if (m > 0.05) big++; s += seg(F(f), 420, F(f), B(m), C.main, 3) + dot(F(f), B(m), 5, C.main); }
+      $('[data-main]').innerHTML = s + [0, 1, 2, 3, 4].map((f) => label(F(f), 442, String(f), C.muted, 14)).join('') + label(315, 465, 'Frequency (Hz)', C.ink, 14);
+      const bin = v.f * v.d, on = Math.abs(bin - Math.round(bin)) < 1e-6;
+      $('[data-says]').textContent = `N = ${N} samples give bins every fₛ/N = 1/${v.d} = ${+(1 / v.d).toFixed(3)} Hz. ${on ? `The signal completes exactly ${Math.round(bin)} ${Math.round(bin) === 1 ? 'cycle' : 'cycles'} in the block, so it falls on a bin.` : `The signal completes ${bin.toFixed(2)} cycles in the block, so it falls between two bins and leaks into others.`} ${big} ${big === 1 ? 'bin is' : 'bins are'} above 0.05.`;
+    }
+    draw();
+  });
+</script>

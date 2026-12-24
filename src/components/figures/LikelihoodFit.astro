@@ -1,0 +1,33 @@
+---
+// Maximum likelihood for an exponential distribution: move λ and compare the density at the data with the log-likelihood.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="likelihoodfit" title="Which λ makes the data most likely?">
+  <Fragment slot="controls">
+    <Slide k="l" label="Failure rate λ" min={0.01} max={0.12} step={0.001} value={0.09} dp={3} />
+    <button class="btn plain" type="button" data-best>Go to the maximum</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Exponential density with the eight failure times"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Log-likelihood against the failure rate"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, dot, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  figure('likelihoodfit', (el, $) => {
+    const x = [11.96, 5.03, 67.4, 16.07, 31.5, 7.73, 11.1, 22.38], n = 8, sum = x.reduce((a, b) => a + b), best = n / sum, L = (l) => n * Math.log(l) - l * sum;
+    legend(el, [['Exponential density', C.ink, 'line'], ['Density at each failure time', C.main], ['Log-likelihood', C.gold, 'line']]);
+    const a = chart({ w: 400, h: 330, x: [0, 80], y: [0, 0.12], xl: 'Hours to failure', yl: 'Density f(x)', xt: [0, 20, 40, 60, 80], yt: [0, 0.04, 0.08, 0.12], l: 46 }), b = chart({ w: 400, h: 330, x: [0, 0.12], y: [-41, -32], xl: 'Failure rate λ', yl: 'Log-likelihood', xt: [0, 0.03, 0.06, 0.09, 0.12], yt: [-40, -38, -36, -34, -32], fy: minus, l: 46 });
+    const [v, set] = controls(el, () => draw(v.l));
+    function draw(l) {
+      const f = (t) => l * Math.exp(-l * t);
+      $('[data-a]').innerHTML = a.base + plot(a, f, 0, 80, C.ink, 3) + x.map((t) => seg(a.X(t), a.Y(0), a.X(t), a.Y(f(t)), C.main, 2.5) + dot(a.X(t), a.Y(f(t)), 5.5, C.main)).join('');
+      $('[data-b]').innerHTML = b.base + plot(b, L, 0.0125, 0.12, C.gold, 3.5) + seg(b.X(l), b.Y(-41), b.X(l), b.Y(Math.max(-41, L(l))), C.ink, 1.5, 'stroke-dasharray="5 4"') + dot(b.X(l), b.Y(Math.max(-41, L(l))), 7, C.ink);
+      $('[data-says]').textContent = `λ = ${l.toFixed(l === best ? 4 : 3)}. The log-likelihood is the sum of the logarithms of the eight purple heights: ${minus(L(l).toFixed(2))}. ` + (Math.abs(l - best) < 0.0006 ? 'This is the maximum, at one divided by the mean of 21.65 hours.' : l > best ? 'The curve falls too fast. The long failure times are very unlikely.' : 'The curve is too flat. The many short failure times are too unlikely.');
+    }
+    $('[data-best]').addEventListener('click', () => { set('l', 0.046); draw(best); });
+    draw(v.l);
+  });
+</script>

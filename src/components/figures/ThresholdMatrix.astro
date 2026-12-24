@@ -1,0 +1,33 @@
+---
+// A threshold on one measurement, and the four counts that follow from it. Data: Wisconsin breast cancer.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="thresholdmatrix" title="One threshold, four counts">
+  <Fragment slot="controls"><Slide k="t" label="Threshold" min={8} max={24} step={0.5} value={15} dp={1} /></Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Histograms of the mean radius for benign and malignant tumours, with the threshold"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="The confusion matrix for this threshold"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, label, text, C } from '../../lib/fig.js';
+  import data from '../../data/breast.json';
+  figure('thresholdmatrix', (el, $) => {
+    legend(el, [['Benign, 357 tumours', C.blue, 'box'], ['Malignant, 212 tumours', C.red, 'box'], ['Threshold', C.ink, 'line']]);
+    const c = chart({ w: 400, h: 330, x: [6, 26], y: [-60, 100], xl: 'Mean radius of the cell nuclei', yl: 'Number of tumours', xt: [6, 10, 14, 18, 22, 26], yt: [-50, 0, 50, 100], fy: (q) => String(Math.abs(q)), l: 44 });
+    const bins = [0, 1].map((k) => { const h = Array(20).fill(0); data.forEach((d) => { if (d[3] === k) h[Math.min(19, Math.floor(d[0] - 6))]++; }); return h; });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const n = { tp: 0, fp: 0, fn: 0, tn: 0 }; data.forEach((d) => { n[d[0] >= v.t ? (d[3] ? 'tp' : 'fp') : d[3] ? 'fn' : 'tn']++; });
+      const bar = (i, q, k) => { const a = 6 + i, cut = Math.max(0, Math.min(1, v.t - a)), y = k ? c.Y(0) : c.Y(q), h = Math.abs(c.Y(0) - c.Y(q)), col = k ? C.red : C.blue; return rect(c.X(a) + 0.5, y, (c.X(a + cut) - c.X(a)) - 0.5, h, col, `opacity="${k ? 0.35 : 0.95}"`) + rect(c.X(a + cut), y, c.X(a + 1) - c.X(a + cut) - 0.5, h, col, `opacity="${k ? 0.95 : 0.35}"`); };
+      $('[data-a]').innerHTML = c.base + bins[0].map((q, i) => bar(i, q, 0)).join('') + bins[1].map((q, i) => bar(i, q, 1)).join('') + seg(c.X(v.t), 34, c.X(v.t), c.Y(-60), C.ink, 3);
+      const cell = (x, y, k, name, col, ok) => rect(x, y, 128, 96, col, `rx="8" opacity="${ok ? 1 : 0.35}"`) + label(x + 64, y + 48, String(n[k]), ok ? '#fff' : C.ink, 28, 'font-weight="600"') + label(x + 64, y + 74, name, ok ? '#fff' : C.ink, 13);
+      $('[data-b]').innerHTML = label(262, 24, 'Predicted', C.ink, 15, 'font-weight="600"') + label(194, 48, 'malignant', C.muted, 14) + label(330, 48, 'benign', C.muted, 14) + text(2, 78, 'Actual', `style="fill:${C.ink}" font-weight="600"`) + text(2, 112, 'malignant') + text(2, 216, 'benign')
+        + cell(130, 58, 'tp', 'true positives', C.red, 1) + cell(266, 58, 'fn', 'false negatives', C.red, 0) + cell(130, 162, 'fp', 'false positives', C.blue, 0) + cell(266, 162, 'tn', 'true negatives', C.blue, 1)
+        + label(262, 294, `Accuracy ${(((n.tp + n.tn) / 569) * 100).toFixed(1)}%`, C.ink, 16, 'font-weight="600"');
+      $('[data-says]').textContent = `Sensitivity: ${n.tp} of 212 malignant tumours are found, ${((n.tp / 212) * 100).toFixed(1)}%. Specificity: ${n.tn} of 357 benign tumours are left alone, ${((n.tn / 357) * 100).toFixed(1)}%. The pale areas are the errors.`;
+    }
+    draw();
+  });
+</script>

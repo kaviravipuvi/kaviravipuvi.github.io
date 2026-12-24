@@ -1,0 +1,32 @@
+---
+// Grid search and random search on the real cross-validation surface of a support vector machine (breast cancer data).
+import Fig from '../Fig.astro';
+---
+<Fig name="gridrandomsearch" title="Where do 25 tries land?" box="0 0 600 440" alt="Heat map of cross-validated accuracy over C and gamma, with the tried settings">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="grid">Grid search</button>
+    <button class="btn" type="button" data-m="random">Random search</button>
+    <button class="btn plain" type="button" data-m="zoom">Search again near the best</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, rect, dot, seg, C } from '../../lib/fig.js';
+  import Z from '../../data/svm-surface.json';
+  figure('gridrandomsearch', (el, $) => {
+    legend(el, [['Accuracy 63%', '#eef0ea', 'box'], ['Accuracy 99%', C.main, 'box'], ['Tried', C.gold], ['Best so far', C.red, 'ring']]);
+    const p = (q) => String(+(10 ** q).toFixed(4)), c = chart({ h: 440, x: [-1.125, 3.125], y: [-4.125, 0.125], xl: 'C (logarithmic)', yl: 'gamma (logarithmic)', xt: [-1, 0, 1, 2, 3], yt: [-4, -3, -2, -1, 0], fx: p, fy: p, l: 66 }), w = c.X(0.25) - c.X(0), h = c.Y(0) - c.Y(0.25);
+    const base = Z.map((r, i) => r.map((q, j) => { const x = c.X(-1 + i / 4) - w / 2, y = c.Y(-4 + j / 4) - h / 2; return rect(x, y, w + 0.6, h + 0.6, '#eef0ea') + rect(x, y, w + 0.6, h + 0.6, C.main, `opacity="${(((q - 0.627) / 0.364) ** 5).toFixed(3)}"`); }).join('')).join('');
+    const at = (a, b) => { const x = Math.max(0, Math.min(15.999, (a + 1) * 4)), y = Math.max(0, Math.min(15.999, (b + 4) * 4)), i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j; return Z[i][j] * (1 - u) * (1 - v) + Z[i + 1][j] * u * (1 - v) + Z[i][j + 1] * (1 - u) * v + Z[i + 1][j + 1] * u * v; };
+    let T = [];
+    const go = (m) => {
+      const top = T.reduce((a, b) => (b[2] > a[2] ? b : a), T[0]);
+      const n = m === 'grid' ? [0, 1, 2, 3, 4].flatMap((i) => [0, 1, 2, 3, 4].map((j) => [i - 1, j - 4])) : m === 'random' ? Array.from({ length: 25 }, () => [Math.random() * 4 - 1, Math.random() * 4 - 4]) : Array.from({ length: 25 }, () => [Math.max(-1, Math.min(3, top[0] + (Math.random() - 0.5) * 1.6)), Math.max(-4, Math.min(0, top[1] + (Math.random() - 0.5) * 1.6))]);
+      T = [...(m === 'zoom' ? T : []), ...n.map(([a, b]) => [a, b, at(a, b)])]; const b = T.reduce((a, q) => (q[2] > a[2] ? q : a));
+      $('[data-main]').innerHTML = base + c.base.replace(/<line[^>]*>/g, '') + T.map((q) => dot(c.X(q[0]), c.Y(q[1]), 5, C.gold, 'stroke="#fff" stroke-width="1.5"')).join('') + `<circle cx="${c.X(b[0]).toFixed(1)}" cy="${c.Y(b[1]).toFixed(1)}" r="11" fill="none" stroke="${C.red}" stroke-width="4"/>`;
+      const d = new Set(T.map((q) => q[0].toFixed(4))).size;
+      $('[data-says]').textContent = `${T.length} tries with ${d} different values of C. The best has C = ${(10 ** b[0]).toPrecision(2) * 1}, gamma = ${(10 ** b[1]).toPrecision(2) * 1} and a cross-validated accuracy of ${(b[2] * 100).toFixed(1)}%.`;
+    };
+    el.querySelectorAll('[data-m]').forEach((o) => o.addEventListener('click', () => go(o.dataset.m)));
+    go('grid');
+  });
+</script>

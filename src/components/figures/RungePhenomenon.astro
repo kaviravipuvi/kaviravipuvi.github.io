@@ -1,0 +1,32 @@
+---
+// Runge's example: a high-degree polynomial through equally spaced points oscillates. Splines and Chebyshev points do not.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="rungephenomenon" title="More points can make a polynomial worse" alt="Runge's function, the interpolation points and the interpolating curve">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="0">Polynomial</button>
+    <button class="btn plain" type="button" data-m="1">Chebyshev points</button>
+    <button class="btn plain" type="button" data-m="2">Cubic spline</button>
+    <Slide k="n" label="Points" min={3} max={21} step={2} value={11} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, dot, C } from '../../lib/fig.js';
+  figure('rungephenomenon', (el, $) => {
+    const f = (x) => 1 / (1 + 25 * x * x), c = chart({ x: [-1, 1], y: [-0.6, 2.1], xl: 'x', yl: 'y', xt: [-1, -0.5, 0, 0.5, 1], yt: [-0.5, 0, 0.5, 1, 1.5, 2], fx: (q) => String(q).replace('-', '−'), fy: (q) => String(q).replace('-', '−') });
+    let m = 0; const [v] = controls(el, () => draw());
+    const lagrange = (X, Y) => (x) => X.reduce((s, a, i) => s + Y[i] * X.reduce((p, b, j) => (j === i ? p : (p * (x - b)) / (a - b)), 1), 0);
+    // Natural cubic spline on equally spaced points
+    const spline = (X, Y) => { const n = X.length - 1, h = X[1] - X[0], M = Array(n + 1).fill(0), cp = [0], dp = [0]; for (let i = 1; i < n; i++) { const r = (6 * (Y[i + 1] - 2 * Y[i] + Y[i - 1])) / (h * h), q = 4 - cp[i - 1]; cp[i] = 1 / q; dp[i] = (r - dp[i - 1]) / q; } for (let i = n - 1; i > 0; i--) M[i] = dp[i] - cp[i] * M[i + 1]; return (x) => { const i = Math.max(0, Math.min(n - 1, Math.floor((x - X[0]) / h))), a = X[i + 1] - x, b = x - X[i]; return (M[i] * a ** 3 + M[i + 1] * b ** 3) / (6 * h) + (Y[i] / h - (M[i] * h) / 6) * a + (Y[i + 1] / h - (M[i + 1] * h) / 6) * b; }; };
+    function draw() {
+      const n = v.n, X = Array.from({ length: n }, (_, i) => (m === 1 ? -Math.cos(((2 * i + 1) * Math.PI) / (2 * n)) : -1 + (2 * i) / (n - 1))), Y = X.map(f), p = m === 2 ? spline(X, Y) : lagrange(X, Y); let worst = 0; for (let i = 0; i <= 800; i++) worst = Math.max(worst, Math.abs(p(-1 + i / 400) - f(-1 + i / 400)));
+      legend(el, [['Runge’s function 1/(1 + 25x²)', C.ink, 'line'], [['Polynomial, equally spaced points', 'Polynomial, Chebyshev points', 'Natural cubic spline'][m], C.main, 'line'], ['Interpolation points', C.gold]]);
+      $('[data-main]').innerHTML = c.base + plot(c, f, -1, 1, C.ink, 2.5) + plot(c, (x) => Math.max(-0.6, Math.min(2.1, p(x))), -1, 1, C.main, 3.5, '', 400) + X.map((x, i) => dot(c.X(x), c.Y(Y[i]), 5, C.gold, 'stroke="#fff" stroke-width="1.5"')).join('');
+      $('[data-says]').textContent = `${n} points${m === 2 ? '' : ` give a polynomial of degree ${n - 1}`}. The largest error is ${worst.toFixed(3)}. ${m === 0 ? (n > 7 ? 'The curve passes through every point, but it swings widely near the ends.' : 'Add points and watch the ends.') : m === 1 ? 'The points are closer together near the ends, and this controls the swings.' : 'A spline joins many low-degree pieces, so it stays calm.'}`;
+      el.querySelectorAll('[data-m]').forEach((b) => b.classList.toggle('plain', +b.dataset.m !== m));
+    }
+    el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { m = +b.dataset.m; draw(); }));
+    draw();
+  });
+</script>

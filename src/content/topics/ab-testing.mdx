@@ -1,18 +1,22 @@
 ---
-title: "A/B testing"
-ask: "Version B is winning after three days. Do we stop?"
-summary: "If you look every day and stop at the first good news, one test in four will lie to you."
-date: 2026-12-23
+title: "Comparing two proportions: A/B tests"
+summary: "Run a randomised experiment with two versions, and decide whether the difference is real."
+notes: true
+date: 2026-12-24
 remember:
-  - "Decide the measure, the size and the end before you start."
-  - "Looking again and again turns 5% false alarms into nearly 30%."
-  - "Check the group sizes before you look at the result."
-example: "100 tests with no difference at all. Looking once at the end gives 3 false winners. Looking every day gives 28."
+  - "Assign people to the versions at random. Only then can the difference show cause and effect."
+  - "Test with $z = (\\hat{p}_1 - \\hat{p}_2)/\\sqrt{\\hat{p}(1-\\hat{p})(1/n_1 + 1/n_2)}$, and report the interval for the difference."
+  - "Fix the sample size before you start. Do not stop at the first p below 0.05."
+example: "Among 22,071 doctors, 0.94% had a heart attack with aspirin and 1.71% with placebo: z = −5.0."
 questions:
+  - q: "What is an A/B test?"
+    a: "A randomised experiment with two versions. Users or patients are assigned at random, one outcome is chosen in advance, and the difference between the groups is tested."
   - q: "What is sample ratio mismatch and why does it matter?"
-    a: "The group sizes differ from the plan by more than luck allows. It means users were lost or sorted unevenly, so the groups are not comparable and the result cannot be trusted."
+    a: "The group sizes differ from the plan by more than chance allows. It means users were lost or sorted unevenly, so the groups are not comparable and the result cannot be trusted."
   - q: "When can you not run a simple A/B test?"
     a: "When users influence each other (marketplaces, social networks), when there are too few, or when the effect takes months. Then use tests by city or by time, or methods for observational data."
+  - q: "Why is it a problem to check the result every day and stop when it is significant?"
+    a: "Every look is another chance for a false alarm. With 20 looks at the 5% level, the false alarm rate is about 25%. Fix the sample size in advance or use a sequential test."
 tough:
   - kind: Case
     q: "A food delivery app tests a new algorithm that sends riders faster. In the test, orders in group B arrive **4 minutes earlier**. After the launch for everyone, the gain is **zero**.\n\nWhat went wrong with the test? How would you design it?"
@@ -23,104 +27,273 @@ tough:
     a: "The groups share the **same riders**. B did not make riders faster. It took the good ones **away from A**. B looked better and A looked worse, so the difference was large. With everyone on B, there is nobody left to take from.\n\nThis is *interference*: one unit's treatment changes another unit's result.\n\n**Better designs:**\n- **Switch by time:** the whole city uses A for some hours and B for others, in random order, with short breaks in between.\n- **Split by city** or zone, with zones that hardly share riders.\n\nThen the unit is a time slot or a city, not an order. You have perhaps 200 units instead of 200,000, so the interval is much wider. That is honest.\n\n**What a strong candidate adds:** a warning sign was in the data: compare group A with the week **before** the test. If A got slower when the test began, you were moving minutes around and not saving them."
 ---
 
-<Story fig="stats/peek">
+## Definition
 
-<Step do={{"m": 1, "rule": "at the end only"}}>
+<Definition>
 
-### A and B are the same
+An **A/B test** is a randomised experiment that compares two versions, A and B, by the share of people with a certain result. In medicine, the same design is called a **randomised controlled trial**.
 
-Nothing is different here. The line is pure luck. It wanders, as luck does.
+</Definition>
 
-</Step>
+The random assignment is the essential part. It makes the two groups similar in every other respect, known and unknown. A difference in the results must then come from the version or from chance, and the test tells you how plausible chance is.
 
-<Step do={{"m": 100, "rule": "at the end only"}}>
+## The two-proportion z-test
 
-### A hundred such tests
+Group 1 has $x_1$ successes among $n_1$ people, and group 2 has $x_2$ among $n_2$.
 
-We look **once**, on day 30. Three cross the line. We planned for about five.
+<Key>
 
-</Step>
+$$
+z_0 = \frac{\hat{p}_1 - \hat{p}_2}{\sqrt{\hat{p}(1-\hat{p})\left(\frac{1}{n_1} + \frac{1}{n_2}\right)}}
+$$
 
-<Step do={{"m": 100, "rule": "as soon as it looks significant"}}>
+| Symbol | Meaning |
+|---|---|
+| $\hat{p}_1 = x_1/n_1$, $\hat{p}_2 = x_2/n_2$ | The shares in the two groups |
+| $\hat{p} = \frac{x_1 + x_2}{n_1 + n_2}$ | The pooled share, used because $H_0$ says that both are equal |
 
-### Now look every day
+</Key>
 
-Stop as soon as it looks significant. **28 false winners.** You gave luck 30 chances instead of one.
+The 95% confidence interval for the difference does not assume equal shares, so it uses both of them:
 
-</Step>
+<Key>
 
-<Step do={{"free": 1}}>
+$$
+\hat{p}_1 - \hat{p}_2 \pm 1.96\sqrt{\frac{\hat{p}_1(1-\hat{p}_1)}{n_1} + \frac{\hat{p}_2(1-\hat{p}_2)}{n_2}}
+$$
 
-### Your turn
+</Key>
 
-See how early most false winners appear. The first days are the most dangerous.
+The figure compares two web pages with rates of 10% and 11%. Increase the number of users until the interval no longer contains zero.
 
-</Step>
+<ProportionTest />
 
-</Story>
+## Planning the test
 
-<Below>
+1. Choose **one** main outcome, for example "buys something within 7 days".
+2. Choose the smallest difference that matters.
+3. Calculate the sample size from the significance level and the [power](/topics/statistical-power/).
+4. Assign people at random, and check that the group sizes match the plan.
+5. Wait until the planned sample size is reached. Then test once.
 
-<Insight>
+For a significance level of 5% and a power of 80%, each group needs
 
-The p-value of 5% is a promise about **one look, planned in advance**. Every extra look, extra measure or extra subgroup is another ticket in the lottery. The cure is not to stop looking. It is to use a method made for looking: sequential tests, or a budget of false alarms that you spend bit by bit.
+$$
+n = \frac{(1.96 + 0.84)^2\left[p_1(1-p_1) + p_2(1-p_2)\right]}{(p_1 - p_2)^2}
+$$
 
-</Insight>
+people. To detect a rise from 10% to 11%, that is about 14,750 per group. Small differences need large samples.
 
-<Tools>
+## Do not stop early
 
-## The tools you need
+It is tempting to look at the result every day and to stop as soon as it is significant. But every look is another chance for a false alarm. In the figure, the two versions are identical, so every significant result is a mistake.
 
-1. **One main measure**, chosen before you start. Plus guardrails: speed, complaints, refunds.
-2. Work out the **sample size** from the smallest effect that matters.
-3. Split **by user**, not by visit. Use a hash of the user ID.
-4. **Check the split first.** If 50:50 came out as 50.6 : 49.4 with a million users, something is broken. Do not look further.
-5. Run full weeks. Look once, or use a sequential test.
-6. Report the difference with an interval.
+<Peeking />
 
-- For rates: $\;z = \dfrac{\hat p_B - \hat p_A}{\sqrt{\hat p(1 - \hat p)(1/n_A + 1/n_B)}}$
-- **CUPED:** subtract what you already knew about each user. Variance falls by the factor $1 - \rho^2$.
-- **Many tests:** Bonferroni ($\alpha/m$), or control the false discovery rate (Benjamini-Hochberg).
+With 20 looks, about 25% of the tests show a "winner" at some point, instead of 5%. If you must look early, use a **sequential test**, which has stricter limits for each look.
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **Random assignment.** Without it, you have an observational study, and [confounding](/topics/causation/) can explain the difference.
+- **Independent people.** One person's result must not affect another's. This fails in social networks and marketplaces.
+- **Large counts.** At least about 10 successes and 10 failures in each group. Otherwise use Fisher's exact test.
+- **One result per person.** Counting every visit of the same user separately makes the standard error too small.
 
-<Note term="Guardrail">A measure that must not get worse.</Note>
-<Note term="Sample ratio mismatch">The groups are not as large as planned. A sign of a bug.</Note>
-<Note term="Novelty effect">People click because it is new.</Note>
-<Note term="Interference">One user's version affects another user.</Note>
+## Solved example: aspirin and heart attacks
 
-</Terms>
+<Source>
 
-</Below>
+Physicians' Health Study, preliminary report in the *New England Journal of Medicine*, 1988. The study is a standard example in many statistics books.
 
-<Recipe steps={["Write down the measure, the smallest useful effect and the end date", "Split users at random and start", "?Do the group sizes match the plan? | No: find the bug and start again", "?Has the planned size been reached? | No: wait. Do not decide.", "Compute the difference and its interval", "?Are the guardrails fine and is the gain worth it? | No: do not ship", "Ship, and keep a small group on the old version"]}>
+</Source>
+
+**Problem.** 22,071 male doctors in the USA took either aspirin or a placebo, assigned at random. After about five years, 104 of 11,037 in the aspirin group and 189 of 11,034 in the placebo group had a heart attack. Does aspirin make a difference?
+
+<Solve>
+
+<Do title="Calculate the shares">
+
+$$
+\begin{aligned}
+\hat{p}_1 &= \frac{104}{11{,}037} = 0.00942 \\[4pt]
+\hat{p}_2 &= \frac{189}{11{,}034} = 0.01713
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Pool them for the test">
+
+$$
+\hat{p} = \frac{104 + 189}{22{,}071} = 0.01328
+$$
+
+$$
+\begin{aligned}
+SE &= \sqrt{0.01328 \times 0.98672 \times \tfrac{2}{11{,}035}} \\
+&= 0.00154
+\end{aligned}
+$$
+
+The two groups are almost equal in size, so the average size 11,035 is accurate enough here.
+
+</Do>
+
+<Do title="Calculate z and p">
+
+$$
+z_0 = \frac{0.00942 - 0.01713}{0.00154} = -5.0, \qquad p < 0.0001
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The difference is far too large for chance. The 95% interval is from −1.07 to −0.47 percentage points. The **relative risk** is $0.00942/0.01713 = 0.55$, so the aspirin group had 45% fewer heart attacks.
+
+In **absolute** numbers, this is about 8 fewer heart attacks per 1,000 men in five years. Always report both. The study included only healthy male doctors, and aspirin also has risks such as bleeding, so the result does not apply to everybody.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Shares and pooled share">
+
+```python
+p1, p2 = k1 / n1, k2 / n2
+pooled = (k1 + k2) / (n1 + n2)
+```
+
+</Line>
+
+<Line title="Test statistic">
+
+$$
+z_0 = \frac{\hat{p}_1 - \hat{p}_2}{\sqrt{\hat{p}(1-\hat{p})\left(\frac{1}{n_1} + \frac{1}{n_2}\right)}}
+$$
+
+```python
+se0 = np.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))
+z = (p1 - p2) / se0
+```
+
+</Line>
+
+<Line title="p-value">
+
+$$
+p = 2\,P(Z > \lvert z_0 \rvert)
+$$
+
+```python
+p = 2 * stats.norm.sf(abs(z))
+```
+
+</Line>
+
+<Line title="Interval for the difference">
+
+$$
+\hat{p}_1 - \hat{p}_2 \pm 1.96\,SE
+$$
+
+```python
+se = np.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+low, high = p1 - p2 - 1.96 * se, p1 - p2 + 1.96 * se
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from scipy import stats
 
-def compare(xa, na, xb, nb):
-    pa, pb, p = xa / na, xb / nb, (xa + xb) / (na + nb)
-    z = (pb - pa) / np.sqrt(p * (1 - p) * (1 / na + 1 / nb))
-    se = np.sqrt(pa * (1 - pa) / na + pb * (1 - pb) / nb)
-    return pb - pa, (pb - pa - 1.96 * se, pb - pa + 1.96 * se), 2 * stats.norm.sf(abs(z))
+def compare(k1, n1, k2, n2):
+    p1, p2 = k1 / n1, k2 / n2
+    pooled = (k1 + k2) / (n1 + n2)
+    se0 = np.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))
+    z = (p1 - p2) / se0
+    p = 2 * stats.norm.sf(abs(z))
+    se = np.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+    low, high = p1 - p2 - 1.96 * se, p1 - p2 + 1.96 * se
+    return z, p, low, high
 
-print("group sizes ok? p =", stats.binomtest(50_120, 100_000).pvalue.__round__(2))
-diff, ci, p = compare(1000, 50_120, 1110, 49_880)
-print(f"B − A = {diff:.2%}, interval {ci[0]:.2%} to {ci[1]:.2%}, p = {p:.3f}")
+# Heart attacks: aspirin 104 of 11,037, placebo 189 of 11,034
+z, p, low, high = compare(104, 11037, 189, 11034)
+print(f"aspirin: z = {z:.2f}, p = {p:.1e}, difference {low:.4f} to {high:.4f}")
+print(f"relative risk: {(104 / 11037) / (189 / 11034):.2f}")
 
+# St. John's wort: 27 of 100 improved, placebo 19 of 100
+z, p, low, high = compare(27, 100, 19, 100)
+print(f"St. John's wort: z = {z:.2f}, p = {p:.3f}, difference {low:.3f} to {high:.3f}")
+
+# Users per group to detect a rise from 10% to 11% with 80% power
+p1, p2 = 0.10, 0.11
+n = (1.96 + 0.8416) ** 2 * (p1 * (1 - p1) + p2 * (1 - p2)) / (p2 - p1) ** 2
+print(f"users per group: {int(np.ceil(n))}")
+
+# Looking at the result 20 times and stopping at the first p < 0.05, with no real effect
 rng = np.random.default_rng(0)
-z = rng.normal(size=(20_000, 30)).cumsum(1) / np.sqrt(np.arange(1, 31))
-print(f"no difference at all: one look {(abs(z[:, -1]) > 1.96).mean():.0%} false winners,"
-      f" daily looks {(abs(z) > 1.96).any(1).mean():.0%}")
+a = rng.binomial(500, 0.1, size=(5000, 20)).cumsum(axis=1)
+b = rng.binomial(500, 0.1, size=(5000, 20)).cumsum(axis=1)
+m = 500 * np.arange(1, 21)
+q = (a + b) / (2 * m)
+z = (a - b) / m / np.sqrt(q * (1 - q) * 2 / m)
+print(f"false alarms, one look: {np.mean(np.abs(z[:, -1]) > 1.96):.3f}")
+print(f"false alarms, 20 looks: {np.mean((np.abs(z) > 1.96).any(axis=1)):.3f}")
 ```
 
 ```text
-group sizes ok? p = 0.45
-B − A = 0.23%, interval 0.05% to 0.41%, p = 0.011
-no difference at all: one look 5% false winners, daily looks 28%
+aspirin: z = -5.00, p = 5.7e-07, difference -0.0107 to -0.0047
+relative risk: 0.55
+St. John's wort: z = 1.34, p = 0.179, difference -0.036 to 0.196
+users per group: 14749
+false alarms, one look: 0.048
+false alarms, 20 looks: 0.253
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Stopping when the result looks good.** This multiplies the false alarms.
+- **Testing many outcomes and reporting the one that worked.** Choose the main outcome in advance.
+- **Reporting only the relative change.** "45% fewer" sounds different from "8 fewer per 1,000". Both are true.
+- **Trusting groups of unequal size.** If you planned 50:50 and got 52:48 with 100,000 users, something is wrong with the assignment.
+- **Forgetting novelty.** Users may click on something only because it is new. Let the test run for whole weeks.
+
+## Practice problems
+
+<details class="check">
+<summary>1. St. John's wort was tested against a placebo in patients with depression. 27 of 100 improved with the extract and 19 of 100 with the placebo. Is the extract effective? (Montgomery and Runger)</summary>
+
+The pooled share is 0.23, and $z_0 = 0.08/\sqrt{0.23 \times 0.77 \times 0.02} = 1.34$. So $p = 0.18$, and there is no significant evidence of an effect. The interval from −3.6 to 19.6 percentage points is wide, so the study cannot exclude a useful effect either.
+
+</details>
+
+<details class="check">
+<summary>2. A shop shows version B to 5,000 users and 550 buy. Of 5,000 users with version A, 500 buy. Calculate z.</summary>
+
+The pooled share is 0.105, and $SE = \sqrt{0.105 \times 0.895 \times 2/5000} = 0.00613$. So $z_0 = 0.01/0.00613 = 1.63$ and $p = 0.10$. This is not significant at the 5% level.
+
+</details>
+
+<details class="check">
+<summary>3. You planned a 50:50 split and got 50,600 users in A and 49,400 in B. Is this normal?</summary>
+
+The number in A has a standard deviation of $\sqrt{100{,}000 \times 0.25} = 158$. The deviation of 600 is $z = 3.8$, so $p = 0.0001$. The assignment probably has an error. Find it before you look at the results.
+
+</details>
+
+## Further reading
+
+- **Kohavi, Tang and Xu**, *Trustworthy Online Controlled Experiments*. The standard book on A/B tests.
+- **Montgomery and Runger**, *Applied Statistics and Probability for Engineers*, section on two population proportions.
+
+Next lesson: [Analysis of variance](/topics/anova/), for more than two groups.

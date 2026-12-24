@@ -1,18 +1,20 @@
 ---
 title: "k-nearest neighbours"
-ask: "Can you predict without learning anything?"
-summary: "Keep all the examples. When a new one comes, ask the most similar ones."
-date: 2026-12-23
+summary: "Predict a new case from the most similar cases that you already know."
+notes: true
+date: 2026-12-24
 remember:
-  - "Predict from the k most similar examples."
-  - "k controls how smooth the border is."
-  - "Scale first, and beware of many dimensions."
-example: "On two interlocked moons, 15 neighbours get 97% of new points right. 61 neighbours only 74%."
+  - "Find the $k$ training cases closest to the new case. Take a vote for a class, or the average for a number."
+  - "A small $k$ overfits, and a large $k$ underfits. Choose it with cross-validation."
+  - "Scale the features first, because the distance depends on their units."
+example: "On the wine data, five neighbours reach 69% accuracy with the raw features and 95% after scaling."
 questions:
   - q: "What happens at k = 1 and at k = n?"
     a: "k = 1 has zero training error and overfits. k = n always answers with the overall majority."
   - q: "Why does k-NN fail in high dimensions?"
     a: "Distances concentrate: the nearest and the farthest point are almost equally far, so \"nearest\" loses its meaning unless the data lies on something low-dimensional."
+  - q: "What does k-NN cost at training and at prediction time?"
+    a: "Training only stores the data. A simple prediction measures the distance to all n stored cases in d dimensions, which costs about n × d operations. Search trees or approximate search make it faster."
 tough:
   - kind: Maths
     q: "Points are spread evenly in a cube with side 1. You want the **1%** nearest to a point in the middle.\n\nHow wide must your small cube be in 2 dimensions? In 100? What does this say about \"local\" methods?"
@@ -23,101 +25,240 @@ tough:
     a: "$s = 0.01^{1/d}$.\n\n- $d = 2$: $s = 0.1$. A small neighbourhood.\n- $d = 100$: $s = 0.01^{0.01} =$ **0.955**. To collect 1% of the points you must cover 95% of the range of **every** column.\n\nSo the \"neighbours\" are not near in any useful sense. Everything that averages locally suffers: k-NN, kernels, density estimates.\n\n**What a strong candidate adds:** real data is not spread evenly. Photos of faces have a million pixels but vary in maybe 50 ways. So k-NN on **embeddings** works, although k-NN on pixels does not. The number that counts is the *intrinsic* dimension."
 ---
 
-<Story fig="ml/knn">
+## Definition
 
-<Step do={{"k": 1, "x": 0.6}}>
+<Definition>
 
-### Ask one
+**k-nearest neighbours** (k-NN) predicts a new case from the $k$ training cases that are closest to it. For classification, the neighbours vote. For regression, their values are averaged.
 
-The new point copies its closest neighbour. The border bends around every single point, also around the odd ones.
+</Definition>
 
-</Step>
+The idea is that similar cases have similar outcomes. There is no training step that fits parameters. The method simply stores the data, so it is called **non-parametric** or a **lazy learner**. Evelyn Fix and Joseph Hodges described it in 1951.
 
-<Step do={{"k": 15, "x": 0.6}}>
+## The formulas
 
-### Ask fifteen
+<Key>
 
-A vote. The border becomes calm. Single mistakes no longer count.
+$$
+d(\mathbf{x}, \mathbf{z}) = \sqrt{\sum_{j=1}^{p} (x_j - z_j)^2}
+$$
 
-</Step>
+$$
+\begin{aligned}
+\text{Class:} \quad & \hat{y} = \text{the most frequent class among the neighbours} \\
+\text{Number:} \quad & \hat{y} = \frac{1}{k}\sum_{i \in N_k(\mathbf{x})} y_i
+\end{aligned}
+$$
 
-<Step do={{"k": 61, "x": 0.6}}>
+| Symbol | Meaning |
+|---|---|
+| $d(\mathbf{x}, \mathbf{z})$ | Euclidean distance between two cases |
+| $p$ | The number of features |
+| $k$ | The number of neighbours |
+| $N_k(\mathbf{x})$ | The $k$ training cases closest to $\mathbf{x}$ |
 
-### Ask sixty-one
+</Key>
 
-Now you ask people from the other side of town. The shape of the moons is lost.
+<Source>
 
-</Step>
+Data on 150 iris flowers from R. A. Fisher, "The Use of Multiple Measurements in Taxonomic Problems", 1936, collected by Edgar Anderson.
 
-<Step do={{"free": 1}}>
+</Source>
 
-### Your turn
+Drag the black dot to a new position. The lines lead to its neighbours, and the background shows the prediction for every position.
 
-Move the point across the border and watch who is asked.
+<NeighbourVote />
 
-</Step>
+With $k = 1$, the border between the classes follows single flowers. A larger $k$ makes it smoother. With a very large $k$, small groups lose the vote even in the middle of their own region.
 
-</Story>
+## Choosing k
 
-<Below>
+$k$ controls the balance between [overfitting and underfitting](/topics/overfitting/). The next figure uses two measurements of 569 breast tumours. It compares the accuracy on the training data with the accuracy on cases that were left out.
 
-<Insight>
+<ChooseK />
 
-There is no training. All the work comes at the moment you ask. This "lazy" idea is behind **vector search**, and so behind RAG and recommendations: with good embeddings, "find the closest" is often all you need.
+With $k = 1$, the training accuracy is always 100%, because every point is its own nearest neighbour. So you cannot choose $k$ from the training accuracy. Use [cross-validation](/topics/cross-validation/). For two classes, an odd $k$ avoids ties.
 
-</Insight>
+## Assumptions
 
-<Tools>
+- **Close cases are similar.** The features must be relevant to the outcome. Many irrelevant features hide the useful ones.
+- **The features have comparable scales.** If income is in euros and age is in years, income decides the distance alone. Standardise each feature to mean 0 and standard deviation 1.
+- **There are not too many dimensions**, compared with the amount of data.
+- **The training cases represent the future cases.** The method cannot predict beyond the range of its data.
 
-## The tools you need
+### The curse of dimensionality
 
-- **Classify:** majority of the $k$ nearest. **Regress:** their average. Weigh by $1/\text{distance}$ if you like.
-- Small $k$: wiggly, high variance. Large $k$: smooth, high bias. Start near $\sqrt n$ and tune.
-- **Scale the columns first**, or the one with the biggest numbers decides alone.
-- **Cost:** nothing to train, $n \cdot d$ for each question. Trees (KD, ball) help in few dimensions. **HNSW** finds nearly the closest among millions in milliseconds.
-- **Curse of dimensionality:** in many dimensions, all points are almost equally far away.
+In many dimensions, all points are far away from each other, and the distances become almost equal. The program below draws 1,000 random points and divides the smallest distance to a new point by the largest:
 
-</Tools>
+| Dimensions | Nearest / farthest |
+|---|---|
+| 2 | 0.01 |
+| 10 | 0.22 |
+| 100 | 0.72 |
+| 1000 | 0.90 |
 
-<Terms>
+In 1,000 dimensions, the nearest neighbour is hardly nearer than any other point. If the data has many features, reduce them first, for example with [PCA](/topics/pca/).
 
-<Note term="Lazy learner">Stores the data and thinks only when asked.</Note>
-<Note term="Metric">The way distance is measured: Euclidean, cosine, Manhattan.</Note>
-<Note term="Approximate search">Nearly the nearest, much faster.</Note>
+## Solved example: which iris is it?
 
-</Terms>
+**Problem.** Classify a flower with a petal length of 4.9 cm and a petal width of 1.7 cm, using these six flowers. Use $k = 1$ and $k = 3$.
 
-</Below>
+<Solve>
 
-<Recipe steps={["Scale all columns", "Measure the distance from the new point to every stored one", "Take the k closest", "?A class or a number? | A number: average them", "Count the votes and answer with the majority"]}>
+<Do title="Calculate the distances">
+
+| Length | Width | Species | Distance to (4.9, 1.7) |
+|---|---|---|---|
+| 4.5 | 1.5 | versicolor | $\sqrt{0.16 + 0.04} = 0.447$ |
+| 4.0 | 1.3 | versicolor | $\sqrt{0.81 + 0.16} = 0.985$ |
+| 4.7 | 1.4 | versicolor | $\sqrt{0.04 + 0.09} = 0.361$ |
+| 5.1 | 1.9 | virginica | $\sqrt{0.04 + 0.04} = 0.283$ |
+| 5.6 | 1.8 | virginica | $\sqrt{0.49 + 0.01} = 0.707$ |
+| 6.0 | 2.5 | virginica | $\sqrt{1.21 + 0.64} = 1.360$ |
+
+</Do>
+
+<Do title="k = 1">
+
+The closest flower is a virginica, with a distance of 0.283. The prediction is **virginica**.
+
+</Do>
+
+<Do title="k = 3">
+
+The three closest are one virginica (0.283) and two versicolor (0.361 and 0.447). The vote is 2 to 1, so the prediction is **versicolor**.
+
+</Do>
+
+</Solve>
+
+The answer depends on $k$, because the flower lies near the border between the two species.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Measure all distances">
+
+$$
+d_i = \sqrt{\sum_j (x_{ij} - q_j)^2}
+$$
+
+```python
+distance = np.sqrt(np.sum((X - query) ** 2, axis=1))
+```
+
+</Line>
+
+<Line title="Find the k smallest">
+
+```python
+nearest = np.argsort(distance)[:k]
+```
+
+</Line>
+
+<Line title="Count the votes">
+
+```python
+labels, votes = np.unique(y[nearest], return_counts=True)
+```
+
+</Line>
+
+<Line title="Return the winner">
+
+```python
+return labels[np.argmax(votes)], distance[nearest]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import make_moons
+from sklearn.datasets import load_wine
+from sklearn.model_selection import cross_val_score
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-X, y = make_moons(400, noise=0.25, random_state=0)
-Xt, yt = make_moons(2000, noise=0.25, random_state=1)
+def knn(X, y, query, k):
+    distance = np.sqrt(np.sum((X - query) ** 2, axis=1))
+    nearest = np.argsort(distance)[:k]
+    labels, votes = np.unique(y[nearest], return_counts=True)
+    return labels[np.argmax(votes)], distance[nearest]
 
-def predict(new, k):
-    d = ((new[:, None] - X) ** 2).sum(2)
-    near = d.argpartition(k - 1, axis=1)[:, :k]
-    return y[near].mean(1) > 0.5
+# Six flowers: petal length and width in cm
+X = np.array([[4.5, 1.5], [4.0, 1.3], [4.7, 1.4], [5.1, 1.9], [5.6, 1.8], [6.0, 2.5]])
+y = np.array(["versicolor", "versicolor", "versicolor", "virginica", "virginica", "virginica"])
+for k in (1, 3):
+    label, d = knn(X, y, np.array([4.9, 1.7]), k)
+    print(f"k = {k}: {label}, distances {d.round(3)}")
 
-for k in (1, 15, 301):
-    print(f"k = {k:>3}: {(predict(Xt, k) == yt).mean():.1%}")
+# Wine data: the features have very different units, so scale them
+wine = load_wine()
+model = KNeighborsClassifier(5)
+raw = cross_val_score(model, wine.data, wine.target, cv=5).mean()
+scaled = cross_val_score(make_pipeline(StandardScaler(), model), wine.data, wine.target, cv=5).mean()
+print(f"wine accuracy: raw {raw:.3f}, scaled {scaled:.3f}")
 
+# In many dimensions, the nearest point is almost as far away as the farthest one
 rng = np.random.default_rng(0)
-for dim in (2, 1000):
-    d = np.linalg.norm(rng.random((1000, dim)) - 0.5, axis=1)
-    print(f"{dim} dimensions: nearest / farthest = {d.min() / d.max():.2f}")
+for dim in (2, 10, 100, 1000):
+    points = rng.random((1000, dim))
+    d = np.sqrt(np.sum((points - rng.random(dim)) ** 2, axis=1))
+    print(f"{dim:>4} dimensions: nearest / farthest = {d.min() / d.max():.2f}")
 ```
 
 ```text
-k =   1: 89.1%
-k =  15: 93.5%
-k = 301: 76.4%
-2 dimensions: nearest / farthest = 0.00
-1000 dimensions: nearest / farthest = 0.91
+k = 1: virginica, distances [0.283]
+k = 3: versicolor, distances [0.283 0.361 0.447]
+wine accuracy: raw 0.691, scaled 0.949
+   2 dimensions: nearest / farthest = 0.01
+  10 dimensions: nearest / farthest = 0.22
+ 100 dimensions: nearest / farthest = 0.72
+1000 dimensions: nearest / farthest = 0.90
 ```
 
-</Recipe>
+Scaling makes a large difference for the wine data. One feature, proline, has values around 750, while others are below 1. Without scaling, proline decides almost alone.
+
+## Common mistakes
+
+- **Forgetting to scale the features.**
+- **Scaling before splitting the data.** The mean and the standard deviation must come from the training part only. A pipeline does this correctly.
+- **Choosing $k$ on the test set.**
+- **Using k-NN on very large data without an index.** Every prediction then searches all the cases. Use a search tree or approximate search.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The five nearest houses sold for 200, 220, 210, 260 and 230 thousand. What does k-NN regression predict for k = 3 (the first three are the closest) and for k = 5?</summary>
+
+$k = 3$: $(200 + 220 + 210)/3 = 210$ thousand. $k = 5$: $1120/5 = 224$ thousand.
+
+</details>
+
+<details class="check">
+<summary>2. Case A differs from the new case by 10 kg in weight. Case B differs by 0.2 m in height. Which is closer without scaling? The standard deviations are 15 kg and 0.1 m. Which is closer after scaling?</summary>
+
+Without scaling, the distances are 10 and 0.2, so B is closer. After scaling, they are $10/15 = 0.67$ and $0.2/0.1 = 2$, so A is closer.
+
+</details>
+
+<details class="check">
+<summary>3. Data has 90 cases of class A and 10 of class B. What does k-NN predict for k = 25?</summary>
+
+Always A. Class B has only 10 cases, so it can never get 13 of the 25 votes.
+
+</details>
+
+## Further reading
+
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter on prototype methods and nearest neighbours. Free online.
+- **Cover and Hart**, "Nearest Neighbor Pattern Classification", 1967. It proves that with unlimited data, the error of one nearest neighbour is at most twice the smallest possible error.
+
+Next lesson: [Naive Bayes](/topics/naive-bayes/).

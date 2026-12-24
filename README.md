@@ -27,7 +27,7 @@ The format for new lessons, such as `linear-regression.mdx`. Set `notes: true` a
 
 The motto is **visualise the maths**: every important formula gets a figure where the reader can see each symbol, such as $y - \hat{y}$ as a distance.
 
-Use data from well-known books and papers, name the source, check the numbers by running the code, and write the explanation in your own words. Put the full program and its output under `### Complete program`, and run `python scripts/check_notes.py` to check that the page still shows the real output (needs numpy, scipy and scikit-learn).
+Use data from well-known books and papers, name the source, check the numbers by running the code, and write the explanation in your own words. Put the full program and its output under `### Complete program`, and run `python scripts/check_notes.py` to check that the page still shows the real output (needs numpy, scipy, scikit-learn, pandas and matplotlib). Use ` ```py ` for short syntax samples, because the script checks that every line in a ` ```python ` block is part of the program.
 
 Leave an empty line after an opening tag and before a closing tag. Write a dollar amount as `\$100`.
 

@@ -1,19 +1,22 @@
 ---
 title: "Anomaly detection"
-ask: "How do you find the odd one, if you do not know what odd means?"
-summary: "Cut the map at random. The odd one is alone after very few cuts."
-date: 2026-12-23
+summary: "Find the points that do not fit the pattern of the rest, usually without labels."
+notes: true
+date: 2026-12-24
 remember:
-  - "Odd points are isolated by few random cuts."
-  - "There are point, context and sequence anomalies."
-  - "Set the limit by how many alerts people can handle."
-example: "The odd point is alone after 4.2 random cuts on average. A point in the crowd needs 12.2."
-source: "Isolation forest: Liu, Ting and Zhou (2008)."
+  - "Learn what is normal, give every point a score, and flag the scores above a limit."
+  - "The Mahalanobis distance $(x - \\mu)^T\\Sigma^{-1}(x - \\mu)$ also finds unusual combinations of normal values."
+  - "Anomalies are rare, so even a good detector can give mostly false alarms."
+example: "With correlation 0.8, the point (2, −2) has a squared Mahalanobis distance of 40 against a limit of 9.21, although neither value alone is unusual."
 questions:
   - q: "Why does an isolation forest use small samples per tree?"
     a: "Few points per tree make anomalies stand out and prevent crowds of similar anomalies from hiding each other. It is also fast."
   - q: "How do you evaluate without labels?"
     a: "Have experts check the top alerts and measure precision there, insert known faults, and compare the alert rate and stability over time."
+  - q: "What does the Mahalanobis distance add to z-values?"
+    a: "It takes the correlation into account. A combination can be very unusual although each value alone is normal."
+  - q: "What is masking?"
+    a: "An outlier inflates the mean and the standard deviation so much that its own z-value stays small. Median, IQR and other robust estimates avoid this."
 tough:
   - kind: Maths
     q: "A detector finds **99%** of faults and has a false alarm rate of **0.1%**. It checks 2,000 sensors **every minute**. There is one real fault a day.\n\nHow many alarms a day? What share is real? How do you get down to 10 alarms a day without a better model?"
@@ -24,114 +27,284 @@ tough:
     a: "Checks: $2000 \\times 1440 = 2.88$ million. False alarms: **2,880 a day**. Real: about 1. So 99.97% are false, and within a week nobody looks any more.\n\n**Use time.** A real fault lasts. A false alarm is mostly one noisy minute. Ask for 3 alarms within 5 minutes. If false alarms were independent, the chance per window is about $\\binom 53 (0.001)^3 = 10^{-8}$, so 0.03 a day. In reality they are related, so expect more, but the drop is huge. Cost: a delay of 3 minutes.\n\nAlso: group alarms of the same machine into **one** ticket.\n\n**What a strong candidate adds:** state the target as \"alarms per person per shift\", not as a rate per check. A rate of 0.1% sounds excellent and is useless here. And measure the time from fault to alarm, because a warning 3 minutes later is fine for a bearing and fatal for a gas leak."
 ---
 
-<Story fig="ml/isolate">
+## Definition
 
-<Step do={{"w": "the odd one", "n": 0, "seed": 3}}>
+<Definition>
 
-### Watch the odd one
+An **anomaly** or **outlier** is a point that differs so much from the others that it was probably produced in another way. **Anomaly detection** gives every point a score for how unusual it is, and flags the points above a limit.
 
-Three points lie away from the crowd. No one labelled them.
+</Definition>
 
-</Step>
+Typical uses are fraud, machine faults, network attacks and errors in data. Usually there are only a few known cases, or none, so an ordinary classifier cannot be trained. Instead, we learn what **normal** data looks like.
 
-<Step do={{"w": "the odd one", "n": 5, "seed": 3}}>
+An anomaly is not always an error. It may be the most interesting point in the data. Investigate before you delete.
 
-### Cut at random
+## One variable: z-values and the IQR rule
 
-Draw random lines and keep the part with our point. After a few cuts it is **alone**.
+<Key>
 
-</Step>
+$$
+z = \frac{x - \bar{x}}{s}, \qquad \text{unusual if } |z| > 3
+$$
 
-<Step do={{"w": "one in the crowd", "n": 5, "seed": 3}}>
+$$
+\text{unusual if } x < Q_1 - 1.5\,\text{IQR} \text{ or } x > Q_3 + 1.5\,\text{IQR}
+$$
 
-### One in the crowd
+$Q_1$ and $Q_3$ are the quartiles, and $\text{IQR} = Q_3 - Q_1$.
 
-The same number of cuts. This one still has plenty of company.
+</Key>
 
-</Step>
+The first rule has a weakness. An outlier makes $\bar{x}$ and $s$ larger, so it can hide itself. This is called **masking**. In a sample of $n$ values, no z-value can be larger than $(n-1)/\sqrt{n}$. For $n = 8$, this is 2.47, so the limit of 3 can never be reached. The second rule, by John Tukey, uses quartiles, which outliers hardly affect.
 
-<Step do={{"w": "one in the crowd", "n": 14, "seed": 3, "ms": 1800}}>
+## Several variables: the Mahalanobis distance
 
-### Keep cutting
+A person of 1.90 m is not unusual, and neither is a person of 50 kg. A person with both values is. To find such combinations, measure the distance from the mean relative to the [covariance matrix](/topics/correlation/):
 
-It takes many more. So: **few cuts = odd**.
+<Key>
 
-</Step>
+$$
+D^2 = (x - \mu)^T\,\Sigma^{-1}\,(x - \mu)
+$$
 
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Try other random cuts. One tree is unreliable. The average over 200 is not.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Other methods learn what is *normal* and measure the distance. This one skips that and goes straight for the odd ones, because they are **few and different**. But "odd" is not "bad". The biggest order of the year is an anomaly too. Someone has to look, and their answers are the labels for a better model.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-- **Isolation forest score:** $\;s = 2^{-\overline{\text{depth}}/c(n)}$. Near 1 is odd, about 0.5 is normal.
-
-| Method | Idea |
+| Symbol | Meaning |
 |---|---|
-| z-score, IQR, MAD | Far from the middle, one column at a time |
-| Mahalanobis distance | Far away, considering correlations |
-| Local outlier factor | Emptier here than around my neighbours |
-| One-class SVM | A border around the normal ones |
-| Autoencoder | Hard to rebuild from a summary |
-| Forecast error | A series does what nobody expected |
+| $x$ | The point, with $d$ values |
+| $\mu$, $\Sigma$ | Mean and covariance matrix of the normal data |
+| $D^2$ | Squared Mahalanobis distance |
 
-- **Three kinds:** a single point, a point in the wrong *context* (30 °C in January), a strange *sequence*.
-- **Alert rate:** choose the limit by how many cases people can check in a day.
-- **Drift detection** for streams: CUSUM, or compare windows.
+If the data is normally distributed, $D^2$ follows a chi-square distribution with $d$ degrees of freedom. For $d = 2$, the 99% limit is 9.21.
 
-</Tools>
+</Key>
 
-<Terms>
+With one variable, $D^2$ is simply $z^2$. In the figure, move the red point. Every point on the ellipse has the same Mahalanobis distance.
 
-<Note term="Outlier">A value far from the rest.</Note>
-<Note term="Novelty detection">Training data is clean, look for new things.</Note>
-<Note term="Contamination">The expected share of odd cases.</Note>
+<MahalanobisPoint />
 
-</Terms>
+## Isolation forest
 
-</Below>
+The **isolation forest** needs no distances and no assumption about the distribution. It cuts the data at random: choose a column at random, then a random value between its smallest and largest value, and repeat in each part. An outlier is alone after a few cuts. A point in the crowd needs many.
 
-<Recipe steps={["Take a random sample of the rows", "Pick a random column and a random cut between its smallest and largest value", "?Is every point alone? | No: go back to step 2 in each part", "Repeat for 100 to 200 trees", "Average the number of cuts for each point", "Send the ones with the fewest cuts to a person"]}>
+<IsolationCuts />
+
+The method builds many random trees and averages the number of cuts $h(x)$:
+
+<Key>
+
+$$
+s(x) = 2^{-E[h(x)]/c(n)}
+$$
+
+$E[h(x)]$ is the average path length over all trees, and $c(n)$ is the average path length in a random tree with $n$ points. Scores close to 1 indicate anomalies. Scores well below 0.5 are normal.
+
+</Key>
+
+## Which method?
+
+| Situation | Method |
+|---|---|
+| One variable | IQR rule |
+| A few variables, roughly normal | Mahalanobis distance |
+| Many variables, unknown shape | Isolation forest |
+| Clusters of different density | Local outlier factor, [DBSCAN](/topics/dbscan/) |
+| Images or signals | Reconstruction error of an [autoencoder](/topics/autoencoders/) |
+| Many labelled cases | An ordinary classifier |
+
+## Assumptions
+
+- **Anomalies are rare and different.** If 30% of the data is faulty, it becomes part of the pattern.
+- **The training data is mostly clean.** Otherwise use robust estimates of the mean and the covariance.
+- **Normal behaviour is stable.** If it changes over time, retrain the model.
+- **The Mahalanobis limit from the chi-square table** needs approximately normal data. Otherwise take the limit from the scores of the training data, such as their 95% point.
+
+## Solved example 1: a typing error
+
+**Problem.** Eight measurements are 12.6, 12.9, 13.4, 12.3, 13.6, 13.5, 12.6 and 131.0. The last one should be 13.1. Do the two rules find it?
+
+<Solve>
+
+<Do title="IQR rule">
+
+The quartiles are $Q_1 = 12.6$ and $Q_3 = 13.525$, so the IQR is 0.925. The limits are
+
+$$
+12.6 - 1.39 = 11.21 \quad \text{and} \quad 13.525 + 1.39 = 14.91
+$$
+
+131.0 is far outside, and all other values are inside.
+
+</Do>
+
+<Do title="z-value">
+
+The outlier raises the mean to 27.7 and the standard deviation to 41.7. So its z-value is only $(131 - 27.7)/41.7 = 2.47$, and the rule $|z| > 3$ misses it.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: an unusual combination
+
+**Problem.** Two standardised variables have a correlation of 0.8. Compare the points $(2, 2)$ and $(2, -2)$.
+
+For two standardised variables, the formula becomes
+
+$$
+D^2 = \frac{x_1^2 - 2\rho x_1 x_2 + x_2^2}{1 - \rho^2}
+$$
+
+For $(2, 2)$: $D^2 = (4 - 6.4 + 4)/0.36 = 4.4$, which is below 9.21. For $(2, -2)$: $D^2 = (4 + 6.4 + 4)/0.36 = 40$, which is far above. Both points have the same z-values, but only the second is an anomaly.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Limits of the IQR rule">
+
+$$
+Q_1 - 1.5\,\text{IQR}, \quad Q_3 + 1.5\,\text{IQR}
+$$
+
+```python
+q1, q3 = np.percentile(x, [25, 75])
+low, high = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+```
+
+</Line>
+
+<Line title="Mahalanobis distance">
+
+$$
+D^2 = (x - \mu)^T \Sigma^{-1} (x - \mu)
+$$
+
+```python
+d = X - mean
+return np.sum(d @ np.linalg.inv(C) * d, axis=1)
+```
+
+</Line>
+
+<Line title="Set the limit from normal data">
+
+Flag everything above the 95% point of the training scores.
+
+```python
+limit = np.quantile(mahalanobis2(X[train], X[train].mean(axis=0), np.cov(X[train].T)), 0.95)
+```
+
+</Line>
+
+<Line title="Isolation forest with scikit-learn">
+
+scikit-learn returns higher values for normal points, so change the sign.
+
+```python
+forest = IsolationForest(n_estimators=300, random_state=0).fit(X[train])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+<Source>
+
+The last part uses the Breast Cancer Wisconsin (Diagnostic) data, included with scikit-learn. The models learn only from half of the benign tumours. They are then tested on the other benign tumours and on all malignant ones.
+
+</Source>
 
 ```python
 import numpy as np
+from scipy import stats
+from sklearn.datasets import load_breast_cancer
 from sklearn.ensemble import IsolationForest
+from sklearn.metrics import roc_auc_score
 
-rng = np.random.default_rng(0)
-hour = rng.uniform(0, 24, 5000)
-power = 40 + 25 * np.sin((hour - 9) / 24 * 2 * np.pi) + rng.normal(0, 3, 5000)
-X = np.column_stack([hour, power])
-odd = np.array([[15, 40], [3, 60]])                       # normal values at the wrong hour
+# One variable: the interquartile range rule (connector data with a typing error)
+x = np.array([12.6, 12.9, 13.4, 12.3, 13.6, 13.5, 12.6, 131.0])
+q1, q3 = np.percentile(x, [25, 75])
+low, high = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+print(f"limits {low:.2f} to {high:.2f}, outside: {x[(x < low) | (x > high)]}")
+print("largest z-value:", round(np.max(np.abs(x - x.mean()) / x.std(ddof=1)), 2))
 
-z = abs((odd[:, 1] - power.mean()) / power.std())
-print("z-scores of the two odd points:", z.round(1), "-> nothing special")
+# Two variables: the Mahalanobis distance
+def mahalanobis2(X, mean, C):
+    d = X - mean
+    return np.sum(d @ np.linalg.inv(C) * d, axis=1)
 
-expected = lambda h: 40 + 25 * np.sin((h - 9) / 24 * 2 * np.pi)
-rest = (power - expected(hour))[:, None]
-f = IsolationForest(n_estimators=200, random_state=0).fit(rest)
-s = lambda v: (f.score_samples(v) <= np.quantile(f.score_samples(rest), 0.001))
-print("after removing the daily pattern, flagged:", s((odd[:, 1] - expected(odd[:, 0]))[:, None]))
+C = np.array([[1.0, 0.8], [0.8, 1.0]])
+points = np.array([[2.0, 2.0], [2.0, -2.0]])
+print("squared distances:", mahalanobis2(points, np.zeros(2), C).round(2))
+print("99% limit:", round(stats.chi2.ppf(0.99, df=2), 2))
+
+# Learn only from benign tumours, then score benign and malignant ones
+data = load_breast_cancer()
+X, malignant = np.log(data.data[:, :10] + 0.01), data.target == 0
+benign = np.flatnonzero(~malignant)
+train = benign[::2]
+test = np.setdiff1d(np.arange(len(X)), train)
+score = mahalanobis2(X[test], X[train].mean(axis=0), np.cov(X[train].T))
+limit = np.quantile(mahalanobis2(X[train], X[train].mean(axis=0), np.cov(X[train].T)), 0.95)
+print(f"Mahalanobis: AUC {roc_auc_score(malignant[test], score):.3f}, "
+      f"found {np.mean(score[malignant[test]] > limit):.0%}, false alarms {np.mean(score[~malignant[test]] > limit):.0%}")
+
+forest = IsolationForest(n_estimators=300, random_state=0).fit(X[train])
+print(f"isolation forest: AUC {roc_auc_score(malignant[test], -forest.score_samples(X[test])):.3f}")
 ```
 
 ```text
-z-scores of the two odd points: [0.  1.1] -> nothing special
-after removing the daily pattern, flagged: [ True  True]
+limits 11.21 to 14.91, outside: [131.]
+largest z-value: 2.47
+squared distances: [ 4.44 40.  ]
+99% limit: 9.21
+Mahalanobis: AUC 0.851, found 51%, false alarms 7%
+isolation forest: AUC 0.923
 ```
 
-</Recipe>
+The [AUC](/topics/roc-auc/) is the probability that a malignant tumour gets a higher score than a benign one. Neither model ever saw a malignant tumour, and the isolation forest still reaches 0.92. A classifier trained with labels does better, so use the labels if you have them.
+
+## Common mistakes
+
+- **Deleting outliers automatically.** Find the reason first. Correct errors, and keep real values.
+- **Ignoring how rare anomalies are.** With 1 fraud in 1,000 payments, a detector with 1% false alarms gives about ten false alarms for each real fraud.
+- **Reporting the accuracy.** Calling everything normal is then 99.9% accurate. Use [precision and recall](/topics/precision-recall/).
+- **Estimating "normal" from data that contains the anomalies.** This causes masking.
+- **Setting the limit once and forgetting it.** Watch the number of alerts over time.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The quartiles of a dataset are 20 and 28. Which values does the IQR rule flag?</summary>
+
+The IQR is 8, and $1.5 \times 8 = 12$. Values below 8 and above 40 are flagged.
+
+</details>
+
+<details class="check">
+<summary>2. Two standardised variables have a correlation of 0.5. Is the point (2, 1) unusual at the 99% limit?</summary>
+
+$D^2 = (4 - 2 + 1)/0.75 = 4$. This is below 9.21, so it is not unusual.
+
+</details>
+
+<details class="check">
+<summary>3. One percent of the parts are faulty. A detector finds 90% of them and gives a false alarm for 5% of the good parts. What share of the alarms is real?</summary>
+
+$0.009/(0.009 + 0.0495) = 0.154$. Only about 15% of the alarms are real. This is [Bayes' theorem](/topics/bayes/) again.
+
+</details>
+
+<details class="check">
+<summary>4. In an isolation forest with 256 points per tree, c(n) = 10.2. A point has an average path length of 4. What is its score?</summary>
+
+$s = 2^{-4/10.2} = 0.76$. This is well above 0.5, so the point is a likely anomaly.
+
+</details>
+
+## Further reading
+
+- **Liu, Ting and Zhou**, "Isolation Forest", *IEEE International Conference on Data Mining*, 2008.
+- **Chandola, Banerjee and Kumar**, "Anomaly Detection: A Survey", *ACM Computing Surveys*, 2009.
+- **Tukey**, *Exploratory Data Analysis*, 1977. The source of the box plot and the IQR rule.

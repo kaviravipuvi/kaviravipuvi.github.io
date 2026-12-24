@@ -1,0 +1,39 @@
+---
+// Jacobi and Gauss-Seidel on two equations: the path of the guesses between the two lines, and the error.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="iterativepath" title="Walking towards the solution">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="1">Gauss-Seidel</button>
+    <button class="btn plain" type="button" data-m="0">Jacobi</button>
+    <Slide k="n" label="Rounds" min={0} max={10} value={3} />
+    <Slide k="q" label="Off-diagonal size q" min={0.1} max={1.2} step={0.1} value={0.6} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Two lines and the path of the guesses"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Error after each round on a logarithmic axis"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, trace, C } from '../../lib/fig.js';
+  figure('iterativepath', (el, $) => {
+    // x + q y = 2 + 2q and q x + y = 2q + 2, with the solution (2, 2)
+    const sup = (z) => z.toExponential(1).replace(/e([+-])(\d+)/, (_, a, b) => ' × 10' + (a === '-' ? '⁻' : '') + b.replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]));
+    let m = 1; const [v] = controls(el, () => draw()), a = chart({ w: 400, h: 330, x: [-1, 5], y: [-1, 5], xl: 'x', yl: 'y', xt: [0, 2, 4], yt: [0, 2, 4], l: 34 });
+    const b = chart({ w: 400, h: 330, x: [0, 10], y: [-6, 1], xl: 'Rounds', yl: 'Error', xt: [0, 2, 4, 6, 8, 10], yt: [-6, -4, -2, 0], fy: (q) => (q < -2 ? '10' + String(q).replace('-', '⁻').replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]) : String(10 ** q)), l: 74 });
+    legend(el, [['Equation 1, solved for x', C.purple, 'line'], ['Equation 2, solved for y', C.gold, 'line'], ['Path of the guesses', C.main, 'line'], ['Solution', C.ink]]);
+    const run = (gs, q) => { let x = 0, y = 0; const P = [[0, 0]], E = [2 * Math.SQRT2]; for (let i = 0; i < 10; i++) { const nx = 2 + 2 * q - q * y; if (gs) { x = nx; P.push([x, y]); y = 2 + 2 * q - q * x; } else { y = 2 + 2 * q - q * x; x = nx; } P.push([x, y]); E.push(Math.hypot(x - 2, y - 2)); } return { P, E }; };
+    const err = (E, col) => { const P = E.map((e, i) => [i, Math.log10(Math.max(1e-6, Math.min(10, e)))]); return trace(P.map(([i, e]) => [b.X(i), b.Y(e)]), col, 3); };
+    function draw() {
+      const q = v.q, r = run(m, q), k = m ? 2 * v.n : v.n, cl = (z) => Math.max(-1, Math.min(5, z)), inside = (P) => P.map(([x, y]) => [a.X(cl(x)), a.Y(cl(y))]), f1 = (y) => 2 + 2 * q - q * y;
+      $('[data-a]').innerHTML = a.base + seg(a.X(cl(f1(-1))), a.Y(f1(-1) > 5 ? (2 + 2 * q - 5) / q : -1), a.X(cl(f1(5))), a.Y(f1(5) < -1 ? (3 + 2 * q) / q : 5), C.purple, 2.5) + seg(a.X(-1), a.Y(cl(f1(-1))), a.X(5), a.Y(cl(f1(5))), C.gold, 2.5) + trace(inside(r.P.slice(0, k + 1)), C.main, 2.5) + inside(r.P.slice(0, k + 1)).map(([x, y]) => dot(x, y, 4, C.main)).join('') + dot(a.X(2), a.Y(2), 6, C.ink);
+      const J = run(0, q), G = run(1, q);
+      $('[data-b]').innerHTML = b.base + err(J.E, C.grey) + err(G.E, C.main) + dot(b.X(v.n), b.Y(Math.log10(Math.max(1e-6, Math.min(10, r.E[v.n])))), 7, C.ink) + `<text x="${b.X(6.3)}" y="${b.Y(0.45)}" font-size="13" fill="${C.muted}">grey: Jacobi</text>`;
+      $('[data-says]').textContent = `After ${v.n} ${v.n === 1 ? 'round' : 'rounds'}, the error is ${r.E[v.n] < 1e-4 ? sup(r.E[v.n]) : r.E[v.n].toFixed(4)}. ${q < 0.95 ? `Each round multiplies the error by about ${(m ? q * q : q).toFixed(2)}.` : q < 1.05 ? 'With q = 1, both equations are the same line, so there is no single solution.' : 'The diagonal is no longer dominant, and the guesses move away from the solution.'}`;
+      el.querySelectorAll('[data-m]').forEach((z) => z.classList.toggle('plain', +z.dataset.m !== m));
+    }
+    el.querySelectorAll('[data-m]').forEach((z) => z.addEventListener('click', () => { m = +z.dataset.m; draw(); }));
+    draw();
+  });
+</script>

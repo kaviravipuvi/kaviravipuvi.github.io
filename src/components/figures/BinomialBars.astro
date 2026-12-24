@@ -1,0 +1,35 @@
+---
+// The binomial distribution, with the normal and Poisson distributions that approximate it.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="binomialbars" title="The binomial distribution" alt="Bars for the probability of each number of successes">
+  <Fragment slot="controls">
+    <Slide k="n" label="Trials n" min={1} max={60} value={18} />
+    <Slide k="p" label="Chance of success p" min={0.01} max={0.99} step={0.01} value={0.1} dp={2} />
+    <label><input type="checkbox" data-k="g" /> Normal curve</label>
+    <label><input type="checkbox" data-k="q" /> Poisson</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, plot, arrow, C } from '../../lib/fig.js';
+  import { binom, poisson } from '../../lib/models.js';
+  import { normPdf } from '../../lib/dist.js';
+  figure('binomialbars', (el, $) => {
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const { n, p } = v, m = n * p, sd = Math.sqrt(m * (1 - p)), P = Array.from({ length: n + 1 }, (_, k) => binom(k, n, p)), a = Math.max(0, Math.floor(m - 4.5 * sd - 1)), b = Math.min(n, Math.ceil(m + 4.5 * sd + 1)), top = Math.max(...P) * 1.2;
+      const step = Math.max(1, Math.ceil((b - a) / 12)), ty = top > 0.5 ? 0.2 : top > 0.25 ? 0.1 : 0.05;
+      const c = chart({ x: [a - 0.7, b + 0.7], y: [0, top], xl: 'Number of successes x', yl: 'Probability', xt: Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step), yt: Array.from({ length: Math.floor(top / ty) + 1 }, (_, i) => +(i * ty).toFixed(2)) }), w = (c.X(1) - c.X(0)) * 0.78;
+      legend(el, [['Binomial', C.main, 'box'], ['Mean ± one standard deviation', C.blue, 'line'], ...(v.g ? [['Normal, same mean and variance', C.ink, 'line']] : []), ...(v.q ? [['Poisson, same mean', C.gold]] : [])]);
+      let s = c.base; for (let k = a; k <= b; k++) s += rect(c.X(k) - w / 2, c.Y(P[k]), w, c.Y(0) - c.Y(P[k]), C.main);
+      if (v.g) s += plot(c, (x) => Math.min(top, normPdf(x, m, sd)), a - 0.7, b + 0.7, C.ink, 3);
+      if (v.q) for (let k = a; k <= b; k++) s += dot(c.X(k), c.Y(Math.min(top, poisson(k, m))), 6, C.gold, 'stroke="#fff" stroke-width="2"');
+      const y = c.Y(top * 0.965), q = (x) => c.X(Math.max(a - 0.7, Math.min(b + 0.7, x)));
+      s += seg(c.X(m), c.Y(0), c.X(m), y, C.blue, 2, 'stroke-dasharray="5 4"') + arrow(c.X(m), y, q(m - sd), y, C.blue, 3) + arrow(c.X(m), y, q(m + sd), y, C.blue, 3);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Mean np = ${m.toFixed(1)}, standard deviation √(np(1 − p)) = ${sd.toFixed(2)}.` + (v.g ? ` np = ${m.toFixed(1)} and n(1 − p) = ${(n - m).toFixed(1)}. ${Math.min(m, n - m) > 5 ? 'Both are above 5, so the normal curve fits well.' : 'One of them is not above 5, so the normal curve is a poor fit.'}` : '') + (v.q ? (p <= 0.1 && n >= 20 ? ' The trials are many and p is small, so the Poisson distribution is close.' : ' The Poisson distribution is close only when n is large and p is small.') : '');
+    }
+    draw();
+  });
+</script>

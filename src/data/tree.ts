@@ -6,29 +6,32 @@
 export interface Group { id: string; title: string; summary: string; items: (string | Group)[] }
 
 export const tree: Group[] = [
+  { id: 'python', title: 'Python for data science', summary: 'The language, and the packages for working with data.', items: ['python-basics', 'python-control-flow', 'python-collections', 'python-functions', 'python-classes', 'python-files', 'numpy-arrays', 'pandas-tables', 'plotting-data'] },
   {
     id: 'maths', title: 'Maths foundations', summary: 'The few ideas that everything else is built on.',
     items: [
       { id: 'algebra', title: 'Algebra basics', summary: 'Functions, powers and logs.', items: ['equations', 'logarithms'] },
       { id: 'linear-algebra', title: 'Linear algebra', summary: 'Moving, stretching and turning space.', items: ['vectors', 'matrices', 'linear-systems', 'determinants', 'projections', 'eigenvectors', 'svd'] },
       { id: 'calculus', title: 'Calculus', summary: 'How things change, and how change adds up.', items: ['derivatives', 'chain-rule', 'gradients', 'integrals', 'taylor-series', 'constrained-optimisation'] },
-      { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', 'order-and-linearity', 'first-order-odes', 'second-order-odes', 'coupled-odes', 'chaos', 'laplace-transform', 'numerical-solvers', 'partial-differential-equations'] },
+      { id: 'odes', title: 'Differential equations', summary: 'When you know how fast something changes, but not where it ends up.', items: ['differential-equations', 'order-and-linearity', 'first-order-odes', 'second-order-odes', 'coupled-odes', 'chaos', 'laplace-transform', 'partial-differential-equations'] },
+      { id: 'numerical-methods', title: 'Numerical methods', summary: 'Getting good answers from a computer when there is no formula.', items: ['numerical-errors', 'root-finding', 'gaussian-elimination', 'matrix-factorisations', 'iterative-solvers', 'nonlinear-systems', 'interpolation', 'numerical-differentiation-integration', 'numerical-solvers', 'boundary-value-problems'] },
     ],
   },
   {
     id: 'stats', title: 'Statistics and probability', summary: 'Reasoning when you cannot be sure.',
     items: [
-      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['counting', 'probability', 'bayes', 'expected-value', 'distributions', 'joint-distributions', 'markov-chains', 'monte-carlo'] },
-      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['describing-data', 'correlation', 'central-limit', 'confidence-intervals', 'p-values', 'choosing-a-test', 'statistical-power', 'ab-testing', 'anova', 'causation', 'maximum-likelihood', 'bayesian-inference', 'bootstrap', 'design-of-experiments', 'time-series'] },
+      { id: 'probability-basics', title: 'Probability', summary: 'How likely, and how to change your mind.', items: ['counting', 'probability', 'bayes', 'expected-value', 'distributions', 'normal-distribution', 'joint-distributions', 'markov-chains', 'monte-carlo'] },
+      { id: 'statistics', title: 'Statistics', summary: 'Learning about everyone from a few.', items: ['describing-data', 'correlation', 'central-limit', 'confidence-intervals', 'p-values', 'choosing-a-test', 'statistical-power', 'ab-testing', 'anova', 'two-way-anova', 'causation', 'maximum-likelihood', 'bayesian-inference', 'bootstrap', 'design-of-experiments', 'time-series'] },
     ],
   },
+  { id: 'signals-and-systems', title: 'Signals and systems', summary: 'How signals are described, measured and filtered.', items: ['signals', 'lti-systems', 'signal-convolution', 'fourier-series', 'fourier-transform', 'sampling', 'discrete-fourier-transform', 'z-transform', 'digital-filters', 'random-signals'] },
   {
     id: 'ai', title: 'Artificial intelligence', summary: 'Machines that make decisions we would call smart.',
     items: [
       {
         id: 'machine-learning', title: 'Machine learning', summary: 'Programs that find the rules from examples, instead of being told them.',
         items: [
-          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['overfitting', 'confusion-matrix', 'precision-recall', 'roc-auc', 'regression-metrics', 'cross-validation', 'leakage', 'regularisation', 'feature-engineering', 'calibration-and-imbalance', 'hyperparameter-tuning', 'explainability'] },
+          { id: 'core-ideas', title: 'Core ideas', summary: 'What to check for every model, whatever kind it is.', items: ['what-is-machine-learning', 'overfitting', 'confusion-matrix', 'precision-recall', 'roc-auc', 'regression-metrics', 'cross-validation', 'leakage', 'regularisation', 'feature-engineering', 'calibration-and-imbalance', 'hyperparameter-tuning', 'explainability'] },
           {
             id: 'supervised-learning', title: 'Supervised learning', summary: 'Every example comes with the right answer.',
             items: ['linear-regression', 'regression-inference', 'multiple-linear-regression', 'logistic-regression', 'linear-discriminant-analysis', 'k-nearest-neighbours', 'naive-bayes', 'support-vector-machines', 'gaussian-processes', 'decision-trees',

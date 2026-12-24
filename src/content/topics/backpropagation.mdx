@@ -1,13 +1,13 @@
 ---
 title: "Backpropagation"
-summary: "How does a network know which weight to blame?"
-date: 2026-12-23
+summary: "Calculate how much each weight contributes to the error, layer by layer from the output back to the input."
+notes: true
+date: 2026-12-24
 remember:
-  - "Forward: compute the answer and the loss."
-  - "Backward: use the chain rule to find how each weight affects the loss."
-  - "Update: move each weight a little against its gradient."
-example: "Guess 2, truth 6. The gradients are −16 for the rate and −8 for the base, so both go up and the next guess is 4."
-source: "Popularised by Rumelhart, Hinton and Williams, Nature (1986). The taxi numbers were made up for this page and are worked through in full."
+  - "Backpropagation is the chain rule, applied from the loss back to the first layer."
+  - "Error of a layer: $\\delta^{[l]} = \\left(W^{[l+1]T}\\delta^{[l+1]}\\right) \\odot g'(z^{[l]})$. Gradient: $\\delta^{[l]}\\,a^{[l-1]T}$."
+  - "One backward pass gives all gradients, for about the cost of one or two forward passes."
+example: "A small network with loss 0.815 takes one step with the backpropagated gradients, and the loss falls to 0.498."
 questions:
   - q: "What is backpropagation?"
     a: "An efficient way to compute the gradient of the loss with respect to every weight. It applies the chain rule from the output back to the input and reuses intermediate results."
@@ -15,6 +15,8 @@ questions:
     a: "In deep networks many small derivatives are multiplied together, so early layers get tiny gradients and learn very slowly. ReLU, residual connections, normalisation and careful initialisation help."
   - q: "Is backpropagation the same as gradient descent?"
     a: "No. Backpropagation computes the gradients. Gradient descent, or an optimiser such as Adam, uses them to update the weights."
+  - q: "Why are the values of the forward pass stored?"
+    a: "The gradient of a weight is the error of its layer times the input of that layer. So the activations of all layers are needed again in the backward pass. This is why training needs much more memory than prediction."
 tough:
   - kind: Maths
     q: "A network has **10 million weights and one loss**. How many forward passes would you need to get all slopes by nudging? And with backpropagation?\n\nIt has 100 equal layers, and the stored values do not fit into memory. How do you save 80% of the memory for the price of about one more forward pass?"
@@ -25,106 +27,335 @@ tough:
     a: "**Nudging:** 10 million passes (20 million for the better middle formula). **Backpropagation:** about the work of **2 to 3**. At 0.1 seconds a pass: 12 days against 0.3 seconds. For *one* step.\n\n**Checkpointing:** keep only the values of layers 10, 20, ..., 100: 10 of them. On the way back recompute one block of 10 layers, use it and throw it away. At any time you hold at most $10 + 10 = 20$ instead of 100: **80% less**. Each layer is computed forward twice, so it costs one extra forward pass, about a third more time.\n\nIn general for $n$ layers: $2\\sqrt n$ instead of $n$.\n\n**What a strong candidate adds:** backpropagation wins because there is *one* output. If you have 3 inputs and a million outputs, as in some simulations, go forward: 3 passes instead of a million. For Hessian times vector, combine both: forward over reverse, without ever building the matrix."
 ---
 
-One neuron must learn the price of a taxi ride: **fare = rate × km + base**. A 2 km ride really costs 6. The neuron starts with rate 0.5 and base 1, so it guesses 2. Which number should change, and by how much?
+## Definition
 
-<Backprop />
+<Definition>
 
-## Try this
+**Backpropagation** is an algorithm that calculates the derivative of the loss with respect to every weight of a neural network. It applies the [chain rule](/topics/chain-rule/) from the output layer back to the input layer.
 
-1. **Forward:** follow the numbers to the right. The loss is 16.
-2. **Backward:** the gold numbers flow back to the left. Each says how strongly that part affects the loss.
-3. **Update**, and go round again. The error halves every time: the guess goes 2, 4, 5, 5.5…
+</Definition>
 
-## What is going on
+To train a network, [gradient descent](/topics/gradients/) needs $\frac{\partial L}{\partial w}$ for every weight. A network may have millions of them. Changing each weight a little and measuring the loss again would need millions of forward passes. Backpropagation gets all the derivatives in one backward pass.
 
-Going backward, each box asks one small question: *if I grow a little, how much does the next box change?* Multiply the answers along the way and you know every weight's share of the blame.
+## The idea: a chain of local slopes
 
-A network with billions of weights does exactly this. One pass forward and one pass back gives **all** the gradients.
-
-<Maths>
-
-Forward, with $x = 2$, $w = 0.5$, $b = 1$:
+Take a chain with one hidden unit. The input $x$ gives $z_1 = w_1x$, then $a = \sigma(z_1)$, $z_2 = w_2a$, $p = \sigma(z_2)$ and finally the loss $L$. By the chain rule,
 
 $$
-\hat{y} = wx + b = 2, \qquad L = (\hat{y} - 6)^2 = 16
+\frac{\partial L}{\partial w_1} = \frac{\partial L}{\partial p} \cdot \frac{\partial p}{\partial z_2} \cdot \frac{\partial z_2}{\partial a} \cdot \frac{\partial a}{\partial z_1} \cdot \frac{\partial z_1}{\partial w_1}
 $$
 
-Backward, using the **chain rule**:
+Each factor is a **local slope**, which is easy to calculate. The first two factors also appear in $\frac{\partial L}{\partial w_2}$, so we calculate them only once.
+
+In the figure, the values in the boxes run from left to right. The red gradients run from right to left. Change a weight, or take a few steps of gradient descent.
+
+<BackpropGraph />
+
+## The equations for whole layers
+
+Define the **error** of layer $l$ as $\delta^{[l]} = \frac{\partial L}{\partial \mathbf{z}^{[l]}}$, the derivative of the loss with respect to the weighted sums. For a network with $N$ layers and one training example:
+
+<Key>
 
 $$
-\frac{\partial L}{\partial \hat{y}} = 2(\hat{y} - 6) = -8
+\begin{aligned}
+\delta^{[N]} &= \hat{\mathbf{y}} - \mathbf{y} \\[4pt]
+\delta^{[l]} &= \left(W^{[l+1]T}\,\delta^{[l+1]}\right) \odot g'\left(\mathbf{z}^{[l]}\right) \\[4pt]
+\frac{\partial L}{\partial W^{[l]}} &= \delta^{[l]}\,\mathbf{a}^{[l-1]T} \\[4pt]
+\frac{\partial L}{\partial \mathbf{b}^{[l]}} &= \delta^{[l]}
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{z}^{[l]}$, $\mathbf{a}^{[l]}$ | Weighted sums and activations of layer $l$, from the forward pass |
+| $\delta^{[l]}$ | The error of layer $l$ |
+| $g'$ | The slope of the activation function |
+| $\odot$ | Multiply entry by entry |
+
+</Key>
+
+The first equation holds for the three common pairs: sigmoid with binary cross-entropy, softmax with cross-entropy, and a linear output with half the squared error.
+
+In words: the error of the output is the prediction minus the target. To go back one layer, multiply by the transposed weights and by the slope of the activation. The gradient of a weight is the error at its end times the activation at its start.
+
+### Why the output error is so simple
+
+For a sigmoid output with cross-entropy, $L = -y\ln p - (1 - y)\ln(1 - p)$. Then
+
+$$
+\frac{\partial L}{\partial p} = \frac{p - y}{p(1 - p)}, \qquad \frac{\partial p}{\partial z} = p(1 - p)
+$$
+
+The product is $p - y$. The slope of the sigmoid cancels, so the output unit learns quickly even when it is very wrong.
+
+## Assumptions
+
+- **Every step is differentiable**, at least almost everywhere. ReLU has a corner at 0, which causes no trouble in practice.
+- **The loss is an average over the examples.** So the gradient for a batch is the average of the gradients of its examples.
+- **All gradients use the old weights.** Calculate all of them first, and only then update.
+
+## Solved example: one step by hand
+
+**Problem.** A network has 2 inputs, 2 hidden sigmoid units and 1 sigmoid output. The input is $\mathbf{x} = (1, 2)$ and the target is $y = 1$. Find all gradients for
+
+$$
+W^{[1]} = \begin{pmatrix} 0.5 & -0.5 \\ 0.3 & 0.4 \end{pmatrix}, \quad \mathbf{b}^{[1]} = \begin{pmatrix} 0.5 \\ -0.1 \end{pmatrix}, \quad \mathbf{w}^{[2]} = \begin{pmatrix} 1 \\ -1 \end{pmatrix}, \quad b^{[2]} = 0
+$$
+
+<Solve>
+
+<Do title="Forward pass, hidden layer">
+
+$$
+\mathbf{z}^{[1]} = \begin{pmatrix} 0.5 - 1.0 + 0.5 \\ 0.3 + 0.8 - 0.1 \end{pmatrix} = \begin{pmatrix} 0 \\ 1 \end{pmatrix}
 $$
 
 $$
-\frac{\partial L}{\partial w} = -8 \cdot x = -16, \qquad \frac{\partial L}{\partial b} = -8 \cdot 1 = -8
+\mathbf{a}^{[1]} = \begin{pmatrix} \sigma(0) \\ \sigma(1) \end{pmatrix} = \begin{pmatrix} 0.5 \\ 0.7311 \end{pmatrix}
 $$
 
-Update with learning rate 0.05:
+</Do>
+
+<Do title="Forward pass, output and loss">
 
 $$
-w = 0.5 + 0.05 \cdot 16 = 1.3, \qquad b = 1 + 0.05 \cdot 8 = 1.4
+\begin{aligned}
+z^{[2]} &= 0.5 - 0.7311 = -0.2311 \\[3pt]
+p &= \sigma(-0.2311) = 0.4425
+\end{aligned}
 $$
 
-The new guess is $1.3 \times 2 + 1.4 = 4$, and the loss drops from 16 to 4.
+$$
+L = -\ln 0.4425 = 0.8153
+$$
 
-</Maths>
+</Do>
 
-<Below>
+<Do title="Error of the output">
 
-<Insight>
+$$
+\delta^{[2]} = p - y = 0.4425 - 1 = -0.5575
+$$
 
-The clever part is not the chain rule, it is **bookkeeping**. Walk back once, and each value tells its parents what it has just heard. That way the slopes of a billion weights cost about as much as two or three forward passes. Without this, there would be no deep learning.
+</Do>
 
-</Insight>
+<Do title="Gradients of the output layer">
 
-<Tools>
+Multiply the error by the activations of the hidden layer:
 
-## The tools you need
+$$
+\frac{\partial L}{\partial \mathbf{w}^{[2]}} = -0.5575 \begin{pmatrix} 0.5 \\ 0.7311 \end{pmatrix} = \begin{pmatrix} -0.2788 \\ -0.4076 \end{pmatrix}
+$$
 
-- **Step back:** $\dfrac{\partial L}{\partial x} = \sum_{\text{children } y}\dfrac{\partial L}{\partial y}\,\dfrac{\partial y}{\partial x}$
-- **Layer** $y = Wx$: $\;\dfrac{\partial L}{\partial W} = \delta x^\top$, $\;\dfrac{\partial L}{\partial x} = W^\top\delta$
-- **Softmax with cross-entropy:** $\delta = p - y$. That simple.
-- **Reverse mode:** one pass per *output*. **Forward mode:** one pass per *input*.
-- **Memory:** all intermediate values must be kept until the way back.
+</Do>
 
-</Tools>
+<Do title="Error of the hidden layer">
 
-<Terms>
+The slopes $a(1 - a)$ are $0.25$ and $0.1966$:
 
-<Note term="Autograd">Software that records the steps and walks them back.</Note>
-<Note term="Local slope">How one small step changes its own output.</Note>
+$$
+\delta^{[1]} = \begin{pmatrix} -0.5575 \times 1 \times 0.25 \\ -0.5575 \times (-1) \times 0.1966 \end{pmatrix} = \begin{pmatrix} -0.1394 \\ 0.1096 \end{pmatrix}
+$$
 
-</Terms>
+</Do>
 
-</Below>
+<Do title="Gradients of the hidden layer">
 
-<Recipe steps={["Forward: compute every value and keep it", "Start at the end: the slope of the loss with respect to itself is 1", "Go back one step: slope × local slope", "?Does a value feed several places? | Yes: add their slopes", "?Reached all weights? | No: go back to step 3", "Check a few with a tiny nudge"]}>
+$$
+\frac{\partial L}{\partial W^{[1]}} = \delta^{[1]}\mathbf{x}^T = \begin{pmatrix} -0.1394 & -0.2788 \\ 0.1096 & 0.2192 \end{pmatrix}
+$$
+
+</Do>
+
+</Solve>
+
+One step of gradient descent with a learning rate of 0.5 lowers the loss from 0.815 to 0.498.
+
+## Always check the gradient
+
+You can check any gradient with a small change $h$ in one weight:
+
+$$
+\frac{\partial L}{\partial w} \approx \frac{L(w + h) - L(w - h)}{2h}
+$$
+
+This is far too slow for training, but it is an excellent test for your code. The program does it for the first weight.
+
+## Algorithm and code
+
+The names in the code are for a batch, where each row is one example. `A`, `a` belong to the hidden layer and `B`, `b` to the output layer.
+
+<Algo>
+
+<Line title="Forward pass, and keep the results">
 
 ```python
-class Value:
-    """A number that remembers how it was made."""
-    def __init__(s, v, parents=()): s.v, s.parents, s.grad = v, parents, 0.0
-    def __add__(s, o): return Value(s.v + o.v, ((s, 1), (o, 1)))
-    def __mul__(s, o): return Value(s.v * o.v, ((s, o.v), (o, s.v)))
-    def backward(s):
-        order, seen = [], set()
-        def visit(n):
-            if id(n) not in seen: seen.add(id(n)); [visit(p) for p, _ in n.parents]; order.append(n)
-        visit(s); s.grad = 1.0
-        for n in reversed(order):
-            for p, local in n.parents: p.grad += n.grad * local      # the chain rule, and "add their slopes"
+Z1, H, P = forward(Xtr)
+```
 
-def loss(w, b): e = w * Value(2) + b + Value(-6); return e * e, w, b    # guess = w·2 + b, truth 6
-L, w, b = loss(Value(1.0), Value(0.0)); L.backward()
-print("guess 2, loss", L.v, "| gradients", w.grad, b.grad)
-print("after one step:", (1 - 0.05 * w.grad) * 2 + (0 - 0.05 * b.grad))
-nudge = 1e-6; print("check by nudging:", round((loss(Value(1 + nudge), Value(0.0))[0].v - L.v) / nudge, 3))
+</Line>
+
+<Line title="Error of the output">
+
+$$
+\delta^{[2]} = \frac{1}{m}(\hat{Y} - Y)
+$$
+
+```python
+D2 = (P - Ytr) / len(Xtr)
+```
+
+</Line>
+
+<Line title="Error of the hidden layer">
+
+The slope of ReLU is 1 for $z > 0$ and 0 otherwise.
+
+$$
+\delta^{[1]} = \left(\delta^{[2]}W^{[2]}\right) \odot g'(Z^{[1]})
+$$
+
+```python
+D1 = (D2 @ B) * (Z1 > 0)
+```
+
+</Line>
+
+<Line title="Update all weights">
+
+$$
+W \leftarrow W - \eta\,\delta^T A_{\text{previous}}
+$$
+
+```python
+B -= 0.5 * D2.T @ H
+A -= 0.5 * D1.T @ Xtr
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The first part repeats the solved example. The second part trains a network on real handwritten digits, with nothing but NumPy.
+
+```python
+import numpy as np
+from sklearn.datasets import load_digits
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+# Part 1: the solved example, 2 inputs, 2 hidden units, 1 output
+x, y = np.array([1.0, 2.0]), 1.0
+W1, b1 = np.array([[0.5, -0.5], [0.3, 0.4]]), np.array([0.5, -0.1])
+w2, b2 = np.array([1.0, -1.0]), 0.0
+
+def loss(W1, b1, w2, b2):
+    a1 = sigmoid(W1 @ x + b1)
+    p = sigmoid(w2 @ a1 + b2)
+    return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+a1 = sigmoid(W1 @ x + b1)
+p = sigmoid(w2 @ a1 + b2)
+d2 = p - y
+d1 = d2 * w2 * a1 * (1 - a1)
+grad_w2, grad_W1 = d2 * a1, np.outer(d1, x)
+print(f"hidden {a1.round(4)}, output {p:.4f}, loss {loss(W1, b1, w2, b2):.4f}")
+print("dL/dw2 =", grad_w2.round(4), "| dL/dW1 =", grad_W1.round(4).tolist())
+
+# Check one entry with a small change in the weight
+h = 1e-5
+E = np.array([[h, 0], [0, 0]])
+numeric = (loss(W1 + E, b1, w2, b2) - loss(W1 - E, b1, w2, b2)) / (2 * h)
+print(f"check of the first entry: {numeric:.4f}")
+print(f"loss after one step: {loss(W1 - 0.5 * grad_W1, b1 - 0.5 * d1, w2 - 0.5 * grad_w2, b2 - 0.5 * d2):.4f}")
+
+# Part 2: train a network 64-32-10 on handwritten digits
+rng = np.random.default_rng(0)
+X, digit = load_digits(return_X_y=True)
+order = rng.permutation(len(X))
+X, Y = X[order] / 16, np.eye(10)[digit[order]]
+Xtr, Ytr, Xte, Yte = X[:1300], Y[:1300], X[1300:], Y[1300:]
+A, a = rng.normal(0, np.sqrt(2 / 64), (32, 64)), np.zeros(32)
+B, b = rng.normal(0, np.sqrt(1 / 32), (10, 32)), np.zeros(10)
+
+def forward(X):
+    Z1 = X @ A.T + a
+    H = np.maximum(0, Z1)
+    S = H @ B.T + b
+    P = np.exp(S - S.max(axis=1, keepdims=True))
+    return Z1, H, P / P.sum(axis=1, keepdims=True)
+
+for step in range(501):
+    Z1, H, P = forward(Xtr)
+    if step % 250 == 0:
+        L = -np.mean(np.sum(Ytr * np.log(P), axis=1))
+        right = np.mean(forward(Xte)[2].argmax(axis=1) == Yte.argmax(axis=1))
+        print(f"step {step}: loss {L:.3f}, correct on new digits {right:.3f}")
+    D2 = (P - Ytr) / len(Xtr)
+    D1 = (D2 @ B) * (Z1 > 0)
+    B -= 0.5 * D2.T @ H
+    b -= 0.5 * D2.sum(axis=0)
+    A -= 0.5 * D1.T @ Xtr
+    a -= 0.5 * D1.sum(axis=0)
 ```
 
 ```text
-guess 2, loss 16.0 | gradients -16.0 -8.0
-after one step: 4.0
-check by nudging: -16.0
+hidden [0.5    0.7311], output 0.4425, loss 0.8153
+dL/dw2 = [-0.2788 -0.4076] | dL/dW1 = [[-0.1394, -0.2788], [0.1096, 0.2192]]
+check of the first entry: -0.1394
+loss after one step: 0.4976
+step 0: loss 2.398, correct on new digits 0.076
+step 250: loss 0.083, correct on new digits 0.976
+step 500: loss 0.044, correct on new digits 0.978
 ```
 
-</Recipe>
+The network starts by guessing. After 500 steps, it recognises about 98% of the digits that it has never seen.
+
+## Common mistakes
+
+- **Updating a layer before the gradients of earlier layers are calculated.** The error of the hidden layer needs the *old* output weights.
+- **Forgetting the slope of the activation.** This is the most common error in hand-written code. The numerical check finds it.
+- **Mixing up shapes.** The gradient always has the same shape as the weight matrix.
+- **Not resetting gradients in PyTorch.** The library adds new gradients to the old ones, so call `optimizer.zero_grad()` in each step.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For L = (wx − y)² with x = 2, y = 3 and w = 1, calculate dL/dw.</summary>
+
+The error is $wx - y = -1$. So $\frac{dL}{dw} = 2 \times (-1) \times 2 = -4$. The slope is negative, so $w$ should increase.
+
+</details>
+
+<details class="check">
+<summary>2. In the solved example, what is the gradient of the output bias, and why?</summary>
+
+It is $\delta^{[2]} = -0.5575$. The bias is added directly to $z^{[2]}$, so its local slope is 1.
+
+</details>
+
+<details class="check">
+<summary>3. A hidden ReLU unit has z = −0.7 for an example. What gradient do its incoming weights get from this example?</summary>
+
+Zero. The slope of ReLU is 0 for negative $z$, so the error of the unit is 0.
+
+</details>
+
+<details class="check">
+<summary>4. A network has 1 million weights. How many forward passes does the numerical method with two-sided differences need for all gradients?</summary>
+
+Two for each weight, so 2 million. Backpropagation needs one forward and one backward pass.
+
+</details>
+
+## Further reading
+
+- **Rumelhart, Hinton and Williams**, "Learning Representations by Back-Propagating Errors", *Nature*, 1986. The paper that made the method popular.
+- **Nielsen**, *Neural Networks and Deep Learning*, chapter 2. Free online.
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, section 6.5. Free online.
+
+Next lesson: [Optimisers](/topics/optimisers/).

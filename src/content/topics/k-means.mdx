@@ -1,20 +1,22 @@
 ---
-title: "k-means"
-summary: "Nobody labelled these eruptions. Two simple moves find the groups."
-date: 2026-12-23
+title: "k-means clustering"
+summary: "Split unlabelled data into K groups by moving K centres until nothing changes."
+notes: true
+date: 2026-12-24
 remember:
-  - "Two moves: join the nearest centre, then move the centre to the middle."
-  - "You choose k, and it always finds that many groups, real or not."
-  - "Scale the columns, and run it from several starting points."
-example: "Old Faithful has two kinds of eruption: about 2 minutes with a 55-minute wait, and about 4.3 minutes with an 80-minute wait."
-source: "The Old Faithful data (Azzalini and Bowman, 1990), used to explain k-means in Christopher Bishop, Pattern Recognition and Machine Learning, chapter 9."
+  - "k-means minimises the cost $J = \\sum_i \\lVert x_i - \\mu_{c_i} \\rVert^2$, the total squared distance to the centres."
+  - "Repeat two steps: assign each point to its nearest centre, then move each centre to the mean of its points."
+  - "The result depends on the start. Run it several times and keep the lowest cost. Standardise the columns first."
+example: "On Fisher's iris data with K = 3, the best start gives a cost of 78.9. An unlucky start stops at 145.8."
 questions:
-  - q: How does k-means work?
-    a: Pick k centres. Assign every point to its nearest centre, move each centre to the mean of its points, and repeat until the assignments stop changing.
-  - q: Why can k-means give different answers each time?
-    a: It only finds a local optimum, so the result depends on the starting centres. Run it several times and keep the best, or use k-means++ to spread the starting centres out.
-  - q: How do you choose k?
-    a: Plot the within-cluster distance against k and look for the point where it stops falling quickly, or compare silhouette scores. Also ask whether the groups are useful.
+  - q: "How does k-means work?"
+    a: "Pick K centres. Assign every point to its nearest centre, move each centre to the mean of its points, and repeat until the assignments stop changing."
+  - q: "Why can k-means give different answers each time?"
+    a: "It only finds a local minimum of the cost, so the result depends on the starting centres. Run it several times and keep the best, or use k-means++ to spread the starting centres out."
+  - q: "How do you choose K?"
+    a: "Plot the cost against K and look for the point where it stops falling quickly, or compare silhouette values. Also ask whether the groups are useful."
+  - q: "Why does k-means always stop?"
+    a: "Neither step can raise the cost, and there are only finitely many ways to assign the points. So the assignments must stop changing after a finite number of rounds."
 tough:
   - kind: Maths
     q: "Four points: (0, 0), (0, 1), (4, 0), (4, 1). Two groups. The starting centres are (2, 0) and (2, 1).\n\nWhere does k-means end? How far is that from the best answer? How bad can it get?"
@@ -25,93 +27,276 @@ tough:
     a: "Bottom centre: the two bottom points. Their middle is again (2, 0). **Nothing moves.** It stops at once, with the groups \"bottom\" and \"top\".\n\n$J = 4 \\times 2^2 =$ **16**. The best is \"left\" and \"right\": $J = 4 \\times 0.5^2 =$ **1**.\n\nWith width $w$: $w^2$ against 1. As bad as you like. So \"it has converged\" says nothing about quality.\n\n**What a strong candidate adds:** k-means++ makes it unlikely: the second start is chosen with a chance proportional to the squared distance, so with $w = 4$ the neighbour 1 away is chosen in only $1/(1 + 16 + 17) = 3\\%$ of cases. Run it ten times and keep the smallest $J$. Then a different check: draw 80% of the data several times. If the groups change from draw to draw, they are not real."
 ---
 
-Old Faithful is a geyser in Yellowstone. Rangers recorded **272 eruptions**: how long each lasted, and how long people waited for the next one. Nobody said there were different kinds. Can a computer find them?
+## Definition
 
-<Geyser />
+<Definition>
 
-## Try this
+**Clustering** divides data into groups of similar points when no labels are given. **k-means** is a clustering method that represents each of $K$ groups by its mean, called the **centre** or centroid, and assigns every point to the nearest centre.
 
-1. Press the first button again and again. The two moves take turns.
-2. When it stops, read the groups: short eruptions with a short wait, long eruptions with a long wait.
-3. Set k to **4**. It finds four groups, because you asked for four, not because they are there.
+</Definition>
 
-## What is going on
+In [supervised learning](/topics/linear-regression/), every example comes with the right answer. Here there is none. We have only the inputs, and we look for structure in them. Typical uses are grouping customers, reducing the number of colours in an image, and finding types of patients.
 
-**Move 1:** every dot joins its nearest centre. **Move 2:** every centre goes to the middle of its dots. Repeat until nothing changes.
+## The cost
 
-The result is useful: after a short eruption, the next one comes sooner. The starting centres are random, so press **New start** and check that you get the same groups.
-
-<Maths>
-
-k-means tries to make the total squared distance to the centres as small as possible:
+<Key>
 
 $$
-J = \sum_{i} \lVert x_i - \mu_{c(i)} \rVert^2
+J = \sum_{i=1}^{n} \lVert x_i - \mu_{c_i} \rVert^2
 $$
 
-Each move can only lower $J$, so it always stops. But it may stop at a **local** minimum, which is why you run it several times.
+| Symbol | Meaning |
+|---|---|
+| $x_i$ | Data point number $i$ |
+| $c_i$ | The cluster of point $i$, a number from 1 to $K$ |
+| $\mu_k$ | The centre of cluster $k$ |
+| $\lVert x - \mu \rVert^2$ | The squared distance between a point and a centre |
 
-Distances only make sense if the axes are comparable, so **scale your columns first**.
+</Key>
 
-</Maths>
+A small cost means compact clusters. Trying every possible grouping is impossible, because there are too many. k-means lowers $J$ step by step instead:
 
-<Below>
+1. **Assign:** give every point to its nearest centre. For fixed centres, this makes $J$ as small as possible.
+2. **Update:** move every centre to the mean of its points. For fixed groups, the mean has the smallest sum of squared distances, as in the lesson on the [mean](/topics/describing-data/).
 
-<Insight>
+Neither step can raise $J$. There are only finitely many ways to assign the points, so the algorithm must stop.
 
-k-means always finds k groups. **Even in pure noise.** It never says "there are none". And it sees the world as round balls of similar size, because that is all "nearest centre" can express. So groups are an idea to be checked, not a discovery.
+<KMeansSteps />
 
-</Insight>
+Try a few new starts, first with two clusters and then with four. With four clusters, different starts often end in different results.
 
-<Tools>
+## Assumptions
 
-## The tools you need
+k-means always returns $K$ groups, even if the data has none. The groups are meaningful only if:
 
-- **Minimises** $J = \sum_i \lVert x_i - \mu_{c(i)}\rVert^2$. Each move lowers it, so it ends, perhaps in a poor place.
-- **k-means++:** choose starts far apart. Then at most about $8(\ln k + 2)$ times the best on average.
-- **How many?** Bend in the curve of J, silhouette, or better: which number can you *use*?
-- **Silhouette** $= \dfrac{b - a}{\max(a, b)}$, with a = distance to the own group, b = to the next one.
-- **Other shapes:** DBSCAN. **Ovals:** Gaussian mixtures. **Categories:** k-modes.
+- the clusters are roughly **round** and of **similar width**. For long shapes, use [Gaussian mixtures](/topics/gaussian-mixtures/) or [DBSCAN](/topics/dbscan/).
+- all columns are **on comparable scales**. Otherwise the column with the largest numbers decides everything. Standardise the columns first.
+- there are **no extreme outliers**. The cost uses squared distances, so a single outlier can pull a centre away or take a cluster for itself.
+- the number of clusters $K$ is **known or chosen** in advance.
 
-</Tools>
+## Solved example
 
-<Terms>
+**Problem.** Group the points $A(1,1)$, $B(1,3)$, $C(2,2)$, $D(6,5)$, $E(7,7)$ and $F(8,6)$ into two clusters. Start with the centres $\mu_1 = A$ and $\mu_2 = C$.
 
-<Note term="Centroid">The average point of a group.</Note>
-<Note term="Inertia">The total squared distance to the centres.</Note>
+<Solve>
 
-</Terms>
+<Do title="Round 1: assign">
 
-</Below>
+Calculate the squared distances to both centres:
 
-<Recipe steps={["Scale the columns", "Place k centres, far apart (k-means++)", "Give each point to its nearest centre", "Move each centre to the middle of its points", "?Did any point change its group? | Yes: go back to step 3", "Run it several times and keep the tightest result"]}>
+| Point | To $\mu_1 = (1, 1)$ | To $\mu_2 = (2, 2)$ | Cluster |
+|---|---|---|---|
+| A | 0 | 2 | 1 |
+| B | 4 | 2 | 2 |
+| C | 2 | 0 | 2 |
+| D | 41 | 25 | 2 |
+| E | 72 | 50 | 2 |
+| F | 74 | 52 | 2 |
+
+</Do>
+
+<Do title="Round 1: update">
+
+Cluster 1 contains only $A$, so $\mu_1 = (1, 1)$. Cluster 2 has the mean
+
+$$
+\mu_2 = \left(\tfrac{1+2+6+7+8}{5},\; \tfrac{3+2+5+7+6}{5}\right) = (4.8,\; 4.6)
+$$
+
+</Do>
+
+<Do title="Round 2">
+
+$B$ and $C$ are now closer to $\mu_1$: for $B$, 4 against 17, and for $C$, 2 against 14.6. The clusters become $\{A, B, C\}$ and $\{D, E, F\}$, with the centres
+
+$$
+\mu_1 = (1.33,\; 2), \qquad \mu_2 = (7,\; 6)
+$$
+
+</Do>
+
+<Do title="Round 3: stop">
+
+No point changes its cluster. The cost is $J = 2.67 + 4.00 = 6.67$.
+
+</Do>
+
+</Solve>
+
+## How many clusters?
+
+The cost always falls when $K$ grows, and it is 0 when every point has its own centre. So you cannot simply choose the $K$ with the lowest cost.
+
+- **Elbow method:** plot $J$ against $K$ and look for the bend after which more clusters help little.
+- **Silhouette:** for each point, $a$ is the mean distance to the other points in its own cluster, and $b$ is the mean distance to the points of the nearest other cluster.
+
+<Key>
+
+$$
+s = \frac{b - a}{\max(a, b)}
+$$
+
+$s$ lies between −1 and 1. Values near 1 mean that the point fits its cluster well. Choose the $K$ with a high average.
+
+</Key>
+
+<Source>
+
+Data from R. A. Fisher, "The Use of Multiple Measurements in Taxonomic Problems", *Annals of Eugenics*, 1936: four measurements of 150 iris flowers from three species.
+
+</Source>
+
+<KElbow />
+
+## A better start: k-means++
+
+A bad start can lead to a bad local minimum. The **k-means++** method chooses the first centre at random, and each further centre with a probability proportional to the squared distance from the nearest centre chosen so far. The starting centres are then well spread. It is the default in scikit-learn. In addition, run the algorithm several times and keep the result with the lowest cost.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Squared distance from every point to every centre">
+
+$$
+d_{ik} = \lVert x_i - \mu_k \rVert^2
+$$
+
+```python
+d = ((X[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2)
+```
+
+</Line>
+
+<Line title="Assign each point to the nearest centre">
+
+$$
+c_i = \arg\min_k d_{ik}
+$$
+
+```python
+labels = d.argmin(axis=1)
+```
+
+</Line>
+
+<Line title="Move each centre to the mean of its points">
+
+$$
+\mu_k = \text{mean of all } x_i \text{ with } c_i = k
+$$
+
+```python
+new = np.array([X[labels == k].mean(axis=0) for k in range(len(centres))])
+```
+
+</Line>
+
+<Line title="Stop when the centres no longer move">
+
+```python
+if np.allclose(new, centres):
+    break
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import load_iris
+from sklearn.metrics import silhouette_score
 
-rng = np.random.default_rng(0)
-short, long_ = rng.normal([2.0, 55], [0.3, 6], (97, 2)), rng.normal([4.3, 80], [0.4, 6], (175, 2))
-X = np.vstack([short, long_])                              # drawn like Old Faithful: minutes, waiting time
-Z = (X - X.mean(0)) / X.std(0)
+def k_means(X, centres, steps=100):
+    for step in range(1, steps + 1):
+        d = ((X[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2)
+        labels = d.argmin(axis=1)
+        new = np.array([X[labels == k].mean(axis=0) for k in range(len(centres))])
+        if np.allclose(new, centres):
+            break
+        centres = new
+    cost = d.min(axis=1).sum()
+    return labels, centres, cost, step
 
-def kmeans(Z, k):
-    c = Z[[rng.integers(len(Z))]]
-    while len(c) < k:                                      # next centre: likely far from the others
-        d = ((Z[:, None] - c) ** 2).sum(2).min(1); c = np.vstack([c, Z[rng.choice(len(Z), p=d / d.sum())]])
-    while True:
-        g = ((Z[:, None] - c) ** 2).sum(2).argmin(1)
-        new = np.array([Z[g == i].mean(0) for i in range(k)])
-        if np.allclose(new, c): return g, ((Z - c[g]) ** 2).sum()
-        c = new
-g, _ = kmeans(Z, 2)
-for i in range(2): print(f"group {i + 1}: {(g == i).sum()} eruptions, about {X[g == i].mean(0).round(1)}")
-print("spread inside the groups:", {k: round(min(kmeans(Z, k)[1] for _ in range(5))) for k in range(1, 6)})
+# Solved example
+X = np.array([[1, 1], [1, 3], [2, 2], [6, 5], [7, 7], [8, 6]], dtype=float)
+labels, centres, cost, step = k_means(X, X[[0, 2]])
+print("labels:", labels + 1)
+print("centres:", centres.round(3).tolist())
+print(f"cost J = {cost:.3f}, stopped in round {step}")
+
+# Fisher's iris flowers: 150 flowers, 4 measurements, 3 species
+iris = load_iris()
+for k in range(2, 7):
+    m = KMeans(n_clusters=k, n_init=20, random_state=0).fit(iris.data)
+    print(f"k = {k}: cost {m.inertia_:6.1f}, silhouette {silhouette_score(iris.data, m.labels_):.3f}")
+
+m = KMeans(n_clusters=3, n_init=20, random_state=0).fit(iris.data)
+for s in range(3):
+    counts = np.sort(np.bincount(m.labels_[iris.target == s], minlength=3))[::-1]
+    print(f"{iris.target_names[s]:>10}: flowers per cluster {counts}")
+
+# One start can be unlucky: 200 single starts with k = 3
+costs = [KMeans(n_clusters=3, init="random", n_init=1, random_state=r).fit(iris.data).inertia_ for r in range(200)]
+print(f"single random starts: best {min(costs):.1f}, worst {max(costs):.1f}")
 ```
 
 ```text
-group 1: 97 eruptions, about [ 2.  55.5]
-group 2: 175 eruptions, about [ 4.3 80.3]
-spread inside the groups: {1: 544, 2: 84, 3: 61, 4: 50, 5: 39}
+labels: [1 1 1 2 2 2]
+centres: [[1.333, 2.0], [7.0, 6.0]]
+cost J = 6.667, stopped in round 3
+k = 2: cost  152.3, silhouette 0.681
+k = 3: cost   78.9, silhouette 0.553
+k = 4: cost   57.2, silhouette 0.498
+k = 5: cost   46.4, silhouette 0.489
+k = 6: cost   39.0, silhouette 0.365
+    setosa: flowers per cluster [50  0  0]
+versicolor: flowers per cluster [48  2  0]
+ virginica: flowers per cluster [36 14  0]
+single random starts: best 78.9, worst 145.8
 ```
 
-</Recipe>
+One species, setosa, forms its own cluster. The other two overlap, so k-means puts 14 flowers of virginica into the versicolor cluster and 2 the other way round. The silhouette prefers $K = 2$ for the same reason.
+
+## Common mistakes
+
+- **Forgetting to standardise.** With income in rupees and age in years, the age has no influence.
+- **Using a single start.** In the program, single random starts give costs from 78.9 to 145.8 for the same data.
+- **Believing that the clusters are real because the algorithm found them.** Repeat it on another sample and check that the groups stay the same.
+- **Using k-means for categories.** The mean of "red" and "blue" has no meaning. Use a method such as k-modes.
+- **Reading a meaning into the cluster numbers.** Cluster 1 in one run may be cluster 3 in the next.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Cluster the numbers 1, 2, 9, 10 and 15 with K = 2. Start with the centres 1 and 2.</summary>
+
+Round 1: $\{1\}$ and $\{2, 9, 10, 15\}$, with the centres 1 and 9. Round 2: 2 is now closer to 1, so the groups are $\{1, 2\}$ and $\{9, 10, 15\}$, with the centres 1.5 and 11.33. Round 3: no change. The cost is $0.5 + 20.67 = 21.17$.
+
+</details>
+
+<details class="check">
+<summary>2. A point has a mean distance of 2 to its own cluster and 5 to the nearest other cluster. What is its silhouette?</summary>
+
+$s = (5 - 2)/5 = 0.6$. The point fits its cluster well.
+
+</details>
+
+<details class="check">
+<summary>3. Why is the mean the right place for the centre?</summary>
+
+Set the derivative of $\sum (x_i - \mu)^2$ to zero: $-2\sum (x_i - \mu) = 0$, so $\mu = \bar{x}$. If you used absolute distances instead, the median would be the best centre.
+
+</details>
+
+## Further reading
+
+- **Lloyd**, "Least Squares Quantization in PCM", *IEEE Transactions on Information Theory*, 1982. The classic form of the algorithm.
+- **Arthur and Vassilvitskii**, "k-means++: The Advantages of Careful Seeding", 2007.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on unsupervised learning.
+
+Next lesson: [Hierarchical clustering](/topics/hierarchical-clustering/), which does not need K in advance.

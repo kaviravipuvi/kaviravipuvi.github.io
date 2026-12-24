@@ -1,0 +1,30 @@
+---
+// The bivariate normal distribution: cut a slice at x and see the conditional distribution of Y.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="conditionalslice" title="Conditioning means taking a slice" box="0 0 600 420" alt="A cloud of points, a vertical slice, and the distribution of Y inside that slice">
+  <Fragment slot="controls">
+    <Slide k="r" label="Correlation ρ" min={-0.95} max={0.95} step={0.05} value={0.8} dp={2} />
+    <Slide k="x" label="Slice at x" min={-2.5} max={2.5} step={0.1} value={1.5} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, rect, trace, label, C } from '../../lib/fig.js';
+  import { normPdf, minus } from '../../lib/dist.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('conditionalslice', (el, $) => {
+    const r = rng(8), Z = Array.from({ length: 700 }, () => [gauss(r), gauss(r)]), c = chart({ h: 420, x: [-3.5, 5], y: [-3.5, 3.5], xl: 'x (standardised)', yl: 'y (standardised)', xt: [-3, -2, -1, 0, 1, 2, 3], yt: [-3, -2, -1, 0, 1, 2, 3], fx: minus, fy: minus });
+    legend(el, [['Joint distribution', C.main], ['Conditional distribution of Y', C.gold, 'line'], ['Conditional mean ρx', C.ink, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const p = v.r, sd = Math.sqrt(1 - p * p), m = p * v.x, ys = Array.from({ length: 121 }, (_, i) => -3.5 + (7 * i) / 120), k = 1.5;
+      let s = c.base + rect(c.X(v.x - 0.12), c.Y(3.5), c.X(0.24) - c.X(0), c.Y(-3.5) - c.Y(3.5), C.gold, 'opacity=".22"');
+      s += Z.map(([a, b]) => [a, p * a + sd * b]).filter(([a, b]) => Math.abs(a) < 3.5 && Math.abs(b) < 3.5).map(([a, b]) => dot(c.X(a), c.Y(b), 3, C.main, `opacity="${Math.abs(a - v.x) < 0.12 ? 1 : 0.35}"`)).join('') + seg(c.X(-3.4), c.Y(-3.4 * p), c.X(3.4), c.Y(3.4 * p), C.ink, 2.5);
+      s += trace(ys.map((y) => [c.X(v.x + Math.min(4, k * normPdf(y, m, sd))), c.Y(y)]), C.gold, 4) + dot(c.X(v.x), c.Y(m), 7, C.ink, 'stroke="#fff" stroke-width="2"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Without knowing x, Y has mean 0 and standard deviation 1. Given x = ${minus(v.x.toFixed(1))}, its mean is ρx = ${minus(m.toFixed(2))} and its standard deviation is √(1 − ρ²) = ${sd.toFixed(2)}.` + (Math.abs(p) < 0.01 ? ' Every slice looks the same, so X and Y are independent.' : '');
+    }
+    draw();
+  });
+</script>

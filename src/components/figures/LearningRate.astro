@@ -1,0 +1,28 @@
+---
+// Gradient boosting with different learning rates: training error and error against the true curve, round by round.
+import Fig from '../Fig.astro';
+---
+<Fig name="learningrate" title="Small steps or large steps" alt="Error against the number of rounds, on the training data and against the true curve">
+  <Fragment slot="controls">
+    <button class="btn plain" type="button" data-i="0">Rate 0.1</button>
+    <button class="btn" type="button" data-i="1">Rate 0.3</button>
+    <button class="btn plain" type="button" data-i="2">Rate 1</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, dot, seg, C } from '../../lib/fig.js';
+  import { curveData, boost, errorOnTruth } from '../../lib/models.js';
+  figure('learningrate', (el, $) => {
+    const R = [0.1, 0.3, 1], data = curveData(45, 3, 0.9), S = R.map((q) => boost(data, 800, q).map((s) => [Math.sqrt(s.left.reduce((a, p) => a + p.y * p.y, 0) / 45) * 10, errorOnTruth(s.curve) * 10]));
+    const c = chart({ x: [0, 800], y: [0, 20], xl: 'Rounds', yl: 'Error (GW)', xt: [0, 200, 400, 600, 800], yt: [0, 5, 10, 15, 20] });
+    legend(el, [['Error on the training readings', C.gold, 'line'], ['Error against the true demand', C.main, 'line'], ['Best round', C.ink]]);
+    const show = (i) => {
+      const e = S[i], b = e.reduce((a, q, k) => (q[1] < e[a][1] ? k : a), 0);
+      $('[data-main]').innerHTML = c.base + [0, 1].map((k) => trace(e.map((q, n) => [c.X(n), c.Y(Math.min(20, q[k]))]), k ? C.main : C.gold, 3.5)).join('') + seg(c.X(b), c.Y(0), c.X(b), c.Y(e[b][1]), C.ink, 1.5, 'stroke-dasharray="5 4"') + dot(c.X(b), c.Y(e[b][1]), 7, C.ink);
+      $('[data-says]').textContent = `Learning rate ${R[i]}: the best result is ${e[b][1].toFixed(2)} GW after ${b} rounds. After 800 rounds, it is ${e[800][1].toFixed(2)} GW. The training error always keeps falling.`;
+      el.querySelectorAll('[data-i]').forEach((q) => q.classList.toggle('plain', +q.dataset.i !== i));
+    };
+    el.querySelectorAll('[data-i]').forEach((q) => q.addEventListener('click', () => show(+q.dataset.i)));
+    show(1);
+  });
+</script>

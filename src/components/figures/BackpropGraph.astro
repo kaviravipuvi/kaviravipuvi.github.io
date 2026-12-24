@@ -1,0 +1,31 @@
+---
+// A chain of two units: values run forward, gradients run backward, each multiplied by a local slope.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="backpropgraph" title="Forward pass, backward pass" box="0 0 820 300" alt="A chain from the input to the loss with the value at each node and the gradient below it">
+  <Fragment slot="controls">
+    <Slide k="w" label="Weight w₁" min={-3} max={3} step={0.1} value={0.5} dp={1} />
+    <Slide k="u" label="Weight w₂" min={-3} max={3} step={0.1} value={-1} dp={1} />
+    <button class="btn" type="button" data-up>Gradient step, rate 0.5</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, arrow, label, C } from '../../lib/fig.js';
+  figure('backpropgraph', (el, $) => {
+    legend(el, [['Value (forward)', C.main, 'line'], ['Gradient of the loss (backward)', C.red, 'line']]);
+    const s = (z) => 1 / (1 + Math.exp(-z)), f = (q, n = 3) => q.toFixed(n).replace('-', '−'); let W, note = '';
+    const [v, set] = controls(el, () => { W = [v.w, v.u]; note = ''; draw(); });
+    const run = () => { const x = 1.5, z = W[0] * x, a = s(z), t = W[1] * a, p = s(t), L = -Math.log(p), dt = p - 1, da = dt * W[1], dz = da * a * (1 - a); return { x, z, a, t, p, L, dt, dp: -1 / p, da, dz, g2: dt * a, g1: dz * x }; };
+    function draw() {
+      const r = run(), N = [['x', r.x], ['z₁ = w₁x', r.z, r.dz], ['a = σ(z₁)', r.a, r.da], ['z₂ = w₂a', r.t, r.dt], ['p = σ(z₂)', r.p, r.dp], ['L = −ln p', r.L, 1]], X = (i) => 14 + i * 135, m = ['', f(r.a * (1 - r.a)), f(W[1], 2), f(r.p * (1 - r.p)), f(-1 / r.p)];
+      let o = '';
+      N.forEach(([n, val, g], i) => { o += rect(X(i), 92, 104, 62, C.main, `rx="8" opacity="${i ? 1 : 0.6}"`) + label(X(i) + 52, 130, f(val), '#fff', 20, 'font-weight="600"') + label(X(i) + 52, 80, n, C.ink, 15); if (i) o += arrow(X(i) - 29, 112, X(i) - 3, 112, C.main, 3); if (g !== undefined) o += label(X(i) + 52, 186, f(g), C.red, 18, 'font-weight="600"'); if (i > 1) o += arrow(X(i) + 12, 180, X(i) - 42, 180, C.red, 2.5) + label(X(i) - 16, 212, `× ${m[i - 1]}`, C.red, 14); });
+      o += label(X(1) - 15, 36, `w₁ = ${f(W[0], 2)}`, C.ink, 16, 'font-weight="600"') + arrow(X(1) - 15, 44, X(1) - 15, 104, C.ink, 2) + label(X(3) - 15, 36, `w₂ = ${f(W[1], 2)}`, C.ink, 16, 'font-weight="600"') + arrow(X(3) - 15, 44, X(3) - 15, 104, C.ink, 2);
+      $('[data-main]').innerHTML = o + label(X(1) + 10, 262, `∂L/∂w₁ = ${f(r.dz)} × x = ${f(r.g1)}`, C.red, 17, 'font-weight="600"') + label(X(3) + 60, 262, `∂L/∂w₂ = ${f(r.dt)} × a = ${f(r.g2)}`, C.red, 17, 'font-weight="600"');
+      $('[data-says]').textContent = `The input is x = 1.5 and the correct answer is 1. The loss is ${f(r.L)}. Each red number is the one to its right times the local slope on the arrow.${note}`;
+    }
+    $('[data-up]').addEventListener('click', () => { const r = run(); W = [W[0] - 0.5 * r.g1, W[1] - 0.5 * r.g2]; set('w', W[0]); set('u', W[1]); note = ` Before this step, it was ${f(r.L)}.`; draw(); });
+    W = [v.w, v.u]; draw();
+  });
+</script>

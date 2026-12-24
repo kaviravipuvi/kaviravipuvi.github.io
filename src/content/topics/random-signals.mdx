@@ -1,0 +1,273 @@
+---
+title: "Random signals and the power spectrum"
+summary: "Describe signals that you cannot predict, with autocorrelation and the power spectrum."
+notes: true
+date: 2026-12-24
+remember:
+  - "The autocorrelation $r_{xx}[m]$ compares a signal with a copy of itself, delayed by $m$ samples."
+  - "The power spectrum is the Fourier transform of the autocorrelation."
+  - "Averaging $K$ repeated trials reduces independent noise by a factor of $\\sqrt{K}$."
+example: "Averaging 100 trials lowers noise with a standard deviation of 1 to 0.1."
+questions:
+  - q: "What is white noise?"
+    a: "A random signal whose samples are uncorrelated. Its autocorrelation is zero except at lag 0, and its power spectrum is flat: all frequencies have the same power."
+  - q: "What does stationary mean?"
+    a: "The statistical properties do not change with time. Wide-sense stationary means that the mean is constant and the autocorrelation depends only on the lag, not on the time."
+  - q: "How are autocorrelation and power spectrum related?"
+    a: "The power spectrum is the Fourier transform of the autocorrelation. This is the Wiener-Khinchin theorem. Both contain the same information."
+  - q: "Why do you average the spectra of several segments?"
+    a: "The spectrum of a single block is very noisy, and a longer block does not help. Averaging over many segments, as in Welch's method, lowers the variance at the price of resolution."
+  - q: "When does averaging trials work?"
+    a: "When the response is the same in every trial and arrives at the same time, and the noise is independent from trial to trial with mean zero."
+---
+
+## Definition
+
+<Definition>
+
+A **random signal** is a signal whose future values cannot be predicted exactly. We describe it with statistics: its mean, its variance, and how strongly its values at different times are related.
+
+</Definition>
+
+Electrical activity of the brain, wind speed, and noise in an amplifier are examples. Two recordings of the same process never look the same, but their statistics do. The process is called an **ensemble**, and one recording is a **realisation**.
+
+## Autocorrelation
+
+<Key>
+
+$$
+r_{xx}[m] = E\big[x[n]\,x[n + m]\big]
+$$
+
+$$
+\hat{r}_{xx}[m] = \frac{1}{N}\sum_{n=0}^{N-1-m} x[n]\,x[n+m]
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $m$ | **Lag**: the delay in samples |
+| $r_{xx}[0]$ | The average power. If the mean is zero, this is the variance |
+| $\hat{r}_{xx}$ | The estimate from $N$ samples with mean zero |
+
+</Key>
+
+The autocorrelation measures how similar the signal is to its own delayed copy. It is even, $r_{xx}[-m] = r_{xx}[m]$, and its largest value is at lag 0.
+
+<AutoCorr />
+
+The three signals look equally random, but their autocorrelations differ:
+
+- **White noise** has no memory. Only lag 0 is different from zero.
+- **Filtered noise** changes slowly. Neighbouring samples are similar.
+- **A sinusoid hidden in noise** gives an autocorrelation that repeats. This is a classic way to find periodic signals in noise.
+
+The **cross-correlation** $r_{xy}[m] = E\big[x[n]\,y[n+m]\big]$ does the same with two signals. Its peak shows the delay between them. Radar and ultrasound measure distance in this way.
+
+## The power spectrum
+
+<Key>
+
+$$
+S_{xx}(\omega) = \sum_{m=-\infty}^{\infty} r_{xx}[m]\,e^{-j\omega m}
+$$
+
+$S_{xx}(\omega)$ tells how the power is distributed over the frequencies. This relation is the **Wiener-Khinchin theorem**.
+
+</Key>
+
+White noise has a flat spectrum, like white light. A filter with the frequency response $H$ shapes the spectrum of its input:
+
+$$
+S_{yy}(\omega) = |H(e^{j\omega})|^2\,S_{xx}(\omega)
+$$
+
+To estimate the spectrum, do not use one long [DFT](/topics/discrete-fourier-transform/). Its values fluctuate strongly, and more data does not improve this. **Welch's method** divides the data into overlapping segments, applies a window to each, and averages their spectra.
+
+## Averaging repeated trials
+
+A response to a stimulus is often much smaller than the noise. If you repeat the stimulus $K$ times and average, the response stays the same. The noise becomes smaller by $\sqrt{K}$, for the same reason as the [standard error](/topics/describing-data/) of a mean.
+
+<TrialAverage />
+
+## Assumptions
+
+- **Wide-sense stationary:** the mean is constant, and the autocorrelation depends only on the lag. Long recordings rarely fulfil this, so analyse short pieces.
+- **Ergodic:** averages over time in one recording equal averages over many recordings. Without this, one recording is not enough.
+- **For averaging trials:** the response is always the same and at the same time, and the noise has mean zero and is independent between trials. Hum at 50 Hz is not independent if the stimulus follows the same rhythm.
+
+## Solved example: filtered noise
+
+**Problem.** White noise $w[n]$ with variance 4 enters the system $x[n] = 0.8\,x[n-1] + w[n]$. Find the autocorrelation of $x$ for the lags 0 to 2.
+
+<Solve>
+
+<Do title="Find the variance">
+
+$x[n-1]$ depends only on earlier noise, so it is uncorrelated with $w[n]$. The variances add:
+
+$$
+r[0] = 0.8^2\,r[0] + 4
+$$
+
+$$
+r[0] = \frac{4}{1 - 0.64} = 11.1
+$$
+
+</Do>
+
+<Do title="Find lag 1">
+
+Multiply the equation by $x[n-1]$ and take the expected value. The noise term gives 0:
+
+$$
+r[1] = 0.8\,r[0] = 8.9
+$$
+
+</Do>
+
+<Do title="Find the pattern">
+
+$$
+r[m] = 0.8^{|m|}\,r[0], \qquad r[2] = 0.64 \times 11.1 = 7.1
+$$
+
+</Do>
+
+</Solve>
+
+The simulation below gives 11.1, 8.8 and 7.1.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Remove the mean">
+
+```python
+x = x - x.mean()
+```
+
+</Line>
+
+<Line title="Multiply by the delayed copy and average">
+
+$$
+\hat{r}[m] = \frac{1}{N}\sum_n x[n]\,x[n+m]
+$$
+
+```python
+return np.array([np.sum(x[:N - m] * x[m:]) / N for m in range(lags)])
+```
+
+</Line>
+
+<Line title="Power spectrum with Welch's method">
+
+```python
+f, S = signal.welch(x, fs=1.0, nperseg=1024)
+```
+
+</Line>
+
+<Line title="Average the trials">
+
+$$
+\bar{x}[n] = \frac{1}{K}\sum_{i=1}^{K} x_i[n]
+$$
+
+```python
+noise = (trials.mean(axis=0) - response).std()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy import signal
+
+rng = np.random.default_rng(0)
+
+def autocorrelation(x, lags):
+    x = x - x.mean()
+    N = len(x)
+    return np.array([np.sum(x[:N - m] * x[m:]) / N for m in range(lags)])
+
+# White noise with variance 4: r[0] = 4, and all other values are near 0
+w = 2 * rng.normal(size=100_000)
+print("white noise:", autocorrelation(w, 4).round(1) + 0.0)
+
+# Filtered noise: x[n] = 0.8 x[n-1] + w[n], with r[m] = r[0] 0.8^m
+x = signal.lfilter([1], [1, -0.8], w)
+r = autocorrelation(x, 4)
+print("filtered:   ", r.round(1), "ratios", (r / r[0]).round(2))
+print(f"theory: r[0] = {4 / (1 - 0.8 ** 2):.1f}")
+
+# The area under the power spectrum is the variance
+f, S = signal.welch(x, fs=1.0, nperseg=1024)
+print(f"variance {x.var():.1f}, area under the spectrum {np.sum(S) * f[1]:.1f}")
+
+# Averaging K trials: the noise falls with the square root of K
+t = np.arange(500) / 500
+response = np.sin(2 * np.pi * 3 * t) * np.exp(-4 * t)
+for K in (1, 25, 100):
+    trials = response + rng.normal(size=(K, 500))
+    noise = (trials.mean(axis=0) - response).std()
+    print(f"{K:>3} trials: noise {noise:.3f}, theory {1 / np.sqrt(K):.3f}")
+```
+
+```text
+white noise: [4. 0. 0. 0.]
+filtered:    [11.1  8.8  7.1  5.6] ratios [1.   0.8  0.64 0.51]
+theory: r[0] = 11.1
+variance 11.1, area under the spectrum 11.0
+  1 trials: noise 0.970, theory 1.000
+ 25 trials: noise 0.201, theory 0.200
+100 trials: noise 0.100, theory 0.100
+```
+
+## Common mistakes
+
+- **Not removing the mean.** A constant adds the same amount to every lag and hides the pattern.
+- **Trusting large lags.** Few products are left for them, so they are noisy. Use lags up to about a tenth of the length.
+- **Reading single peaks in a raw spectrum as real.** Average several segments first.
+- **Confusing uncorrelated with independent.** White noise needs only uncorrelated samples. See the lesson on [covariance and correlation](/topics/correlation/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. A response of 2 µV is hidden in noise with a standard deviation of 20 µV. How many trials give a noise of 0.5 µV?</summary>
+
+The noise must fall by a factor of 40, so $K = 40^2 = 1600$ trials.
+
+</details>
+
+<details class="check">
+<summary>2. A signal has r[0] = 5 and mean 0. What are its average power and its standard deviation?</summary>
+
+The power is 5, and the standard deviation is $\sqrt{5} = 2.24$.
+
+</details>
+
+<details class="check">
+<summary>3. The cross-correlation of two microphones 3.4 m apart has its peak at a delay of 10 ms. The speed of sound is 340 m/s. Where does the sound come from?</summary>
+
+In 10 ms, sound travels 3.4 m. This is the full distance between the microphones, so the source lies on the line through both of them, outside of the pair.
+
+</details>
+
+<details class="check">
+<summary>4. White noise with variance 1 passes through y[n] = (x[n] + x[n − 1])/2. What is the variance of y?</summary>
+
+The two samples are uncorrelated: $\frac{1}{4}(1 + 1) = 0.5$.
+
+</details>
+
+## Further reading
+
+- **Welch**, "The Use of Fast Fourier Transform for the Estimation of Power Spectra", *IEEE Transactions on Audio and Electroacoustics*, 1967.
+- **Oppenheim and Schafer**, *Discrete-Time Signal Processing*, chapter on spectral analysis of random signals.
+- [Time series](/topics/time-series/) uses the same tools for forecasting.

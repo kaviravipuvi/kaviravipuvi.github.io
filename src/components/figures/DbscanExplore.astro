@@ -1,0 +1,31 @@
+---
+// DBSCAN on two half moons with noise. Core, border and noise points change with eps and the minimum number of points.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dbscanexplore" title="DBSCAN finds dense regions of any shape" box="0 0 600 400" alt="Two half moons with noise points, coloured by cluster">
+  <Fragment slot="controls">
+    <Slide k="e" label="Radius ε" min={0.04} max={0.5} step={0.01} value={0.2} dp={2} />
+    <Slide k="m" label="Minimum points" min={2} max={15} value={5} />
+    <label><input type="checkbox" data-k="c" /> Show the circles</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, SET, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('dbscanexplore', (el, $) => {
+    const r = rng(11), P = [], col = [...SET, '#2f7d5b', '#7b5a2e', '#b04a86', '#4a5a6a', '#5b8a9a'];
+    for (let i = 0; i < 100; i++) { const t = ((i + r()) * Math.PI) / 100, g = () => 0.06 * gauss(r); P.push([Math.cos(t) + g(), Math.sin(t) + g()], [1 - Math.cos(t) + g(), 0.5 - Math.sin(t) + g()]); }
+    for (let i = 0; i < 16; i++) P.push([-1.4 + 3.8 * r(), -0.95 + 2.4 * r()]);
+    const c = chart({ h: 400, x: [-1.6, 2.6], y: [-1.2, 1.6], xl: 'x₁', yl: 'x₂', l: 24 }), [v] = controls(el, () => draw());
+    function draw() {
+      const nb = P.map((p) => P.flatMap((q, j) => (Math.hypot(p[0] - q[0], p[1] - q[1]) <= v.e ? [j] : []))), core = nb.map((q) => q.length >= v.m), lab = Array(P.length).fill(-1); let k = 0;
+      P.forEach((_, i) => { if (!core[i] || lab[i] >= 0) return; const q = [i]; lab[i] = k; while (q.length) { const p = q.pop(); if (core[p]) nb[p].forEach((j) => { if (lab[j] < 0) { lab[j] = k; q.push(j); } }); } k++; });
+      const R = c.X(v.e) - c.X(0), Ry = c.Y(0) - c.Y(v.e), noise = lab.filter((q) => q < 0).length, border = lab.filter((q, i) => q >= 0 && !core[i]).length;
+      $('[data-main]').innerHTML = (v.c ? P.map(([x, y], i) => (core[i] ? `<ellipse cx="${c.X(x).toFixed(1)}" cy="${c.Y(y).toFixed(1)}" rx="${R.toFixed(1)}" ry="${Ry.toFixed(1)}" fill="${col[lab[i] % 10]}" opacity=".07"/>` : '')).join('') : '') + c.base + P.map(([x, y], i) => { const X = c.X(x), Y = c.Y(y), q = col[lab[i] % 10]; return lab[i] < 0 ? `<path d="M${X - 5} ${Y - 5}L${X + 5} ${Y + 5}M${X + 5} ${Y - 5}L${X - 5} ${Y + 5}" stroke="${C.ink}" stroke-width="2.5"/>` : core[i] ? dot(X, Y, 5.5, q) : dot(X, Y, 4.5, '#fff', `stroke="${q}" stroke-width="2.5"`); }).join('');
+      legend(el, [['Core point', C.main], ['Border point', C.main, 'ring'], ['× Noise', C.ink, 'none']].slice(0, 2)); el.querySelector('[data-legend]').insertAdjacentHTML('beforeend', `<li><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M7 3L17 13M17 3L7 13" stroke="${C.ink}" stroke-width="2.5"/></svg>Noise</li>`);
+      $('[data-says]').textContent = `${k} ${k === 1 ? 'cluster' : 'clusters'}, ${core.filter(Boolean).length} core points, ${border} border points and ${noise} noise points.` + (k > 2 ? ' The radius is too small, so the moons break into pieces.' : k === 1 && noise < P.length / 2 ? ' The radius is so large that the two moons merge.' : k === 2 ? ' Each moon is one cluster.' : '');
+    }
+    draw();
+  });
+</script>

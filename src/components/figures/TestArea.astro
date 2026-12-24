@@ -1,0 +1,32 @@
+---
+// A z-test: the distribution of the sample mean under H0, the rejection region, and the p-value as an area.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="testarea" title="The p-value is an area, calculated as if H₀ were true" box="0 0 600 400" alt="Distribution of the sample mean if the null hypothesis is true, with the observed mean and the p-value area">
+  <Fragment slot="controls">
+    <Slide k="m" label="Observed mean" min={48.4} max={51.6} step={0.1} value={51.3} dp={1} />
+    <Slide k="n" label="Sample size n" min={5} max={60} value={25} />
+    <label>H₁ <select data-k="h"><option value="two">μ ≠ 50</option><option value="up">μ &gt; 50</option><option value="low">μ &lt; 50</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, plot, label, arrow, text, C } from '../../lib/fig.js';
+  import { normPdf, normCdf, area, minus, pv } from '../../lib/dist.js';
+  figure('testarea', (el, $) => {
+    legend(el, [['Sample mean if H₀ is true', C.ink, 'line'], ['p-value', C.main, 'box'], ['Rejection region, α = 0.05', C.red, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const se = 2 / Math.sqrt(v.n), z = (v.m - 50) / se, f = (x) => normPdf(x, 50, se), top = f(50) * 1.3, A = 47.9, B = 52.1;
+      const c = chart({ h: 400, x: [A, B], y: [0, top], xl: 'Mean burning rate (cm/s)', yl: 'Density', xt: [48, 49, 50, 51, 52], b: 96, l: 20 }), y = c.Y(0) + 40, L = (q) => c.X(Math.max(A, Math.min(B, q)));
+      const k = v.h === 'two' ? 1.96 : 1.645, p = v.h === 'two' ? 2 * normCdf(-Math.abs(z)) : v.h === 'up' ? 1 - normCdf(z) : normCdf(z), d = Math.abs(v.m - 50);
+      const lo = v.h === 'two' ? 50 - d : v.m, hi = v.h === 'two' ? 50 + d : v.m; let s = c.base;
+      if (v.h !== 'up') s += area(c, f, A, Math.max(A, lo), C.main, 0.7); if (v.h !== 'low') s += area(c, f, Math.min(B, hi), B, C.main, 0.7);
+      s += plot(c, f, A, B, C.ink, 3); if (v.h !== 'up') s += seg(c.X(A), y, L(50 - k * se), y, C.red, 7); if (v.h !== 'low') s += seg(L(50 + k * se), y, c.X(B), y, C.red, 7);
+      s += arrow(c.X(v.m), c.Y(top * 0.62), c.X(v.m), c.Y(0) - 2, C.main, 3.5) + label(Math.max(70, Math.min(530, c.X(v.m))), c.Y(top * 0.62) - 10, `mean ${v.m.toFixed(1)}`, C.main, 16, 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:8px"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `z = (${v.m.toFixed(1)} − 50) / (2/√${v.n}) = ${minus(z.toFixed(2))}. The p-value is ${pv(p)}. ${p < 0.05 ? 'It is below 0.05, so we reject H₀.' : 'It is not below 0.05, so we do not reject H₀.'}`;
+    }
+    draw();
+  });
+</script>

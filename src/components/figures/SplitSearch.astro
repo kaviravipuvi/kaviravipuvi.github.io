@@ -1,0 +1,25 @@
+---
+// How a tree chooses a split: the weighted Gini impurity for every threshold. Data: iris versicolor and virginica.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="splitsearch" title="Search for the best split" box="0 0 600 420" alt="Flowers along the petal width, a movable threshold, and the impurity for each threshold">
+  <Fragment slot="controls"><Slide k="t" label="Split at a petal width of" min={1.05} max={2.45} step={0.1} value={1.35} unit=" cm" dp={2} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, trace, rect, label, C } from '../../lib/fig.js';
+  import data from '../../data/classics.json';
+  figure('splitsearch', (el, $) => {
+    legend(el, [['Versicolor', C.gold], ['Virginica', C.blue], ['Weighted Gini impurity', C.main, 'line']]);
+    const D = data.iris.filter((d) => d[2] > 0), c = chart({ h: 420, x: [0.9, 2.6], y: [0, 0.55], xl: 'Petal width (cm)', yl: 'Weighted Gini impurity after the split', xt: [1, 1.5, 2, 2.5], yt: [0, 0.1, 0.2, 0.3, 0.4, 0.5], t: 170, r: 18 }), base = c.base.replace('y="18"', 'y="152"');
+    const side = (t) => { const n = [[0, 0], [0, 0]]; D.forEach((d) => n[+(d[1] > t)][d[2] - 1]++); return n; }, g = ([a, b]) => (a + b ? 1 - (a / (a + b)) ** 2 - (b / (a + b)) ** 2 : 0), G = (t) => { const [l, r] = side(t); return ((l[0] + l[1]) * g(l) + (r[0] + r[1]) * g(r)) / 100; };
+    const T = Array.from({ length: 15 }, (_, i) => 1.05 + i * 0.1), st = {}, pts = D.map((d) => { const k = d[1]; st[k] = (st[k] || 0) + 1; return [d[1], st[k], d[2]]; });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const [l, r] = side(v.t), x = c.X(v.t);
+      $('[data-main]').innerHTML = base + rect(c.X(0.9), 6, x - c.X(0.9), 124, C.gold, 'opacity=".1"') + rect(x, 6, c.X(2.6) - x, 124, C.blue, 'opacity=".1"') + pts.map(([a, n, k]) => dot(c.X(a), 126 - n * 8, 3.8, k === 1 ? C.gold : C.blue)).join('') + trace(T.map((t) => [c.X(t), c.Y(G(t))]), C.main, 3) + T.map((t) => dot(c.X(t), c.Y(G(t)), 4, C.main)).join('') + seg(x, 6, x, 130, C.ink, 2.5) + seg(x, 170, x, c.Y(0), C.ink, 2.5) + dot(x, c.Y(G(v.t)), 8, C.ink);
+      $('[data-says]').textContent = `Left: ${l[0]} versicolor and ${l[1]} virginica, Gini ${g(l).toFixed(3)}. Right: ${r[0]} and ${r[1]}, Gini ${g(r).toFixed(3)}. Weighted average: ${G(v.t).toFixed(3)}, against 0.500 before the split.${Math.abs(v.t - 1.75) < 0.01 ? ' This is the best split.' : ''}`;
+    }
+    draw();
+  });
+</script>

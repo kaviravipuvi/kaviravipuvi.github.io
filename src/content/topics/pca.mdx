@@ -1,22 +1,24 @@
 ---
-title: "Principal component analysis"
-summary: "Describe a flower with one number instead of two, and lose almost nothing."
-date: 2026-12-23
+title: "Principal component analysis (PCA)"
+summary: "Replace many related columns by a few new ones that keep most of the variance."
+notes: true
+date: 2026-12-24
 remember:
-  - "Finds the direction where the data spreads out most, and keeps that."
-  - "Components are the eigenvectors of the covariance matrix."
-  - "Standardise first. Components can be hard to put into words."
-example: "Petal length and width move together, so one number, roughly \"petal size\", keeps 99% of the spread."
-source: "The iris data, R. A. Fisher (1936). PCA goes back to Karl Pearson (1901) and Harold Hotelling (1933)."
+  - "The principal components are the eigenvectors of the covariance matrix, ordered by eigenvalue."
+  - "The eigenvalue is the variance along its component. Its share is $\\lambda_k/\\sum_j \\lambda_j$."
+  - "Centre the data always, and standardise it when the columns have different units."
+example: "For 178 wines with 13 measurements, two components keep 55% of the variance and separate the three grapes."
 questions:
   - q: "What does PCA do?"
-    a: "It finds new axes, ordered by how much variance they capture, and lets you keep only the first few. This reduces the number of columns while losing as little spread as possible."
+    a: "It finds new axes, ordered by how much variance they capture, and lets you keep only the first few. This reduces the number of columns while losing as little variance as possible."
   - q: "Why should you standardise before PCA?"
     a: "PCA follows variance. A column measured in large units would dominate only because of its units."
   - q: "How do you choose how many components to keep?"
     a: "Keep enough to reach a target share of variance, such as 90% or 95%, look for the elbow in a scree plot, or treat it as a setting and use validation."
   - q: "What is the difference between PCA and feature selection?"
     a: "Feature selection keeps some of the original columns. PCA builds new columns that mix all of them, so they can be harder to explain."
+  - q: "What is the difference between PCA and linear regression?"
+    a: "Regression predicts y from x and minimises the vertical distances. PCA treats all columns alike and minimises the perpendicular distances to the axis. It needs no output variable."
 tough:
   - kind: Maths
     q: "100 stocks, all scaled to variance 1, any two correlated with **0.3**. What share of the movement does the first component explain? What are the others?\n\nYou estimate this from 250 days. Your fifth component has an eigenvalue of 1.6. Is it real?"
@@ -27,91 +29,288 @@ tough:
     a: "**First:** $0.7 + 0.3 \\times 100 = 30.7$, so **31%** of the total. Its direction is \"all alike\": the market. **All others: 0.7.** In truth there is nothing else.\n\n**From data:** noise alone spreads the 0.7 up to $0.7 \\times (1 + 0.632)^2 =$ **1.87** (Marchenko-Pastur). So 1.6 is what chance produces. Do not look for a \"sector\" in it.\n\n**What a strong candidate adds:** the scree plot would show a nice falling line, and people love to name such components. Check: do the directions stay the same in the first and second half of the period? And for a portfolio the *smallest* eigenvalues are the dangerous ones: an optimiser loves combinations that seem to have no risk, and those are precisely where the noise is. So shrink the matrix first."
 ---
 
-Each of **150 iris petals** has a length and a width. But long petals are nearly always wide too, so the two numbers mostly repeat each other. Can one number do the job of both?
+## Definition
 
-<Pca />
+<Definition>
 
-## Try this
+**Principal component analysis** finds new axes for the data. The first axis points in the direction with the largest variance. Each further axis is perpendicular to the ones before and has the largest variance that remains.
 
-1. Turn the line. Each petal drops onto it, and the red lines show what is lost.
-2. Turn it across the cloud, near 90°. Almost everything is lost.
-3. Press **Find the best line**. It keeps about 99% of the spread.
+</Definition>
 
-## What is going on
+If two columns are strongly related, they contain almost the same information, and one new column can replace both. PCA does this for any number of columns. It is used to plot data with many columns, to remove noise and to speed up other methods.
 
-The best line runs along the **longest direction** of the cloud. That is the first principal component. Think of it as "petal size".
+## The idea in two dimensions
 
-With 2 columns this is a small win. With 200 columns that partly repeat each other, a handful of components can stand in for most of them.
+Project every point perpendicularly onto an axis. PCA looks for the axis on which the projections are spread out as much as possible. Turn the axis in the figure.
 
-<Maths>
+<PcaTurn />
 
-Centre the data, then find the direction $u$ with the most spread:
+The total variance never changes. It splits into the variance **along** the axis and the part that is **lost**, which comes from the red distances. So the axis with the largest variance is also the axis with the smallest squared distances from the points.
+
+This is not the same as a [regression line](/topics/linear-regression/). Regression minimises the *vertical* distances, because it predicts $y$. PCA minimises the *perpendicular* distances and treats both columns alike.
+
+## The formulas
+
+Let $X$ be the data matrix with $n$ rows, after the mean of each column was subtracted.
+
+<Key>
 
 $$
-\max_{\lVert u \rVert = 1} u^\top S u \quad\Rightarrow\quad S u = \lambda u
+C = \frac{1}{n-1}X^T X
 $$
 
-$S$ is the covariance matrix. So the principal components are its **eigenvectors**, and the share of spread kept by the first is
-
 $$
-\frac{\lambda_1}{\lambda_1 + \lambda_2}
+C\,v_k = \lambda_k v_k
 $$
 
-If columns use different units, standardise them first. Otherwise the one with the biggest numbers wins.
+$$
+z_k = X v_k
+$$
 
-</Maths>
+| Symbol | Meaning |
+|---|---|
+| $C$ | [Covariance matrix](/topics/correlation/) of the columns |
+| $v_k$ | $k$-th [eigenvector](/topics/eigenvectors/): the direction of component $k$, with length 1 |
+| $\lambda_k$ | $k$-th eigenvalue: the variance along component $k$, with $\lambda_1 \ge \lambda_2 \ge \dots$ |
+| $z_k$ | The **scores**: the new column with the positions along component $k$ |
 
-<Below>
+</Key>
 
-<Insight>
+The share of the variance that component $k$ explains is
 
-Rotate the data until you see its **widest side**. That is all PCA does. It is honest about spread and blind to everything else: the direction with the largest spread need not be the one that matters for your question.
+$$
+\frac{\lambda_k}{\lambda_1 + \lambda_2 + \dots + \lambda_d}
+$$
 
-</Insight>
+### Why eigenvectors?
 
-<Tools>
+The variance along a direction $v$ of length 1 is $v^T C v$. To maximise it under the condition $v^T v = 1$, use a [Lagrange multiplier](/topics/constrained-optimisation/) and set the derivative to zero. The result is $Cv = \lambda v$, so $v$ must be an eigenvector. The variance is then $v^T C v = \lambda$, so the best direction belongs to the largest eigenvalue.
 
-## The tools you need
+## Assumptions
 
-- Covariance $C = \frac{1}{n-1}X^\top X$ (centred). **Directions** = eigenvectors, **spread** = eigenvalues.
-- Better: SVD, $X = U\Sigma V^\top$, $\;\lambda_i = \sigma_i^2/(n - 1)$.
-- **Share kept** $= \sum_{i \le k}\lambda_i / \sum\lambda_i$
-- **Scale** when units differ, otherwise the column in millimetres wins.
-- **Whitening:** divide each direction by its spread.
-- **Curved data:** t-SNE, UMAP, autoencoder.
+- **Relationships are linear.** PCA only rotates the axes. For data on a curved surface, see [t-SNE and UMAP](/topics/tsne-and-umap/).
+- **Variance means information.** This is not always true. The direction that separates two groups may have a small variance.
+- **The scales are comparable.** Standardise columns with different units: subtract the mean and divide by the standard deviation.
+- **No extreme outliers.** A single one can turn the first component towards itself.
 
-</Tools>
+## Solved example
 
-<Terms>
+**Problem.** Find the principal components of the five points $(1, 1)$, $(3, 7)$, $(3, 4)$, $(3, 3)$ and $(5, 5)$. These are the points in the figure above.
 
-<Note term="Loading">How strongly a column takes part in a direction.</Note>
-<Note term="Score">Where a row lies along that direction.</Note>
+<Solve>
 
-</Terms>
+<Do title="Centre the data">
 
-</Below>
+The mean is $(3, 4)$. The centred points are $(-2, -3)$, $(0, 3)$, $(0, 0)$, $(0, -1)$ and $(2, 1)$.
 
-<Recipe steps={["Subtract the average of each column, scale if the units differ", "Take the SVD, or the eigenvectors of the covariance", "Sort the directions by spread", "?How many to keep? | Until about 95% of the spread is covered", "Project the data onto them"]}>
+</Do>
+
+<Do title="Calculate the covariance matrix">
+
+The sums of squares are $4 + 4 = 8$ and $9 + 9 + 1 + 1 = 20$. The sum of products is $6 + 2 = 8$. Divide by $n - 1 = 4$:
+
+$$
+C = \begin{pmatrix} 2 & 2 \\ 2 & 5 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Find the eigenvalues">
+
+$$
+\begin{aligned}
+(2 - \lambda)(5 - \lambda) - 4 &= 0 \\
+\lambda^2 - 7\lambda + 6 &= 0
+\end{aligned}
+$$
+
+So $\lambda_1 = 6$ and $\lambda_2 = 1$. Their sum is 7, which is the total variance $2 + 5$.
+
+</Do>
+
+<Do title="Find the first direction">
+
+$(C - 6I)v = 0$ gives $-4v_1 + 2v_2 = 0$, so $v_2 = 2v_1$. With length 1:
+
+$$
+v = \frac{1}{\sqrt{5}}\begin{pmatrix} 1 \\ 2 \end{pmatrix} = \begin{pmatrix} 0.447 \\ 0.894 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The first component explains $6/7 = 85.7\%$ of the variance. The score of the point $(3, 7)$ is $0 \times 0.447 + 3 \times 0.894 = 2.68$. One number per point now replaces two, at the cost of 14.3% of the variance.
+
+</Do>
+
+</Solve>
+
+## Real data: Italian wines
+
+<Source>
+
+The wine data from the UCI Machine Learning Repository, included with scikit-learn: 13 chemical measurements of 178 wines, made from three kinds of grape in the same region of Italy.
+
+</Source>
+
+The bars on the left are the shares of the components, called a **scree plot**. The right side shows the wines on the first two components. Compare the results with and without standardising.
+
+<PcaWine />
+
+## How many components?
+
+- **A target share:** keep enough components for 90% or 95% of the variance. The wine data needs 8 of 13 for 90%.
+- **Scree plot:** look for the bend after which the bars are all small.
+- **Validation:** if a model follows, choose the number that gives the best [cross-validation](/topics/cross-validation/) result.
+- **For a plot,** use two, and state how much variance they keep.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Centre the data">
+
+$$
+X \leftarrow X - \bar{x}
+$$
+
+```python
+centred = X - X.mean(axis=0)
+```
+
+</Line>
+
+<Line title="Covariance matrix">
+
+$$
+C = \frac{1}{n-1}X^T X
+$$
+
+```python
+C = centred.T @ centred / (len(X) - 1)
+```
+
+</Line>
+
+<Line title="Eigenvectors, largest eigenvalue first">
+
+$$
+C\,v_k = \lambda_k v_k
+$$
+
+```python
+values, vectors = np.linalg.eigh(C)
+order = np.argsort(values)[::-1]
+values, vectors = values[order], vectors[:, order]
+```
+
+</Line>
+
+<Line title="Project the data">
+
+$$
+Z = XV
+$$
+
+```python
+scores = centred @ vectors
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import load_iris
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
 
-X = load_iris().data
-P = X[:, 2:] - X[:, 2:].mean(0)                              # petal length and width
-U, s, V = np.linalg.svd(P, full_matrices=False)
-print("one direction keeps", f"{s[0]**2 / (s**2).sum():.1%}", "| direction", abs(V[0]).round(2))
+def pca(X):
+    centred = X - X.mean(axis=0)
+    C = centred.T @ centred / (len(X) - 1)
+    values, vectors = np.linalg.eigh(C)
+    order = np.argsort(values)[::-1]
+    values, vectors = values[order], vectors[:, order]
+    scores = centred @ vectors
+    return values, vectors, scores
 
-A = X - X.mean(0); U, s, V = np.linalg.svd(A, full_matrices=False)
-print("all four columns:", (s**2 / (s**2).sum()).round(3))
-back = U[:, :2] * s[:2] @ V[:2]
-print(f"rebuilt from two numbers: typical error {np.sqrt(((A - back)**2).mean()):.2f} cm")
+# Solved example
+X = np.array([[1, 1], [3, 7], [3, 4], [3, 3], [5, 5]], dtype=float)
+values, vectors, scores = pca(X)
+v = vectors * np.sign(vectors[1])          # choose the signs so that the second number is positive
+print("covariance matrix:", np.cov(X.T).tolist())
+print("eigenvalues:", values.round(3), "| shares:", (values / values.sum()).round(3))
+print("first direction:", v[:, 0].round(3))
+print("first scores:", ((X - X.mean(axis=0)) @ v[:, 0]).round(3))
+
+# 178 Italian wines, 13 chemical measurements, 3 kinds of grape
+wine = load_wine().data
+raw = pca(wine)[0]
+Z = (wine - wine.mean(axis=0)) / wine.std(axis=0, ddof=1)
+values, vectors, scores = pca(Z)
+share = values / values.sum()
+print(f"without standardising: first share {raw[0] / raw.sum():.4f}")
+print("standardised shares:", share[:5].round(3))
+print("components for 90%:", np.argmax(np.cumsum(share) >= 0.90) + 1, "of", len(share))
+
+# Same result with scikit-learn, and the error of rebuilding the data from 2 components
+m = PCA(2).fit(Z)
+print("scikit-learn:", m.explained_variance_ratio_.round(3))
+back = scores[:, :2] @ vectors[:, :2].T
+print(f"variance lost with 2 components: {((Z - back) ** 2).sum() / (Z ** 2).sum():.3f}")
 ```
 
 ```text
-one direction keeps 99.0% | direction [0.92 0.39]
-all four columns: [0.925 0.053 0.017 0.005]
-rebuilt from two numbers: typical error 0.16 cm
+covariance matrix: [[2.0, 2.0], [2.0, 5.0]]
+eigenvalues: [6. 1.] | shares: [0.857 0.143]
+first direction: [0.447 0.894]
+first scores: [-3.578  2.683  0.    -0.894  1.789]
+without standardising: first share 0.9981
+standardised shares: [0.362 0.192 0.111 0.071 0.066]
+components for 90%: 8 of 13
+scikit-learn: [0.362 0.192]
+variance lost with 2 components: 0.446
 ```
 
-</Recipe>
+Libraries use the [singular value decomposition](/topics/svd/) of $X$ instead of the covariance matrix. The result is the same, but more accurate numerically.
+
+## Common mistakes
+
+- **Not standardising columns with different units.** In the wine data, one column then takes 99.8% of the variance.
+- **Fitting PCA on all data before the train/test split.** Fit it on the training data only, and apply the same directions to the test data.
+- **Reading a meaning into the sign.** $v$ and $-v$ are the same axis. Two programs may return opposite signs.
+- **Using PCA to select columns.** Every component mixes all original columns. All of them must still be measured.
+- **Expecting better predictions.** PCA ignores the output. A direction with little variance may be the one that matters.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The eigenvalues of a covariance matrix are 4, 2, 1 and 1. How many components do you need for 80% of the variance?</summary>
+
+The total is 8. Two components give $6/8 = 75\%$, and three give $7/8 = 87.5\%$. You need three.
+
+</details>
+
+<details class="check">
+<summary>2. Find the principal components of the covariance matrix with variances 3 and 3 and covariance 1.</summary>
+
+$(3 - \lambda)^2 = 1$ gives $\lambda = 4$ and $\lambda = 2$. The directions are $(1, 1)/\sqrt{2}$ and $(1, -1)/\sqrt{2}$. The first explains $4/6 = 66.7\%$.
+
+</details>
+
+<details class="check">
+<summary>3. What does PCA achieve if all columns are uncorrelated and standardised?</summary>
+
+Nothing. The covariance matrix is the identity, and all eigenvalues are 1. No direction is better than another, so the data cannot be compressed this way.
+
+</details>
+
+## Further reading
+
+- **Pearson**, "On Lines and Planes of Closest Fit to Systems of Points in Space", 1901, and **Hotelling**, "Analysis of a Complex of Statistical Variables into Principal Components", 1933. The two original papers.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on unsupervised learning.
+
+Next lesson: [t-SNE and UMAP](/topics/tsne-and-umap/), for data that is not flat.

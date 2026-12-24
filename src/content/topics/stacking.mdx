@@ -1,18 +1,20 @@
 ---
 title: "Stacking and blending"
-ask: "You have three good models. Which one do you use?"
-summary: "All of them. And let a fourth one decide whom to trust."
-date: 2026-12-23
+summary: "Combine the predictions of several different models, and let a second model learn how much to trust each."
+notes: true
+date: 2026-12-24
 remember:
-  - "Combine models whose errors differ."
-  - "The second level must learn from out-of-fold predictions."
-  - "Weigh the small gain against the cost of running several models."
-example: "Models that make different mistakes help each other, even if one of them is weaker."
+  - "Blending averages the predictions of several models. Stacking trains a second model on them."
+  - "The second model must be trained on out-of-fold predictions, never on predictions for rows that the base models have seen."
+  - "Combining helps most when the errors of the models are weakly correlated."
+example: "Two models with errors of 10 and 12 and a correlation of 0.3 blend to an error of 8.73, better than either one."
 questions:
   - q: "Why must stacking use out-of-fold predictions?"
     a: "Predictions on training rows are too good, above all from models that overfit. The meta-model would trust exactly the wrong ones."
   - q: "When does adding a weaker model help?"
     a: "When its errors are weakly correlated with those of the others, so that some of them cancel."
+  - q: "What kind of model should the second level be?"
+    a: "A simple one, such as ridge regression or logistic regression. It has only a few inputs, which are strongly correlated, so a complex model overfits easily."
 tough:
   - kind: Maths
     q: "Model A has an error spread of **1.0**, model B **1.2**. Their errors have a correlation of **0.5**.\n\nWhat is the best weight, and how good is the mixture? At which correlation is B useless?"
@@ -23,97 +25,257 @@ tough:
     a: "$w_A = \\frac{1.44 - 0.6}{1.24} = 0.677$, so $w_B = 0.323$.\n\nVariance: $0.677^2 + 0.323^2 \\times 1.44 + 2 \\times 0.677 \\times 0.323 \\times 0.6 = 0.871$. Spread **0.933**: 7% better than A alone, thanks to a *worse* model.\n\nB is useless when $\\sigma_A^2 - \\rho\\sigma_A\\sigma_B = 0$: $\\rho = \\sigma_A/\\sigma_B =$ **0.83**.\n\n**What a strong candidate adds:** beyond 0.83 the best weight for B is *negative*: you would subtract it to cancel shared errors. On paper that helps. In practice the correlation shifts and it backfires, so keep weights at zero or above, which also makes the mixture easier to explain."
 ---
 
-<Story fig="ml/woods">
+## Definition
 
-<Step do={{"n": 1}}>
+<Definition>
 
-### One opinion
+**Stacking** combines several different models. Their predictions become the input features of a second model, the **meta-model**, which learns how to combine them. **Blending** is the simple version: a weighted average of the predictions.
 
-Every model has blind spots. A tree sees boxes, a line sees slopes, a neighbour search sees closeness.
+</Definition>
 
-</Step>
+[Bagging](/topics/bagging/) and [boosting](/topics/boosting/) combine many models of the same kind. Stacking combines models of **different** kinds, such as a linear model, a forest and nearest neighbours. They make different mistakes, so the mistakes can partly cancel. David Wolpert introduced the method in 1992.
 
-<Step do={{"n": 60}}>
+## Blending two models
 
-### Several opinions
+Two unbiased models have errors with the standard deviations $\sigma_1$ and $\sigma_2$ and the correlation $\rho$. The blend is $w\hat{y}_1 + (1 - w)\hat{y}_2$.
 
-Averaging helps the more the mistakes **differ**. It hardly matters which one is best.
+<Key>
 
-</Step>
+$$
+\sigma^2 = w^2\sigma_1^2 + (1 - w)^2\sigma_2^2 + 2w(1 - w)\rho\sigma_1\sigma_2
+$$
 
-<Step do={{"free": 1}}>
+$$
+w^* = \frac{\sigma_2^2 - \rho\sigma_1\sigma_2}{\sigma_1^2 + \sigma_2^2 - 2\rho\sigma_1\sigma_2}
+$$
 
-### Your turn
+| Symbol | Meaning |
+|---|---|
+| $w$ | The weight of model 1 |
+| $w^*$ | The weight with the smallest error |
+| $\rho$ | The correlation between the errors of the two models |
 
-The forest here is the simplest case: all members have equal weight. Stacking *learns* the weights.
+</Key>
 
-</Step>
+<BlendWeight />
 
-</Story>
+With a low correlation, even a weaker model improves the result. With a high correlation, the better model should do nearly all the work. The same formula describes how to spread money between two shares in [portfolio theory](/topics/portfolio-theory/).
 
-<Below>
+## Stacking: learn the weights
 
-<Insight>
+A meta-model can find the weights from data. But there is a trap. If it learns from predictions on the **training rows**, it trusts the model that overfits most, because that model looks almost perfect there.
 
-The winner of the Netflix Prize in 2009 combined over 100 models, and Netflix never used the full version. It was **too much work for the gain**. That is the honest summary: stacking buys the last half percent in contests. In products, one good model with better data usually wins.
+The solution is **out-of-fold predictions**. Split the training data into folds, as in [cross-validation](/topics/cross-validation/). Predict each fold with a model that was trained on the other folds.
 
-</Insight>
+<OutOfFold />
 
-<Tools>
+Do this for each base model. Every base model gives one column, and the meta-model is trained on these columns. Finally, train all base models again on the full training data, and use them for new cases.
 
-## The tools you need
+## Assumptions
 
-1. Split into 5 folds.
-2. For each base model, predict each fold with a version trained on the other four. These are the **out-of-fold** predictions.
-3. Train a small model (ridge, logistic) on them: one column per base model.
-4. Refit the base models on all data.
+- **The models make different errors.** Use different methods or different features.
+- **The out-of-fold predictions look like future predictions.** For time series, the folds must respect the order of time.
+- **The extra effort is acceptable.** Every model must be trained, stored, monitored and run for each prediction.
 
-- **Blending:** the same with a single hold-out part. Simpler, wastes data.
-- **Average of two models** with error spreads $\sigma_1, \sigma_2$ and correlation $\rho$: the best weight for the first is $\;w = \dfrac{\sigma_2^2 - \rho\sigma_1\sigma_2}{\sigma_1^2 + \sigma_2^2 - 2\rho\sigma_1\sigma_2}$
-- Never train the second level on predictions for rows the base models have seen.
+## Solved example: the best weight
 
-</Tools>
+**Problem.** Model 1 has an error with standard deviation 10, and model 2 has 12. The correlation of the errors is 0.3. Find the best weight and the error of the blend.
 
-<Terms>
+<Solve>
 
-<Note term="Base model">One of the first-level models.</Note>
-<Note term="Meta-model">The one that combines them.</Note>
-<Note term="Out-of-fold">Predicted by a model that did not see the row.</Note>
+<Do title="Find the covariance">
 
-</Terms>
+$$
+\rho\sigma_1\sigma_2 = 0.3 \times 10 \times 12 = 36
+$$
 
-</Below>
+</Do>
 
-<Recipe steps={["Choose a few models of different kinds", "Make out-of-fold predictions for each of them", "?Are two of them correlated above 0.98? | Yes: drop one", "Train a simple model on these predictions", "?Is it better than the best single model by more than the noise? | No: use the single one", "Refit all on the full data"]}>
+<Do title="Find the best weight">
+
+$$
+w^* = \frac{144 - 36}{100 + 144 - 72} = \frac{108}{172} = 0.628
+$$
+
+</Do>
+
+<Do title="Find the error of the blend">
+
+$$
+\begin{aligned}
+\sigma^2 &= 0.628^2(100) + 0.372^2(144) \\
+&\quad + 2(0.628)(0.372)(36) \\
+&= 39.4 + 19.9 + 16.8 = 76.2
+\end{aligned}
+$$
+
+$$
+\sigma = \sqrt{76.2} = 8.73
+$$
+
+The blend is 13% better than the best single model, although model 2 is clearly weaker.
+
+</Do>
+
+</Solve>
+
+## Real data: when stacking does not help
+
+<Source>
+
+Data on 442 patients from B. Efron, T. Hastie, I. Johnstone and R. Tibshirani, "Least Angle Regression", *Annals of Statistics*, 2004. It is included in scikit-learn.
+
+</Source>
+
+The program stacks three models for the progression of diabetes:
+
+| Model | RMSE, 5-fold cross-validation |
+|---|---|
+| Linear regression | 54.57 |
+| 15 nearest neighbours | 56.59 |
+| Random forest | 57.08 |
+| Plain average of the three | 54.52 |
+| Stack with ridge regression | 54.84 |
+
+Here, stacking brings nothing. The simple linear model is just as good. The reason is in the output of the program: the errors of the models have correlations above 0.9. Most of the error is noise that no model can predict, so all models are wrong for the same patients. Always check this before you build a complicated system.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Make out-of-fold predictions with each base model">
+
+```python
+Z = np.column_stack([cross_val_predict(m, X[train], y[train], cv=inner) for m in models.values()])
+```
+
+</Line>
+
+<Line title="Train the meta-model on them">
+
+$$
+\hat{y} = b_0 + \sum_j b_j\,\hat{y}_j
+$$
+
+```python
+meta = RidgeCV().fit(Z, y[train])
+```
+
+</Line>
+
+<Line title="Train the base models on the full training data">
+
+```python
+fitted = {name: m.fit(X[train], y[train]) for name, m in models.items()}
+```
+
+</Line>
+
+<Line title="Predict new cases in two steps">
+
+```python
+new = np.column_stack([m.predict(X[test]) for m in fitted.values()])
+stack[test] = meta.predict(new)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import make_friedman1
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import RidgeCV
-from sklearn.model_selection import cross_val_predict
+from sklearn.datasets import load_diabetes
+from sklearn.ensemble import RandomForestRegressor, StackingRegressor
+from sklearn.linear_model import LinearRegression, RidgeCV
+from sklearn.model_selection import KFold, cross_val_predict
 from sklearn.neighbors import KNeighborsRegressor
-from sklearn.svm import SVR
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-X, y = make_friedman1(3000, noise=1, random_state=0)
-a, b, ya, yb = X[:800], X[800:], y[:800], y[800:]
-models = {"ridge": RidgeCV(), "forest": RandomForestRegressor(200, random_state=0),
-          "k-NN": KNeighborsRegressor(8), "SVM": SVR(C=20)}
+# Two models by hand: standard deviations 10 and 12, correlation 0.3
+s1, s2, rho = 10, 12, 0.3
+cov = rho * s1 * s2
+w = (s2 ** 2 - cov) / (s1 ** 2 + s2 ** 2 - 2 * cov)
+variance = w ** 2 * s1 ** 2 + (1 - w) ** 2 * s2 ** 2 + 2 * w * (1 - w) * cov
+print(f"weight of model 1: {w:.3f}, error of the blend: {np.sqrt(variance):.2f}")
 
-rmse = lambda p: np.sqrt(((p - yb) ** 2).mean())
-oof = np.column_stack([cross_val_predict(m, a, ya, cv=5) for m in models.values()])
-new = np.column_stack([m.fit(a, ya).predict(b) for m in models.values()])
-for name, p in zip(models, new.T): print(f"{name:7} {rmse(p):.2f}")
-top = RidgeCV().fit(oof, ya)
-print(f"average {rmse(new.mean(1)):.2f} | stacked {rmse(top.predict(new)):.2f}, weights {top.coef_.round(2)}")
+# Diabetes data
+X, y = load_diabetes(return_X_y=True)
+models = {"linear": LinearRegression(),
+          "neighbours": make_pipeline(StandardScaler(), KNeighborsRegressor(15)),
+          "forest": RandomForestRegressor(100, min_samples_leaf=5, random_state=0)}
+rmse = lambda p, t: np.sqrt(np.mean((p - t) ** 2))
+
+outer = KFold(5, shuffle=True, random_state=0)
+inner = KFold(5, shuffle=True, random_state=1)
+base = {name: np.zeros(len(y)) for name in models}
+stack = np.zeros(len(y))
+for train, test in outer.split(X):
+    # Level 1: predictions for rows that each model has not seen
+    Z = np.column_stack([cross_val_predict(m, X[train], y[train], cv=inner) for m in models.values()])
+    # Level 2: a small model that learns whom to trust
+    meta = RidgeCV().fit(Z, y[train])
+    fitted = {name: m.fit(X[train], y[train]) for name, m in models.items()}
+    new = np.column_stack([m.predict(X[test]) for m in fitted.values()])
+    stack[test] = meta.predict(new)
+    for j, name in enumerate(models):
+        base[name][test] = new[:, j]
+
+for name in models:
+    print(f"{name}: RMSE {rmse(base[name], y):.2f}")
+print(f"stack: RMSE {rmse(stack, y):.2f}, plain average {rmse(np.mean(list(base.values()), axis=0), y):.2f}")
+errors = np.array([base[name] - y for name in models])
+print("correlation of the errors:", np.corrcoef(errors)[np.triu_indices(3, 1)].round(2))
+
+ready = StackingRegressor(list(models.items()), final_estimator=RidgeCV(), cv=inner)
+print(f"scikit-learn: RMSE {rmse(cross_val_predict(ready, X, y, cv=outer), y):.2f}")
 ```
 
 ```text
-ridge   2.66
-forest  2.03
-k-NN    2.73
-SVM     1.62
-average 1.96 | stacked 1.54, weights [ 0.02  0.3  -0.1   0.82]
+weight of model 1: 0.628, error of the blend: 8.73
+linear: RMSE 54.57
+neighbours: RMSE 56.59
+forest: RMSE 57.08
+stack: RMSE 54.84, plain average 54.52
+correlation of the errors: [0.91 0.92 0.92]
+scikit-learn: RMSE 54.84
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Training the meta-model on predictions for the training rows.** This is a form of [data leakage](/topics/leakage/).
+- **Using a complex meta-model.** Its inputs are few and strongly correlated. A simple linear model is enough.
+- **Combining five versions of the same model.** Their errors are nearly the same, so little cancels.
+- **Forgetting the plain average.** It needs no training and is often as good as a stack.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Two models have the same error, 10, and their errors are uncorrelated. What are the best weight and the error of the blend?</summary>
+
+$w^* = 0.5$, and $\sigma = \sqrt{0.25 \times 100 + 0.25 \times 100} = 7.07$.
+
+</details>
+
+<details class="check">
+<summary>2. Model 1 has the error 10 and model 2 has 20, with a correlation of 0.5. What is the best weight of model 1?</summary>
+
+The covariance is $0.5 \times 10 \times 20 = 100$. So $w^* = (400 - 100)/(100 + 400 - 200) = 300/300 = 1$. Model 2 adds nothing.
+
+</details>
+
+<details class="check">
+<summary>3. You stack 4 base models with 5 folds. How many models are trained in total?</summary>
+
+$4 \times 5 = 20$ for the out-of-fold predictions, 4 on the full training data, and 1 meta-model: 25.
+
+</details>
+
+## Further reading
+
+- **Wolpert**, "Stacked Generalization", *Neural Networks*, 1992.
+- **Breiman**, "Stacked Regressions", *Machine Learning*, 1996.
+
+Next lesson: [k-means clustering](/topics/k-means/).

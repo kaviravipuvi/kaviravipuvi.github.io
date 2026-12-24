@@ -1,0 +1,21 @@
+---
+// Training accuracy and leave-one-out accuracy of k nearest neighbours for many k. Data: radius and texture of breast tumours.
+import Fig from '../Fig.astro';
+---
+<Fig name="choosek" title="Choosing k with cross-validation" alt="Accuracy on the training data and in leave-one-out cross-validation against k" />
+<script>
+  import { figure, chart, legend, trace, dot, seg, label, C } from '../../lib/fig.js';
+  import data from '../../data/breast.json';
+  figure('choosek', (el, $) => {
+    const z = (k) => { const m = data.reduce((a, d) => a + d[k], 0) / 569, s = Math.sqrt(data.reduce((a, d) => a + (d[k] - m) ** 2, 0) / 569); return data.map((d) => (d[k] - m) / s); }, X = z(0), Y = z(1), KS = [1, 3, 5, 7, 9, 11, 15, 21, 31, 45, 65, 95, 141, 201, 301, 401], tr = KS.map(() => 0), cv = KS.map(() => 0);
+    for (let i = 0; i < 569; i++) {
+      const o = data.map((d, j) => [(X[j] - X[i]) ** 2 + (Y[j] - Y[i]) ** 2, d[3], j]).sort((a, b) => a[0] - b[0]), me = data[i][3], other = o.filter((q) => q[2] !== i);
+      const run = (list, out) => { let s = 0, n = 0; KS.forEach((k, a) => { while (n < k) s += list[n++][1]; out[a] += +(+(s > k / 2) === me); }); };
+      run([o.find((q) => q[2] === i), ...other], tr); run(other, cv);
+    }
+    const c = chart({ x: [0, Math.log(401)], y: [70, 101], xl: 'Number of neighbours k (logarithmic)', yl: 'Accuracy (%)', xt: [1, 3, 10, 30, 100, 300].map(Math.log), yt: [70, 80, 90, 100], fx: (q) => String(Math.round(Math.exp(q))) }), P = (a) => a.map((q, i) => [c.X(Math.log(KS[i])), c.Y((q / 569) * 100)]), b = cv.indexOf(Math.max(...cv));
+    legend(el, [['Training data', C.gold, 'line'], ['Leave-one-out cross-validation', C.main, 'line'], ['Best k', C.ink]]);
+    $('[data-main]').innerHTML = c.base + trace(P(tr), C.gold, 3.5) + trace(P(cv), C.main, 3.5) + P(cv).map(([x, y], i) => dot(x, y, i === b ? 8 : 4, i === b ? C.ink : C.main)).join('');
+    $('[data-says]').textContent = `With k = 1, every training point is its own neighbour, so the training accuracy is 100%. On cases that were left out, it is only ${((cv[0] / 569) * 100).toFixed(1)}%. The best of these values is k = ${KS[b]} with ${((cv[b] / 569) * 100).toFixed(1)}%. With a very large k, the model almost always answers with the larger class.`;
+  });
+</script>

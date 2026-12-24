@@ -1,13 +1,13 @@
 ---
-title: "Convolution"
-summary: "Nine numbers that slide over a picture and find its edges."
-date: 2026-12-23
+title: "Convolutional networks"
+summary: "Slide small filters over an image to find patterns such as edges, with very few weights."
+notes: true
+date: 2026-12-24
 remember:
-  - "A small filter slides over the image and does the same sum everywhere."
-  - "It responds to a pattern, such as an edge, wherever it appears."
-  - "In a CNN the filter numbers are learned, not chosen."
-example: "A filter with −1 on the left and +1 on the right gives 0 on flat areas and a large number at the edge of a stroke."
-source: "Handwritten digits and learned filters go back to Yann LeCun and others, Gradient-Based Learning Applied to Document Recognition (1998). The digit here was drawn for this page."
+  - "A convolution slides a small filter over the image. Each output is a sum of products."
+  - "Output size: $\\lfloor (n + 2p - f)/s \\rfloor + 1$ for input $n$, filter $f$, padding $p$ and stride $s$."
+  - "The same weights are used everywhere, so a filter finds its pattern in any position."
+example: "Ten 5 × 5 filters on a colour image need 760 parameters. A full layer from 32 × 32 × 3 inputs to 100 units needs 307,300."
 questions:
   - q: "Why use convolutions instead of fully connected layers for images?"
     a: "They share weights, so there are far fewer parameters. They use the fact that nearby pixels are related, and they find a pattern wherever it appears."
@@ -15,6 +15,8 @@ questions:
     a: "It shrinks the feature map, for example by keeping the largest value in each small block. That saves computation and makes the network less sensitive to small shifts."
   - q: "What are padding and stride?"
     a: "Padding adds a border so the output keeps its size and edges are used fully. Stride is how far the filter moves each step. A larger stride gives a smaller output."
+  - q: "How does a filter work on a colour image?"
+    a: "The filter has one layer of weights per channel, for example 5 × 5 × 3. The products of all channels are added, so one filter gives one output map."
 tough:
   - kind: Maths
     q: "You use only 3×3 filters with stride 1. How many layers until a neuron sees an object of **200 pixels**?\n\nNow you halve the size after every second layer (2×2 pooling, stride 2). How many convolution layers now? And why are three 3×3 layers better than one 7×7?"
@@ -25,95 +27,299 @@ tough:
     a: "**Without pooling:** $1 + 2L \\ge 200$, so **100 layers**.\n\n**With pooling:** after two layers 5, pool 6, two layers 14, pool 16, then 32, 36, 68, 76, 140, 156. The **11th** layer adds 64: 220. So 11 instead of 100.\n\n**Three 3×3** see 7×7 as well, but need $3 \\times 9 = 27$ weights per channel pair instead of 49, and bend the signal three times instead of once.\n\n**What a strong candidate adds:** the *effective* view is much smaller: pixels in the middle count far more than those at the edge, roughly like a bell. So plan with two to three times the object size. And if every pixel matters, as in segmentation, pooling throws away where things are: use dilated filters or skip connections (U-Net)."
 ---
 
-To a computer, a picture of a **7** is only a grid of dark and bright pixels. How could it notice strokes and corners? It slides a tiny window over the picture and does the same small sum everywhere.
+## Definition
 
-<Convolution />
+<Definition>
 
-## Try this
+A **convolution layer** slides small grids of weights, called **filters** or **kernels**, over an image. At each position, it multiplies the filter with the pixels underneath and adds the products. The result is a **feature map**. A network built from such layers is a **convolutional neural network** (CNN).
 
-1. Move **Position** slowly. Read the nine numbers on the picture and the sum below.
-2. Press **Play** and watch the result fill in. The sides of the strokes light up.
-3. Switch to **horizontal edges**. Now the top bar of the 7 stands out.
+</Definition>
 
-## What is going on
+A colour photo with $1000 \times 1000$ pixels has 3 million input values. A [fully connected](/topics/neural-networks/) layer with 1,000 units would need 3 billion weights. It would also ignore that pixels next to each other belong together. A convolution uses two facts about images: patterns are **local**, and the same pattern can appear **anywhere**.
 
-This filter has −1 on the left and +1 on the right. On a flat area the two sides cancel, so the answer is 0. Where dark meets bright, they do not.
+## The formula
 
-Here we chose the nine numbers. A **convolutional network learns them** from examples. Early layers find edges, and later layers combine those into shapes and objects.
-
-<Maths>
+<Key>
 
 $$
-\text{out}[i, j] = \sum_{m=0}^{2}\sum_{n=0}^{2} K[m, n]\cdot \text{img}[i + m,\; j + n]
+O_{ij} = \sum_{a=0}^{f-1}\sum_{b=0}^{f-1} I_{i+a,\,j+b}\;K_{ab} + b_0
 $$
 
-A picture of size $n$ with a filter of size $k$ gives a result of size
+| Symbol | Meaning |
+|---|---|
+| $I$ | The input image |
+| $K$ | The filter, with $f \times f$ weights |
+| $b_0$ | The bias of the filter |
+| $O_{ij}$ | One value of the feature map |
+
+</Key>
+
+The output is large where the patch of the image looks like the filter.
+
+The figure uses a real handwritten digit with 8 × 8 pixels. Move the filter and check one of the sums yourself. Then change the filter.
+
+<ConvDigit />
+
+The filter for vertical edges subtracts the left column from the right one. In a uniform area, the result is 0. It is large and positive where dark meets bright, and negative where bright meets dark.
+
+In the past, people designed such filters by hand. In a CNN, the weights of the filters are **learned** by [backpropagation](/topics/backpropagation/).
+
+> In mathematics and signal processing, a convolution flips the filter first. The operation used here is strictly called **cross-correlation**. Since the weights are learned, the flip makes no difference, and deep learning calls both "convolution".
+
+## Padding and stride
+
+**Padding** adds $p$ rows and columns of zeros around the image. Without it, the output is smaller than the input, and the pixels at the edges are used less often. **Stride** $s$ is the number of pixels the filter moves at a time.
+
+<Key>
 
 $$
-\frac{n - k + 2p}{s} + 1
+n_{\text{out}} = \left\lfloor \frac{n + 2p - f}{s} \right\rfloor + 1
 $$
 
-with padding $p$ and stride $s$. Here: $(12 - 3 + 0)/1 + 1 = 10$.
+The brackets mean: round down.
 
-**Why it is so efficient:** the same 9 weights are used everywhere. Connecting all 144 pixels to 100 outputs would take 14,400.
+</Key>
 
-</Maths>
+<ConvSize />
 
-<Below>
+With $s = 1$ and $p = (f - 1)/2$, the output has the same size as the input. This is called **same** padding.
 
-<Insight>
+## Channels and parameters
 
-An edge is an edge, wherever it is. So look for it with **the same small filter everywhere**. That one idea saves 99.99% of the weights, and it builds knowledge about pictures into the network before it has seen any.
+A colour image has three **channels**: red, green and blue. Each filter then has the shape $f \times f \times 3$, and the products of all channels are added. A layer usually has many filters, and each one gives one channel of the output.
 
-</Insight>
+<Key>
 
-<Tools>
+$$
+\text{parameters} = (f \times f \times c_{\text{in}} + 1) \times c_{\text{out}}
+$$
 
-## The tools you need
+$c_{\text{in}}$ is the number of input channels, and $c_{\text{out}}$ is the number of filters. The 1 is for the bias.
 
-- **Size after:** $\left\lfloor\dfrac{n + 2p - k}{s}\right\rfloor + 1$
-- **Weights:** $(k \times k \times \text{in} + 1) \times \text{out}$, whatever the size of the image.
-- **Field of view:** each layer adds $(k - 1) \times$ (product of all strides before).
-- **1×1:** mixes channels only. **Depthwise separable:** first each channel alone, then 1×1. 8 to 9 times cheaper.
-- **Shift** the input and the map shifts too. Only pooling makes the answer the same.
+</Key>
 
-</Tools>
+The size of the image does not appear in this formula.
 
-<Terms>
+## Pooling
 
-<Note term="Feature map">What one filter found, and where.</Note>
-<Note term="Receptive field">The part of the image a neuron can see.</Note>
+A **pooling** layer makes the feature maps smaller. **Max pooling** keeps the largest value in each block, usually $2 \times 2$. It has no weights. The network then becomes less sensitive to small shifts, and the following layers see a larger part of the image.
 
-</Terms>
+## A complete network
 
-</Below>
+A typical CNN repeats the pattern *convolution, ReLU, pooling*, and ends with one or more fully connected layers:
 
-<Recipe steps={["Lay the small filter on the top left corner", "Multiply each pair, add up, write one number", "Slide one step (the stride)", "?End of the image? | No: go back to step 2", "Do the same with many filters, bend, and shrink (pooling)"]}>
+| Layer | Output for a 32 × 32 × 3 image | Parameters |
+|---|---|---|
+| Input | 32 × 32 × 3 | 0 |
+| 10 filters 5 × 5, ReLU | 28 × 28 × 10 | 760 |
+| Max pooling 2 × 2 | 14 × 14 × 10 | 0 |
+| 20 filters 5 × 5, ReLU | 10 × 10 × 20 | 5,020 |
+| Max pooling 2 × 2 | 5 × 5 × 20 | 0 |
+| Flatten, 10 classes | 10 | 5,010 |
+
+The first layers find edges, the middle layers find parts, and the last layers find whole objects.
+
+| Network | Year | What it is known for |
+|---|---|---|
+| LeNet-5 | 1998 | Read handwritten digits on bank cheques |
+| AlexNet | 2012 | Won the ImageNet competition by a large margin and started the rise of deep learning |
+| VGG | 2014 | Many layers with only 3 × 3 filters |
+| ResNet | 2015 | More than 100 layers, thanks to [shortcuts](/topics/residual-networks/) |
+
+## Assumptions
+
+- **Local patterns matter.** Neighbouring inputs are related, as in images, sound or time series. For a table where the order of the columns has no meaning, a convolution makes no sense.
+- **A pattern means the same everywhere.** For passport photos, where the eyes are always in the same place, this is less useful.
+- **Scale and rotation are not covered.** A CNN does not automatically recognise a cat upside down. Add rotated and scaled copies to the training data.
+
+## Solved example: find an edge
+
+**Problem.** Apply the vertical edge filter to a $4 \times 4$ image with a dark left half and a bright right half.
+
+$$
+I = \begin{pmatrix} 0 & 0 & 9 & 9 \\ 0 & 0 & 9 & 9 \\ 0 & 0 & 9 & 9 \\ 0 & 0 & 9 & 9 \end{pmatrix}, \qquad K = \begin{pmatrix} -1 & 0 & 1 \\ -1 & 0 & 1 \\ -1 & 0 & 1 \end{pmatrix}
+$$
+
+<Solve>
+
+<Do title="Find the size of the output">
+
+$$
+n_{\text{out}} = \frac{4 + 0 - 3}{1} + 1 = 2
+$$
+
+The output is $2 \times 2$.
+
+</Do>
+
+<Do title="First position">
+
+The patch has the columns 0, 0 and 9. Each row gives $-1 \times 0 + 0 \times 0 + 1 \times 9 = 9$. The sum of the three rows is $O_{00} = 27$.
+
+</Do>
+
+<Do title="Second position">
+
+One step to the right, the columns are 0, 9 and 9. Each row again gives $-0 + 0 + 9 = 9$, so $O_{01} = 27$.
+
+</Do>
+
+<Do title="Result">
+
+The rows of the image are all equal, so
+
+$$
+O = \begin{pmatrix} 27 & 27 \\ 27 & 27 \end{pmatrix}
+$$
+
+The filter reports a strong vertical edge at every position it can see. For a uniform image, all values would be 0.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Add the padding">
+
+```python
+image = np.pad(image, padding)
+```
+
+</Line>
+
+<Line title="Size of the output">
+
+$$
+\left\lfloor \frac{n + 2p - f}{s} \right\rfloor + 1
+$$
+
+```python
+rows = (image.shape[0] - f) // stride + 1
+```
+
+</Line>
+
+<Line title="Cut out the patch">
+
+```python
+patch = image[i * stride:i * stride + f, j * stride:j * stride + f]
+```
+
+</Line>
+
+<Line title="Multiply and add">
+
+$$
+O_{ij} = \sum_{a,b} I_{i+a,\,j+b}\,K_{ab}
+$$
+
+```python
+out[i, j] = np.sum(patch * kernel)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from scipy.signal import correlate2d
+from sklearn.datasets import load_digits
 
-img = np.zeros((6, 8)); img[:, 3:5] = 9                       # a bright vertical stroke
-def conv(img, k):
-    h, w = k.shape
-    return np.array([[(img[i:i + h, j:j + w] * k).sum() for j in range(img.shape[1] - w + 1)] for i in range(img.shape[0] - h + 1)])
+def convolve(image, kernel, stride=1, padding=0):
+    image = np.pad(image, padding)
+    f = kernel.shape[0]
+    rows = (image.shape[0] - f) // stride + 1
+    cols = (image.shape[1] - f) // stride + 1
+    out = np.zeros((rows, cols))
+    for i in range(rows):
+        for j in range(cols):
+            patch = image[i * stride:i * stride + f, j * stride:j * stride + f]
+            out[i, j] = np.sum(patch * kernel)
+    return out
 
-edge = np.array([[-1, 1]])
-print("one row of the image:", img[0].astype(int))
-print("after the filter:    ", conv(img, edge)[0].astype(int))
-print("shift the image, and the answer shifts too:", np.array_equal(conv(np.roll(img, 1, 1), edge)[:, 1:], conv(img, edge)[:, :-1]))
+def max_pool(a, f=2):
+    r, c = a.shape[0] // f, a.shape[1] // f
+    return a[:r * f, :c * f].reshape(r, f, c, f).max(axis=(1, 3))
 
-size = lambda n, k, stride=1, pad=0: (n + 2 * pad - k) // stride + 1
-print("224 pixels, filter 7, stride 2, padding 3 ->", size(224, 7, 2, 3))
-print("numbers to learn: 64 filters of 3×3×64 =", 64 * (3 * 3 * 64 + 1), "| fully connected at 56×56:", f"{(56 * 56 * 64) ** 2:.1e}")
+# Solved example: a dark left half and a bright right half
+image = np.array([[0, 0, 9, 9]] * 4)
+vertical = np.array([[-1, 0, 1]] * 3)
+print("edge example:", convolve(image, vertical).tolist())
+
+# A real handwritten digit with 8 x 8 pixels
+digit = load_digits().images[0]
+edges = convolve(digit, vertical)
+print(f"digit {digit.shape}, output {edges.shape}")
+print("first row:", edges[0])
+print("same as SciPy:", np.allclose(edges, correlate2d(digit, vertical, mode="valid")))
+print("padding 1:", convolve(digit, vertical, padding=1).shape, "| stride 2:", convolve(digit, vertical, stride=2).shape)
+print("after 2 x 2 max pooling:", max_pool(np.maximum(0, edges)).shape)
+
+# Parameters: 10 filters of 5 x 5 on a colour image against a full layer
+print("convolution layer:", (5 * 5 * 3 + 1) * 10)
+print("full layer, 32 x 32 x 3 inputs to 100 units:", (32 * 32 * 3 + 1) * 100)
 ```
 
 ```text
-one row of the image: [0 0 0 9 9 0 0 0]
-after the filter:     [ 0  0  9  0 -9  0  0]
-shift the image, and the answer shifts too: True
-224 pixels, filter 7, stride 2, padding 3 -> 112
-numbers to learn: 64 filters of 3×3×64 = 36928 | fully connected at 56×56: 4.0e+10
+edge example: [[27.0, 27.0], [27.0, 27.0]]
+digit (8, 8), output (6, 6)
+first row: [ 33.  27. -14.  -3.  -6. -27.]
+same as SciPy: True
+padding 1: (8, 8) | stride 2: (3, 3)
+after 2 x 2 max pooling: (3, 3)
+convolution layer: 760
+full layer, 32 x 32 x 3 inputs to 100 units: 307300
 ```
 
-</Recipe>
+The value 33 is the one that the figure shows for the digit 0 at the first position. Libraries use much faster code than these loops, and run it on graphics processors.
+
+## Common mistakes
+
+- **Forgetting the channels when counting parameters.** A $5 \times 5$ filter on a colour image has 75 weights, not 25.
+- **Forgetting one bias per filter.**
+- **Expecting the output to keep its size without padding.** Each $3 \times 3$ layer removes 2 pixels in each direction.
+- **Using a fully connected layer on large feature maps.** Most parameters are then in this one layer. Average each feature map first (global average pooling).
+
+## Practice problems
+
+<details class="check">
+<summary>1. An image with 28 × 28 pixels goes through a 3 × 3 filter with padding 1 and stride 2. What is the size of the output?</summary>
+
+$\lfloor(28 + 2 - 3)/2\rfloor + 1 = 13 + 1 = 14$, so $14 \times 14$.
+
+</details>
+
+<details class="check">
+<summary>2. How many parameters does a layer with 64 filters of size 3 × 3 have, if its input has 32 channels?</summary>
+
+$(3 \times 3 \times 32 + 1) \times 64 = 289 \times 64 = 18{,}496$.
+
+</details>
+
+<details class="check">
+<summary>3. Two 3 × 3 convolutions follow each other. How large is the part of the image that influences one output value?</summary>
+
+$5 \times 5$ pixels. This is the **receptive field**. For $c$ channels in and out, two $3 \times 3$ layers need $18c^2$ weights, and one $5 \times 5$ layer needs $25c^2$. So small filters in several layers are cheaper.
+
+</details>
+
+<details class="check">
+<summary>4. What does a 3 × 3 filter with all weights equal to 1/9 do?</summary>
+
+It replaces each pixel with the mean of its neighbourhood, so it blurs the image.
+
+</details>
+
+## Further reading
+
+- **LeCun, Bottou, Bengio and Haffner**, "Gradient-Based Learning Applied to Document Recognition", 1998. The LeNet-5 paper.
+- **Krizhevsky, Sutskever and Hinton**, "ImageNet Classification with Deep Convolutional Neural Networks", 2012. The AlexNet paper.
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapter 9. Free online.
+
+Next lesson: [Residual networks](/topics/residual-networks/).

@@ -1,0 +1,32 @@
+---
+// The Mauna Loa CO2 series split into trend, seasonal pattern and remainder.
+import Fig from '../Fig.astro';
+---
+<Fig name="co2decompose" title="CO₂ in the air at Mauna Loa, 1958 to 2001" alt="A time series with the chosen component">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">Data and trend</button>
+    <button class="btn plain" type="button" data-i="1">Seasonal pattern</button>
+    <button class="btn plain" type="button" data-i="2">Remainder</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, dot, seg, C } from '../../lib/fig.js';
+  import y from '../../data/co2.json';
+  figure('co2decompose', (el, $) => {
+    const n = y.length, t0 = 1958 + 2 / 12, T = y.map((_, i) => t0 + i / 12), fy = (q) => String(q).replace('-', '−'), MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const tr = y.map((_, i) => { if (i < 6 || i > n - 7) return null; let s = (y[i - 6] + y[i + 6]) / 2; for (let k = -5; k <= 5; k++) s += y[i + k]; return s / 12; });
+    let S = Array(12).fill(0), N = Array(12).fill(0); tr.forEach((q, i) => { if (q) { S[(i + 2) % 12] += y[i] - q; N[(i + 2) % 12]++; } }); S = S.map((q, i) => q / N[i]); const mS = S.reduce((a, b) => a + b) / 12; S = S.map((q) => q - mS);
+    const rem = tr.map((q, i) => (q ? y[i] - q - S[(i + 2) % 12] : null)), sd = Math.sqrt(rem.reduce((a, q) => a + (q || 0) ** 2, 0) / rem.filter((q) => q !== null).length), YR = [1960, 1970, 1980, 1990, 2000];
+    const show = (k) => {
+      let c, s;
+      if (k === 0) { c = chart({ x: [1958, 2002], y: [310, 380], xl: 'Year', yl: 'CO₂ (parts per million)', xt: YR, yt: [310, 330, 350, 370] }); s = trace(y.map((q, i) => [c.X(T[i]), c.Y(q)]), C.main, 1.8) + trace(tr.map((q, i) => q && [c.X(T[i]), c.Y(q)]).filter(Boolean), C.gold, 3); legend(el, [['Monthly mean', C.main, 'line'], ['Trend: 12-month moving average', C.gold, 'line']]); }
+      if (k === 1) { c = chart({ x: [0, 11], y: [-4, 4], xl: 'Month', yl: 'Difference from the trend (parts per million)', xt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], yt: [-4, -2, 0, 2, 4], fx: (q) => MN[q], fy }); s = seg(c.X(0), c.Y(0), c.X(11), c.Y(0), C.ink, 1.5) + trace(S.map((q, i) => [c.X(i), c.Y(q)]), C.main, 3.5) + S.map((q, i) => dot(c.X(i), c.Y(q), 5.5, C.main)).join(''); legend(el, [['Average difference from the trend', C.main, 'line']]); }
+      if (k === 2) { c = chart({ x: [1958, 2002], y: [-4, 4], xl: 'Year', yl: 'Remainder (parts per million)', xt: YR, yt: [-4, -2, 0, 2, 4], fy }); s = seg(c.X(1958), c.Y(0), c.X(2002), c.Y(0), C.ink, 1.5) + trace(rem.map((q, i) => q !== null && [c.X(T[i]), c.Y(q)]).filter(Boolean), C.red, 1.6); legend(el, [['Data − trend − seasonal pattern', C.red, 'line']]); }
+      $('[data-main]').innerHTML = c.base + s;
+      $('[data-says]').textContent = ['The level rises every year, and a small wave repeats every 12 months. The moving average removes the wave and shows the trend.', `The same pattern repeats each year. The highest month is ${MN[S.indexOf(Math.max(...S))]} (+${Math.max(...S).toFixed(1)}) and the lowest is ${MN[S.indexOf(Math.min(...S))]} (−${Math.abs(Math.min(...S)).toFixed(1)}), because plants in the northern hemisphere take up CO₂ in summer.`, `Trend and season explain almost everything. The remainder has a standard deviation of only ${sd.toFixed(2)} parts per million.`][k];
+      el.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('plain', +b.dataset.i !== k));
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

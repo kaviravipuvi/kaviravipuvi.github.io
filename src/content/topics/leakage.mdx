@@ -1,18 +1,22 @@
 ---
 title: "Data leakage"
-summary: "The forecast was brilliant in testing and useless in real life. What happened?"
-date: 2026-12-23
+summary: "Recognise and prevent information that reaches a model in testing but is not available in real use."
+notes: true
+date: 2026-12-24
 remember:
-  - "Leakage: the model saw something it would not have in real use."
-  - "With time series, train on the past and test on the future."
-  - "If a result looks too good, look for a leak first."
-example: "Hide a random Tuesday and the model copies Monday. Hide next week and it has nothing to copy."
-source: "Leakage is discussed in Kaufman, Rosset and Perlich, Leakage in Data Mining (2012). The price series is simulated."
+  - "Leakage: the model uses information in training or testing that it will not have when it makes real predictions."
+  - "Split the data first. Then fit every preparation step on the training part only."
+  - "Keep rows of the same person together, and never train on the future."
+example: "With 5,000 inputs of pure noise and random labels, choosing the 20 best inputs before cross-validation gives about 95% accuracy. The true value is 50%."
 questions:
-  - q: What is data leakage in time series forecasting?
-    a: The model is trained or tested with information that would not have been available when the forecast was made. Results look excellent in testing and fall apart in real use.
-  - q: Why shouldn't you use a random train/test split on time series?
-    a: Neighbouring points are similar, so a random split puts near-copies of the test points in the training set. Train on the past and test on a later period, ideally several times with a moving cut-off.
+  - q: "What is data leakage?"
+    a: "The model is trained or tested with information that would not be available at the moment of prediction. The test results look excellent, and the model fails in real use."
+  - q: "Why shouldn't you use a random train/test split on time series?"
+    a: "Neighbouring points are similar, so a random split puts near-copies of the test points in the training set. Train on the past and test on a later period, ideally several times with a moving cut-off."
+  - q: "How does a pipeline prevent leakage?"
+    a: "It treats scaling, imputation and input selection as part of the model. In cross-validation, all steps are then fitted again on each training part and never see the test part."
+  - q: "How do you find a leak?"
+    a: "Be suspicious of very good results. Look at the most important inputs and ask when each value becomes known. Then test on data that was collected later."
 tough:
   - kind: Case
     q: "You predict which customers will **cancel next month**. AUC 0.97. The strongest column is `days_since_last_login`, followed by `number_of_support_calls`. The table comes from the warehouse, where each customer has one row with today's values.\n\nIn production the AUC is 0.68. Explain it. How do you build the table properly?"
@@ -23,97 +27,233 @@ tough:
     a: "The columns were computed **today**. Someone who cancelled in March has not logged in since. So for him the value is 200 days, *because* he left. The model learned: \"long gone = has cancelled\". That is the result itself, in disguise. The support calls include the call in which he cancelled.\n\nIn production all customers are still there, and the magic column says little.\n\n**Properly:**\n1. Choose cut-off dates: 31 January, 28 February, ...\n2. For each customer and date compute all inputs **only from events before it**. Use the time when the data *arrived*, not when it happened.\n3. Label: cancelled in the 30 days *after* it. Leave a few days between, if the campaign needs time.\n4. Train on older dates, test on the newest.\n\n**What a strong candidate adds:** a warehouse that overwrites values has lost the past. So store changes with a time stamp from today on. Quick test for leakage: train with one column alone. If a single one reaches an AUC of 0.95, ask who fills it in, and when. And even 0.68 may be worth money: check how many of the top 5% really leave."
 ---
 
-You build a model to forecast a daily **price**. To test it, you hide some days and see how well it fills them in. Which days should you hide?
+## Definition
+
+<Definition>
+
+**Data leakage** means that information from outside the training situation reaches the model: information about the test data, or information that will not exist yet when the model makes a real prediction.
+
+</Definition>
+
+A leak makes a model look better than it is. The test error is then no longer an estimate of the real error. Leakage is one of the most common reasons why a model works in development and fails in practice.
+
+## Three kinds of leakage
+
+| Kind | Example | Prevention |
+|---|---|---|
+| **Target leakage** | An input contains the answer, such as "treated with antibiotics" for predicting an infection | Ask for each input: when is this value known? |
+| **Preparation before the split** | Scaling, filling missing values or choosing inputs with all the data | Put all steps into a pipeline |
+| **Related rows in both parts** | Several scans of one patient, copies of rows, or neighbouring days | Split by patient or by time |
+
+In terms of a formula, we want the expected error on new data, and the test error estimates it only under one condition:
+
+<Key>
+
+$$
+E\left[\text{Error}_{\text{test}}\right] = \text{Error}_{\text{new}}
+$$
+
+This holds only if the test data is independent of the fitted model.
+
+Every step that learns something from the data belongs to "the fitted model": scaling, filling gaps, choosing inputs and tuning.
+
+</Key>
+
+## Leakage in time
+
+The figure shows a simulated price over 120 days. The forecast for a test day is the price of the nearest training day. Compare the two ways to choose the test days.
 
 <Leakage />
 
-## Try this
+With random test days, almost every test day has a neighbour in the training data. In real use, tomorrow has no such neighbour. For time series, always train on the past and test on a later period.
 
-1. **Test on random days.** The error is tiny.
-2. **Test on the last days.** The same model is suddenly far worse.
-3. Only one of these is like real life.
+## Leakage through input selection
 
-## What is going on
+This mistake is harder to see. Suppose you have 50 people and thousands of inputs. You keep the 20 inputs with the strongest relationship to the label, and then use [cross-validation](/topics/cross-validation/) on the smaller table. It looks careful, but the choice has already used the labels of the test people.
 
-Hide a random Tuesday and the model has already seen Monday and Wednesday. It only needs to copy them. But when you forecast tomorrow, **the day after tomorrow has not happened yet**.
+In the figure, all inputs are random noise. No model can be better than guessing.
 
-Information from the future slipped into training. That is leakage. For every input, ask: *at the moment I press run, would I have this number?*
+<NoiseSelection />
 
-<Maths>
+With many inputs, some fit the labels by pure luck, for all 50 people. The test people are among them, so the test confirms the luck.
 
-**Three common leaks**
+## Assumptions
 
-| Leak | Fix |
-|---|---|
-| Random split of a time series | Train on the past, test on the future |
-| Scaling with the mean of all the data | Compute the mean on training data only |
-| Training on measured weather | Train on the weather *forecast* you would have had |
+To trust a test result, check that:
 
-**Rolling test:** train up to day 60 and test on 61 to 70. Then train up to 70 and test on 71 to 80, and so on. Average the errors.
+- **the split was made first**, before any step that learns from the data.
+- **the test rows are as independent of the training rows** as real future cases will be.
+- **every input is known at the moment of prediction**, with the value it had at that time. Databases are often corrected later.
+- **the test data was used once.** Repeated use is a slow leak.
 
-</Maths>
+## Solved example: find the leaks
 
-<Below>
+<Source>
 
-<Insight>
+The procedure in this example is a well-known mistake, discussed in T. Hastie, R. Tibshirani and J. Friedman, *The Elements of Statistical Learning*, section 7.10. The case itself is invented.
 
-If the result is too good to be true, it is. Leakage means: during training the model saw something it **will not have when it matters**. It is the most common reason why a brilliant model fails on its first day, and no metric will warn you.
+</Source>
 
-</Insight>
+**Problem.** A hospital wants to predict at admission whether a patient will develop pneumonia. The table has 8,000 rows from 3,000 patients, with one row per visit. The team fills missing values with the column means, standardises the inputs, splits the rows at random into 80% and 20%, and trains a model. An important input is "number of chest X-rays during the stay". The accuracy is 97%. Find the leaks.
 
-<Tools>
+<Solve>
 
-## The tools you need
+<Do title="Ask when each input is known">
 
-**Where it hides**
+The number of X-rays during the stay is known only at the end. Doctors order X-rays **because** they suspect pneumonia. This is target leakage. Remove the input.
 
-- **Time:** averages that include the future, a random split of a series.
-- **Preparation:** scaling, filling gaps or choosing columns before the split.
-- **Groups:** the same patient, machine or photo series on both sides.
-- **Consequences as inputs:** "medicine given" to predict the illness.
-- **Duplicates** between training and test.
+</Do>
 
-**One question for every column:** at the moment of the prediction, would I have this value, *in this version*?
+<Do title="Look for related rows">
 
-</Tools>
+The 8,000 rows come from 3,000 patients. A random split puts visits of the same patient in both parts. Split by patient instead.
 
-<Terms>
+</Do>
 
-<Note term="Target encoding">Replacing a category by its average result. Leaks if done carelessly.</Note>
-<Note term="Point-in-time">The data as they were known at that moment.</Note>
+<Do title="Check the order of the steps">
 
-</Terms>
+The means and the standard deviations were calculated with the test rows. This effect is usually small, but it is easy to avoid: fit these steps on the training part only.
 
-</Below>
+</Do>
 
-<Recipe steps={["For each column ask: is this known at the moment of the prediction?", "Split first, then compute averages, scaling and features on the training part only", "?Does time matter? | Yes: train on the past, test on the future", "?Several rows per person or machine? | Yes: keep each one entirely on one side", "?Is the score too good to be true? | Yes: look at the strongest feature first"]}>
+<Do title="Check the time">
+
+The model will be used on future patients. Train on earlier years and test on the last year. This also shows whether the model survives changes in the hospital.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Wrong: choose first, then cross-validate">
+
+The selection sees all labels, including those of the test rows.
+
+```python
+best = SelectKBest(f_classif, k=20).fit(X, y)
+wrong = cross_val_score(LogisticRegression(), best.transform(X), y, cv=folds)
+```
+
+</Line>
+
+<Line title="Right: make the choice part of the model">
+
+The pipeline repeats the selection inside each training part.
+
+```python
+model = make_pipeline(SelectKBest(f_classif, k=20), LogisticRegression())
+right = cross_val_score(model, X, y, cv=folds)
+```
+
+</Line>
+
+<Line title="Related rows: split by group">
+
+All rows of a patient go into the same fold.
+
+```python
+groups = cross_val_score(knn, Z, label, cv=GroupKFold(5), groups=patient).mean()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.model_selection import cross_val_score, KFold, TimeSeriesSplit
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GroupKFold, KFold, cross_val_score
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
 
+# 50 people, 5,000 inputs of pure noise, and random labels: nothing can be learned
 rng = np.random.default_rng(0)
-days = np.arange(600)[:, None]
-load = 50 + np.cumsum(rng.normal(0, 1, 600))                  # drifts slowly, like many real series
-model = KNeighborsRegressor(2)
-score = lambda cv: -cross_val_score(model, days, load, cv=cv, scoring="neg_mean_absolute_error").mean()
-print(f"random split: error {score(KFold(5, shuffle=True, random_state=0)):.1f}")
-print(f"past to future: error {score(TimeSeriesSplit(5)):.1f}")
+X = rng.normal(size=(50, 5000))
+y = np.repeat([0, 1], 25)
+folds = KFold(5, shuffle=True, random_state=0)
 
-X, y = rng.normal(size=(100, 5000)), rng.integers(0, 2, 100)   # pure noise
-from sklearn.linear_model import LogisticRegression; from sklearn.pipeline import make_pipeline
-from sklearn.feature_selection import SelectKBest
-best = SelectKBest(k=20).fit_transform(X, y)
-print(f"noise, columns chosen before the split: {cross_val_score(LogisticRegression(), best, y).mean():.0%} right")
-print(f"noise, chosen inside each fold: {cross_val_score(make_pipeline(SelectKBest(k=20), LogisticRegression()), X, y).mean():.0%} right")
+# Wrong: choose the 20 best inputs with all the data, then cross-validate
+best = SelectKBest(f_classif, k=20).fit(X, y)
+wrong = cross_val_score(LogisticRegression(), best.transform(X), y, cv=folds)
+print(f"wrong: accuracy {wrong.mean():.2f}")
+
+# Right: the choice is part of the model and is repeated inside each training part
+model = make_pipeline(SelectKBest(f_classif, k=20), LogisticRegression())
+right = cross_val_score(model, X, y, cv=folds)
+print(f"right: accuracy {right.mean():.2f}")
+
+# Repeat with 20 new datasets, so that luck averages out
+a, b = [], []
+for seed in range(20):
+    X = np.random.default_rng(seed).normal(size=(50, 5000))
+    best = SelectKBest(f_classif, k=20).fit(X, y)
+    a.append(cross_val_score(LogisticRegression(), best.transform(X), y, cv=folds).mean())
+    b.append(cross_val_score(model, X, y, cv=folds).mean())
+print(f"average of 20 datasets: wrong {np.mean(a):.2f}, right {np.mean(b):.2f}")
+
+# Several rows per patient: 40 patients, 10 rows each, random diagnosis per patient
+patient = np.repeat(np.arange(40), 10)
+label = rng.permutation(np.repeat([0, 1], 20))[patient]
+Z = rng.normal(size=(40, 5))[patient] + rng.normal(0, 0.3, size=(400, 5))
+knn = KNeighborsClassifier(5)
+rows = cross_val_score(knn, Z, label, cv=KFold(5, shuffle=True, random_state=0)).mean()
+groups = cross_val_score(knn, Z, label, cv=GroupKFold(5), groups=patient).mean()
+print(f"patients: rows split at random {rows:.2f}, split by patient {groups:.2f}")
 ```
 
 ```text
-random split: error 0.7
-past to future: error 3.8
-noise, columns chosen before the split: 93% right
-noise, chosen inside each fold: 47% right
+wrong: accuracy 0.94
+right: accuracy 0.46
+average of 20 datasets: wrong 0.96, right 0.49
+patients: rows split at random 0.96, split by patient 0.42
 ```
 
-</Recipe>
+In both parts of the program, the labels are random, so an honest accuracy is close to 50%. It varies, because the datasets are small.
+
+## Common mistakes
+
+- **Scaling or filling gaps before the split.** Use a pipeline, which does the right thing automatically.
+- **Oversampling a rare class before the split.** Copies of the same row then appear in both parts.
+- **Keeping an identifier as an input.** A patient number can reveal the hospital or the date, and with it the answer.
+- **Celebrating a result that is too good.** Look for a leak first. An accuracy of 99% on a hard problem is a warning.
+
+## Practice problems
+
+<details class="check">
+<summary>1. You predict whether a customer will cancel a contract. One input is "date of last invoice". Why can this be a leak?</summary>
+
+For customers who cancelled, the last invoice was sent before the cancellation, and for all others it is recent. The input contains the answer. Use only information from before the date of the prediction.
+
+</details>
+
+<details class="check">
+<summary>2. You standardise all the data and then split it. The data has 1 million rows. How serious is the leak?</summary>
+
+Almost harmless, because the means and standard deviations hardly depend on the test rows. But with small data or with steps that use the label, the same mistake is serious. It is better to always fit on the training part.
+
+</details>
+
+<details class="check">
+<summary>3. You have 20 images from each of 100 patients and want to detect a disease. How do you split?</summary>
+
+By patient: for example, all images of 80 patients for training and all images of the other 20 for testing. Otherwise the model can recognise the patient instead of the disease.
+
+</details>
+
+<details class="check">
+<summary>4. You forecast sales for next week with last week's weather and next week's weather. Is there a leak?</summary>
+
+Last week's weather is fine. Next week's measured weather is not known yet. Use the weather **forecast** that was available at that time, also in the training data.
+
+</details>
+
+## Further reading
+
+- **Kaufman, Rosset, Perlich and Stitelman**, "Leakage in Data Mining: Formulation, Detection, and Avoidance", 2012.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, section 7.10: the wrong and the right way to do cross-validation.

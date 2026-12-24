@@ -1,0 +1,24 @@
+---
+// Two identical versions, tested again after every day. Stopping at the first p < 0.05 gives many false alarms.
+import Fig from '../Fig.astro';
+---
+<Fig name="peeking" title="100 tests of two identical versions, checked every day" alt="The z-value of many tests over 20 days, with the limits at plus and minus 1.96">
+  <Fragment slot="controls"><button class="btn" type="button" data-go>Run 100 new tests</button></Fragment>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, seg, dot, C } from '../../lib/fig.js';
+  import { randn, minus } from '../../lib/dist.js';
+  figure('peeking', (el, $) => {
+    const c = chart({ x: [1, 20], y: [-4, 4], xl: 'Day', yl: 'z-value so far', xt: [1, 5, 10, 15, 20], yt: [-4, -2, 0, 2, 4], fy: minus });
+    legend(el, [['Never significant', C.grey, 'line'], ['Significant on at least one day', C.red, 'line'], ['Limits ±1.96', C.ink, 'dash']]);
+    let runs = 0, any = 0, end = 0;
+    const go = () => {
+      let a = '', b = '', A = 0, E = 0;
+      for (let k = 0; k < 100; k++) { let s = 0, hit = 0; const p = []; for (let d = 1; d <= 20; d++) { s += randn(); const z = s / Math.sqrt(d); if (!hit && Math.abs(z) > 1.96) hit = d; p.push([c.X(d), c.Y(Math.max(-4, Math.min(4, z)))]); if (d === 20) E += +(Math.abs(z) > 1.96); } A += +!!hit; if (hit) b += trace(p, C.red, 1.6, 'opacity=".55"') + dot(p[hit - 1][0], p[hit - 1][1], 4, C.red); else a += trace(p, C.grey, 1.2, 'opacity=".55"'); }
+      runs += 100; any += A; end += E;
+      $('[data-main]').innerHTML = c.base + a + b + [-1.96, 1.96].map((z) => seg(c.X(1), c.Y(z), c.X(20), c.Y(z), C.ink, 2.5, 'stroke-dasharray="7 5"')).join('');
+      $('[data-says]').textContent = `There is no real difference. ${A} of the 100 tests crossed the limit on at least one day, but only ${E} are significant on day 20.` + (runs > 100 ? ` Over ${runs} tests: ${((any / runs) * 100).toFixed(0)}% with daily checks, ${((end / runs) * 100).toFixed(0)}% with one check at the end.` : '');
+    };
+    $('[data-go]').addEventListener('click', go); go();
+  });
+</script>

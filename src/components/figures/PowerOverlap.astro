@@ -1,0 +1,30 @@
+---
+// Type I error, type II error and power as areas under two curves, and the power against the sample size.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="poweroverlap" title="Two kinds of error, and the power" alt="The distribution of the sample mean under both hypotheses, with the areas alpha, beta and power">
+  <Fragment slot="controls">
+    <Slide k="d" label="True difference δ" min={0.2} max={2} step={0.1} value={1} dp={1} />
+    <Slide k="n" label="Sample size n" min={5} max={100} value={25} />
+    <label>α <select data-k="a"><option value="0.10">0.10</option><option value="0.05" selected>0.05</option><option value="0.01">0.01</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, plot, label, C } from '../../lib/fig.js';
+  import { normPdf, normCdf, zOf, area } from '../../lib/dist.js';
+  figure('poweroverlap', (el, $) => {
+    legend(el, [['Power', C.main, 'box'], ['β: miss a real effect', C.gold, 'box'], ['α: false alarm', C.red, 'box'], ['H₀ true', C.ink, 'line'], ['H₀ false', C.main, 'line']]);
+    const [v] = controls(el, () => draw()), sigma = 2;
+    function draw() {
+      const se = sigma / Math.sqrt(v.n), k = zOf(1 - +v.a / 2) * se, f0 = (x) => normPdf(x, 0, se), f1 = (x) => normPdf(x, v.d, se), A = -2.2, B = 4, top = normPdf(0, 0, se) * 1.28;
+      const c = chart({ x: [A, B], y: [0, top], xl: 'Difference between the sample mean and the value in H₀', yl: 'Density', xt: [-2, -1, 0, 1, 2, 3, 4], fx: (q) => String(q).replace('-', '−'), l: 20 }), K = Math.min(k, B);
+      const beta = normCdf((k - v.d) / se) - normCdf((-k - v.d) / se);
+      $('[data-main]').innerHTML = c.base + area(c, f1, Math.max(A, -K), K, C.gold, 0.45) + area(c, f1, K, B, C.main, 0.45) + area(c, f0, A, Math.max(A, -K), C.red, 0.8) + area(c, f0, K, B, C.red, 0.8) + plot(c, f0, A, B, C.ink, 3, '', 300) + plot(c, f1, A, B, C.main, 3, '', 300)
+        + [-k, k].filter((x) => x > A && x < B).map((x) => seg(c.X(x), c.Y(0), c.X(x), c.Y(top * 0.9), C.red, 2, 'stroke-dasharray="6 5"')).join('') + label(c.X(Math.min(k, 3)) + 4, c.Y(top * 0.93), 'reject H₀ →', C.red, 14, 'style="text-anchor:start"') + label(c.X(0), c.Y(f0(0)) - 8, 'H₀', C.ink, 16, 'font-weight="600"') + (v.d > se ? label(c.X(v.d), c.Y(f1(v.d)) - 8, 'H₁', C.main, 16, 'font-weight="600"') : '');
+      const n90 = Math.ceil(((zOf(1 - +v.a / 2) + zOf(0.9)) ** 2 * sigma ** 2) / v.d ** 2);
+      $('[data-says]').textContent = `With σ = 2, α = ${v.a} and n = ${v.n}: β = ${beta.toFixed(3)} and the power is ${(1 - beta).toFixed(3)}. For a power of 0.90, you need n = ${n90.toLocaleString('en-US')}.`;
+    }
+    draw();
+  });
+</script>

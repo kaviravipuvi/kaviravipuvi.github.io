@@ -1,0 +1,33 @@
+---
+// Random functions drawn from a Gaussian process prior, for different kernels.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="kernelsamples" title="The kernel decides what kind of curve you expect" alt="Four random curves drawn from a Gaussian process">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">RBF</button>
+    <button class="btn plain" type="button" data-i="1">Matérn 1/2</button>
+    <button class="btn plain" type="button" data-i="2">Periodic</button>
+    <Slide k="l" label="Length scale ℓ" min={0.3} max={4} step={0.1} value={1.5} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, SET, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  import { minus } from '../../lib/dist.js';
+  figure('kernelsamples', (el, $) => {
+    const c = chart({ x: [0, 10], y: [-4, 4], xl: 'x', yl: 'f(x)', xt: [0, 2, 4, 6, 8, 10], yt: [-4, -2, 0, 2, 4], fy: minus }), G = Array.from({ length: 101 }, (_, i) => i / 10), r = rng(4), Z = Array.from({ length: 4 }, () => G.map(() => gauss(r))); let i = 0;
+    legend(el, [['Four random curves from the same kernel', C.main, 'line']]);
+    const K = [(d, l) => Math.exp(-(d * d) / (2 * l * l)), (d, l) => Math.exp(-Math.abs(d) / l), (d, l) => Math.exp((-2 * Math.sin((Math.PI * d) / 4) ** 2) / (l * l))], S = ['The RBF kernel gives very smooth curves.', 'The Matérn 1/2 kernel gives rough curves, like a price or a random walk that returns to its mean.', 'The periodic kernel gives curves that repeat, here every 4 units.'];
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const n = 101, L = G.map(() => new Float64Array(n));
+      for (let a = 0; a < n; a++) for (let b = 0; b <= a; b++) { let s = K[i](G[a] - G[b], v.l) + (a === b ? 1e-6 : 0); for (let q = 0; q < b; q++) s -= L[a][q] * L[b][q]; L[a][b] = a === b ? Math.sqrt(Math.max(1e-7, s)) : s / L[b][b]; }
+      $('[data-main]').innerHTML = c.base + Z.map((z, k) => trace(G.map((x, a) => { let s = 0; for (let q = 0; q <= a; q++) s += L[a][q] * z[q]; return [c.X(x), c.Y(Math.max(-4, Math.min(4, s)))]; }), SET[k], 3)).join('');
+      $('[data-says]').textContent = `${S[i]} ${v.l < 1 ? 'With a short length scale, the curves change quickly.' : v.l > 2.5 ? 'With a long length scale, the curves change slowly.' : ''}`;
+      el.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('plain', +b.dataset.i !== i));
+    }
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { i = +b.dataset.i; draw(); }));
+    draw();
+  });
+</script>

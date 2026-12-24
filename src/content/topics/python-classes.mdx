@@ -1,0 +1,278 @@
+---
+title: "Classes and objects"
+summary: "Keep data and the functions that work on it together in one place."
+notes: true
+date: 2026-12-24
+remember:
+  - "A class is a plan. An object is one thing built from that plan, with its own data."
+  - "`__init__` sets up a new object. `self` is the object on which the method is called."
+  - "Inheritance: a new class takes over everything from an existing one, and adds or changes a few things."
+example: "Every scikit-learn model is an object: `model.fit(X, y)` stores what it learned in the object, and `model.predict(X)` uses it."
+questions:
+  - q: "What is self?"
+    a: "The object on which the method was called. In a.add(5), Python passes a as the first argument, and the method knows it as self."
+  - q: "What is the difference between a class and an object?"
+    a: "The class describes which data and methods its objects have. An object, or instance, is a concrete example with its own values."
+  - q: "What is inheritance, and when do you prefer composition?"
+    a: "Inheritance means that a class takes over the methods of another class: an AlarmStats is a RunningStats. If the relationship is \"has a\" instead of \"is a\", store the other object as an attribute. That is composition."
+  - q: "What does a leading underscore in a name mean?"
+    a: "It is a convention: the attribute is internal and may change. Python does not prevent access to it."
+---
+
+## Definition
+
+<Definition>
+
+A **class** defines a new type: which data its objects hold (**attributes**) and what they can do (**methods**). An **object** is one instance of a class.
+
+</Definition>
+
+You have used objects all the time. A list is an object of the class `list`, and `append` is one of its methods. With your own classes, you can create types that fit your problem, such as a patient, a sensor or a model.
+
+## The parts of a class
+
+<Key>
+
+```py
+class RunningStats:
+    def __init__(self, name):
+        self.name = name
+        self.n = 0
+
+    def add(self, x):
+        self.n += 1
+```
+
+| Part | Meaning |
+|---|---|
+| `class RunningStats` | Defines the class. By convention, names start with a capital letter |
+| `__init__` | The constructor. Runs when you create an object |
+| `self` | The object itself. Always the first parameter of a method |
+| `self.n` | An attribute: data that belongs to this object |
+| `add` | A method: a function that belongs to the class |
+
+</Key>
+
+`a = RunningStats("force")` creates an object, and `a.add(12)` calls the method with `self = a`.
+
+In the figure, both objects come from the same class. Call a method, and see that only one of them changes.
+
+<ObjectCards />
+
+## Inheritance
+
+A class can be based on another one. It takes over all attributes and methods, and you write only what is new or different:
+
+- `class AlarmStats(RunningStats):` says that every `AlarmStats` is also a `RunningStats`.
+- `super().add(x)` calls the version of the method in the parent class.
+
+Use inheritance for an **"is a"** relationship: a dog is an animal. For a **"has a"** relationship, such as a car that has an engine, store one object as an attribute of the other. This is called **composition**.
+
+## Special methods
+
+Methods with two underscores on each side are called by Python itself:
+
+| Method | Called by |
+|---|---|
+| `__init__(self, ...)` | `RunningStats("force")` |
+| `__repr__(self)` | `print(obj)` |
+| `__len__(self)` | `len(obj)` |
+| `__add__(self, other)` | `obj + other` |
+| `__iter__(self)` | `for x in obj:` |
+
+## Good to know
+
+- **A name with a leading underscore, such as `_sum_squares`, is internal.** Python does not block access, but other code should not rely on it.
+- **`@property`** turns a method into a value you can read without brackets: `force.variance`.
+- **You often do not need a class.** If it has only one method besides `__init__`, a function is usually simpler.
+
+## Solved example: statistics of a data stream
+
+**Problem.** A sensor sends one value per second for months. Calculate the mean and the variance without storing all the values.
+
+<Solve>
+
+<Do title="Decide what the object must remember">
+
+The number of values $n$, the mean so far, and the sum of squared deviations $S$. These become attributes.
+
+</Do>
+
+<Do title="Find the update rules">
+
+For a new value $x$, Welford's method gives
+
+$$
+\bar{x}_{\text{new}} = \bar{x}_{\text{old}} + \frac{x - \bar{x}_{\text{old}}}{n}
+$$
+
+$$
+S_{\text{new}} = S_{\text{old}} + (x - \bar{x}_{\text{old}})(x - \bar{x}_{\text{new}})
+$$
+
+</Do>
+
+<Do title="Check by hand">
+
+Values 12 and 14: after 12, the mean is 12 and $S = 0$. After 14, the mean is $12 + 2/2 = 13$ and $S = (14 - 12)(14 - 13) = 2$. The variance is $S/(n-1) = 2$, which is correct.
+
+</Do>
+
+<Do title="Extend it">
+
+`AlarmStats` also counts the values above a limit. It inherits everything else.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Set up the object">
+
+```python
+self.n = 0
+self.mean = 0.0
+self._sum_squares = 0.0
+```
+
+</Line>
+
+<Line title="Update the mean">
+
+$$
+\bar{x} \leftarrow \bar{x} + \frac{x - \bar{x}}{n}
+$$
+
+```python
+self.n += 1
+old = self.mean
+self.mean += (x - old) / self.n
+```
+
+</Line>
+
+<Line title="Update the sum of squares">
+
+$$
+S \leftarrow S + (x - \bar{x}_{\text{old}})(x - \bar{x}_{\text{new}})
+$$
+
+```python
+self._sum_squares += (x - old) * (x - self.mean)
+```
+
+</Line>
+
+<Line title="Extend the method in the new class">
+
+```python
+super().add(x)
+if x > self.limit:
+    self.alarms += 1
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+class RunningStats:
+    """Mean and variance of a stream of numbers, without storing them."""
+
+    def __init__(self, name):
+        self.name = name
+        self.n = 0
+        self.mean = 0.0
+        self._sum_squares = 0.0
+
+    def add(self, x):
+        self.n += 1
+        old = self.mean
+        self.mean += (x - old) / self.n
+        self._sum_squares += (x - old) * (x - self.mean)
+
+    @property
+    def variance(self):
+        return self._sum_squares / (self.n - 1)
+
+    def __repr__(self):
+        return f"{self.name}: n={self.n}, mean={self.mean:.2f}"
+
+
+class AlarmStats(RunningStats):
+    """The same, and it also counts values above a limit."""
+
+    def __init__(self, name, limit):
+        super().__init__(name)
+        self.limit = limit
+        self.alarms = 0
+
+    def add(self, x):
+        super().add(x)
+        if x > self.limit:
+            self.alarms += 1
+
+
+force = RunningStats("force")
+for x in [12.6, 12.9, 13.4, 12.3, 13.6, 13.5, 12.6, 13.1]:
+    force.add(x)
+print(force)
+print(f"variance {force.variance:.4f}")
+
+pulse = AlarmStats("pulse", limit=100)
+for x in [72, 88, 104, 95, 110]:
+    pulse.add(x)
+print(pulse, "| alarms:", pulse.alarms)
+print(isinstance(pulse, RunningStats), isinstance(force, AlarmStats))
+```
+
+```text
+force: n=8, mean=13.00
+variance 0.2286
+pulse: n=5, mean=93.80 | alarms: 2
+True False
+```
+
+The mean and the variance are the same as in the lesson on [mean and variance](/topics/describing-data/), where all eight values were stored.
+
+## Common mistakes
+
+- **Forgetting `self`.** `n += 1` inside a method refers to a local variable. Write `self.n += 1`.
+- **Forgetting to call `super().__init__()`.** The attributes of the parent class are then missing.
+- **Defining a list as a class attribute.** `class A: items = []` creates one list that all objects share. Create it in `__init__`.
+- **Building deep family trees.** Many levels of inheritance are hard to follow. Prefer composition.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In p = Patient("Asha", 34), which method runs, and what is self?</summary>
+
+`__init__` runs, and `self` is the new object, which then gets the name `p`.
+
+</details>
+
+<details class="check">
+<summary>2. Write a class Circle with a radius and a method for the area.</summary>
+
+`class Circle:` with `def __init__(self, r): self.r = r` and `def area(self): return 3.14159 * self.r ** 2`. Then `Circle(2).area()` gives 12.566.
+
+</details>
+
+<details class="check">
+<summary>3. A hospital has patients, and a surgeon is a doctor. Which is inheritance and which is composition?</summary>
+
+"A surgeon is a doctor" is inheritance: `class Surgeon(Doctor)`. "A hospital has patients" is composition: the hospital object stores a list of patient objects.
+
+</details>
+
+## Further reading
+
+- **The Python Tutorial** at docs.python.org, chapter "Classes".
+- **Luciano Ramalho**, *Fluent Python*, on special methods and object-oriented programming in Python.
+
+Next lesson: [Files, errors and modules](/topics/python-files/).

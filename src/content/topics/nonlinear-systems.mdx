@@ -1,0 +1,285 @@
+---
+title: "Systems of nonlinear equations"
+summary: "Newton's method for several unknowns: replace the curves by straight lines, solve, and repeat."
+notes: true
+date: 2026-12-24
+remember:
+  - "Write the system as $\\mathbf{F}(\\mathbf{x}) = \\mathbf{0}$. The Jacobian $J$ holds all partial derivatives."
+  - "In each step, solve $J\\,\\Delta\\mathbf{x} = -\\mathbf{F}$ and set $\\mathbf{x} \\leftarrow \\mathbf{x} + \\Delta\\mathbf{x}$."
+  - "The start decides which solution you find, and whether you find one."
+example: "For x² + y² = 5 and xy = 2, Newton's method from (3, 1) reaches (2, 1) to eight decimals in five steps."
+questions:
+  - q: "What is the Jacobian matrix?"
+    a: "The matrix of all first partial derivatives of a vector function. Row i belongs to equation i, and column j to unknown j. It is the best linear model of the function near a point."
+  - q: "Why do we solve a linear system instead of inverting the Jacobian?"
+    a: "Solving J Δx = −F needs about a third of the work and is more accurate. The inverse itself is never needed."
+  - q: "What can you do when Newton's method diverges?"
+    a: "Use a better start, take only a part of the step (damping or line search), use a trust-region method, or solve a series of easier problems that lead to the real one (continuation)."
+  - q: "What is a quasi-Newton method?"
+    a: "A method that does not calculate the Jacobian in every step but improves an approximation of it from the latest changes. Broyden's method is the classic example for equations, and BFGS for optimisation."
+---
+
+## Definition
+
+<Definition>
+
+A **system of nonlinear equations** has several equations and several unknowns, and at least one equation is not linear. A solution must satisfy all equations at the same time.
+
+</Definition>
+
+We collect the equations in one vector function:
+
+$$
+\mathbf{F}(\mathbf{x}) = \begin{pmatrix} f_1(x_1, \dots, x_n) \\ \vdots \\ f_n(x_1, \dots, x_n) \end{pmatrix} = \mathbf{0}
+$$
+
+Such systems appear in chemical equilibrium, in circuits with diodes, and inside implicit solvers for [differential equations](/topics/numerical-solvers/). There is no general method like elimination. A system may have no solution, one, or many.
+
+## Newton's method
+
+For one unknown, [Newton's method](/topics/root-finding/) replaces the curve by its tangent. For several unknowns, the slope becomes a matrix:
+
+<Key>
+
+$$
+J(\mathbf{x}) = \begin{pmatrix} \frac{\partial f_1}{\partial x_1} & \cdots & \frac{\partial f_1}{\partial x_n} \\ \vdots & \ddots & \vdots \\ \frac{\partial f_n}{\partial x_1} & \cdots & \frac{\partial f_n}{\partial x_n} \end{pmatrix}
+$$
+
+$$
+J(\mathbf{x}_k)\,\Delta\mathbf{x} = -\mathbf{F}(\mathbf{x}_k), \qquad \mathbf{x}_{k+1} = \mathbf{x}_k + \Delta\mathbf{x}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{x}_k$ | The guess after $k$ steps |
+| $J$ | The **Jacobian matrix** |
+| $\Delta\mathbf{x}$ | The step to the next guess |
+
+</Key>
+
+### Where it comes from
+
+Near the guess, the first-order Taylor expansion is
+
+$$
+\mathbf{F}(\mathbf{x}_k + \Delta\mathbf{x}) \approx \mathbf{F}(\mathbf{x}_k) + J(\mathbf{x}_k)\,\Delta\mathbf{x}
+$$
+
+We want the left side to be zero. This gives a linear system for $\Delta\mathbf{x}$, which [Gaussian elimination](/topics/gaussian-elimination/) solves.
+
+In the figure, each equation is a curve. At the present guess, each curve is replaced by a dashed straight line. The next guess is the point where the two lines meet.
+
+<NewtonPlane />
+
+Try the three starting points. They lead to different solutions.
+
+## Assumptions
+
+- **As many equations as unknowns.** With more equations, use least squares, for example the Gauss-Newton method.
+- **The partial derivatives exist and are continuous** near the solution.
+- **The Jacobian has an inverse at the solution.** Otherwise the convergence is slow or fails.
+- **The start is close enough.** Then the convergence is quadratic, as with one unknown.
+
+## Solved example: a circle and a hyperbola
+
+**Problem.** Solve $x^2 + y^2 = 5$ and $xy = 2$. Start at $(3, 1)$.
+
+<Solve>
+
+<Do title="Write F and J">
+
+$$
+\mathbf{F} = \begin{pmatrix} x^2 + y^2 - 5 \\ xy - 2 \end{pmatrix}, \quad J = \begin{pmatrix} 2x & 2y \\ y & x \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Insert the start (3, 1)">
+
+$$
+\mathbf{F} = \begin{pmatrix} 5 \\ 1 \end{pmatrix}, \quad J = \begin{pmatrix} 6 & 2 \\ 1 & 3 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Solve the linear system">
+
+$$
+\begin{pmatrix} 6 & 2 \\ 1 & 3 \end{pmatrix}\begin{pmatrix} \Delta x \\ \Delta y \end{pmatrix} = \begin{pmatrix} -5 \\ -1 \end{pmatrix}
+$$
+
+The determinant is 16, and the solution is $\Delta x = -13/16 = -0.8125$ and $\Delta y = -1/16 = -0.0625$.
+
+</Do>
+
+<Do title="Update and repeat">
+
+| Step | $x$ | $y$ |
+|---|---|---|
+| 0 | 3 | 1 |
+| 1 | 2.18750 | 0.93750 |
+| 2 | 2.01375 | 0.98875 |
+| 3 | 2.00015 | 0.99985 |
+| 4 | 2.00000 | 1.00000 |
+
+The solution is $(2, 1)$. Check: $4 + 1 = 5$ and $2 \times 1 = 2$.
+
+</Do>
+
+</Solve>
+
+The system has four solutions: $(2, 1)$, $(1, 2)$, $(-2, -1)$ and $(-1, -2)$. Newton's method finds one of them, depending on the start.
+
+## Without derivatives
+
+If the derivatives are difficult to calculate, estimate each column of $J$ with a finite difference:
+
+$$
+\frac{\partial \mathbf{F}}{\partial x_j} \approx \frac{\mathbf{F}(\mathbf{x} + h\,\mathbf{e}_j) - \mathbf{F}(\mathbf{x})}{h}
+$$
+
+This costs $n$ extra evaluations of $\mathbf{F}$ per step. Good values for $h$ are near $10^{-7}$ for variables of size 1, for the reasons given in the lesson on [errors](/topics/numerical-errors/).
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Define the equations and the Jacobian">
+
+```python
+return np.array([x ** 2 + y ** 2 - 5, x * y - 2])
+return np.array([[2 * x, 2 * y], [y, x]])
+```
+
+</Line>
+
+<Line title="Solve for the step">
+
+$$
+J\,\Delta\mathbf{x} = -\mathbf{F}
+$$
+
+```python
+step = np.linalg.solve(J(v), -F(v))
+v = v + step
+```
+
+</Line>
+
+<Line title="Stop when the step is small">
+
+$$
+\lVert \Delta\mathbf{x} \rVert < \text{tolerance}
+$$
+
+```python
+if np.linalg.norm(step) < tol:
+    break
+```
+
+</Line>
+
+<Line title="A Jacobian by finite differences">
+
+Move one unknown at a time. Each move gives one column.
+
+```python
+columns = [(F(v + h * e) - F(v)) / h for e in np.eye(len(v))]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy.optimize import fsolve
+
+def F(v):
+    x, y = v
+    return np.array([x ** 2 + y ** 2 - 5, x * y - 2])
+
+def J(v):
+    x, y = v
+    return np.array([[2 * x, 2 * y], [y, x]])
+
+def newton(F, J, v, tol=1e-10, most=50, show=False):
+    v = np.array(v, dtype=float)
+    for k in range(1, most + 1):
+        step = np.linalg.solve(J(v), -F(v))
+        v = v + step
+        if show:
+            print(f"  step {k}: x = {v[0]:.8f}, y = {v[1]:.8f}")
+        if np.linalg.norm(step) < tol:
+            break
+    return v, k
+
+v, k = newton(F, J, [3, 1], show=True)
+print("start (3, 1):", v.round(6), "after", k, "steps")
+for start in ([0, 1], [-3, -1]):
+    print(f"start {tuple(start)}:", newton(F, J, start)[0].round(6))
+print("SciPy:", fsolve(F, [3, 1]).round(6))
+
+# Without the formulas for the derivatives: a finite-difference Jacobian
+def numerical_jacobian(F, v, h=1e-7):
+    v = np.array(v, dtype=float)
+    columns = [(F(v + h * e) - F(v)) / h for e in np.eye(len(v))]
+    return np.column_stack(columns)
+
+print("numerical Jacobian at (3, 1):", numerical_jacobian(F, [3, 1]).round(4).tolist())
+```
+
+```text
+  step 1: x = 2.18750000, y = 0.93750000
+  step 2: x = 2.01375000, y = 0.98875000
+  step 3: x = 2.00015296, y = 0.99984808
+  step 4: x = 2.00000002, y = 0.99999998
+  step 5: x = 2.00000000, y = 1.00000000
+  step 6: x = 2.00000000, y = 1.00000000
+start (3, 1): [2. 1.] after 6 steps
+start (0, 1): [1. 2.]
+start (-3, -1): [-2. -1.]
+SciPy: [2. 1.]
+numerical Jacobian at (3, 1): [[6.0, 2.0], [1.0, 3.0]]
+```
+
+## Common mistakes
+
+- **Mixing up rows and columns of the Jacobian.** Each row belongs to one equation, and each column to one unknown.
+- **Forgetting the minus sign** in $J\,\Delta\mathbf{x} = -\mathbf{F}$.
+- **Accepting the result without a check.** Insert the solution into the original equations.
+- **Starting where $J$ is singular.** Here, any start with $x = y$ fails, because the determinant $2x^2 - 2y^2$ is zero.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Find the Jacobian of f₁ = x²y − 1 and f₂ = x + sin(y).</summary>
+
+$$
+J = \begin{pmatrix} 2xy & x^2 \\ 1 & \cos y \end{pmatrix}
+$$
+
+</details>
+
+<details class="check">
+<summary>2. Make one Newton step for x² + y = 3 and x − y = −1 from (1, 1).</summary>
+
+$\mathbf{F} = (-1, 1)$ and $J = \begin{pmatrix} 2 & 1 \\ 1 & -1 \end{pmatrix}$. Solving $J\,\Delta = (1, -1)$ gives $\Delta x = 0$ and $\Delta y = 1$. The new guess is $(1, 2)$, which is the exact solution.
+
+</details>
+
+<details class="check">
+<summary>3. A system has 50 unknowns. How many extra evaluations of F does a finite-difference Jacobian need per step?</summary>
+
+One for each unknown, so 50, in addition to the one at the present guess.
+
+</details>
+
+## Further reading
+
+- **Press, Teukolsky, Vetterling and Flannery**, *Numerical Recipes*, section on nonlinear systems of equations.
+- **Kelley**, *Solving Nonlinear Equations with Newton's Method*.
+
+Next lesson: [Interpolation](/topics/interpolation/).

@@ -1,0 +1,36 @@
+---
+// Coefficients of ridge and lasso on the diabetes data, against the penalty. Computed here from X'X and X'y.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="shrinkagepaths" title="Ten coefficients under a growing penalty" box="0 0 600 420" alt="Coefficient paths of ridge or lasso against the penalty on a logarithmic axis">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-t="lasso">Lasso (L1)</button>
+    <button class="btn plain" type="button" data-t="ridge">Ridge (L2)</button>
+    <Slide k="l" label="Penalty, log₁₀ λ" min={0} max={4.4} step={0.05} value={3.3} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, dot, seg, text, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  import data from '../../data/diabetes.json';
+  figure('shrinkagepaths', (el, $) => {
+    const p = 10, n = data.n, A = data.xtx.map((r) => r.map((q) => q * n)), b = data.xty;
+    const ridge = (l) => { const M = A.map((r, i) => [...r.map((q, j) => q + (i === j ? l : 0)), b[i]]); for (let i = 0; i < p; i++) for (let k = 0; k < p; k++) if (k !== i) { const f = M[k][i] / M[i][i]; for (let j = i; j <= p; j++) M[k][j] -= f * M[i][j]; } return M.map((r, i) => r[p] / r[i]); };
+    const lasso = (l, w) => { w = [...w]; for (let s = 0; s < 4000; s++) { let d = 0; for (let j = 0; j < p; j++) { let r = b[j] + A[j][j] * w[j]; for (let k = 0; k < p; k++) r -= A[j][k] * w[k]; const q = (Math.sign(r) * Math.max(Math.abs(r) - l, 0)) / A[j][j]; d = Math.max(d, Math.abs(q - w[j])); w[j] = q; } if (d < 1e-4) break; } return w; };
+    const L = Array.from({ length: 89 }, (_, i) => 4.4 - i * 0.05), P = { ridge: L.map((q) => ridge(10 ** q)), lasso: [] }; let w = Array(p).fill(0); L.forEach((q) => { w = lasso(10 ** q, w); P.lasso.push(w); });
+    const K = { 2: C.main, 3: C.blue, 8: C.red, 6: C.gold, 1: C.purple }; let kind = 'lasso';
+    legend(el, [...[2, 8, 3, 6, 1].map((j) => [data.names[j], K[j], 'line']), ['the other five', C.grey, 'line']]);
+    const c = chart({ h: 420, x: [0, 4.4], y: [-42, 42], xl: 'Penalty λ (logarithmic)', yl: 'Coefficient', xt: [0, 1, 2, 3, 4], yt: [-40, -20, 0, 20, 40], fx: (q) => (10 ** q).toLocaleString('en-US'), fy: minus });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const i = Math.round((4.4 - v.l) / 0.05), now = P[kind][i], order = [0, 4, 5, 7, 9, 1, 6, 3, 8, 2];
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(0), c.X(4.4), c.Y(0), C.ink, 1) + order.map((j) => trace(L.map((q, k) => [c.X(q), c.Y(P[kind][k][j])]), K[j] || C.grey, K[j] ? 3 : 2)).join('') + seg(c.X(v.l), c.Y(-42), c.X(v.l), c.Y(42), C.ink, 1.5, 'stroke-dasharray="5 4"') + order.map((j) => dot(c.X(v.l), c.Y(now[j]), 5, K[j] || C.grey)).join('');
+      const kept = now.filter((q) => Math.abs(q) > 1e-9).length;
+      $('[data-says]').textContent = `λ = ${Math.round(10 ** v.l).toLocaleString('en-US')}. ` + (kind === 'lasso' ? `The lasso keeps ${kept} of the 10 inputs${kept ? ` and sets ${10 - kept} ${10 - kept === 1 ? 'coefficient' : 'coefficients'} to exactly zero` : ''}.` : `Ridge shrinks the coefficients together, but none of them is exactly zero.`) + ` BMI has ${minus(now[2].toFixed(1))} and log triglycerides ${minus(now[8].toFixed(1))}.`;
+      el.querySelectorAll('[data-t]').forEach((q) => q.classList.toggle('plain', q.dataset.t !== kind));
+    }
+    el.querySelectorAll('[data-t]').forEach((q) => q.addEventListener('click', () => { kind = q.dataset.t; draw(); }));
+    draw();
+  });
+</script>

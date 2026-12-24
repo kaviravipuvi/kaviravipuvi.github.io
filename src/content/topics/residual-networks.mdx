@@ -1,19 +1,22 @@
 ---
 title: "Residual networks"
-ask: "Why did deeper networks get worse?"
-summary: "The message to the first layer got lost on the way. A shortcut lets it through."
-date: 2026-12-23
+summary: "Add the input of a block to its output, and networks with a hundred layers become trainable."
+notes: true
+date: 2026-12-24
 remember:
-  - "Add the input back to the output: y = x + F(x)."
-  - "The gradient always has a direct way back."
-  - "Layers learn corrections, and \"do nothing\" is easy."
-example: "With 20 layers 4.9% of the gradient arrives. With 50 less than 0.1%. With shortcuts all of it."
-source: "He, Zhang, Ren and Sun (2015)."
+  - "A residual block calculates $\\mathbf{y} = \\mathbf{x} + F(\\mathbf{x})$. The layers learn only the change."
+  - "The slope of a block is $1 + F'(x)$, so the gradient has a direct way back to the first layers."
+  - "Very deep plain networks have a higher *training* error. This is a problem of optimisation, not of overfitting."
+example: "With 40 layers, a plain network ends with a loss of 1.767 on handwritten digits. The same network with shortcuts reaches 0.284."
 questions:
   - q: "Why was the problem of deep plain networks not overfitting?"
     a: "The training error was higher too. The larger network could in principle copy the smaller one, but optimisation did not find that."
   - q: "What does the skip connection do to the gradient?"
     a: "It adds 1 to the slope of each block, so the product over many blocks does not vanish."
+  - q: "What do you do when the input and the output of a block have different shapes?"
+    a: "Send the shortcut through a linear projection, in a CNN usually a 1 × 1 convolution with the matching stride and number of channels."
+  - q: "Where else are residual connections used?"
+    a: "In almost all deep architectures, for example around the attention and the feed-forward layers of every transformer block."
 tough:
   - kind: Why
     q: "You remove **one random layer** from a trained plain network: it breaks completely. You remove one block from a trained ResNet with 100 layers: the error rises by a fraction of a percent.\n\nWhy such a difference? What does that say about what a ResNet really is?"
@@ -24,101 +27,249 @@ tough:
     a: "In a plain network everything goes through every layer. Remove one, and the next gets numbers it has never seen.\n\nA ResNet with $n$ blocks has $2^n$ **paths**: at each block you either go through or around. Removing one block kills half of them, and the other half still works. So it behaves like a **crowd of networks of many depths**.\n\nMost of the gradient flows through *short* paths. In a network of 110 layers, the paths that matter for training are only about 10 to 34 layers deep (Veit and others, 2016).\n\n**What a strong candidate adds:** this gives useful tricks. Drop whole blocks at random during training (stochastic depth): it is faster and regularises. Skip late blocks for easy inputs. And it warns us: \"152 layers\" does not mean 152 steps of reasoning."
 ---
 
-<Story fig="deep/residual">
+## Definition
 
-<Step do={{"d": 20, "skip": "no"}}>
+<Definition>
 
-### Twenty layers
+A **residual block** adds its input to the output of its layers: $\mathbf{y} = \mathbf{x} + F(\mathbf{x})$. The direct path for $\mathbf{x}$ is called a **shortcut** or **skip connection**. A **residual network** (ResNet) is a stack of such blocks.
 
-Learning runs from right to left. Each layer passes on a bit less. The first layers barely hear anything.
+</Definition>
 
-</Step>
+The layers only have to learn the **residual** $F(\mathbf{x}) = \mathbf{y} - \mathbf{x}$, which is the difference between the desired output and the input. If a block is not needed, its weights can go to zero, and the block simply passes its input on.
 
-<Step do={{"d": 50, "skip": "no"}}>
+## The problem: deeper was worse
 
-### Fifty
+A deeper network can do everything that a shallower one can: the additional layers only need to copy their input. So its training error should never be higher. In practice, it was. He and others (2015) trained plain networks on small images (CIFAR-10) and found that 56 layers gave a higher error than 20 layers, on the training data as well as on the test data.
 
-In 2015 people noticed: 56 layers were worse than 20, **even on the training data**. So it was not overfitting.
+The higher **training** error shows that this is not [overfitting](/topics/overfitting/). The optimiser does not find the good weights, although they exist. With standard layers, it is difficult to learn to copy the input.
 
-</Step>
+## The residual block
 
-<Step do={{"d": 50, "skip": "yes"}}>
-
-### Build a bypass
-
-Let the input jump over two layers and add it back. The gradient takes the same road back, unharmed.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Go to a hundred layers, with and without shortcuts.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A layer now learns **what to change**, not the whole answer. "Change nothing" is easy: set the weights to zero. So extra layers can hardly hurt. You will find this small plus sign in every transformer, in diffusion models and in AlphaFold.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-y = x + F(x) \quad\Rightarrow\quad \frac{\partial y}{\partial x} = 1 + F'(x)
+\mathbf{y} = \mathbf{x} + F(\mathbf{x})
 $$
 
-- Without shortcuts the gradient is a **product** of many slopes. With them it contains a plain 1.
-- **ResNet-50:** blocks of 1×1, 3×3, 1×1 convolutions. The 1×1 ones shrink and widen the channels, to save work.
-- If the size changes, the shortcut gets a 1×1 convolution too.
-- **DenseNet** joins instead of adding. **U-Net** has shortcuts from the start to the end, for segmentation.
-- Seen as an equation: $x_{l+1} = x_l + F(x_l)$ is one **Euler step** of a differential equation.
+$$
+\frac{\partial \mathbf{y}}{\partial \mathbf{x}} = I + \frac{\partial F}{\partial \mathbf{x}}
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{x}$ | Input of the block |
+| $F(\mathbf{x})$ | Output of the layers in the block, usually two or three |
+| $I$ | The identity matrix, which comes from the shortcut |
 
-<Terms>
+</Key>
 
-<Note term="Skip connection">A path around some layers.</Note>
-<Note term="Bottleneck">Shrink, compute, widen again.</Note>
-<Note term="Degradation">More layers, higher *training* error.</Note>
+In [backpropagation](/topics/backpropagation/), the gradient is multiplied by this slope in each block. Switch the shortcut off and on in the figure, and compare the result after many blocks.
 
-</Terms>
+<ResidualBlock />
 
-</Below>
+Without the shortcut, a slope of 0.1 gives $0.1^{20} = 10^{-20}$ after 20 blocks. With it, the factor is $1.1^{20} = 6.7$. If you multiply out the product $(1 + F_1')(1 + F_2')\cdots(1 + F_L')$, the first term is 1. This is the path through all the shortcuts, and it never vanishes.
 
-<Recipe steps={["Input x arrives", "Compute F(x): normalise, convolve, activate, twice", "?Do x and F(x) have the same size? | No: pass x through a 1×1 convolution", "Add: y = x + F(x)", "Repeat for the next block"]}>
+## The gradient in a real calculation
+
+The next figure creates random networks with tanh layers and sends a gradient back from the last layer to the first. Change the scale of the weights in the plain network.
+
+<ResidualDepth />
+
+In the plain network, the gradient shrinks by a similar factor in every layer, so it falls exponentially with the depth. No scale of the weights keeps it stable for long. In the residual network, it stays at a similar size, or grows slowly.
+
+## Building a real ResNet
+
+- A block for images usually has two $3 \times 3$ [convolutions](/topics/convolution/), each with batch [normalisation](/topics/normalisation/), and ReLU between them.
+- If the shapes of $\mathbf{x}$ and $F(\mathbf{x})$ differ, the shortcut gets a matrix: $\mathbf{y} = W_s\mathbf{x} + F(\mathbf{x})$. In a CNN, this is a $1 \times 1$ convolution.
+- Deep versions use **bottleneck blocks**: a $1 \times 1$ convolution reduces the number of channels, a $3 \times 3$ convolution works on them, and another $1 \times 1$ convolution restores the number.
+- A version with 152 layers was the basis of the entry that won the ImageNet classification task in 2015.
+
+The same idea is used far beyond images. Every block of a [transformer](/topics/transformers/) has shortcuts around its two parts.
+
+## Assumptions
+
+- **Same shape:** $\mathbf{x}$ and $F(\mathbf{x})$ can only be added if their shapes are equal. Otherwise use a projection.
+- **Small residuals:** the argument about the gradient works best if $F'$ is small. Start the last layer of each block with small or zero weights, or use normalisation. Otherwise the values can grow from block to block.
+- **Depth must be useful.** Shortcuts make deep networks trainable. They do not make a deep network necessary for a simple problem.
+
+## Solved example: follow the gradient
+
+**Problem.** A network has three blocks with one number each. The layers have the slopes $F_1' = 0.2$, $F_2' = -0.1$ and $F_3' = 0.3$. What is $\frac{dy}{dx}$ for the whole network, with and without shortcuts?
+
+<Solve>
+
+<Do title="Without shortcuts">
+
+$$
+0.2 \times (-0.1) \times 0.3 = -0.006
+$$
+
+</Do>
+
+<Do title="With shortcuts">
+
+$$
+1.2 \times 0.9 \times 1.3 = 1.404
+$$
+
+</Do>
+
+<Do title="Look at the separate paths">
+
+Multiply out the product:
+
+$$
+\begin{aligned}
+\text{shortcuts only:} \quad & 1 \\[3pt]
+\text{one block:} \quad & 0.2 - 0.1 + 0.3 = 0.4 \\[3pt]
+\text{two blocks:} \quad & -0.02 + 0.06 - 0.03 = 0.01 \\[3pt]
+\text{all three:} \quad & -0.006 \\[3pt]
+\text{sum:} \quad & 1.404
+\end{aligned}
+$$
+
+There are $2^3 = 8$ paths through the network. The plain network has only the last one. The residual network has all of them, including the direct one with the value 1.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains deep networks with tanh layers on real handwritten digits, once without and once with shortcuts.
+
+<Algo>
+
+<Line title="Forward pass through one block">
+
+$$
+\mathbf{h}_{l+1} = \mathbf{h}_l + \tanh(\mathbf{h}_l W_l)
+$$
+
+```python
+f = np.tanh(h[-1] @ W[layer])
+h.append(h[-1] + f if residual else f)
+```
+
+</Line>
+
+<Line title="Error at the activation">
+
+The slope of tanh is $1 - f^2$.
+
+```python
+d = g * (1 - f ** 2)
+```
+
+</Line>
+
+<Line title="Backward pass through one block">
+
+The gradient comes back through the layer **and** through the shortcut.
+
+$$
+\mathbf{g}_l = \mathbf{d}\,W_l^T + \mathbf{g}_{l+1}
+$$
+
+```python
+g = d @ W[layer].T + (g if residual else 0)
+```
+
+</Line>
+
+<Line title="Update the weights">
+
+```python
+W[layer] -= rate * h[layer].T @ d
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_digits
 
-rng = np.random.default_rng(0)
-def first_layer_gradient(layers, skip, n=64):
-    x = rng.normal(size=n); Ws, Ds = [], []
-    for _ in range(layers):
-        W = rng.normal(0, (0.4 if skip else 0.8) * np.sqrt(2 / n) / (np.sqrt(layers) if skip else 1), (n, n))
-        z = W @ x; x = np.maximum(z, 0) + (x if skip else 0)
-        Ws.append(W); Ds.append(z > 0)
-    g = rng.normal(size=n); g /= np.linalg.norm(g)
-    for W, D in zip(Ws[::-1], Ds[::-1]):
-        g = W.T @ (D * g) + (g if skip else 0)
-    return np.linalg.norm(g)
+X, digit = load_digits(return_X_y=True)
+X, Y = X / 16, np.eye(10)[digit]
 
-for layers in (10, 50, 100):
-    print(f"{layers:>3} layers: plain {first_layer_gradient(layers, False):.1e}, residual {first_layer_gradient(layers, True):.2f}")
+def train(depth, residual, steps=300, n=32, rate=0.05):
+    rng = np.random.default_rng(0)
+    first = rng.normal(0, np.sqrt(1 / 64), (64, n))
+    W = [rng.normal(0, np.sqrt(1 / n), (n, n)) * (0.3 if residual else 1) for _ in range(depth)]
+    last = np.zeros((n, 10))
+    for step in range(steps):
+        batch = rng.integers(0, len(X), 128)
+        h = [X[batch] @ first]
+        for layer in range(depth):
+            f = np.tanh(h[-1] @ W[layer])
+            h.append(h[-1] + f if residual else f)
+        S = h[-1] @ last
+        P = np.exp(S - S.max(axis=1, keepdims=True))
+        P /= P.sum(axis=1, keepdims=True)
+        D = (P - Y[batch]) / 128
+        g = D @ last.T
+        last -= rate * h[-1].T @ D
+        for layer in reversed(range(depth)):
+            f = h[layer + 1] - h[layer] if residual else h[layer + 1]
+            d = g * (1 - f ** 2)
+            g = d @ W[layer].T + (g if residual else 0)
+            W[layer] -= rate * h[layer].T @ d
+        first -= rate * X[batch].T @ g
+    return -np.mean(np.log(P[Y[batch] == 1]))
+
+for depth in (4, 40):
+    print(f"{depth} layers: plain loss {train(depth, False):.3f}, residual loss {train(depth, True):.3f}")
+
+# Gradient through 40 blocks that each have the slope 0.1
+print(f"plain: {0.1 ** 40:.0e}, residual: {1.1 ** 40:.1f}")
 ```
 
 ```text
- 10 layers: plain 7.5e-02, residual 1.03
- 50 layers: plain 3.7e-06, residual 1.07
-100 layers: plain 6.3e-10, residual 1.87
+4 layers: plain loss 0.578, residual loss 0.163
+40 layers: plain loss 1.767, residual loss 0.284
+plain: 1e-40, residual: 45.3
 ```
 
-</Recipe>
+The loss of pure guessing among 10 digits is $\ln 10 = 2.30$. After 300 steps, the plain network with 40 layers has hardly learned anything, but the residual network has. The numbers are the loss on the last batch of 128 images, so they vary a little with the random seed. The residual blocks start with smaller weights, as recommended above.
+
+## Common mistakes
+
+- **Applying an activation after the addition to the shortcut path everywhere.** The path should stay as direct as possible. A later version of ResNet (2016) moves normalisation and ReLU **before** the convolutions for this reason.
+- **Adding tensors of different shapes.** Some libraries expand them silently and give a wrong result.
+- **Confusing addition with concatenation.** ResNets add the input. DenseNets and U-Nets put the channels side by side.
+- **Explaining the success only by vanishing gradients.** The original networks used batch normalisation, and their gradients did not vanish completely. Blocks that start close to the identity also make the loss surface easier to optimise.
+
+## Practice problems
+
+<details class="check">
+<summary>1. All weights in the layers of a residual block are zero, and there is no activation after the addition. What does the block do?</summary>
+
+$F(\mathbf{x}) = 0$, so $\mathbf{y} = \mathbf{x}$. The block copies its input. This is why additional blocks need not make the network worse.
+
+</details>
+
+<details class="check">
+<summary>2. A block has 64 input channels and 128 output channels, with stride 2. How do you build the shortcut, and how many weights does it have without biases?</summary>
+
+Use a $1 \times 1$ convolution with 128 filters and stride 2. It has $1 \times 1 \times 64 \times 128 = 8{,}192$ weights.
+
+</details>
+
+<details class="check">
+<summary>3. Each block has F′ = 0.05. What is the factor for the gradient after 100 blocks, with and without shortcuts?</summary>
+
+With shortcuts: $1.05^{100} = 131.5$. Without: $0.05^{100} = 10^{-130}$. The gradient with shortcuts does not vanish, but it can also grow. This is why normalisation is still useful.
+
+</details>
+
+## Further reading
+
+- **He, Zhang, Ren and Sun**, "Deep Residual Learning for Image Recognition", 2016 (preprint 2015).
+- **He, Zhang, Ren and Sun**, "Identity Mappings in Deep Residual Networks", 2016.
+- **Veit, Wilber and Belongie**, "Residual Networks Behave Like Ensembles of Relatively Shallow Networks", 2016. The view with $2^L$ paths.
+
+Next lesson: [Recurrent networks](/topics/recurrent-networks/).

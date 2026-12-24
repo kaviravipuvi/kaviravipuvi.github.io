@@ -1,0 +1,28 @@
+---
+// Sampling a sinusoid: the samples fit a slower sinusoid if the sampling rate is too low.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="aliasing" title="What the samples show" box="0 0 600 470" alt="A sinusoid, its samples, the slowest sinusoid through the samples, and both frequencies on an axis">
+  <Fragment slot="controls">
+    <Slide k="f" label="Signal frequency f" min={1} max={20} value={3} unit=" Hz" />
+    <Slide k="s" label="Sampling rate fₛ" min={4} max={40} value={16} unit=" Hz" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, dot, seg, rect, label, C } from '../../lib/fig.js';
+  figure('aliasing', (el, $) => {
+    legend(el, [['Signal', C.grey, 'line'], ['Samples', C.ink], ['Slowest sinusoid through the samples', C.main, 'line']]);
+    const c = chart({ x: [0, 1], y: [-1.25, 1.25], xl: 'Time (seconds)', yl: 'Amplitude', xt: [0, 0.25, 0.5, 0.75, 1], yt: [-1, 0, 1], fy: (q) => String(q).replace('-', '−') }), F = (f) => 58 + (f / 24) * 524, [v] = controls(el, () => draw());
+    function draw() {
+      const { f, s } = v, k = Math.round(f / s), a = f - k * s, al = Math.abs(a), P = 2 * Math.PI, ok = s > 2 * f;
+      let o = c.base + plot(c, (t) => Math.cos(P * f * t), 0, 1, C.grey, 2.2, '', 600) + plot(c, (t) => Math.cos(P * a * t), 0, 1, C.main, 3.5, '', 400);
+      for (let i = 0; i <= s; i++) o += dot(c.X(i / s), c.Y(Math.cos((P * f * i) / s)), 5.5, C.ink);
+      o += rect(F(0), 384, F(Math.min(24, s / 2)) - F(0), 40, C.main, 'opacity=".14"') + seg(F(0), 424, F(24), 424, C.grey, 1.5) + label((F(0) + F(Math.min(24, s / 2))) / 2, 378, `0 to fₛ/2 = ${s / 2} Hz`, C.main, 13) + [0, 4, 8, 12, 16, 20, 24].map((q) => label(F(q), 444, String(q), C.muted, 14)).join('') + label(320, 465, 'Frequency (Hz)', C.ink, 14);
+      o += seg(F(f), 424, F(f), 390, C.grey, 5) + dot(F(f), 390, 6, C.grey) + (ok ? '' : seg(F(al), 424, F(al), 396, C.main, 5) + dot(F(al), 396, 6, C.main));
+      $('[data-main]').innerHTML = o;
+      $('[data-says]').textContent = ok ? `The rate of ${s} Hz is more than twice ${f} Hz. The slowest sinusoid through the samples is the signal itself, so nothing is lost.` : s === 2 * f ? `The rate is exactly twice ${f} Hz. This is not enough: with another phase, all samples could be zero.` : `The rate of ${s} Hz is less than twice ${f} Hz. The samples look like a sinusoid of |${f} − ${k} × ${s}| = ${al} Hz. This is aliasing.`;
+    }
+    draw();
+  });
+</script>

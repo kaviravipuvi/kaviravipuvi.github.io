@@ -1,0 +1,31 @@
+---
+// Continuous convolution: flip h, slide it over x, and take the area under the product.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="convolutionslide" title="Flip, slide, multiply, and take the area" box="0 0 600 450" alt="The input, the flipped impulse response, the area of their product, and the output below">
+  <Fragment slot="controls">
+    <Slide k="t" label="Time t" min={-0.5} max={4} step={0.05} value={0.6} unit=" s" dp={2} />
+    <button class="btn plain" type="button" data-go>Play</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, trace, label, text, glide, C } from '../../lib/fig.js';
+  figure('convolutionslide', (el, $) => {
+    legend(el, [['Input x(τ)', C.gold, 'line'], ['Flipped response h(t − τ)', C.blue, 'line'], ['Product, with its area', C.main, 'box'], ['Output y(t)', C.main, 'line']]);
+    const X = (u) => 150 + u * 105, A = (y) => 190 - y * 140, B = (y) => 410 - y * 150, out = (t) => (t <= 0 ? 0 : t <= 1 ? 1 - Math.exp(-t) : Math.exp(-t) * (Math.E - 1));
+    const [v, set] = controls(el, () => draw()), rng = (a, b, f, n = 100) => Array.from({ length: n + 1 }, (_, i) => f(a + ((b - a) * i) / n));
+    function draw() {
+      const t = v.t, hi = Math.min(1, t), y = out(t);
+      let s = `<text x="4" y="18" font-size="15" fill="${C.ink}">Inside the integral, against τ</text><text x="4" y="236" font-size="15" fill="${C.ink}">Output y(t)</text>` + seg(20, A(0), 580, A(0), C.grey, 1.5) + seg(20, B(0), 580, B(0), C.grey, 1.5);
+      [-1, 0, 1, 2, 3, 4].forEach((q) => { s += label(X(q), A(0) + 20, String(q).replace('-', '−'), C.muted, 14) + label(X(q), B(0) + 20, String(q).replace('-', '−'), C.muted, 14); });
+      if (t > 0) s += `<path d="M${X(0)} ${A(0)}${rng(0, hi, (u) => `L${X(u).toFixed(1)} ${A(Math.exp(-(t - u))).toFixed(1)}`).join('')}L${X(hi)} ${A(0)}Z" fill="${C.main}" opacity=".45"/>`;
+      s += trace([[20, A(0)], [X(0), A(0)], [X(0), A(1)], [X(1), A(1)], [X(1), A(0)], [580, A(0)]], C.gold, 3.5) + trace([...rng(-1.24, t, (u) => [X(u), A(Math.exp(-(t - u)))]), [X(t), A(0)]], C.blue, 3.5) + label(X(t), A(1) - 8, 't', C.blue, 16, 'font-weight="600"');
+      s += trace(rng(-1.2, 4, (u) => [X(u), B(out(u))], 200), C.pale, 3) + trace(rng(-1.2, t, (u) => [X(u), B(out(u))], 200), C.main, 4) + dot(X(t), B(y), 7, C.ink) + seg(X(t), B(0), X(t), B(y), C.ink, 1.5, 'stroke-dasharray="4 4"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = t <= 0 ? 'The flipped response has not reached the input yet. The product is zero, so y(t) = 0.' : `At t = ${t.toFixed(2)} s, the purple or shaded area is ${y.toFixed(3)}. This is the output y(t). ${t < 1 ? 'The overlap is still growing.' : 'The input has ended, and the output decays.'}`.replace('purple or ', '');
+    }
+    $('[data-go]').addEventListener('click', () => glide('conv', 5000, (q) => { set('t', -0.5 + 4.5 * q); draw(); }));
+    draw();
+  });
+</script>

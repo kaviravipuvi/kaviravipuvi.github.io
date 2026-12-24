@@ -1,19 +1,22 @@
 ---
 title: "Explaining a model"
-ask: "Why did the model refuse my loan?"
-summary: "Split the prediction into fair shares, one for each reason."
-date: 2026-12-23
+summary: "Find out which inputs a model uses and how, with permutation importance, partial dependence and Shapley values."
+notes: true
+date: 2026-12-24
 remember:
-  - "Shapley values split a prediction into fair shares that add up."
-  - "Explanations describe the model, not causes in the world."
-  - "Correlated columns share or steal credit."
-example: "The average person has 20% risk. +34, +17, −14 and +5 lead to 62%."
-source: "Lloyd Shapley (1953), for sharing the winnings of a game. Brought to machine learning by Lundberg and Lee (2017)."
+  - "Permutation importance: shuffle one input and measure how much the score falls."
+  - "Partial dependence: set one input to the same value for everyone and average the predictions."
+  - "Shapley values divide one prediction fairly among the inputs. They add up to the prediction minus the average."
+example: "In a random forest for diabetes, shuffling BMI lowers R² by 0.19, and shuffling log triglycerides lowers it by 0.15. All other inputs matter little."
 questions:
   - q: "What does a SHAP value mean?"
-    a: "How much this feature moved this prediction away from the average prediction, averaged over all orders in which features could be revealed."
+    a: "How much this input moved this prediction away from the average prediction, averaged over all orders in which the inputs could be added."
   - q: "Why can permutation importance be misleading?"
-    a: "If two columns carry the same information, shuffling one hurts little because the other stands in, so both look unimportant."
+    a: "If two columns carry the same information, shuffling one hurts little because the model can use the other. Both then look unimportant."
+  - q: "What is the difference between a global and a local explanation?"
+    a: "A global explanation describes the model as a whole, such as which inputs matter most. A local explanation describes one prediction, such as why this loan was refused."
+  - q: "Does a large importance mean that the input is a cause?"
+    a: "No. Explanations describe what the model uses. An input can be useful for the prediction because it is related to the cause, without being one."
 tough:
   - kind: Case
     q: "A bank must tell every refused customer the **main reason**. The data scientist sends the largest SHAP value. Two customers complain: one was told \"**your age**\", the other \"**number of recent enquiries**\", although he has only one.\n\nWhat is wrong legally, technically, and for the customer? What do you do instead?"
@@ -24,125 +27,305 @@ tough:
     a: "**Legal:** age may be protected or restricted in lending. Removing the column is not enough, because years of credit history stand in for it. You must test the *results* for groups, not only the list of inputs.\n\n**Technical:** SHAP compares with an average person. \"One enquiry\" may be above the average of 0.4, so it gets a positive share although it is harmless. And it is split between correlated columns, so the true reason, such as three loans, may appear in small pieces.\n\n**For the customer:** he asks \"what must I change?\". That is a **counterfactual**: \"with card use below 50% you would have been accepted\".\n\n**Do:** compare refused customers with those *just accepted*, not with the average. Group related columns into one reason. List only reasons people can act on. Test reasons by changing the value and running the model again.\n\n**What a strong candidate adds:** for a decision like this, consider a model that is readable by design, such as a scorecard or a boosted model with monotone constraints. The loss in AUC is often below 0.01, and the reason is then exact, not an estimate."
 ---
 
-<Story fig="stats/shap">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### Start with the average
+An **explanation** describes how a model uses its inputs. A **global** explanation covers the model as a whole. A **local** explanation covers one single prediction.
 
-Knowing nothing about you, the model would say 20%.
+</Definition>
 
-</Step>
+In a [linear regression](/topics/multiple-linear-regression/), the coefficients explain the model directly. A random forest or a neural network has thousands of parameters, and nobody can read them. The three methods in this lesson work with **any** model, because they only change the inputs and watch the predictions.
 
-<Step do={{"k": 1}}>
-
-### Add one fact
-
-"Missed two payments." The prediction rises by 34. That is its share.
-
-</Step>
-
-<Step do={{"k": 2}}>
-
-### And another
-
-High use of credit adds 17.
-
-</Step>
-
-<Step do={{"k": 3}}>
-
-### Something in your favour
-
-Nine years in the same job takes 14 away.
-
-</Step>
-
-<Step do={{"k": 4}}>
-
-### They add up
-
-20 + 34 + 17 − 14 + 5 = **62**. Nothing is left over. That is what makes it fair.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Which reason would you try to change first? Careful: the next box is about that question.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-SHAP explains **the model, not the world**. "Same job for 9 years lowers the risk" does not mean that staying longer will save you. And if two columns carry the same information, the credit is split between them in a way that says nothing about causes. Never give it as advice.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Shapley value:** average, over all orders in which facts can arrive, of the change that fact $i$ makes:
-
-$$
-\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!\,(|F| - |S| - 1)!}{|F|!}\,\bigl[f(S \cup \{i\}) - f(S)\bigr]
-$$
-
-| Tool | Answers | Watch out |
+| Question | Method | Kind |
 |---|---|---|
-| Coefficients | How much per unit | Scale, correlated columns |
-| Permutation importance | How much worse without it? | Correlated columns hide each other |
-| Partial dependence | What shape is the effect? | Invents impossible combinations |
-| SHAP | Why this prediction? | Slow in general, exact and fast for trees |
-| Counterfactual | What would change the answer? | Must be something you can change |
+| Which inputs matter? | Permutation importance | Global |
+| How does the prediction change with one input? | Partial dependence | Global |
+| Why did this case get this prediction? | Shapley values | Local |
 
-- Gain importance in trees favours columns with many values. Do not trust it alone.
+## Permutation importance
 
-</Tools>
+Shuffle the values of one input among the test rows. This breaks the link between the input and the target. Then measure the score again:
 
-<Terms>
+<Key>
 
-<Note term="Global">About the model as a whole.</Note>
-<Note term="Local">About a single prediction.</Note>
-<Note term="Counterfactual">The smallest change that flips the decision.</Note>
+$$
+I_j = \text{Score}(\text{original data}) - \text{Score}(\text{column } j \text{ shuffled})
+$$
 
-</Terms>
+$I_j$ is the importance of input $j$. If it is close to 0, the model does not need this input. Repeat the shuffling several times and average.
 
-</Below>
+</Key>
 
-<Recipe steps={["Take one prediction and the average prediction", "Reveal the facts one by one in a random order", "Note how much each one changes the prediction", "?Enough random orders? | No: go back to step 2", "Average the changes for each fact", "Check that they add up to prediction − average"]}>
+Use **test** data. On training data, a model that overfits seems to need inputs that are only noise.
+
+For a random forest on the diabetes data, the largest values are:
+
+| Input | Fall in $R^2$ |
+|---|---|
+| BMI | 0.195 |
+| Log triglycerides | 0.147 |
+| Blood pressure | 0.030 |
+| LDL | 0.007 |
+
+The model reaches $R^2 = 0.27$ on the test data. BMI and triglycerides carry most of this.
+
+## Partial dependence
+
+The importance says that an input matters, but not how. For **partial dependence**, set input $j$ to the same value $v$ for all rows, keep everything else, and average the predictions:
+
+<Key>
+
+$$
+PD_j(v) = \frac{1}{n}\sum_{i=1}^{n} \hat{f}(x_{i1}, \dots, \underbrace{v}_{\text{input } j}, \dots, x_{ip})
+$$
+
+</Key>
+
+The thin lines in the figure show the same calculation for single patients. They are called **ICE curves** (individual conditional expectation). If they are not parallel, the effect of the input depends on the other inputs.
+
+<PartialDependence />
+
+## Shapley values
+
+A model predicts 200 for one house, and the average prediction is 100. Which input is responsible for the difference of 100? The contribution of an input depends on what is already known. Lloyd Shapley solved this problem in 1953 for players who share the profit of a game: add the players in every possible order, and average what each one adds.
+
+<Key>
+
+$$
+\phi_j = \frac{1}{p!}\sum_{\text{orders}} \left[v(S \cup \{j\}) - v(S)\right]
+$$
+
+$$
+\sum_{j=1}^{p}\phi_j = v(\text{all}) - v(\text{none})
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\phi_j$ | The Shapley value of input $j$ |
+| $S$ | The inputs that come before $j$ in the order |
+| $v(S)$ | The prediction when only the inputs in $S$ are known |
+| $p$ | The number of inputs |
+
+</Key>
+
+For $v(S)$, the unknown inputs are averaged out over the data. S. Lundberg and S.-I. Lee brought the method to machine learning in 2017 under the name **SHAP**. With 20 inputs there are more than $10^{18}$ orders, so programs use samples of orders, or a fast exact method for trees.
+
+## Assumptions
+
+- **The model is good.** Explaining a model with a poor test score explains noise.
+- **The inputs are not strongly correlated.** All three methods combine values that may not occur together, such as a height of 2 m with a weight of 40 kg. The model was never trained on such cases, and its answers there mean little.
+- **An explanation is about the model, not about the world.** It does not show [causes](/topics/causation/).
+
+## Solved example: Shapley values by hand
+
+**Problem.** A model estimates the price of a house (in thousands) from its size (A), location (B) and garden (C). The table shows the prediction when only some of the inputs are known. Find the Shapley value of each input for this house.
+
+| Known inputs | none | A | B | C | A, B | A, C | B, C | A, B, C |
+|---|---|---|---|---|---|---|---|---|
+| Prediction | 100 | 140 | 110 | 100 | 180 | 150 | 110 | 200 |
+
+<ShapleyOrders />
+
+<Solve>
+
+<Do title="Write down the contributions in every order">
+
+| Order | A adds | B adds | C adds |
+|---|---|---|---|
+| A, B, C | 40 | 40 | 20 |
+| A, C, B | 40 | 50 | 10 |
+| B, A, C | 70 | 10 | 20 |
+| B, C, A | 90 | 10 | 0 |
+| C, A, B | 50 | 50 | 0 |
+| C, B, A | 90 | 10 | 0 |
+| **Sum** | **380** | **170** | **50** |
+
+For example, in the order B, A, C, the size changes the prediction from 110 to 180, so A adds 70.
+
+</Do>
+
+<Do title="Average over the six orders">
+
+$$
+\begin{aligned}
+\phi_A &= 380/6 = 63.3 \\
+\phi_B &= 170/6 = 28.3 \\
+\phi_C &= 50/6 = 8.3
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Check the sum">
+
+$$
+63.3 + 28.3 + 8.3 = 100 = 200 - 100
+$$
+
+The size explains almost two thirds of the difference from the average house.
+
+</Do>
+
+</Solve>
+
+The garden adds nothing on its own, but 10 or 20 once the size is known. The Shapley value divides such joint effects fairly.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Permutation importance">
+
+$$
+I_j = R^2 - R^2_{\text{shuffled}}
+$$
 
 ```python
-import numpy as np
+shuffled[:, j] = rng.permutation(shuffled[:, j])
+drop[j] += (base - r2_score(y_test, model.predict(shuffled))) / 20
+```
+
+</Line>
+
+<Line title="Partial dependence">
+
+Set the input to one value for everyone, and average.
+
+```python
+changed[:, 2] = bmi
+```
+
+</Line>
+
+<Line title="Shapley values: go through every order">
+
+$$
+\phi_j = \frac{1}{p!}\sum \left[v(S \cup \{j\}) - v(S)\right]
+$$
+
+```python
+for order in orders:
+    team = ""
+    for p in order:
+        bigger = "".join(sorted(team + p))
+        phi[p] += (value[bigger] - value[team]) / len(orders)
+        team = bigger
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
 from itertools import permutations
 
-background = np.random.default_rng(0).normal(size=(500, 3))
-f = lambda X: 2 * X[:, 0] + X[:, 1] * X[:, 2]              # an interaction, and one main effect
+import numpy as np
+from sklearn.datasets import load_diabetes
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import r2_score
+from sklearn.model_selection import train_test_split
 
-def shapley(x):
-    phi = np.zeros(3); orders = list(permutations(range(3)))
+data = load_diabetes(scaled=False)
+names = ["age", "sex", "BMI", "blood pressure", "total cholesterol", "LDL", "HDL",
+         "cholesterol ratio", "log triglycerides", "glucose"]
+X_train, X_test, y_train, y_test = train_test_split(data.data, data.target, random_state=0)
+model = RandomForestRegressor(300, min_samples_leaf=5, random_state=0, n_jobs=1).fit(X_train, y_train)
+base = r2_score(y_test, model.predict(X_test))
+print(f"R2 on test data: {base:.3f}")
+
+# Permutation importance: shuffle one column and see how much the score falls
+rng = np.random.default_rng(0)
+drop = np.zeros(10)
+for j in range(10):
+    for _ in range(20):
+        shuffled = X_test.copy()
+        shuffled[:, j] = rng.permutation(shuffled[:, j])
+        drop[j] += (base - r2_score(y_test, model.predict(shuffled))) / 20
+for j in np.argsort(-drop)[:4]:
+    print(f"  {names[j]:<18}{drop[j]:.3f}")
+
+# Partial dependence: set BMI to one value for everyone and average the predictions
+for bmi in (20, 25, 30, 35):
+    changed = X_test.copy()
+    changed[:, 2] = bmi
+    print(f"BMI = {bmi}: average prediction {model.predict(changed).mean():.0f}")
+
+# Exact Shapley values for a small game with three players
+value = {"": 100, "A": 140, "B": 110, "C": 100, "AB": 180, "AC": 150, "BC": 110, "ABC": 200}
+
+def shapley(value, players):
+    phi = {p: 0.0 for p in players}
+    orders = list(permutations(players))
     for order in orders:
-        X = background.copy(); before = f(X).mean()
-        for i in order:
-            X[:, i] = x[i]; now = f(X).mean()
-            phi[i] += now - before; before = now
-    return phi / len(orders)
+        team = ""
+        for p in order:
+            bigger = "".join(sorted(team + p))
+            phi[p] += (value[bigger] - value[team]) / len(orders)
+            team = bigger
+    return phi
 
-x = np.array([1.0, 2.0, 3.0])
-phi = shapley(x)
-print("shares:", phi.round(2), "| sum", phi.sum().round(2))
-print("prediction − average:", (f(x[None])[0] - f(background).mean()).round(2))
+phi = shapley(value, "ABC")
+print("Shapley values:", {p: round(v, 2) for p, v in phi.items()})
+print(f"sum {sum(phi.values()):.1f} = {value['ABC']} - {value['']}")
 ```
 
 ```text
-shares: [2.25 2.88 3.12] | sum 8.25
-prediction − average: 8.25
+R2 on test data: 0.270
+  BMI               0.195
+  log triglycerides 0.147
+  blood pressure    0.030
+  LDL               0.007
+BMI = 20: average prediction 126
+BMI = 25: average prediction 133
+BMI = 30: average prediction 182
+BMI = 35: average prediction 203
+Shapley values: {'A': 63.33, 'B': 28.33, 'C': 8.33}
+sum 100.0 = 200 - 100
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reading an explanation as a cause.** "The model uses the number of doctor visits" does not mean that visits make people ill.
+- **Trusting low importances of correlated inputs.** Shuffle the whole group together, or remove one input and train again.
+- **Calculating importances on the training data.**
+- **Reading partial dependence where there is no data.** Look at the marks at the bottom of the figure.
+- **Using an explanation to defend a bad model.** If the decision is important and a simple model is almost as good, use the simple model.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model has an accuracy of 0.88. After shuffling input A it is 0.71, after input B 0.87, and after input C 0.89. Interpret the results.</summary>
+
+The importances are 0.17, 0.01 and −0.01. A is important. B and C are close to zero. A small negative value is random noise, and it means that the model does not need the input.
+
+</details>
+
+<details class="check">
+<summary>2. Two inputs A and B give the predictions v(none) = 50, v(A) = 70, v(B) = 60 and v(A, B) = 100. Find the Shapley values.</summary>
+
+Order A, B: A adds 20 and B adds 30. Order B, A: B adds 10 and A adds 40. So $\phi_A = 30$ and $\phi_B = 20$. The sum is $50 = 100 - 50$.
+
+</details>
+
+<details class="check">
+<summary>3. For a linear model with independent inputs, what is the Shapley value of input j?</summary>
+
+$\phi_j = \beta_j(x_j - \bar{x}_j)$: the coefficient times the distance from the average. The order does not matter, because the inputs do not interact.
+
+</details>
+
+<details class="check">
+<summary>4. The partial dependence of an input is flat, but its permutation importance is large. How is this possible?</summary>
+
+The input interacts with another one. For half of the rows it raises the prediction, and for the other half it lowers it. The average is flat. ICE curves show this, because they would cross.
+
+</details>
+
+## Further reading
+
+- **Molnar**, *Interpretable Machine Learning*. Free online, and the best overview.
+- **Lundberg and Lee**, "A Unified Approach to Interpreting Model Predictions", 2017.
+- **Breiman**, "Random Forests", *Machine Learning*, 2001. The origin of permutation importance.

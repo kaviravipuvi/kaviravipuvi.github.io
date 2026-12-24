@@ -1,0 +1,35 @@
+---
+// Random tanh networks: the size of the gradient at every layer, with and without shortcuts.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="residualdepth" title="The gradient at each layer of a random network" alt="Size of the gradient against the layer number, for a plain and a residual network">
+  <Fragment slot="controls">
+    <Slide k="n" label="Layers" min={5} max={60} value={40} />
+    <Slide k="g" label="Plain weights, scale" min={0.6} max={1.4} step={0.1} value={0.8} dp={1} />
+    <button class="btn" type="button" data-go>New random weights</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, C } from '../../lib/fig.js';
+  import { randn } from '../../lib/dist.js';
+  figure('residualdepth', (el, $) => {
+    legend(el, [['Plain network', C.red, 'line'], ['Residual network', C.main, 'line']]);
+    const N = 24, [v] = controls(el, () => draw());
+    const run = (res, scale) => {
+      let h = Array.from({ length: N }, () => randn()); const S = [];
+      for (let l = 0; l < v.n; l++) { const W = Array.from({ length: N }, () => Array.from({ length: N }, () => (randn() * scale) / Math.sqrt(N))), f = W.map((r) => Math.tanh(r.reduce((s, w, j) => s + w * h[j], 0))); S.push([W, f]); h = res ? h.map((q, i) => q + f[i]) : f; }
+      let g = Array.from({ length: N }, () => randn()); const n0 = Math.hypot(...g), out = [0];
+      for (let l = v.n - 1; l >= 0; l--) { const [W, f] = S[l], d = g.map((q, i) => q * (1 - f[i] ** 2)), b = Array.from({ length: N }, (_, j) => W.reduce((s, r, i) => s + r[j] * d[i], 0)); g = res ? g.map((q, i) => q + b[i]) : b; out.unshift(Math.log10(Math.hypot(...g) / n0)); }
+      return out;
+    };
+    function draw() {
+      const A = run(false, v.g), B = run(true, 0.3), lo = Math.min(-2, Math.floor(Math.min(...A, ...B))), hi = Math.max(2, Math.ceil(Math.max(...A, ...B))), st = Math.ceil((hi - lo) / 6), yt = []; for (let y = Math.ceil(lo / st) * st; y <= hi; y += st) yt.push(y);
+      const c = chart({ x: [0, v.n], y: [lo, hi], xl: 'Layer (0 is next to the input)', yl: 'Gradient compared with the output, in powers of 10', xt: [0, 0.25, 0.5, 0.75, 1].map((q) => Math.round(q * v.n)), yt, fy: (q) => String(q).replace('-', '−') });
+      $('[data-main]').innerHTML = c.base + trace(A.map((y, i) => [c.X(i), c.Y(y)]), C.red, 3.5) + trace(B.map((y, i) => [c.X(i), c.Y(y)]), C.main, 3.5);
+      const t = (q) => { const k = 10 ** q; return k >= 0.01 ? k.toFixed(2) : `about ${k.toExponential(0).replace(/e-(\d+)/, (_, e) => ` × 10⁻${[...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('')}`)}`; };
+      $('[data-says]').textContent = `At the first layer, the gradient has ${t(A[0])} times its size at the output in the plain network, and ${t(B[0])} times in the residual one. The residual blocks use small weights, with a scale of 0.3.`;
+    }
+    $('[data-go]').addEventListener('click', draw); draw();
+  });
+</script>

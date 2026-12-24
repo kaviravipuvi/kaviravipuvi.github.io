@@ -1,0 +1,39 @@
+---
+// Resample Efron's 15 law schools with replacement, and collect the correlation of each resample.
+import Fig from '../Fig.astro';
+---
+<Fig name="bootstrapschools" title="Resample the 15 schools with replacement">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="1">One bootstrap sample</button>
+    <button class="btn" type="button" data-n="1000">1,000 samples</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="LSAT score and GPA of the schools. A larger dot was drawn more often."></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Histogram of the bootstrap correlations"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, chart, legend, dot, seg, rect, label, C } from '../../lib/fig.js';
+  figure('bootstrapschools', (el, $) => {
+    const x = [576, 635, 558, 578, 666, 580, 555, 661, 651, 605, 653, 575, 545, 572, 594], y = [3.39, 3.3, 2.81, 3.03, 3.44, 3.07, 3, 3.43, 3.36, 3.13, 3.12, 2.74, 2.76, 2.88, 2.96], n = 15;
+    const cor = (I) => { const a = I.reduce((s, i) => s + x[i], 0) / n, b = I.reduce((s, i) => s + y[i], 0) / n; let p = 0, q = 0, r = 0; I.forEach((i) => { p += (x[i] - a) * (y[i] - b); q += (x[i] - a) ** 2; r += (y[i] - b) ** 2; }); return p / Math.sqrt(q * r); }, all = [...x.keys()], r0 = cor(all);
+    legend(el, [['Drawn. The number says how often.', C.main], ['Not drawn', C.pale], ['Bootstrap correlations', C.gold, 'box'], ['95% interval', C.blue, 'line'], ['Original sample', C.ink, 'dash']]);
+    let now = all, R = [];
+    const a = chart({ w: 400, h: 330, x: [535, 675], y: [2.6, 3.6], xl: 'Average LSAT score', yl: 'Average GPA', xt: [540, 580, 620, 660], yt: [2.6, 2.8, 3, 3.2, 3.4, 3.6], fy: (q) => q.toFixed(1), l: 44 });
+    const draw = () => {
+      const k = Array(n).fill(0); now.forEach((i) => k[i]++);
+      $('[data-a]').innerHTML = a.base + all.map((i) => k[i] ? dot(a.X(x[i]), a.Y(y[i]), 6 + 3 * (k[i] - 1), C.main, 'opacity=".8"') + (k[i] > 1 ? label(a.X(x[i]), a.Y(y[i]) + 5, String(k[i]), '#fff', 13, 'font-weight="600"') : '') : dot(a.X(x[i]), a.Y(y[i]), 5, C.pale)).join('');
+      const w = 0.04, B = Array(30).fill(0); R.forEach((r) => B[Math.min(29, Math.max(0, Math.floor((r + 0.2) / w)))]++); const top = Math.max(5, Math.ceil(Math.max(...B) * 1.15));
+      const c = chart({ w: 400, h: 330, x: [0, 1], y: [0, top], xl: 'Correlation', yl: 'Number of samples', xt: [0, 0.2, 0.4, 0.6, 0.8, 1], yt: [0, Math.round(top / 2), top], l: 44 });
+      let s = c.base + B.map((h, i) => { const q = -0.2 + i * w; return h && q > -0.001 ? rect(c.X(q) + 0.5, c.Y(h), c.X(w) - c.X(0) - 1, c.Y(0) - c.Y(h), C.gold) : ''; }).join('') + seg(c.X(r0), c.Y(0), c.X(r0), c.Y(top), C.ink, 2, 'stroke-dasharray="6 5"');
+      const m = R.length, S = [...R].sort((p, q) => p - q), last = R.at(-1);
+      if (m >= 100) { const lo = Math.max(0, S[Math.floor(m * 0.025)]), hi = S[Math.floor(m * 0.975)], z = c.Y(top * 0.97); s += seg(c.X(lo), z, c.X(hi), z, C.blue, 4) + seg(c.X(lo), z - 6, c.X(lo), z + 6, C.blue, 3) + seg(c.X(hi), z - 6, c.X(hi), z + 6, C.blue, 3); }
+      $('[data-b]').innerHTML = s;
+      const mean = R.reduce((p, q) => p + q, 0) / m, se = Math.sqrt(R.reduce((p, q) => p + (q - mean) ** 2, 0) / Math.max(1, m - 1));
+      $('[data-says]').textContent = !m ? `The original sample has a correlation of ${r0.toFixed(3)}. Draw 15 schools with replacement, so that some appear twice and others not at all.` : m < 100 ? `${m} ${m === 1 ? 'sample' : 'samples'}. The latest contains ${new Set(now).size} different schools and has a correlation of ${last.toFixed(3)}.` : `${m.toLocaleString('en-US')} samples. The standard deviation of the correlations is ${se.toFixed(3)}: this is the bootstrap standard error. The middle 95% lie between ${S[Math.floor(m * 0.025)].toFixed(2)} and ${S[Math.floor(m * 0.975)].toFixed(2)}.`;
+    };
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.n; if (!k) { now = all; R = []; } for (let i = 0; i < k; i++) { now = Array.from({ length: n }, () => Math.floor(Math.random() * n)); R.push(cor(now)); } draw(); }));
+    draw();
+  });
+</script>

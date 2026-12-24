@@ -1,19 +1,22 @@
 ---
-title: "Gaussian mixtures and EM"
-ask: "Two kinds of fish in one net. Can you tell them apart by length alone?"
-summary: "Guess who is who. Measure the groups. Guess again, better."
-date: 2026-12-23
+title: "Gaussian mixtures and the EM algorithm"
+summary: "Describe data as a sum of normal distributions, and give every point a probability for each group."
+notes: true
+date: 2026-12-24
 remember:
-  - "Data is modelled as several bells added together."
-  - "EM alternates between guessing memberships and refitting."
-  - "Memberships are soft, unlike in k-means."
-example: "From a poor start, 30 rounds find one group around 2.3 cm (33%) and one around 5.6 cm (67%)."
-source: "The EM algorithm: Dempster, Laird and Rubin (1977)."
+  - "A mixture is a weighted sum of normal densities: $p(x) = \\sum_k \\pi_k\\,N(x \\mid \\mu_k, \\Sigma_k)$."
+  - "E-step: calculate the responsibilities. M-step: refit weights, means and covariances with them."
+  - "Every round of EM raises the likelihood or keeps it equal. Choose the number of components with the BIC."
+example: "The waits at Old Faithful are a mixture of 36% short waits near 54.6 minutes and 64% long waits near 80.1 minutes."
 questions:
   - q: "What do the E and M steps do?"
-    a: "E computes the probability of each hidden membership given the current parameters. M refits the parameters as weighted averages with these probabilities."
+    a: "The E-step computes the probability of each hidden membership given the current parameters. The M-step refits the parameters as weighted averages with these probabilities."
   - q: "How do k-means and a Gaussian mixture relate?"
-    a: "k-means is the limit of a mixture with equal, round, vanishingly small covariances, where every membership becomes 0 or 1."
+    a: "k-means is the limit of a mixture with equal weights and equal, round, vanishingly small covariances, where every membership becomes 0 or 1."
+  - q: "What is a soft assignment?"
+    a: "Each point gets a probability for every group instead of a single label. Points between two groups are honestly shown as uncertain."
+  - q: "How do you choose the number of components?"
+    a: "Fit several numbers and take the one with the lowest BIC, which rewards a high likelihood and penalises extra parameters. Also check that the groups make sense."
 tough:
   - kind: Maths
     q: "Two bells of equal size and spread 1 have their middles at 0 and $d$.\n\nA point lies at $x$. Show that its membership in the second group is a **logistic function** of $x$. From which distance $d$ does the mixture even have two humps?"
@@ -24,101 +27,297 @@ tough:
     a: "The log ratio is $-\\frac{(x-d)^2}{2} + \\frac{x^2}{2} = dx - \\frac{d^2}{2}$, a **straight line** in $x$. So\n\n$$r(x) = \\frac{1}{1 + e^{-(dx - d^2/2)}}$$\n\nThat is logistic regression with weight $d$. The border is at $x = d/2$.\n\n**Two humps:** at the middle the second derivative of $N$ is proportional to $(d/2)^2 - 1$. It turns positive (a dip) when $d >$ **2** spreads. Below that you see one hump, although there are two groups.\n\n**What a strong candidate adds:** so \"one hump\" does not prove \"one group\". EM can still separate them with enough data, but the number of points needed grows steeply as $d$ falls below 2. And with different spreads per group the log ratio is quadratic, which gives QDA instead of LDA."
 ---
 
-<Story fig="ml/blend">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### A poor first guess
+A **Gaussian mixture model** assumes that each point comes from one of $K$ normal distributions, but we do not see from which one. Fitting the model finds the distributions, and the probability that each point belongs to each of them.
 
-Two bells, almost in the same place. The grey bars are all fish together. Nobody wrote down the kind.
+</Definition>
 
-</Step>
+[k-means](/topics/k-means/) puts each point into exactly one group. A mixture gives **soft** memberships, such as 61% and 39%. It can also describe long, tilted groups and groups of different size.
 
-<Step do={{"k": 5}}>
+## The model
 
-### Five rounds
-
-**E:** for each fish, how likely is each group? **M:** move the bells to fit the fish they were given.
-
-</Step>
-
-<Step do={{"k": 30, "ms": 2500}}>
-
-### Thirty rounds
-
-They have pulled apart and match the two humps.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Go one round at a time. Every round fits at least as well as the last.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-k-means says "this fish **is** kind 1". A mixture says "**80% kind 1**". That honesty matters in the overlap. In fact k-means is a mixture with equal round bells and hard decisions. And the trick, guess what is hidden, then improve, then guess again, works for any missing information.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-p(x) = \sum_k \pi_k\,N(x \mid \mu_k, \Sigma_k)
+p(x) = \sum_{k=1}^{K} \pi_k\, N(x \mid \mu_k, \Sigma_k)
 $$
 
-- **E-step:** share of point $i$ in group $k$: $\;r_{ik} = \dfrac{\pi_k N(x_i \mid \mu_k, \Sigma_k)}{\sum_j \pi_j N(x_i \mid \mu_j, \Sigma_j)}$
-- **M-step:** $\pi_k$, $\mu_k$, $\Sigma_k$ are the weighted share, mean and covariance.
-- The likelihood **never falls**. But it may stop at a local best: start several times.
-- **How many groups:** lowest BIC.
-- **Danger:** a bell that shrinks onto a single point gets infinite likelihood. Set a smallest spread.
-- **Uses:** soft clustering, density, anomaly scores, creating new samples.
+| Symbol | Meaning |
+|---|---|
+| $\pi_k$ | Weight of component $k$: its share of the data. The weights add up to 1 |
+| $\mu_k$ | Mean of component $k$ |
+| $\Sigma_k$ | [Covariance matrix](/topics/correlation/) of component $k$: its size, shape and tilt |
+| $N(x \mid \mu, \Sigma)$ | The [normal](/topics/normal-distribution/) density |
 
-</Tools>
+</Key>
 
-<Terms>
+### Responsibilities
 
-<Note term="Latent variable">Something you cannot see, here the kind of fish.</Note>
-<Note term="Responsibility">How much of a point belongs to a group.</Note>
-<Note term="Mixture weight">The size of a group.</Note>
+[Bayes' theorem](/topics/bayes/) gives the probability that component $k$ produced the point $x_i$:
 
-</Terms>
+<Key>
 
-</Below>
+$$
+r_{ik} = \frac{\pi_k\,N(x_i \mid \mu_k, \Sigma_k)}{\sum_{j} \pi_j\,N(x_i \mid \mu_j, \Sigma_j)}
+$$
 
-<Recipe steps={["Choose the number of bells and random starts", "E: for each point, work out its share in each bell", "M: refit weight, middle and spread of each bell with these shares", "?Did the likelihood still rise? | Yes: go back to step 2", "Repeat from other starts and keep the best", "Compare numbers of bells by BIC"]}>
+$r_{ik}$ is called the **responsibility** of component $k$ for the point $i$.
+
+</Key>
+
+<Source>
+
+Data on the Old Faithful geyser: A. Azzalini and A. W. Bowman, "A Look at Some Data on the Old Faithful Geyser", *Applied Statistics*, 1990.
+
+</Source>
+
+The two thick bars in the figure are the weighted densities at $x$. The responsibility of a component is the length of its bar divided by the length of both together.
+
+<MixtureSum />
+
+## The EM algorithm
+
+If we knew the group of every point, we could simply calculate the mean and the covariance of each group. If we knew the means and covariances, we could calculate the groups. We know neither, so we alternate:
+
+1. **Start** with rough values for all parameters.
+2. **E-step** (expectation): calculate the responsibilities $r_{ik}$ with the present parameters.
+3. **M-step** (maximisation): recalculate the parameters as weighted averages, with $n_k = \sum_i r_{ik}$:
+
+$$
+\pi_k = \frac{n_k}{n}, \qquad \mu_k = \frac{1}{n_k}\sum_i r_{ik}\,x_i
+$$
+
+$$
+\Sigma_k = \frac{1}{n_k}\sum_i r_{ik}\,(x_i - \mu_k)(x_i - \mu_k)^T
+$$
+
+4. **Repeat** until the log-likelihood no longer rises.
+
+The **log-likelihood** $\sum_i \ln p(x_i)$ measures how well the model explains the data. Every round raises it or keeps it equal. The figure starts badly on purpose. Go through it one round at a time.
+
+<MixtureEM />
+
+## Assumptions
+
+- **Each group is approximately normal.** A curved group is split into several components.
+- **The points are independent.**
+- **There is enough data.** With $d$ columns, each component has $d$ means and $d(d+1)/2$ variances and covariances. For many columns, restrict the covariances, for example to diagonal matrices.
+- **The start is reasonable.** EM finds only a local maximum. Use several starts, for example from k-means.
+
+## Solved example: one responsibility
+
+**Problem.** The fitted model for the waiting times has the weights 0.361 and 0.639, the means 54.62 and 80.09, and the standard deviation 5.87 for both. Which group does a wait of 66 minutes belong to?
+
+<Solve>
+
+<Do title="Standardise">
+
+$$
+\begin{aligned}
+z_1 &= \frac{66 - 54.62}{5.87} = 1.94 \\[4pt]
+z_2 &= \frac{66 - 80.09}{5.87} = -2.40
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Calculate the weighted densities">
+
+The density is $e^{-z^2/2}/(\sigma\sqrt{2\pi})$, and $5.87\sqrt{2\pi} = 14.71$:
+
+$$
+\begin{aligned}
+0.361 \times \frac{0.153}{14.71} &= 0.00375 \\[4pt]
+0.639 \times \frac{0.056}{14.71} &= 0.00244
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Divide by the sum">
+
+$$
+r_1 = \frac{0.00375}{0.00375 + 0.00244} = 0.61, \qquad r_2 = 0.39
+$$
+
+The point probably belongs to the group of short waits, but this is far from certain.
+
+</Do>
+
+</Solve>
+
+## How many components?
+
+More components always fit the data better. The **Bayesian information criterion** adds a penalty for every parameter:
+
+<Key>
+
+$$
+\text{BIC} = p\,\ln n - 2\ln L
+$$
+
+$p$ is the number of parameters, $n$ the number of points and $\ln L$ the log-likelihood. Choose the model with the **lowest** BIC.
+
+</Key>
+
+For the waiting times, one component has a BIC of 2201.8, two have 2096.1 and three have 2113.6. Two components are the best choice.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="E-step: responsibilities">
+
+$$
+r_{ik} = \frac{\pi_k N(x_i \mid \mu_k, \sigma_k)}{\sum_j \pi_j N(x_i \mid \mu_j, \sigma_j)}
+$$
+
+```python
+joint = weight * stats.norm.pdf(x[:, None], mean, sd)
+total = joint.sum(axis=1)
+r = joint / total[:, None]
+```
+
+</Line>
+
+<Line title="M-step: weights and means">
+
+$$
+\pi_k = \frac{n_k}{n}, \quad \mu_k = \frac{\sum_i r_{ik} x_i}{n_k}
+$$
+
+```python
+n = r.sum(axis=0)
+weight = n / len(x)
+mean = (r * x[:, None]).sum(axis=0) / n
+```
+
+</Line>
+
+<Line title="M-step: standard deviations">
+
+$$
+\sigma_k = \sqrt{\frac{\sum_i r_{ik}(x_i - \mu_k)^2}{n_k}}
+$$
+
+```python
+sd = np.sqrt((r * (x[:, None] - mean) ** 2).sum(axis=0) / n)
+```
+
+</Line>
+
+<Line title="Stop when the log-likelihood no longer rises">
+
+$$
+\ln L = \sum_i \ln p(x_i)
+$$
+
+```python
+loglik = np.log(total).sum()
+if loglik - old < 1e-6:
+    break
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from scipy import stats
+from sklearn.cluster import KMeans
+from sklearn.datasets import load_iris
+from sklearn.metrics import adjusted_rand_score
+from sklearn.mixture import GaussianMixture
 
-rng = np.random.default_rng(0)
-x = np.r_[rng.normal(2.4, 0.5, 300), rng.normal(5.6, 1.0, 600)]
-bell = lambda x, m, s: np.exp(-((x - m) ** 2) / (2 * s * s)) / (s * np.sqrt(2 * np.pi))
+# Old Faithful: waiting times of 43 to 96 minutes, and how often each was seen
+counts = np.array([1, 0, 3, 5, 4, 3, 5, 5, 6, 5, 7, 9, 6, 4, 3, 4, 7, 6, 0, 4, 3, 4, 3, 2, 1, 1, 2,
+                   4, 5, 1, 7, 6, 8, 9, 12, 15, 10, 8, 13, 12, 14, 10, 6, 6, 2, 6, 3, 6, 1, 1, 2, 1, 0, 1])
+x = np.repeat(np.arange(43, 97), counts).astype(float)
 
-w, m, s = np.array([.5, .5]), np.array([3.8, 4.4]), np.array([1.0, 1.0])
+weight, mean, sd = np.array([0.5, 0.5]), np.array([50.0, 90.0]), np.array([10.0, 10.0])
+old = -np.inf
 for step in range(1, 201):
-    d = w * bell(x[:, None], m, s)
-    if step in (1, 10, 200):
-        print(f"round {step:>3}: middles {m.round(2)}, weights {w.round(2)}, log-likelihood {np.log(d.sum(1)).sum():.1f}")
-    r = d / d.sum(1, keepdims=True)                                   # E
-    n = r.sum(0)                                                      # M
-    w, m = n / len(x), (r * x[:, None]).sum(0) / n
-    s = np.sqrt((r * (x[:, None] - m) ** 2).sum(0) / n)
+    joint = weight * stats.norm.pdf(x[:, None], mean, sd)
+    total = joint.sum(axis=1)
+    r = joint / total[:, None]
+    n = r.sum(axis=0)
+    weight = n / len(x)
+    mean = (r * x[:, None]).sum(axis=0) / n
+    sd = np.sqrt((r * (x[:, None] - mean) ** 2).sum(axis=0) / n)
+    loglik = np.log(total).sum()
+    if loglik - old < 1e-6:
+        break
+    old = loglik
+print("weights:", weight.round(3), "| means:", mean.round(2), "| sds:", sd.round(2))
+print(f"log-likelihood {loglik:.2f}")
+
+p = weight * stats.norm.pdf(66, mean, sd)
+print("waiting time 66:", (p / p.sum()).round(3))
+
+# How many groups? The lowest BIC wins
+for k in (1, 2, 3, 4):
+    m = GaussianMixture(k, n_init=5, random_state=0).fit(x[:, None])
+    print(f"k = {k}: BIC {m.bic(x[:, None]):.1f}")
+
+# Fisher's iris flowers: long, tilted groups
+iris = load_iris()
+gm = GaussianMixture(3, n_init=5, random_state=0).fit_predict(iris.data)
+km = KMeans(3, n_init=20, random_state=0).fit_predict(iris.data)
+print(f"agreement with the species: mixture {adjusted_rand_score(iris.target, gm):.2f}, k-means {adjusted_rand_score(iris.target, km):.2f}")
 ```
 
 ```text
-round   1: middles [3.8 4.4], weights [0.5 0.5], log-likelihood -2160.9
-round  10: middles [2.78 5.78], weights [0.42 0.58], log-likelihood -1630.3
-round 200: middles [2.37 5.59], weights [0.33 0.67], log-likelihood -1569.3
+weights: [0.361 0.639] | means: [54.62 80.09] | sds: [5.87 5.87]
+log-likelihood -1034.00
+waiting time 66: [0.606 0.394]
+k = 1: BIC 2201.8
+k = 2: BIC 2096.1
+k = 3: BIC 2113.6
+k = 4: BIC 2125.3
+agreement with the species: mixture 0.90, k-means 0.73
 ```
 
-</Recipe>
+The last line compares both methods on Fisher's iris data with the adjusted Rand index, which is 1 for a perfect match. The mixture is much closer to the true species, because two of them form long, tilted groups.
+
+## Common mistakes
+
+- **Letting a component collapse onto one point.** Its variance goes to zero and the likelihood to infinity. Libraries add a small constant to the variances to prevent this (`reg_covar` in scikit-learn).
+- **Using a single start.** Use several and keep the highest likelihood.
+- **Choosing K by the likelihood alone.** It always prefers more components. Use the BIC or data that was not used for fitting.
+- **Assuming that each component is a real group.** A skewed distribution also needs several normal components.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Two components have equal weights, means 0 and 4, and standard deviation 1. What is the responsibility of the first for x = 1?</summary>
+
+The densities are proportional to $e^{-1/2} = 0.6065$ and $e^{-9/2} = 0.0111$. So $r_1 = 0.6065/0.6176 = 0.98$.
+
+</details>
+
+<details class="check">
+<summary>2. How many parameters does a mixture with 3 components and 4 columns have, with full covariance matrices?</summary>
+
+2 free weights (the third follows), $3 \times 4 = 12$ means and $3 \times 10 = 30$ variances and covariances. The total is 44.
+
+</details>
+
+<details class="check">
+<summary>3. For the waiting times, the model with two components has a log-likelihood of −1034.0. Check its BIC.</summary>
+
+It has 5 parameters: 1 weight, 2 means and 2 standard deviations. $\text{BIC} = 5\ln 272 + 2068.0 = 28.0 + 2068.0 = 2096.0$. The program shows 2096.1 because of rounding.
+
+</details>
+
+## Further reading
+
+- **Dempster, Laird and Rubin**, "Maximum Likelihood from Incomplete Data via the EM Algorithm", *Journal of the Royal Statistical Society B*, 1977.
+- **Bishop**, *Pattern Recognition and Machine Learning*, chapter on mixture models and EM.
+
+Next lesson: [Principal component analysis](/topics/pca/).

@@ -1,19 +1,20 @@
 ---
 title: "Linear discriminant analysis"
-ask: "From which side do the two flowers look most different?"
-summary: "PCA looks for the widest spread. LDA looks for the best separation. They are not the same direction."
-date: 2026-12-23
+summary: "Find the direction in which the classes are best separated, and use it to classify."
+notes: true
+date: 2026-12-24
 remember:
-  - "LDA finds the direction that separates the classes best."
-  - "It needs labels, PCA does not."
-  - "At most one direction fewer than there are classes."
-example: "Dropped onto petal length alone, the two kinds of iris have a separation of 3.2. Turned by 60 degrees it is 5.0."
-source: "Ronald Fisher (1936), with exactly these iris flowers."
+  - "LDA finds the direction $w$ with the largest separation between the classes, compared with the spread within them."
+  - "For two classes, $w = S_W^{-1}(\\bar{x}_2 - \\bar{x}_1)$."
+  - "LDA uses the class labels. PCA does not, so the two directions usually differ."
+example: "LDA classifies 98% of Fisher's iris flowers correctly in 10-fold cross-validation."
 questions:
   - q: "What is the difference between PCA and LDA?"
     a: "PCA is unsupervised and keeps the directions of greatest variance. LDA is supervised and keeps the directions that best separate the classes relative to their spread."
   - q: "When does LDA beat logistic regression?"
     a: "With little data and roughly normal classes, since it uses that information. With outliers or odd shapes, logistic regression is safer."
+  - q: "How many directions can LDA give?"
+    a: "At most one fewer than the number of classes, and never more than the number of features. The means of K classes span a space with at most K − 1 dimensions."
 tough:
   - kind: Why
     q: "You have **200 patients and 5,000 genes**. LDA fails with \"matrix is singular\". Someone adds a tiny number to the diagonal and gets **100%** accuracy on the training data.\n\nWhy did it fail? Is the 100% good news?"
@@ -24,114 +25,263 @@ tough:
     a: "$S_W$ is 5,000 by 5,000 but built from 200 patients, so its rank is at most **198**. It cannot be inverted.\n\nIn 4,802 directions the patients of a group do not vary at all *within* the group. Along those, LDA sees spread zero and separation infinite. So it separates **anything**, including shuffled labels, with 100%. The 100% is no news at all.\n\n**Do:** shrink the covariance towards the diagonal (Ledoit-Wolf, `shrinkage='auto'`), or reduce to 20 or 30 components with PCA first, *inside* the folds. Judge by cross-validation, and run the same with **shuffled labels**: it must drop to 50%.\n\n**What a strong candidate adds:** ignoring all correlations (a diagonal covariance, which is naive Bayes) often beats full LDA here, because 12.5 million covariances cannot be estimated from 200 people. A wrong but simple assumption beats a right one you cannot estimate."
 ---
 
-<Story fig="ml/turn">
+## Definition
 
-<Step do={{"a": 0}}>
+<Definition>
 
-### Look from below
+**Linear discriminant analysis** (LDA) finds the linear combination of the features that separates two or more classes best. It can be used to classify, and to reduce the number of features.
 
-Drop every flower onto the horizontal line, petal length. The two heaps overlap.
+</Definition>
 
-</Step>
+Ronald Fisher introduced the method in 1936 with measurements of iris flowers. His question was: which single number, calculated from several measurements, tells the species apart most clearly?
 
-<Step do={{"a": 60}}>
+## Fisher's criterion
 
-### Turn
+Project every case $\mathbf{x}$ on a direction $\mathbf{w}$. The result is one number, $z = \mathbf{w}\cdot\mathbf{x}$. A good direction has two properties: the class means are far apart, and each class is compact.
 
-Now both measurements work together. The heaps pull apart. This is the **best direction**.
-
-</Step>
-
-<Step do={{"a": 140}}>
-
-### A bad angle
-
-From here you cannot tell them apart at all, although nothing about the flowers has changed.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find the best angle by eye, then check the number.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-PCA **does not know the labels**. It may keep a wide direction that says nothing about your question, and throw away a narrow one that says everything. If you have labels and want to separate, use LDA. If you only want to describe, use PCA.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-Maximise the distance between the middles, compared with the spread inside:
+<Key>
 
 $$
-J(w) = \frac{(w^\top\mu_1 - w^\top\mu_2)^2}{w^\top S_W\,w} \quad\Rightarrow\quad w \propto S_W^{-1}(\mu_1 - \mu_2)
+J(\mathbf{w}) = \frac{(\bar{z}_2 - \bar{z}_1)^2}{s_1^2 + s_2^2}
 $$
 
-- With $K$ classes you get at most $K - 1$ directions.
-- **As a classifier** it assumes a normal cloud with the *same* shape for each class. Then the border is a straight line.
-- **QDA:** each class has its own shape. The border is curved, and needs more data.
-- LDA, logistic regression and naive Bayes (Gaussian, equal spread) all give straight borders, and differ in what they assume.
-- "LDA" also stands for *latent Dirichlet allocation*, a topic model. Unrelated.
+$$
+\mathbf{w} = S_W^{-1}(\bar{\mathbf{x}}_2 - \bar{\mathbf{x}}_1)
+$$
 
-| | PCA | LDA |
-|---|---|---|
-| Uses labels | no | yes |
-| Looks for | Most variance | Best separation |
-| Directions | As many as columns | Classes − 1 |
+| Symbol | Meaning |
+|---|---|
+| $\bar{z}_1, \bar{z}_2$ | The means of the projected classes |
+| $s_1^2, s_2^2$ | The sums of squared deviations within each projected class |
+| $S_W$ | The within-class scatter matrix |
+| $\bar{\mathbf{x}}_1, \bar{\mathbf{x}}_2$ | The mean vectors of the two classes |
 
-</Tools>
+</Key>
 
-<Terms>
+The second line gives the direction with the largest $J$. The scatter matrix adds up the spread of both classes:
 
-<Note term="Within-class scatter">How spread out each group is, added up.</Note>
-<Note term="Between-class scatter">How far apart the middles are.</Note>
-<Note term="Shared covariance">All classes have the same shape.</Note>
+$$
+S_W = \sum_{\text{class 1}} (\mathbf{x} - \bar{\mathbf{x}}_1)(\mathbf{x} - \bar{\mathbf{x}}_1)^T + \sum_{\text{class 2}} (\mathbf{x} - \bar{\mathbf{x}}_2)(\mathbf{x} - \bar{\mathbf{x}}_2)^T
+$$
 
-</Terms>
+<Source>
 
-</Below>
+Data on iris flowers from R. A. Fisher, "The Use of Multiple Measurements in Taxonomic Problems", 1936, collected by Edgar Anderson.
 
-<Recipe steps={["Work out the middle of each class", "Add up the spread inside the classes: S_W", "Direction = inverse of S_W times the difference of the middles", "Drop all points onto that direction", "Put the limit halfway, shifted towards the rarer class"]}>
+</Source>
+
+Turn the line in the figure and watch the histograms on the right. Then compare the direction of LDA with that of [PCA](/topics/pca/).
+
+<FisherAxis />
+
+PCA follows the longest direction of the whole cloud, without looking at the colours. LDA looks for the direction in which the two colours overlap least.
+
+## Classification
+
+To classify a new case, project it and compare it with a threshold. If both classes are equally common, the threshold lies halfway between the projected means:
+
+$$
+\mathbf{w}\cdot\mathbf{x} > \mathbf{w}\cdot\frac{\bar{\mathbf{x}}_1 + \bar{\mathbf{x}}_2}{2} \quad \Rightarrow \quad \text{class 2}
+$$
+
+The same rule follows from [Bayes' theorem](/topics/bayes/) if each class has a normal distribution and all classes share the same covariance matrix. If one class is more common, the threshold moves towards the other class.
+
+## Assumptions
+
+- **Normal distribution within each class.** Moderate deviations do little harm to the classification.
+- **The same covariance matrix in all classes.** If the covariances differ clearly, use **quadratic discriminant analysis** (QDA), which has curved borders.
+- **No strong outliers.** They distort the means and the scatter matrix.
+- **More cases than features.** Otherwise $S_W$ cannot be inverted. A version with shrinkage solves this.
+
+## Solved example: eight points by hand
+
+**Problem.** Class A has the points (1, 1), (2, 1), (2, 3) and (3, 3). Class B has (4, 2), (5, 2), (5, 4) and (6, 4). Find the best direction and classify the point (4, 4).
+
+<Solve>
+
+<Do title="Find the means">
+
+$$
+\bar{\mathbf{x}}_A = (2, 2), \qquad \bar{\mathbf{x}}_B = (5, 3)
+$$
+
+</Do>
+
+<Do title="Find the scatter within the classes">
+
+In both classes, the deviations from the mean are $(-1, -1)$, $(0, -1)$, $(0, 1)$ and $(1, 1)$. Each class gives $\begin{pmatrix} 2 & 2 \\ 2 & 4 \end{pmatrix}$, so
+
+$$
+S_W = \begin{pmatrix} 4 & 4 \\ 4 & 8 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Calculate the direction">
+
+The difference of the means is $(3, 1)$. The determinant of $S_W$ is $32 - 16 = 16$.
+
+$$
+\mathbf{w} = \frac{1}{16}\begin{pmatrix} 8 & -4 \\ -4 & 4 \end{pmatrix}\begin{pmatrix} 3 \\ 1 \end{pmatrix} = \begin{pmatrix} 1.25 \\ -0.5 \end{pmatrix}
+$$
+
+Only the direction matters, so we can use $(5, -2)$.
+
+</Do>
+
+<Do title="Project the points">
+
+$z = 5x_1 - 2x_2$ gives 3, 8, 4, 9 for class A and 16, 21, 17, 22 for class B. The means are 6 and 19, and the classes do not overlap.
+
+$$
+J = \frac{(19 - 6)^2}{26 + 26} = 3.25
+$$
+
+With $x_1$ alone, $J = 3^2/4 = 2.25$. With $x_2$ alone, $J = 1/8 = 0.125$.
+
+</Do>
+
+<Do title="Classify (4, 4)">
+
+$z = 5 \times 4 - 2 \times 4 = 12$. The threshold is $(6 + 19)/2 = 12.5$, so the point belongs to **class A**. With $x_1$ alone, it would go to class B, because 4 is closer to 5 than to 2.
+
+</Do>
+
+</Solve>
+
+## More than two classes
+
+With $K$ classes, LDA compares the scatter **between** the class means with the scatter within the classes. It gives at most $K - 1$ directions. For the three iris species, there are two, and the first one holds 99.1% of the separation. So one number is almost enough to describe the difference between the species.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the class means">
+
+```python
+mean_a, mean_b = A.mean(axis=0), B.mean(axis=0)
+```
+
+</Line>
+
+<Line title="Add up the scatter within the classes">
+
+$$
+S_W = \sum_{\text{classes}}\sum (\mathbf{x} - \bar{\mathbf{x}})(\mathbf{x} - \bar{\mathbf{x}})^T
+$$
+
+```python
+scatter = (A - mean_a).T @ (A - mean_a) + (B - mean_b).T @ (B - mean_b)
+```
+
+</Line>
+
+<Line title="Solve for the direction">
+
+$$
+S_W\mathbf{w} = \bar{\mathbf{x}}_B - \bar{\mathbf{x}}_A
+$$
+
+```python
+w = np.linalg.solve(scatter, mean_b - mean_a)
+```
+
+</Line>
+
+<Line title="Find the threshold">
+
+```python
+middle = (A.mean(axis=0) + B.mean(axis=0)) / 2 @ w
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from sklearn.datasets import load_iris
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.model_selection import cross_val_score
 
-d = load_iris()
-X, y = d.data[50:, 2:], d.target[50:] - 1                 # petals of versicolor and virginica
-Z = (X - X.mean(0)) / X.std(0)
+def fisher(A, B):
+    mean_a, mean_b = A.mean(axis=0), B.mean(axis=0)
+    scatter = (A - mean_a).T @ (A - mean_a) + (B - mean_b).T @ (B - mean_b)
+    w = np.linalg.solve(scatter, mean_b - mean_a)
+    return w, scatter
 
-def separation(w):
-    a, b = Z[y == 0] @ w, Z[y == 1] @ w
-    return (a.mean() - b.mean()) ** 2 / (a.var(ddof=1) + b.var(ddof=1))
+def criterion(w, A, B):
+    a, b = A @ w, B @ w
+    within = np.sum((a - a.mean()) ** 2) + np.sum((b - b.mean()) ** 2)
+    return (b.mean() - a.mean()) ** 2 / within
 
-A, B = Z[y == 0], Z[y == 1]
-S = np.cov(A.T) + np.cov(B.T)
-lda = np.linalg.solve(S, B.mean(0) - A.mean(0)); lda /= np.linalg.norm(lda)
-pca = np.linalg.eigh(np.cov(Z.T))[1][:, -1]
-for name, w in (("length only", np.array([1.0, 0])), ("PCA", pca), ("LDA", lda)):
-    print(f"{name:11} direction {abs(w).round(2)}  separation {separation(w):.2f}")
+# Eight points by hand
+A = np.array([[1, 1], [2, 1], [2, 3], [3, 3]])
+B = np.array([[4, 2], [5, 2], [5, 4], [6, 4]])
+w, scatter = fisher(A, B)
+print("within-class scatter:", scatter.tolist(), "w =", w)
+print("projections:", A @ [5, -2], B @ [5, -2])
+for name, v in (("x1", [1, 0]), ("x2", [0, 1]), ("w", w)):
+    print(f"J for {name}: {criterion(np.array(v), A, B):.3f}")
 
-s = Z @ lda; cut = (s[y == 0].mean() + s[y == 1].mean()) / 2
-print("correct with one straight cut:", f"{((s > cut) == y).mean():.0%}")
+# Classify with the point halfway between the projected means
+middle = (A.mean(axis=0) + B.mean(axis=0)) / 2 @ w
+print("(4, 4) belongs to class", "B" if np.array([4, 4]) @ w > middle else "A")
+
+# Fisher's iris data: three classes, so at most two directions
+iris = load_iris()
+lda = LinearDiscriminantAnalysis().fit(iris.data, iris.target)
+print("share of the separation:", lda.explained_variance_ratio_.round(4))
+print(f"accuracy, 10-fold: {cross_val_score(lda, iris.data, iris.target, cv=10).mean():.3f}")
 ```
 
 ```text
-length only direction [1. 0.]  separation 3.18
-PCA         direction [0.71 0.71]  separation 4.91
-LDA         direction [0.5  0.87]  separation 5.03
-correct with one straight cut: 94%
+within-class scatter: [[4.0, 4.0], [4.0, 8.0]] w = [ 1.25 -0.5 ]
+projections: [3 8 4 9] [16 21 17 22]
+J for x1: 2.250
+J for x2: 0.125
+J for w: 3.250
+(4, 4) belongs to class A
+share of the separation: [0.9912 0.0088]
+accuracy, 10-fold: 0.980
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Mixing up the two meanings of LDA.** In text analysis, LDA also stands for latent Dirichlet allocation, which is something else.
+- **Reducing the features with LDA before splitting the data.** LDA uses the labels, so the test labels would leak into the features. Fit it on the training part only.
+- **Looking at each feature separately.** In the example, $x_2$ alone is almost useless, but it improves the result together with $x_1$.
+- **Ignoring unequal class sizes.** Set the prior probabilities if the training shares differ from the real ones.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The within-class scatter is a diagonal matrix with 2 and 8, and the means differ by (2, 4). Find the direction w.</summary>
+
+$\mathbf{w} = (2/2,\; 4/8) = (1,\; 0.5)$. The second feature has the larger difference, but it also varies much more, so it gets less weight.
+
+</details>
+
+<details class="check">
+<summary>2. You have 5 classes and 20 features. How many LDA directions are there at most?</summary>
+
+$K - 1 = 4$.
+
+</details>
+
+<details class="check">
+<summary>3. When do LDA and PCA give the same direction?</summary>
+
+When the difference between the class means points along the direction of the largest spread of the whole data, for example two round clouds that are far apart.
+
+</details>
+
+## Further reading
+
+- **Fisher**, "The Use of Multiple Measurements in Taxonomic Problems", *Annals of Eugenics*, 1936.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter on linear methods for classification. Free online.
+
+Next lesson: [k-nearest neighbours](/topics/k-nearest-neighbours/).

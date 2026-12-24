@@ -1,0 +1,26 @@
+---
+// Gaussian naive Bayes with one feature: likelihoods of the three iris species and the posterior for a new flower.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="gaussianclasses" title="One normal curve per class" alt="Normal curves for the petal length of three iris species, and the probability of each species for the chosen length">
+  <Fragment slot="controls"><Slide k="x" label="Petal length" min={1} max={7} step={0.1} value={5} unit=" cm" dp={1} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, rect, plot, label, C } from '../../lib/fig.js';
+  import { normPdf } from '../../lib/dist.js';
+  import data from '../../data/classics.json';
+  figure('gaussianclasses', (el, $) => {
+    const N = ['Setosa', 'Versicolor', 'Virginica'], K = [C.blue, C.gold, C.red], P = [0, 1, 2].map((k) => { const x = data.iris.filter((d) => d[2] === k).map((d) => d[0]), m = x.reduce((a, b) => a + b) / x.length; return [m, Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / x.length), x]; });
+    legend(el, N.map((n, i) => [n, K[i], 'line']));
+    const c = chart({ x: [0.8, 7.2], y: [0, 1.1], xl: 'Petal length (cm)', yl: 'Density (setosa is cut off at the top)', xt: [1, 2, 3, 4, 5, 6, 7], yt: [0, 0.5, 1], t: 38 });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const f = P.map(([m, s]) => normPdf(v.x, m, s)), T = f.reduce((a, b) => a + b), p = f.map((q) => q / T);
+      let s = c.base + P.map(([m, d], i) => plot(c, (x) => Math.min(1.1, normPdf(x, m, d)), 0.8, 7.2, K[i], 3.5, '', 400)).join('') + P.map(([, , x], i) => x.map((q) => seg(c.X(q), c.Y(0), c.X(q), c.Y(0) + 6, K[i], 1.5, 'opacity=".6"')).join('')).join('') + seg(c.X(v.x), c.Y(0), c.X(v.x), 40, C.ink, 2, 'stroke-dasharray="6 5"') + f.map((q, i) => (q < 1.1 && q > 0.002 ? dot(c.X(v.x), c.Y(q), 6, K[i]) : '')).join('');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Posterior for a petal of ${v.x.toFixed(1)} cm: ${N.map((n, i) => `${n.toLowerCase()} ${(p[i] * 100).toFixed(1)}%`).join(', ')}. The classes are equally common, so each probability is the height of one curve divided by the sum of the three heights.`;
+    }
+    draw();
+  });
+</script>

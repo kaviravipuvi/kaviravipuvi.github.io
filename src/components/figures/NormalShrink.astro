@@ -1,0 +1,29 @@
+---
+// Normal prior and normal data with known sigma: the posterior mean lies between the two, weighted by precision.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="normalshrink" title="The posterior mean is a weighted average" alt="Prior, likelihood and posterior for a mean, and a bar with their weights" box="0 0 600 410">
+  <Fragment slot="controls">
+    <Slide k="t" label="Prior standard deviation τ" min={0.1} max={2} step={0.1} value={1} dp={1} />
+    <Slide k="n" label="Sample size n" min={1} max={60} value={25} />
+    <Slide k="x" label="Sample mean" min={48} max={52} step={0.1} value={51.3} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, rect, label, C } from '../../lib/fig.js';
+  import { normPdf } from '../../lib/dist.js';
+  figure('normalshrink', (el, $) => {
+    legend(el, [['Prior, mean 50', C.gold, 'line'], ['Likelihood of the data, σ = 2', C.blue, 'dash'], ['Posterior', C.main, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const { t, n, x } = v, pp = 1 / t ** 2, pd = n / 4, w = pd / (pp + pd), m = (1 - w) * 50 + w * x, sd = Math.sqrt(1 / (pp + pd)), sl = 2 / Math.sqrt(n);
+      const c = chart({ h: 410, x: [46, 54], y: [0, normPdf(0, 0, sd) * 1.12], xl: 'Mean burning rate μ (cm/s)', yl: 'Density', xt: [46, 48, 50, 52, 54], b: 122, l: 24 });
+      const L = 100, W = 400, y = 372; let s = c.base.replace(/<text[^>]*class="axis">Mean[^<]*<\/text>/, '') + label(300, 330, 'Mean burning rate μ (cm/s)', C.ink, 14) + plot(c, (q) => normPdf(q, 50, t), 46, 54, C.gold, 3, '', 400) + plot(c, (q) => normPdf(q, x, sl), 46, 54, C.blue, 2.5, 'stroke-dasharray="7 5"', 400) + plot(c, (q) => normPdf(q, m, sd), 46, 54, C.main, 4, '', 400) + seg(c.X(m), c.Y(0), c.X(m), c.Y(normPdf(0, 0, sd)), C.main, 1.5, 'stroke-dasharray="5 4"');
+      s += label(300, y - 9, 'Weights in the posterior mean', C.muted, 13) + rect(L, y, W * (1 - w), 30, C.gold) + rect(L + W * (1 - w), y, W * w, 30, C.blue) + `<text x="${L - 8}" y="${y + 20}" font-size="14" text-anchor="end" fill="#8f6308">prior ${((1 - w) * 100).toFixed(0)}%</text><text x="${L + W + 8}" y="${y + 20}" font-size="14" fill="${C.blue}">data ${(w * 100).toFixed(0)}%</text>`;
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Posterior mean = ${(1 - w).toFixed(3)} × 50 + ${w.toFixed(3)} × ${x.toFixed(1)} = ${m.toFixed(2)}, with standard deviation ${sd.toFixed(3)}. It is ${sd < Math.min(t, sl) ? 'more precise than the prior and the data alone' : 'as precise as the data'}.`;
+    }
+    draw();
+  });
+</script>

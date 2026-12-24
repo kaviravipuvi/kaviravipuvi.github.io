@@ -1,19 +1,22 @@
 ---
 title: "Maximum likelihood"
-ask: "7 heads in 10 tosses. Which coin was it?"
-summary: "Take the coin under which your data would be least surprising."
-date: 2026-12-23
+summary: "Estimate unknown parameters by choosing the values that make the observed data most likely."
+notes: true
+date: 2026-12-24
 remember:
-  - "Choose the settings that make the observed data most probable."
-  - "Most loss functions are negative log-likelihoods."
-  - "The curvature at the top gives the standard error."
-example: "A fair coin explains 7 heads in 10 with 43.9% of the likelihood of the best coin. With 70 in 100, practically 0%."
-source: "Ronald Fisher (1922)."
+  - "The likelihood $L(\\theta)$ is the probability of the observed data, seen as a function of the parameter."
+  - "Maximise the log-likelihood: take the derivative, set it to zero and solve."
+  - "The sharper the peak, the smaller the standard error."
+example: "Eight electronic modules failed after 21.65 hours on average. The maximum likelihood estimate of the failure rate is 1/21.65 = 0.0462 per hour."
 questions:
   - q: "Is likelihood a probability?"
-    a: "Not of the parameter. It is the probability of the data, read as a function of the parameter, and it does not add up to 1 over parameters."
+    a: "Not of the parameter. It is the probability (or density) of the data, read as a function of the parameter, and it does not add up to 1 over the parameters."
+  - q: "Why do we use the logarithm of the likelihood?"
+    a: "The logarithm turns the product over the data into a sum, which is easier to differentiate and does not underflow in a computer. The maximum stays at the same place, because the logarithm is increasing."
   - q: "What is the difference between MLE and MAP?"
-    a: "MAP multiplies the likelihood by a prior before maximising. With a flat prior they agree. A normal prior gives ridge regression, a Laplace prior gives lasso."
+    a: "MAP multiplies the likelihood by a prior before maximising. With a flat prior they agree. A normal prior gives ridge regression, and a Laplace prior gives the lasso."
+  - q: "Is a maximum likelihood estimator always unbiased?"
+    a: "No. The MLE of a normal variance divides by n and is too small on average. For large samples, the bias disappears and the estimator is approximately normal with the smallest possible variance."
 tough:
   - kind: Maths
     q: "In the war, the Allies captured German tanks with the serial numbers **19, 40, 42 and 60**. Tanks are numbered 1, 2, 3, … up to $N$.\n\nWhat is the maximum likelihood estimate of $N$? Why is it certainly not good, and what is better?"
@@ -24,124 +27,307 @@ tough:
     a: "The likelihood is $1/\\binom{N}{4}$ for $N \\ge 60$ and 0 below. It falls with $N$, so the maximum is at **60**, the largest number seen.\n\nThat is always too low: the true $N$ is at least the largest number, and nearly always larger. The MLE is *biased* here.\n\nBetter: add the average gap. With largest number $m$ and $k$ tanks:\n\n$$\\hat N = m + \\frac{m}{k} - 1 = 60 + 15 - 1 = \\textbf{74}$$\n\n**What a strong candidate adds:** the usual large-sample theory (normal, best possible) fails here, because the **range** of the data depends on the parameter. After the war, records showed that such estimates were far closer to real production than the reports of spies."
 ---
 
-<Story fig="stats/coinlik">
+## Definition
 
-<Step do={{"p": 0.3, "n": 10}}>
+<Definition>
 
-### Try a coin
+The **likelihood** of a parameter value is the probability of the observed data under that value. The **maximum likelihood estimate** (MLE) is the parameter value with the largest likelihood.
 
-How likely are 7 heads in 10 with this coin? Not very. Try another.
+</Definition>
 
-</Step>
+In probability, we know the parameter and ask how likely the data is. In statistics, we have the data and ask which parameter fits it. Maximum likelihood is the most widely used answer. R. A. Fisher developed it between 1912 and 1922.
 
-<Step do={{"p": 0.7, "n": 10}}>
+## The likelihood function
 
-### The top of the hill
-
-At 0.7 the data are least surprising. That is the **maximum likelihood estimate**. Here it is what you guessed anyway: 7 out of 10.
-
-</Step>
-
-<Step do={{"p": 0.5, "n": 10}}>
-
-### Is it a fair coin?
-
-A fair coin still explains it quite well. Ten tosses prove little.
-
-</Step>
-
-<Step do={{"p": 0.5, "n": 100}}>
-
-### A hundred tosses
-
-The same 70%, but the hill is now **narrow**, and the fair coin is out. The width of the hill is your uncertainty.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Slide the number of tosses. The top stays, the hill sharpens.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-You have been doing this all along. **Squared error** is maximum likelihood with normal noise. **Cross-entropy** is maximum likelihood for categories. Absolute error belongs to heavier tails. So choosing a loss is choosing a **belief about the noise**.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\hat\theta = \arg\max_\theta \sum_i \ln p(x_i \mid \theta)
+L(\theta) = \prod_{i=1}^{n} f(x_i; \theta)
 $$
 
-1. Write down the likelihood. 2. Take the log. 3. Set the slope to zero.
-
-- **Fisher information** $I(\theta)$: how sharply the hill is curved. Standard error $\approx 1/\sqrt{n I(\theta)}$.
-- For large $n$ it is unbiased, normal, and nobody can do better (Cramér-Rao).
-- **Compare models:** likelihood ratio test, $\text{AIC} = 2k - 2\ln L$, $\text{BIC} = k\ln n - 2\ln L$.
-- With a **prior** you get MAP: that is regularisation.
-
-<Maths title="Why squared error is maximum likelihood">
-
-If $y_i = f(x_i) + \epsilon_i$ with $\epsilon_i \sim N(0, \sigma^2)$, then
-
 $$
-\ln L = -\frac{n}{2}\ln(2\pi\sigma^2) - \frac{1}{2\sigma^2}\sum_i (y_i - f(x_i))^2
+\ell(\theta) = \ln L(\theta) = \sum_{i=1}^{n} \ln f(x_i; \theta)
 $$
 
-The only part with $f$ is the sum of squared errors.
+$$
+\hat{\theta} = \arg\max_{\theta}\; \ell(\theta)
+$$
 
-</Maths>
+| Symbol | Meaning |
+|---|---|
+| $\theta$ | The unknown parameter |
+| $f(x_i; \theta)$ | The probability or density of the value $x_i$ |
+| $L(\theta)$ | The likelihood |
+| $\ell(\theta)$ | The log-likelihood |
+| $\hat{\theta}$ | The maximum likelihood estimate |
 
-</Tools>
+</Key>
 
-<Terms>
+The product comes from independence: the joint probability of independent values is the product of their probabilities. We work with the logarithm, because it turns the product into a sum. The maximum stays in the same place.
 
-<Note term="Likelihood">How probable the data are, seen as a function of the setting.</Note>
-<Note term="Estimator">A recipe that turns data into a guess.</Note>
-<Note term="Consistent">Gets the right answer with endless data.</Note>
+The figure shows the failure times from the solved example below. The left side shows the density for the chosen $\lambda$ and its height at each data point. The right side shows the log-likelihood. Move $\lambda$ to find the maximum.
 
-</Terms>
+<LikelihoodFit />
 
-</Below>
+## Finding the maximum
 
-<Recipe steps={["Choose a model for how the data arise", "Write the chance of each data point as a formula", "Take logs and add", "?Can you solve \"slope = 0\" by hand? | No: climb with gradient ascent", "Read the standard error from the curvature", "Compare models with AIC, or on new data"]}>
+1. Write the log-likelihood.
+2. Take its derivative with respect to the parameter and set it to zero.
+3. Solve for the parameter, and check that it is a maximum.
+
+If the equation has no simple solution, as in [logistic regression](/topics/logistic-regression/), a computer finds the maximum step by step.
+
+| Distribution | Parameter | Maximum likelihood estimate |
+|---|---|---|
+| Bernoulli, $k$ successes in $n$ trials | $p$ | $\hat{p} = k/n$ |
+| Poisson | $\lambda$ | $\hat{\lambda} = \bar{x}$ |
+| Exponential | $\lambda$ | $\hat{\lambda} = 1/\bar{x}$ |
+| Normal | $\mu$ | $\hat{\mu} = \bar{x}$ |
+| Normal | $\sigma^2$ | $\hat{\sigma}^2 = \frac{1}{n}\sum (x_i - \bar{x})^2$ |
+
+The estimate of $\sigma^2$ divides by $n$, not by $n - 1$. So it is too small on average, and the difference disappears for large samples.
+
+## How precise is the estimate?
+
+A sharp peak means that only a few parameter values explain the data. A flat peak means that many do. The curvature at the maximum measures this:
+
+<Key>
+
+$$
+SE(\hat{\theta}) \approx \frac{1}{\sqrt{-\ell''(\hat{\theta})}}
+$$
+
+$-\ell''(\hat{\theta})$ is called the **observed information**. For large samples, $\hat{\theta}$ is approximately normal, so $\hat{\theta} \pm 1.96\,SE$ is an approximate 95% confidence interval.
+
+</Key>
+
+<LikelihoodWidth />
+
+## Assumptions
+
+- **The model is correct.** Maximum likelihood finds the best member of the chosen family. If the family is wrong, even the best member can be bad.
+- **The data is iid.** Without independence, the likelihood is not a simple product.
+- **For the standard error:** the sample is large, and the maximum is not at the edge of the allowed range.
+
+## Solved example 1: failure times
+
+<Source>
+
+From D. C. Montgomery and G. C. Runger, *Applied Statistics and Probability for Engineers*, chapter on point estimation.
+
+</Source>
+
+**Problem.** Eight electronic modules of an engine controller are tested at high temperature. They fail after 11.96, 5.03, 67.40, 16.07, 31.50, 7.73, 11.10 and 22.38 hours. Assume an exponential distribution and estimate the failure rate $\lambda$.
+
+<Solve>
+
+<Do title="Write the log-likelihood">
+
+The density is $f(x; \lambda) = \lambda e^{-\lambda x}$, so
+
+$$
+\ell(\lambda) = \sum_{i=1}^{n} (\ln\lambda - \lambda x_i) = n\ln\lambda - \lambda\sum x_i
+$$
+
+</Do>
+
+<Do title="Set the derivative to zero">
+
+$$
+\ell'(\lambda) = \frac{n}{\lambda} - \sum x_i = 0 \quad\Rightarrow\quad \hat{\lambda} = \frac{n}{\sum x_i} = \frac{1}{\bar{x}}
+$$
+
+The second derivative $-n/\lambda^2$ is negative, so this is a maximum.
+
+</Do>
+
+<Do title="Insert the data">
+
+$$
+\bar{x} = \frac{173.17}{8} = 21.65 \text{ hours}
+$$
+
+$$
+\hat{\lambda} = \frac{1}{21.65} = 0.0462 \text{ per hour}
+$$
+
+</Do>
+
+<Do title="Find the standard error">
+
+$$
+SE = \frac{1}{\sqrt{n/\hat{\lambda}^2}} = \frac{\hat{\lambda}}{\sqrt{n}} = \frac{0.0462}{\sqrt{8}} = 0.016
+$$
+
+This is about a third of the estimate. Eight modules are not enough for a precise result.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: a proportion
+
+**Problem.** Of 85 bearings, 10 are too rough. Find the MLE of the share $p$ of rough bearings.
+
+The likelihood is $L(p) = p^{10}(1-p)^{75}$. Therefore
+
+$$
+\ell(p) = 10\ln p + 75\ln(1-p), \qquad \ell'(p) = \frac{10}{p} - \frac{75}{1-p} = 0
+$$
+
+Solving gives $10(1-p) = 75p$, so $\hat{p} = 10/85 = 0.118$. This is the share in the sample, as you would expect.
+
+## Connection to machine learning
+
+Many loss functions are negative log-likelihoods:
+
+- **Squared error** is the negative log-likelihood of normal errors with constant variance. So [least squares](/topics/linear-regression/) is maximum likelihood.
+- **Log loss** (cross-entropy) is the negative log-likelihood of a Bernoulli variable.
+
+Minimising the loss and maximising the likelihood are then the same thing.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write the log-likelihood">
+
+$$
+\ell(\lambda) = n\ln\lambda - \lambda\sum x_i
+$$
+
+```python
+return n * np.log(lam) - lam * np.sum(x)
+```
+
+</Line>
+
+<Line title="Use the formula, if there is one">
+
+$$
+\hat{\lambda} = \frac{n}{\sum x_i}
+$$
+
+```python
+lam = n / np.sum(x)
+```
+
+</Line>
+
+<Line title="Otherwise, search numerically">
+
+Optimisers usually minimise, so change the sign.
+
+```python
+result = optimize.minimize_scalar(lambda q: -log_likelihood(q), bounds=(0.001, 0.5), method="bounded")
+```
+
+</Line>
+
+<Line title="Standard error from the curvature">
+
+$$
+SE = \frac{\hat{\lambda}}{\sqrt{n}}
+$$
+
+```python
+se = lam / np.sqrt(n)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from scipy.optimize import minimize
+from scipy import optimize
 
-rng = np.random.default_rng(0)
-waits = rng.gamma(shape=3.0, scale=2.0, size=500)          # minutes between calls
+# Failure times of 8 engine controllers, in hours (Montgomery and Runger)
+x = np.array([11.96, 5.03, 67.40, 16.07, 31.50, 7.73, 11.10, 22.38])
+n = len(x)
 
-def surprise(p):                                           # negative log-likelihood
-    from scipy.stats import gamma
-    k, s = np.exp(p)
-    return -gamma.logpdf(waits, k, scale=s).sum()
+def log_likelihood(lam):
+    return n * np.log(lam) - lam * np.sum(x)
 
-best = minimize(surprise, [0, 0])
-k, s = np.exp(best.x)
-error = np.exp(best.x) * np.sqrt(np.diag(best.hess_inv))
-print(f"shape {k:.2f} ± {error[0]:.2f}, scale {s:.2f} ± {error[1]:.2f}   (true: 3 and 2)")
+lam = n / np.sum(x)
+print(f"mean {x.mean():.2f} hours, formula: lambda = {lam:.4f}")
+print(f"log-likelihood at the maximum: {log_likelihood(lam):.2f}")
 
-one = waits.mean()                                         # simpler model: exponential
-print("AIC, gamma:", round(2 * 2 + 2 * best.fun), "| exponential:",
-      round(2 * 1 + 2 * (len(waits) * np.log(one) + waits.sum() / one)))
+# The same by numerical search: minimise the negative log-likelihood
+result = optimize.minimize_scalar(lambda q: -log_likelihood(q), bounds=(0.001, 0.5), method="bounded")
+print(f"numerical search: lambda = {result.x:.4f}")
+
+# Standard error from the curvature
+se = lam / np.sqrt(n)
+print(f"standard error {se:.4f}, approximate 95% interval {lam - 1.96 * se:.4f} to {lam + 1.96 * se:.4f}")
+
+# Bernoulli: 10 rough bearings among 85
+k, m = 10, 85
+p = k / m
+print(f"Bernoulli: p = {p:.4f}, standard error {np.sqrt(p * (1 - p) / m):.4f}")
+
+# Normal: the MLE of the variance divides by n, not by n - 1
+y = np.array([12.6, 12.9, 13.4, 12.3, 13.6, 13.5, 12.6, 13.1])
+mu = y.mean()
+var = np.mean((y - mu) ** 2)
+print(f"normal: mean {mu:.2f}, MLE variance {var:.4f}, sample variance {y.var(ddof=1):.4f}")
 ```
 
 ```text
-shape 3.24 ± 0.20, scale 1.77 ± 0.12   (true: 3 and 2)
-AIC, gamma: 2474 | exponential: 2752
+mean 21.65 hours, formula: lambda = 0.0462
+log-likelihood at the maximum: -32.60
+numerical search: lambda = 0.0462
+standard error 0.0163, approximate 95% interval 0.0142 to 0.0782
+Bernoulli: p = 0.1176, standard error 0.0349
+normal: mean 13.00, MLE variance 0.2000, sample variance 0.2286
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reading the likelihood as the probability of the parameter.** For that, you need a prior and [Bayesian inference](/topics/bayesian-inference/).
+- **Multiplying many small numbers.** A product of thousands of densities becomes 0 in the computer. Add the logarithms.
+- **Comparing likelihoods of different datasets.** Only compare models or parameters on the same data.
+- **Always choosing the model with the highest likelihood.** More parameters never lower the maximum. Use a penalty, such as AIC, or test data.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A call centre receives 4, 7, 5, 3 and 6 calls in five hours. Find the MLE of λ for a Poisson distribution.</summary>
+
+The MLE is the mean: $\hat{\lambda} = 25/5 = 5$ calls per hour.
+
+</details>
+
+<details class="check">
+<summary>2. You toss a coin 10 times and get 7 heads. How much more likely is this result with p = 0.7 than with p = 0.5?</summary>
+
+$$
+\frac{0.7^7 \times 0.3^3}{0.5^{10}} = \frac{0.002224}{0.000977} = 2.28
+$$
+
+The best coin explains the data only about twice as well as a fair coin. This is weak evidence.
+
+</details>
+
+<details class="check">
+<summary>3. Three values 2, 4 and 9 come from a normal distribution. Find the MLEs of the mean and the variance.</summary>
+
+$\hat{\mu} = 15/3 = 5$. The squared deviations are 9, 1 and 16, so $\hat{\sigma}^2 = 26/3 = 8.67$. The unbiased estimate would be $26/2 = 13$.
+
+</details>
+
+<details class="check">
+<summary>4. Values are uniform between 0 and an unknown a. The sample is 3.1, 7.4 and 5.0. What is the MLE of a?</summary>
+
+The likelihood is $1/a^3$ if $a \ge 7.4$, and 0 otherwise. It is largest for the smallest allowed value: $\hat{a} = 7.4$, the maximum of the sample. Setting the derivative to zero does not work here, because the maximum is at the edge.
+
+</details>
+
+## Further reading
+
+- **Montgomery and Runger**, *Applied Statistics and Probability for Engineers*, section on the method of maximum likelihood.
+- **Casella and Berger**, *Statistical Inference*, chapter on point estimation.
+
+Next lesson: [Bayesian inference](/topics/bayesian-inference/).

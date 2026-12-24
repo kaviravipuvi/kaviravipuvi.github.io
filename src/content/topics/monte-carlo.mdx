@@ -1,19 +1,22 @@
 ---
 title: "Monte Carlo methods"
-ask: "Can you find π by throwing darts blindfolded?"
-summary: "When a sum is too hard, throw random points and count."
-date: 2026-12-23
+summary: "Estimate probabilities, areas and averages with random samples when exact formulas are too hard."
+notes: true
+date: 2026-12-24
 remember:
-  - "Replace a hard average by the average of random samples."
-  - "The error falls with the square root of the number of samples."
-  - "It works in any number of dimensions."
-example: "3,910 of 5,000 darts land inside the quarter circle, which gives 3.128 for π."
-source: "Stanisław Ulam and John von Neumann, Los Alamos, 1940s. Named after the casino."
+  - "Write the unknown number as an expected value, and estimate it with the average of random samples."
+  - "The standard error is $s/\\sqrt{n}$. Half the error needs four times as many samples."
+  - "The error does not depend on the number of dimensions."
+example: "One million random points give 3.141 for π, with a standard error of 0.002."
 questions:
   - q: "How many more samples do you need for half the error?"
     a: "Four times as many, because the error falls with one over the square root of n."
-  - q: "What does MCMC solve?"
+  - q: "Why does Monte Carlo work in high dimensions?"
+    a: "The standard error depends on the variance of the function and on n, not on the number of dimensions. A grid with 10 points per axis needs 10^d points in d dimensions."
+  - q: "What does Markov chain Monte Carlo (MCMC) solve?"
     a: "Drawing from a distribution whose normalising constant is unknown, as in Bayesian posteriors. It only needs ratios of probabilities."
+  - q: "What is variance reduction?"
+    a: "Techniques that lower the variance of each sample, so that fewer samples give the same precision. Examples are antithetic variables, control variates, stratified sampling and importance sampling."
 tough:
   - kind: Maths
     q: "You must estimate the chance of a loss that happens **once in 10,000** cases. You want a relative error of about 10%.\n\nHow many plain simulations do you need? What does importance sampling change?"
@@ -24,101 +27,223 @@ tough:
     a: "With $p = 10^{-4}$ the relative error is $\\sqrt{\\frac{1-p}{np}} \\approx \\frac{1}{\\sqrt{np}}$. For 10% you need $np = 100$ hits, so **a million runs**.\n\nIf one run takes a second, that is 12 days. And 99.99% of the runs only confirm that nothing happened.\n\n**Importance sampling** makes the loss common, say half of the runs, and corrects each with its weight. Then a few thousand runs can be enough.\n\n**What a strong candidate adds:** it can fail silently. If you push in the wrong direction, a few runs get enormous weights and the estimate looks calm but is wrong. Always report the effective sample size, $\\frac{(\\sum w)^2}{\\sum w^2}$."
 ---
 
-<Story fig="stats/darts">
+## Definition
 
-<Step do={{"n": 100}}>
+<Definition>
 
-### Throw a hundred
+A **Monte Carlo method** estimates a number by drawing many random samples and averaging the results.
 
-The share inside the circle is its area. Times 4, that is about π.
+</Definition>
 
-</Step>
+It is useful when an exact calculation is too difficult, for example the chance that a complex system fails, or an integral in 50 dimensions. Stanisław Ulam and John von Neumann developed the method at Los Alamos in the 1940s and named it after the casino in Monaco. The first paper is by Metropolis and Ulam (1949).
 
-<Step do={{"n": 1000, "ms": 1500}}>
+## The idea
 
-### A thousand
+Write the unknown number as an expected value $\theta = E[g(X)]$. Then replace the expected value by a sample average:
 
-Better, but not by much.
-
-</Step>
-
-<Step do={{"n": 5000, "ms": 2500}}>
-
-### Five thousand
-
-The estimate creeps closer. The error falls with $1/\sqrt n$: **one more digit costs 100 times more darts**.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Watch the curve on the right. It wobbles less and less, but never stops.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Why use something so slow? Because the error does **not depend on the number of dimensions**. A grid with 10 points per axis needs $10^{100}$ points in 100 dimensions. Random points do not care. So the prices of complex contracts, the paths of light in films and Bayesian models are all computed this way.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\mathbb{E}[f(X)] \approx \frac{1}{n}\sum_{i=1}^n f(x_i), \qquad \text{error} \approx \frac{\sigma_f}{\sqrt n}
+\hat{\theta} = \frac{1}{n}\sum_{i=1}^{n} g(X_i)
 $$
 
-**Get more from the same number of points:**
+$$
+SE(\hat{\theta}) = \frac{s}{\sqrt{n}}
+$$
 
-- **Importance sampling:** draw more where it matters, then correct with the weight $p/q$.
-- **Antithetic:** use $z$ and $-z$. **Control variate:** subtract something similar whose average you know.
-- **MCMC** (Metropolis): wander through a distribution you only know up to a constant. Accept a step with chance $\min(1, p_{\text{new}}/p_{\text{old}})$.
-- **Quasi-random** points (Sobol) fill space evenly: error near $1/n$ in few dimensions.
+| Symbol | Meaning |
+|---|---|
+| $X_i$ | Independent random samples |
+| $g(X_i)$ | The quantity of interest for each sample |
+| $s$ | The standard deviation of the values $g(X_i)$ |
+| $SE$ | The standard error: the typical size of the error |
 
-</Tools>
+</Key>
 
-<Terms>
+The law of large numbers guarantees that $\hat{\theta}$ gets close to $\theta$. The [central limit theorem](/topics/central-limit/) says how close.
 
-<Note term="Sampling">Drawing random cases from a distribution.</Note>
-<Note term="Burn-in">The first steps of a chain, which are thrown away.</Note>
-<Note term="Variance reduction">Tricks for a smaller error with the same work.</Note>
+A probability is a special case. Let $g$ be 1 if the event happens and 0 if not. The average is then the share of samples in which the event happened.
 
-</Terms>
+## Classic example: estimating π
 
-</Below>
+Choose random points in a square with side 1. The quarter circle inside has the area $\pi/4$. So the share of points inside it is about $\pi/4$, and 4 times this share estimates $\pi$.
 
-<Recipe steps={["Write the question as an average", "Draw random cases from the right distribution", "Work out the value for each case, then average", "Error = standard deviation / √n", "?Is the error small enough? | No: draw more, or use a smarter way to draw"]}>
+<PiDarts />
+
+## How fast does it converge?
+
+The standard error falls with $\sqrt{n}$. The figure repeats the experiment many times for each number of points, with logarithmic axes. The errors follow a straight line with a slope of −1/2.
+
+<RootN />
+
+This is slow. For one dimension, methods such as Simpson's rule are much better. But the Monte Carlo error does **not** depend on the number of dimensions. A grid with 10 points per axis needs $10^{20}$ points in 20 dimensions, while Monte Carlo still works with thousands.
+
+## Assumptions
+
+- **Independent samples from the right distribution.** Dependent samples, as in MCMC, contain less information than their number suggests.
+- **Finite variance.** If $g(X)$ has very heavy tails, the average can be misleading for a long time.
+- **A good random number generator.** Set a seed, so that others can repeat your result.
+- **A correct model.** More samples remove the random error, but never an error in the assumptions.
+
+## Solved example: an integral without a formula
+
+**Problem.** Estimate $I = \int_0^1 e^{-x^2}\,dx$. This function has no antiderivative in terms of elementary functions.
+
+<Solve>
+
+<Do title="Write the integral as an expected value">
+
+If $U$ is uniform on $[0, 1]$, its density is 1 there. So
+
+$$
+I = \int_0^1 e^{-x^2} \cdot 1\,dx = E\left[e^{-U^2}\right]
+$$
+
+</Do>
+
+<Do title="Draw samples and average">
+
+With four samples 0.2, 0.9, 0.5 and 0.6, the values are 0.961, 0.445, 0.779 and 0.698. Their average is $0.721$. The exact value is 0.7468.
+
+</Do>
+
+<Do title="Use more samples and report the standard error">
+
+With 100,000 samples, the program below gives $0.7465$ with a standard error of $0.0006$. The exact value lies within one standard error.
+
+</Do>
+
+</Solve>
+
+## Reducing the variance
+
+You can lower the error without more samples by lowering $s$. The simplest way is **antithetic sampling**: for each $U$, also use $1 - U$. If one is too high, the other is usually too low, and the errors partly cancel. In the program, this makes the standard error about 5 times smaller for the same work. **Importance sampling** draws more samples where they matter and corrects with weights. It is the main tool for rare events.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Draw random samples">
+
+```python
+x, y = rng.random(n), rng.random(n)
+```
+
+</Line>
+
+<Line title="Calculate the quantity for each sample">
+
+$$
+g(x, y) = \begin{cases} 4 & \text{if } x^2 + y^2 < 1 \\ 0 & \text{otherwise} \end{cases}
+$$
+
+```python
+values = 4 * (x ** 2 + y ** 2 < 1)
+```
+
+</Line>
+
+<Line title="Average">
+
+$$
+\hat{\theta} = \frac{1}{n}\sum g(X_i)
+$$
+
+```python
+estimate = values.mean()
+```
+
+</Line>
+
+<Line title="Standard error">
+
+$$
+SE = \frac{s}{\sqrt{n}}
+$$
+
+```python
+se = values.std(ddof=1) / np.sqrt(n)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
 rng = np.random.default_rng(0)
-for n in (100, 10_000, 1_000_000):
-    x, y = rng.random((2, n))
-    print(f"{n:>9} darts: {4 * (x**2 + y**2 < 1).mean():.4f}")
 
-# A rare event: P(Z > 5) = 0.000000287. Shift the darts to where it happens.
+# Estimate pi from random points in a square
+for n in (100, 10_000, 1_000_000):
+    x, y = rng.random(n), rng.random(n)
+    values = 4 * (x ** 2 + y ** 2 < 1)
+    estimate = values.mean()
+    se = values.std(ddof=1) / np.sqrt(n)
+    print(f"n = {n:>7}: pi is about {estimate:.4f}, standard error {se:.4f}")
+
+# Integrate exp(-x^2) from 0 to 1
 n = 100_000
-z = rng.normal(size=n)
-plain = (z > 5).mean()
-s = z + 5
-smart = ((s > 5) * np.exp(-5 * s + 12.5)).mean()
-print("plain:", plain, "| shifted:", f"{smart:.3g}")
+u = rng.random(n)
+f = np.exp(-u ** 2)
+print(f"integral: {f.mean():.4f}, standard error {f.std(ddof=1) / np.sqrt(n):.4f}, exact 0.7468")
+
+# Antithetic pairs u and 1 - u: same work, smaller error
+u = rng.random(n // 2)
+pairs = (np.exp(-u ** 2) + np.exp(-(1 - u) ** 2)) / 2
+print(f"antithetic: {pairs.mean():.4f}, standard error {pairs.std(ddof=1) / np.sqrt(n // 2):.5f}")
+
+# Two players roll dice, A one die with 20 sides, B three dice with 6 sides
+a = rng.integers(1, 21, n)
+b = rng.integers(1, 7, (n, 3)).sum(axis=1)
+p = np.mean(a > b)
+print(f"P(A beats B) is about {p:.3f}, standard error {np.sqrt(p * (1 - p) / n):.4f}")
 ```
 
 ```text
-      100 darts: 2.7200
-    10000 darts: 3.1448
-  1000000 darts: 3.1414
-plain: 0.0 | shifted: 2.83e-07
+n =     100: pi is about 2.7200, standard error 0.1875
+n =   10000: pi is about 3.1448, standard error 0.0164
+n = 1000000: pi is about 3.1414, standard error 0.0016
+integral: 0.7465, standard error 0.0006, exact 0.7468
+antithetic: 0.7468, standard error 0.00013
+P(A beats B) is about 0.477, standard error 0.0016
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reporting an estimate without its standard error.** Nobody can then judge its precision.
+- **Expecting quick progress.** One more correct decimal needs 100 times more samples.
+- **Changing the seed until the result looks good.** This is the same as choosing the data.
+- **Using plain sampling for rare events.** If an event has a probability of 1 in a million, 10,000 samples will usually show nothing.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A simulation with 1,000 runs has a standard error of 0.02. How many runs are needed for 0.005?</summary>
+
+The error must fall by a factor of 4, so you need $4^2 = 16$ times as many runs: 16,000.
+
+</details>
+
+<details class="check">
+<summary>2. In 10,000 simulated years, a dam overflows in 40. Estimate the probability per year and its standard error.</summary>
+
+$\hat{p} = 0.004$ and $SE = \sqrt{0.004 \times 0.996/10{,}000} = 0.0006$.
+
+</details>
+
+<details class="check">
+<summary>3. How would you estimate the average distance between two random points in a square of side 1?</summary>
+
+Draw many pairs of points, calculate $\sqrt{(x_1 - x_2)^2 + (y_1 - y_2)^2}$ for each pair, and average. The exact value is about 0.521.
+
+</details>
+
+## Further reading
+
+- **Metropolis and Ulam**, "The Monte Carlo Method", *Journal of the American Statistical Association*, 1949.
+- **Robert and Casella**, *Monte Carlo Statistical Methods*.
+
+Next lesson: [Mean, variance and standard deviation](/topics/describing-data/), the start of statistics.

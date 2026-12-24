@@ -1,0 +1,312 @@
+---
+title: "Numerical differentiation and integration"
+summary: "Estimate slopes and areas from values at a few points."
+notes: true
+date: 2026-12-24
+remember:
+  - "Central difference: $f'(x) \\approx \\frac{f(x+h) - f(x-h)}{2h}$, with an error of order $h^2$."
+  - "The trapezoid rule has an error of order $h^2$, and Simpson's rule of order $h^4$."
+  - "Differentiation magnifies noise in the data. Integration smooths it."
+example: "For the area under one arch of sin(x), Simpson's rule with only 4 intervals gives 2.0046. The exact area is 2."
+questions:
+  - q: "Why is the central difference better than the forward difference?"
+    a: "In the Taylor expansion, the terms with the second derivative cancel. The error is then of order h squared instead of h, for the same number of new function values."
+  - q: "Why does Simpson's rule need an even number of intervals?"
+    a: "Each parabola covers two intervals and uses three points. With an odd number, one interval is left over."
+  - q: "What is Richardson extrapolation?"
+    a: "It combines two results with different step sizes so that the leading error term cancels. Applied to the trapezoid rule, it gives Simpson's rule. Repeating it gives Romberg integration."
+  - q: "How do you differentiate noisy data?"
+    a: "Smooth it first, or fit a local polynomial and differentiate that, as in the Savitzky-Golay filter. A direct difference divides the noise by a small h and magnifies it."
+---
+
+## Definition
+
+<Definition>
+
+**Numerical differentiation** estimates a derivative from differences of function values. **Numerical integration**, also called **quadrature**, estimates an integral as a weighted sum of function values.
+
+</Definition>
+
+We need both when a function is known only from measurements, or when its integral has no formula. In medicine, for example, the area under the concentration curve of a drug measures the total exposure of the body.
+
+## Derivatives
+
+The [derivative](/topics/derivatives/) is the limit of a slope for $h \to 0$. A computer uses a small but finite $h$:
+
+<Key>
+
+$$
+\begin{aligned}
+\text{Forward:}\quad f'(x) &= \frac{f(x+h) - f(x)}{h} + O(h) \\[6pt]
+\text{Backward:}\quad f'(x) &= \frac{f(x) - f(x-h)}{h} + O(h) \\[6pt]
+\text{Central:}\quad f'(x) &= \frac{f(x+h) - f(x-h)}{2h} + O(h^2) \\[6pt]
+\text{Second:}\quad f''(x) &= \frac{f(x+h) - 2f(x) + f(x-h)}{h^2} + O(h^2)
+\end{aligned}
+$$
+
+</Key>
+
+<DifferenceSlopes />
+
+### Where the orders come from
+
+Write the [Taylor series](/topics/taylor-series/) for a step to the right and a step to the left:
+
+$$
+f(x \pm h) = f(x) \pm h f'(x) + \frac{h^2}{2}f''(x) \pm \frac{h^3}{6}f'''(x) + \dots
+$$
+
+Subtract the two. The terms with $h^2$ cancel, and the first error that remains is $\frac{h^2}{6}f'''(x)$. The forward difference has no such luck, so its error is $\frac{h}{2}f''(x)$.
+
+## Integrals
+
+Divide $[a, b]$ into $n$ intervals of width $h = (b - a)/n$, with $f_i = f(a + ih)$:
+
+<Key>
+
+$$
+\begin{aligned}
+\text{Trapezoid:}\quad & \int_a^b f\,dx \approx h\left(\tfrac{1}{2}f_0 + f_1 + \dots + f_{n-1} + \tfrac{1}{2}f_n\right) \\[6pt]
+\text{Simpson:}\quad & \int_a^b f\,dx \approx \frac{h}{3}\left(f_0 + 4f_1 + 2f_2 + 4f_3 + \dots + f_n\right)
+\end{aligned}
+$$
+
+| Rule | Curve between the points | Error |
+|---|---|---|
+| Trapezoid | Straight lines | $-\frac{(b-a)h^2}{12}f''(\xi)$ |
+| Simpson ($n$ even) | Parabolas over two intervals | $-\frac{(b-a)h^4}{180}f^{(4)}(\xi)$ |
+
+</Key>
+
+<QuadratureRules />
+
+Both rules come from [interpolation](/topics/interpolation/): replace the function by a simple curve through the points, and integrate that curve exactly.
+
+## Assumptions
+
+- **The function is smooth.** The orders above need continuous higher derivatives. Split the integral at a corner or a jump.
+- **The data has little noise**, above all for derivatives. An error of size $\delta$ in the values gives an error of about $\delta/h$ in the slope.
+- **Equal spacing** for Simpson's rule in this form. The trapezoid rule works for any spacing.
+- **The step is not too small.** The lesson on [errors](/topics/numerical-errors/) shows how round-off takes over.
+
+## Solved example: the area under a sine arch
+
+**Problem.** Estimate $\int_0^{\pi}\sin x\,dx$ with 4 intervals. The exact value is 2.
+
+<Solve>
+
+<Do title="Find the step and the values">
+
+$h = \pi/4 = 0.7854$
+
+| $i$ | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| $x_i$ | 0 | $\pi/4$ | $\pi/2$ | $3\pi/4$ | $\pi$ |
+| $f_i$ | 0 | 0.7071 | 1 | 0.7071 | 0 |
+
+</Do>
+
+<Do title="Trapezoid rule">
+
+$$
+T = 0.7854\,(0 + 0.7071 + 1 + 0.7071 + 0) = 1.8961
+$$
+
+The error is $-0.104$, or about 5%. The straight lines stay below the arch.
+
+</Do>
+
+<Do title="Simpson's rule">
+
+$$
+\begin{aligned}
+S &= \tfrac{0.7854}{3}\left[0 + 4(0.7071) + 2(1) + 4(0.7071) + 0\right] \\
+&= 2.0046
+\end{aligned}
+$$
+
+The error is only $0.0046$, with the same five values.
+
+</Do>
+
+<Do title="Halve the step">
+
+With 8 intervals, the trapezoid rule gives 1.9742 (error 4 times smaller), and Simpson's rule gives 2.00027 (error 17 times smaller).
+
+</Do>
+
+</Solve>
+
+### Richardson extrapolation
+
+The trapezoid error falls by 4 when $h$ is halved. So combine two results, and this error cancels:
+
+$$
+\frac{4T(h/2) - T(h)}{3} = \frac{4(1.974232) - 1.896119}{3} = 2.000269
+$$
+
+This is exactly Simpson's rule with 8 intervals.
+
+## Example: area under a drug curve
+
+A patient takes a tablet, and the concentration in the blood is measured at uneven times (invented data):
+
+| Hours | 0 | 1 | 2 | 4 | 8 | 12 |
+|---|---|---|---|---|---|---|
+| mg/L | 0 | 5.2 | 6.1 | 4.8 | 2.1 | 0.9 |
+
+The trapezoid rule adds the areas one by one:
+
+$$
+\begin{aligned}
+AUC &= 2.60 + 5.65 + 10.90 + 13.80 + 6.00 \\
+&= 38.95 \text{ mg·h/L}
+\end{aligned}
+$$
+
+This **AUC** is a standard measure when two forms of a drug are compared.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Central difference">
+
+$$
+f'(x) \approx \frac{f(x+h) - f(x-h)}{2h}
+$$
+
+```python
+central = (f(x + h) - f(x - h)) / (2 * h)
+```
+
+</Line>
+
+<Line title="Trapezoid rule">
+
+The two end values count half.
+
+```python
+return h * (y[0] / 2 + y[1:-1].sum() + y[-1] / 2)
+```
+
+</Line>
+
+<Line title="Simpson's rule">
+
+Weights 4 for odd positions and 2 for even inner positions.
+
+```python
+return h / 3 * (y[0] + 4 * y[1:-1:2].sum() + 2 * y[2:-1:2].sum() + y[-1])
+```
+
+</Line>
+
+<Line title="Richardson extrapolation">
+
+$$
+\frac{4T(h/2) - T(h)}{3}
+$$
+
+```python
+print(f"Richardson: {(4 * t8 - t4) / 3:.6f} | SciPy: {quad(np.sin, 0, np.pi)[0]:.6f}")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy.integrate import quad
+
+# Derivative of e^x at x = 1
+f, x, exact = np.exp, 1.0, np.e
+for h in (0.1, 0.05):
+    forward = (f(x + h) - f(x)) / h
+    central = (f(x + h) - f(x - h)) / (2 * h)
+    second = (f(x + h) - 2 * f(x) + f(x - h)) / h ** 2
+    print(f"h = {h}: forward {forward:.5f} (error {forward - exact:.5f}), "
+          f"central {central:.5f} (error {central - exact:.5f}), second {second:.5f}")
+
+def trapezoid(f, a, b, n):
+    x = np.linspace(a, b, n + 1)
+    y = f(x)
+    h = (b - a) / n
+    return h * (y[0] / 2 + y[1:-1].sum() + y[-1] / 2)
+
+def simpson_rule(f, a, b, n):          # n must be even
+    x = np.linspace(a, b, n + 1)
+    y = f(x)
+    h = (b - a) / n
+    return h / 3 * (y[0] + 4 * y[1:-1:2].sum() + 2 * y[2:-1:2].sum() + y[-1])
+
+# Integral of sin(x) from 0 to pi, which is exactly 2
+for n in (4, 8, 16):
+    print(f"n = {n:>2}: trapezoid {trapezoid(np.sin, 0, np.pi, n):.6f}, "
+          f"Simpson {simpson_rule(np.sin, 0, np.pi, n):.6f}")
+t4, t8 = trapezoid(np.sin, 0, np.pi, 4), trapezoid(np.sin, 0, np.pi, 8)
+print(f"Richardson: {(4 * t8 - t4) / 3:.6f} | SciPy: {quad(np.sin, 0, np.pi)[0]:.6f}")
+
+# Area under a drug concentration curve from measured points (invented data)
+hours = np.array([0, 1, 2, 4, 8, 12])
+mg_per_l = np.array([0, 5.2, 6.1, 4.8, 2.1, 0.9])
+print(f"AUC = {np.sum(np.diff(hours) * (mg_per_l[1:] + mg_per_l[:-1]) / 2):.2f} mg h / L")
+```
+
+```text
+h = 0.1: forward 2.85884 (error 0.14056), central 2.72281 (error 0.00453), second 2.72055
+h = 0.05: forward 2.78739 (error 0.06910), central 2.71941 (error 0.00113), second 2.71885
+n =  4: trapezoid 1.896119, Simpson 2.004560
+n =  8: trapezoid 1.974232, Simpson 2.000269
+n = 16: trapezoid 1.993570, Simpson 2.000017
+Richardson: 2.000269 | SciPy: 2.000000
+AUC = 38.95 mg h / L
+```
+
+## Common mistakes
+
+- **Using Simpson's rule with an odd number of intervals.** The formula then gives a wrong result without a warning.
+- **Mixing up points and intervals.** $n$ intervals have $n + 1$ points.
+- **Differentiating raw measurements.** Smooth them first.
+- **Using degrees in trigonometric functions.** The formulas for the derivatives assume radians.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A car is at 0, 11, 24 and 39 metres after 0, 1, 2 and 3 seconds. Estimate its speed and acceleration at t = 2 s.</summary>
+
+Central difference: $(39 - 11)/2 = 14$ m/s. Second difference: $39 - 2(24) + 11 = 2$ m/s².
+
+</details>
+
+<details class="check">
+<summary>2. Estimate the integral of x² from 0 to 2 with 2 intervals, using both rules.</summary>
+
+The values are 0, 1, 4 and $h = 1$. Trapezoid: $0 + 1 + 2 = 3$. Simpson: $\frac{1}{3}(0 + 4 + 4) = 2.6667$. The exact value is $8/3$. Simpson's rule is exact for all polynomials up to degree 3.
+
+</details>
+
+<details class="check">
+<summary>3. The trapezoid rule has an error of 0.02 with 10 intervals. How many intervals are needed for an error of 0.0002?</summary>
+
+The error must fall by a factor of 100. It falls with $n^2$, so $n$ must be 10 times larger: 100 intervals.
+
+</details>
+
+<details class="check">
+<summary>4. Measured values have an error of 0.001. How large can the error of a central difference with h = 0.01 become?</summary>
+
+In the worst case, both values are wrong in opposite directions: $2(0.001)/(2 \times 0.01) = 0.1$.
+
+</details>
+
+## Further reading
+
+- **Chapra and Canale**, *Numerical Methods for Engineers*, part on numerical differentiation and integration.
+- **Press, Teukolsky, Vetterling and Flannery**, *Numerical Recipes*, chapter on integration of functions.
+- For integrals in many dimensions, see [Monte Carlo methods](/topics/monte-carlo/).
+
+Next lesson: [Solving differential equations numerically](/topics/numerical-solvers/).

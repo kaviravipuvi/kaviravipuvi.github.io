@@ -1,0 +1,34 @@
+---
+// Test superposition and time invariance on simple systems, by comparing two orders of doing things.
+import Fig from '../Fig.astro';
+---
+<Fig name="ltitest" title="Is the system linear? Is it time-invariant?">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">Average of 3</button>
+    <button class="btn plain" type="button" data-i="1">y = x²</button>
+    <button class="btn plain" type="button" data-i="2">y = x + 1</button>
+    <button class="btn plain" type="button" data-i="3">y = n · x</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Response to the sum of two inputs compared with the sum of the two responses"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Response to a delayed input compared with the delayed response"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, chart, legend, trace, dot, text, C } from '../../lib/fig.js';
+  figure('ltitest', (el, $) => {
+    legend(el, [['Response after the change to the input', C.main], ['Same change made to the response', C.gold, 'ring']]);
+    const N = 21, n = Array.from({ length: N }, (_, i) => i), x1 = n.map((k) => (k >= 2 && k <= 6 ? 1 : 0)), x2 = n.map((k) => (k >= 5 && k <= 9 ? 0.6 * (k - 4) / 2 : 0)), D = 7;
+    const S = [['the average of three samples', (x) => n.map((k) => (x[k] + (x[k - 1] || 0) + (x[k - 2] || 0)) / 3)], ['the square', (x) => x.map((q) => q * q)], ['adding 1', (x) => x.map((q) => q + 1)], ['multiplying by the time n (here n/10)', (x) => x.map((q, k) => (q * k) / 10)]];
+    const plotp = (svg, a, b, yl) => { const top = Math.max(2, ...a, ...b) * 1.12, step = top > 4 ? 2 : 1, c = chart({ w: 400, h: 330, x: [0, 20], y: [0, top], xl: 'n', yl, xt: [0, 5, 10, 15, 20], yt: Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step), l: 34 }); $(svg).innerHTML = c.base + trace(a.map((q, k) => [c.X(k), c.Y(q)]), C.main, 1.5, 'opacity=".5"') + a.map((q, k) => dot(c.X(k), c.Y(q), 4.5, C.main)).join('') + b.map((q, k) => dot(c.X(k), c.Y(q), 7.5, 'none', `stroke="${C.gold}" stroke-width="2.5"`)).join(''); };
+    const show = (i) => {
+      const [name, T] = S[i], sum = T(x1.map((q, k) => q + x2[k])), y1 = T(x1), y2 = T(x2), parts = y1.map((q, k) => q + y2[k]);
+      const lx = n.map((k) => (k >= D ? x1[k - D] : 0)), a = T(lx), rest = T(n.map(() => 0))[0], b = n.map((k) => (k >= D ? y1[k - D] : rest)), same = (p, q) => p.every((z, k) => Math.abs(z - q[k]) < 1e-9), lin = same(sum, parts), ti = same(a, b);
+      plotp('[data-a]', sum, parts, 'Two inputs added'); plotp('[data-b]', a, b, `Input delayed by ${D}`);
+      $('[data-says]').textContent = `The system is ${name}. Left: the dots and rings ${lin ? 'agree, so the system passes the test for linearity' : 'differ, so the system is not linear'}. Right: they ${ti ? 'agree, so it passes the test for time invariance' : 'differ, so it is not time-invariant'}.`;
+      el.querySelectorAll('[data-i]').forEach((q) => q.classList.toggle('plain', +q.dataset.i !== i));
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

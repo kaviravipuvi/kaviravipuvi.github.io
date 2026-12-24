@@ -1,21 +1,22 @@
 ---
-title: "Regularisation"
-ask: "Why make a model worse on purpose?"
-summary: "Let the weights grow freely and they will fit every accident in your data. So we charge rent for size."
-date: 2026-12-23
+title: "Regularisation: ridge and lasso"
+summary: "Add a penalty for large coefficients to get a model that predicts new data better."
+notes: true
+date: 2026-12-24
 remember:
-  - "Add a price for large weights: a bit more bias, much less variance."
-  - "Ridge (L2) shrinks all weights. Lasso (L1) can set some to exactly zero."
-  - "Scale your columns first, or the penalty is unfair."
-example: "Two weights start at (2.40, 1.00). Ridge with λ = 1 gives (1.25, 0.85). Lasso with λ = 2 gives (1.00, 0): one input is gone."
-source: "The picture of ellipses touching a circle or a diamond is from Robert Tibshirani's lasso paper (1996), and is used in Hastie, Tibshirani and Friedman, The Elements of Statistical Learning. The numbers here were made for this page."
+  - "Ridge adds $\\lambda\\sum\\beta_j^2$. It shrinks all coefficients, and none becomes exactly zero."
+  - "Lasso adds $\\lambda\\sum|\\beta_j|$. It sets some coefficients to exactly zero, so it also selects inputs."
+  - "Standardise the inputs first, and choose $\\lambda$ with cross-validation."
+example: "On the diabetes data, a lasso with λ = 2000 keeps 5 of the 10 inputs: sex, BMI, blood pressure, HDL and log triglycerides."
 questions:
   - q: "What is the difference between L1 and L2 regularisation?"
-    a: "L2 (ridge) penalises squared weights, shrinks all of them and keeps every input. L1 (lasso) penalises absolute weights and can set some to exactly zero, so it also selects inputs."
+    a: "L2 (ridge) penalises squared coefficients, shrinks all of them and keeps every input. L1 (lasso) penalises absolute values and can set some coefficients to exactly zero, so it also selects inputs."
   - q: "What happens to bias and variance as λ grows?"
-    a: "Bias rises and variance falls. The best λ is where their sum, the error on new data, is lowest."
+    a: "The bias rises and the variance falls. The best λ is where their sum, the error on new data, is lowest."
   - q: "Why should you scale inputs before regularising?"
-    a: "The penalty treats all weights alike, but the size of a weight depends on the units of its input. Without scaling, inputs in small units are penalised less for no good reason."
+    a: "The penalty treats all coefficients alike, but the size of a coefficient depends on the unit of its input. A length in km gets a coefficient 1,000 times larger than the same length in metres, and would be penalised far more."
+  - q: "What is the elastic net?"
+    a: "A mix of both penalties. It can set coefficients to zero like the lasso, but it keeps groups of correlated inputs together like ridge."
 tough:
   - kind: Maths
     q: "One weight, and the data alone wants $w = 3$. So you minimise $\\frac{1}{2}(w-3)^2$ plus a penalty.\n\nFind the best $w$ for **lasso**, $\\lambda|w|$, and for **ridge**, $\\frac{\\lambda}{2}w^2$. For which $\\lambda$ does each one reach **exactly zero**?"
@@ -47,132 +48,271 @@ tough:
     a: "Say it honestly: **the predictions are stable, but the list is not**, so the list must not be read as \"the causes\".\n\nWith far more inputs than customers, many are nearly interchangeable. Lasso picks one from each family, and small changes in the data change which one. Being picked is weak evidence, and being dropped is no evidence of being unimportant.\n\n**What to change:**\n\n- **Group first.** Cluster related inputs and keep one agreed, understandable input per family.\n- **Elastic net**, so related inputs enter together.\n- **Stability selection.** Refit on many random halves of the data, and keep inputs chosen in, say, 80% of the fits.\n- **Do not trust standard p-values** on the chosen inputs. They ignore that the same data did the choosing.\n- **Choose $\\lambda$ and the inputs inside** cross-validation, not before it. Otherwise the score is too good.\n\n**What a strong candidate adds:** 200 customers may simply be too few for a decision that must be explained. Fewer inputs, chosen with domain knowledge, may be the better model here."
 ---
 
-<Story fig="Penalty">
-<Step do={{ lam: 0 }}>
+## Definition
 
-### Two weights to choose
+<Definition>
 
-Each point on this map is a pair of weights. On one ring, all pairs have the same error. In the centre the error is lowest.
+**Regularisation** adds a penalty for large coefficients to the error that a model minimises. **Ridge regression** penalises the squares of the coefficients. The **lasso** penalises their absolute values.
 
-With no rules, the model goes straight to the centre.
+</Definition>
 
-</Step>
-<Step do={{ kind: 'L2', lam: 1, area: 1 }}>
+[Least squares](/topics/multiple-linear-regression/) chooses the coefficients with the smallest error on the training data. With many or strongly correlated inputs, these coefficients become large and unstable. A small change in the data then changes them completely. The penalty makes them smaller and more stable. It adds a little bias, but it removes much more variance.
 
-### Ridge: a circle around zero
+## The two penalties
 
-Now size costs something. The weights must stay inside the circle, so the model takes the best point it can reach: where a ring just **touches** the circle.
-
-Both weights shrink.
-
-</Step>
-<Step do={{ kind: 'L2', lam: 4, area: 1 }}>
-
-### Pull harder
-
-They shrink more. But follow the dotted trail: it curves towards zero and never quite lands on an axis. **Ridge keeps everything**, a little.
-
-</Step>
-<Step do={{ kind: 'L1', lam: 1, area: 1 }}>
-
-### Lasso: a diamond
-
-Pay for the absolute size instead of the square. The circle becomes a diamond, and a diamond has **corners**.
-
-</Step>
-<Step do={{ kind: 'L1', lam: 2, area: 1 }}>
-
-### The corner wins
-
-The ring now touches the diamond at its corner. Weight 2 is not small. It is **exactly zero**. Lasso has thrown that input away.
-
-</Step>
-<Step do={{ kind: 'L1', lam: 1, area: 1, free: 1 }}>
-
-### Your turn
-
-With lasso, find the λ where weight 2 first becomes zero. Then switch to ridge at the same λ.
-
-</Step>
-</Story>
-
-<Below>
-
-<Insight>
-
-Regularisation is not a trick to stop big numbers. It is a way of saying what you **believed before you saw the data**: that most effects are small.
-
-With little data, that belief should speak loudly. With a lot of data, it should barely whisper.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
+<Key>
 
 $$
-\text{loss} = \underbrace{\sum_i (y_i - \hat{y}_i)^2}_{\text{fit the data}} + \underbrace{\lambda \sum_j w_j^2}_{\text{ridge}} \quad\text{or}\quad + \underbrace{\lambda \sum_j |w_j|}_{\text{lasso}}
+\begin{aligned}
+\text{Ridge:} \quad & \min_{\beta}\; \sum_{i=1}^{n}(y_i - \hat{y}_i)^2 + \lambda\sum_{j=1}^{p}\beta_j^2 \\[6pt]
+\text{Lasso:} \quad & \min_{\beta}\; \tfrac{1}{2}\sum_{i=1}^{n}(y_i - \hat{y}_i)^2 + \lambda\sum_{j=1}^{p}|\beta_j|
+\end{aligned}
 $$
 
-- **The push near zero.** The ridge push is proportional to $w$, so it fades. The lasso push stays the same size.
-- **Units matter.** Change salary from rupees to lakhs and its weight becomes 100,000 times larger, so the penalty hits it much harder. Standardise first. Do not penalise the intercept.
-- **Choose λ** by cross-validation.
+| Symbol | Meaning |
+|---|---|
+| $\beta_j$ | The coefficient of input $j$ |
+| $\lambda \ge 0$ | The strength of the penalty. With $\lambda = 0$ you get least squares |
+| $p$ | The number of inputs |
 
-<Maths title="The two answers, and why ridge always has one">
+The intercept is not penalised. Books and programs scale the terms differently, so values of $\lambda$ cannot be compared between them.
 
-Setting the gradient of the ridge loss to zero:
+</Key>
 
-$$
--2X^\top(y - Xw) + 2\lambda w = 0 \quad\Rightarrow\quad w = (X^\top X + \lambda I)^{-1}X^\top y
-$$
-
-Adding $\lambda I$ lifts every eigenvalue of $X^\top X$ by $\lambda$. So the matrix can always be inverted, even with more columns than rows.
-
-As a belief: if $w \sim \mathcal{N}(0, \tau^2)$ and the noise is $\mathcal{N}(0, \sigma^2)$, then
+Ridge has a direct solution. In matrix form, with centred data:
 
 $$
-\ln P(w \mid \text{data}) = -\frac{\sum(y - xw)^2}{2\sigma^2} - \frac{w^2}{2\tau^2} + \text{constant}
+\hat{\beta}_{\text{ridge}} = (X^T X + \lambda I)^{-1} X^T y
 $$
 
-</Maths>
+The added $\lambda$ on the diagonal also makes the matrix invertible when the inputs are strongly correlated. The lasso has no such formula, but a simple algorithm solves it one coefficient at a time.
 
-</Tools>
+## Why the lasso gives zeros
 
-<Terms>
+The figure shows two coefficients. The ellipses connect points with equal error, and the lowest error is in their centre. The yellow area holds all the coefficients that the penalty allows. The solution is where an ellipse first touches the area.
 
-<Note term="Bias">Error from a model that is held back too much.</Note>
-<Note term="Variance">Error from a model that changes too much with the data it happened to see.</Note>
+<Penalty />
 
-</Terms>
+The lasso area has corners on the axes, and an ellipse often touches a corner first. There, one coefficient is exactly zero. The ridge area is a circle without corners, so this almost never happens. The picture is from Robert Tibshirani's lasso paper of 1996.
 
-</Below>
+## Real data: ten inputs for diabetes
 
-<Recipe steps={["Scale all columns to the same spread", "Loss = error + λ × size of the weights", "?Do you want to drop columns? | Yes: lasso, the sum of |w|. No: ridge, the sum of w²", "Try many λ with cross-validation", "Take the largest λ that is nearly as good as the best"]}>
+<Source>
+
+442 patients with diabetes and ten standardised inputs, from B. Efron, T. Hastie, I. Johnstone and R. Tibshirani, "Least Angle Regression", *Annals of Statistics*, 2004. Included with scikit-learn.
+
+</Source>
+
+Each line in the figure is one coefficient. Move to the right for a stronger penalty, and compare the lasso with ridge.
+
+<ShrinkagePaths />
+
+Without a penalty, on the left, some coefficients are large with opposite signs. The blood values are strongly correlated, and least squares cannot separate their effects. The penalty removes this quickly. With the lasso, BMI and log triglycerides are the last two inputs to leave, so they matter most for the prediction.
+
+## Assumptions
+
+- **Standardised inputs.** Subtract the mean and divide by the standard deviation. Otherwise the penalty depends on the units.
+- **The usual regression assumptions** about the straight-line relationship and independent rows still apply.
+- **The lasso works best if only a few inputs matter.** Ridge works better if many inputs have small effects.
+- **Standard errors and p-values from ordinary regression are no longer valid** after a lasso has chosen the inputs.
+
+## Solved example: one coefficient
+
+**Problem.** A model has one centred input with $\sum x_i^2 = 10$ and $\sum x_i y_i = 20$. Find the coefficient with least squares, with ridge and $\lambda = 10$, and with the lasso and $\lambda = 10$ and $\lambda = 25$.
+
+<Solve>
+
+<Do title="Least squares">
+
+$$
+\hat{\beta} = \frac{\sum x_i y_i}{\sum x_i^2} = \frac{20}{10} = 2
+$$
+
+</Do>
+
+<Do title="Ridge">
+
+$$
+\hat{\beta} = \frac{\sum x_i y_i}{\sum x_i^2 + \lambda} = \frac{20}{10 + 10} = 1
+$$
+
+The denominator grows with $\lambda$, but the coefficient never reaches 0.
+
+</Do>
+
+<Do title="Lasso with λ = 10">
+
+The penalty subtracts $\lambda$ from the size of $\sum x_i y_i$:
+
+$$
+\hat{\beta} = \frac{20 - 10}{10} = 1
+$$
+
+</Do>
+
+<Do title="Lasso with λ = 25">
+
+Now $\lambda$ is larger than 20. The coefficient stops at exactly 0. It does not change its sign.
+
+</Do>
+
+</Solve>
+
+The lasso step is called **soft thresholding**:
+
+$$
+S(z, \lambda) = \text{sign}(z)\,\max(|z| - \lambda,\; 0)
+$$
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Standardise the inputs, centre the output">
+
+$$
+x_{ij} \leftarrow \frac{x_{ij} - \bar{x}_j}{s_j}, \quad y_i \leftarrow y_i - \bar{y}
+$$
+
+```python
+X = (data.data - data.data.mean(axis=0)) / data.data.std(axis=0)
+y = data.target - data.target.mean()
+```
+
+</Line>
+
+<Line title="Ridge: solve one linear system">
+
+$$
+(X^T X + \lambda I)\,\beta = X^T y
+$$
+
+```python
+return np.linalg.solve(X.T @ X + lam * np.eye(p), X.T @ y)
+```
+
+</Line>
+
+<Line title="Lasso: update one coefficient at a time">
+
+Remove input $j$ from the prediction. Then fit it to what is left, with soft thresholding. Repeat until nothing changes. This is **coordinate descent**.
+
+$$
+\beta_j = \frac{S\left(\sum_i x_{ij} r_i,\; \lambda\right)}{\sum_i x_{ij}^2}
+$$
+
+```python
+r = y - X @ beta + X[:, j] * beta[j]
+beta[j] = soft(X[:, j] @ r, lam) / (X[:, j] @ X[:, j])
+```
+
+</Line>
+
+<Line title="Choose λ with cross-validation">
+
+```python
+cv = LassoCV(cv=10, fit_intercept=False, random_state=0).fit(X, y)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_diabetes
+from sklearn.linear_model import Lasso, LassoCV, Ridge
 
-rng = np.random.default_rng(0)
-X = rng.normal(size=(60, 20)); X[:, 1] = X[:, 0] + rng.normal(0, 0.1, 60)      # two near copies
-true = np.r_[3, 0, 2, np.zeros(17)]; y = X @ true + rng.normal(0, 2, 60)
+data = load_diabetes(scaled=False)
+names = data.feature_names
+X = (data.data - data.data.mean(axis=0)) / data.data.std(axis=0)
+y = data.target - data.target.mean()
+n, p = X.shape
 
-ridge = lambda lam: np.linalg.solve(X.T @ X + lam * np.eye(20), X.T @ y)
-def lasso(lam, w=np.zeros(20)):
-    w = w.copy()
-    for _ in range(500):
-        for j in range(20):
-            r = X[:, j] @ (y - X @ w + X[:, j] * w[j])
-            w[j] = np.sign(r) * max(abs(r) - lam, 0) / (X[:, j] @ X[:, j])       # soft threshold
-    return w
-for name, w in (("none", ridge(0)), ("ridge", ridge(10)), ("lasso", lasso(15))):
-    print(f"{name:5}: first three {w[:3].round(1)}, zeros {(w == 0).sum():>2} of 20, distance to truth {np.linalg.norm(w - true):.1f}")
+def ridge(X, y, lam):
+    return np.linalg.solve(X.T @ X + lam * np.eye(p), X.T @ y)
+
+def soft(z, t):
+    return np.sign(z) * max(abs(z) - t, 0)
+
+def lasso(X, y, lam, sweeps=2000):
+    beta = np.zeros(p)
+    for _ in range(sweeps):
+        for j in range(p):
+            r = y - X @ beta + X[:, j] * beta[j]
+            beta[j] = soft(X[:, j] @ r, lam) / (X[:, j] @ X[:, j])
+    return beta
+
+print("        " + "".join(f"{q:>7}" for q in names))
+print("OLS     " + "".join(f"{b:>7.1f}" for b in ridge(X, y, 0)))
+print("ridge   " + "".join(f"{b:>7.1f}" for b in ridge(X, y, 100)))
+b = lasso(X, y, 2000) + 0
+print("lasso   " + "".join(f"{q:>7.1f}" for q in b))
+print("inputs kept by the lasso:", [q for q, v in zip(names, b) if v != 0])
+
+# The same with scikit-learn, which divides the squared error by 2n in the lasso
+print("ridge agrees:", np.allclose(ridge(X, y, 100), Ridge(alpha=100, fit_intercept=False).fit(X, y).coef_))
+print("lasso agrees:", np.allclose(b, Lasso(alpha=2000 / n, fit_intercept=False, tol=1e-10).fit(X, y).coef_, atol=1e-3))
+
+# Choose lambda by 10-fold cross-validation
+cv = LassoCV(cv=10, fit_intercept=False, random_state=0).fit(X, y)
+print(f"best lambda by cross-validation: {cv.alpha_ * n:.0f}, inputs kept: {np.sum(cv.coef_ != 0)}")
 ```
 
 ```text
-none : first three [1.5 1.5 2.3], zeros  0 of 20, distance to truth 2.9
-ridge: first three [1.2 1.3 1.7], zeros  0 of 20, distance to truth 2.6
-lasso: first three [0.  2.4 1.6], zeros 12 of 20, distance to truth 3.9
+            age    sex    bmi     bp     s1     s2     s3     s4     s5     s6
+OLS        -0.5  -11.4   24.7   15.4  -37.7   22.7    4.8    8.4   35.7    3.2
+ridge       0.4   -8.4   21.4   13.3   -2.1   -3.7   -9.0    5.7   18.7    4.7
+lasso       0.0   -3.0   24.3   10.8    0.0    0.0   -7.7    0.0   21.4    0.0
+inputs kept by the lasso: ['sex', 'bmi', 'bp', 's3', 's5']
+ridge agrees: True
+lasso agrees: True
+best lambda by cross-validation: 530, inputs kept: 7
 ```
 
-</Recipe>
+The names s1 to s6 are the six blood values: total cholesterol, LDL, HDL, the cholesterol ratio, log triglycerides and glucose.
+
+## Common mistakes
+
+- **Forgetting to standardise.** The result then depends on whether a length is in metres or kilometres.
+- **Standardising with the whole dataset before [cross-validation](/topics/cross-validation/).** Calculate the mean and the standard deviation from the training part only.
+- **Reading a zero as "no effect".** If two inputs are strongly correlated, the lasso often keeps one of them more or less by chance.
+- **Comparing λ between programs.** In scikit-learn, the lasso `alpha` is $\lambda/n$ in the notation of this lesson, and the ridge `alpha` is $\lambda$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. What happens to the coefficients for λ = 0 and for a very large λ?</summary>
+
+With $\lambda = 0$, you get least squares. For a very large $\lambda$, all ridge coefficients approach 0, and all lasso coefficients are exactly 0. The model then predicts the mean of $y$ for everyone.
+
+</details>
+
+<details class="check">
+<summary>2. With Σx² = 4 and Σxy = −6, find the lasso coefficient for λ = 2.</summary>
+
+$S(-6, 2) = -(6 - 2) = -4$, so $\hat{\beta} = -4/4 = -1$. Least squares would give $-1.5$.
+
+</details>
+
+<details class="check">
+<summary>3. You have 100 patients and 5,000 gene measurements, and you expect that few genes matter. Which method do you choose?</summary>
+
+The lasso, or the elastic net if groups of genes are correlated. Least squares has no unique solution, because there are more inputs than patients.
+
+</details>
+
+<details class="check">
+<summary>4. A ridge model has a training error of 20 and a test error of 21. A smaller λ gives 15 and 18. What do you try next?</summary>
+
+An even smaller $\lambda$. The test error is still falling, so the penalty was too strong. Stop when the validation error starts to rise. Use cross-validation for this search, and keep the test data for the end.
+
+</details>
+
+## Further reading
+
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter 3. Free online.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter 6.
+- **Tibshirani**, "Regression Shrinkage and Selection via the Lasso", *Journal of the Royal Statistical Society B*, 1996.

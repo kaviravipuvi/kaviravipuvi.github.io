@@ -1,0 +1,287 @@
+---
+title: "Convolution of signals"
+summary: "Calculate the output of a linear time-invariant system for any input, from its impulse response."
+notes: true
+date: 2026-12-24
+remember:
+  - "Output = input convolved with impulse response: $y[n] = \\sum_k x[k]\\,h[n-k]$."
+  - "Each input sample starts its own copy of the impulse response. The output is the sum of all copies."
+  - "The lengths add up: $N + M - 1$ samples. In continuous time, the durations add up."
+example: "[1, 2, 3] convolved with [2, 1, 1] gives [2, 5, 9, 5, 3]."
+questions:
+  - q: "What does convolution calculate?"
+    a: "The output of a linear time-invariant system for any input, from the input and the impulse response of the system."
+  - q: "How do you calculate a convolution by hand?"
+    a: "Flip one signal in time, slide it over the other, multiply the values that overlap, and add them. Each position of the slide gives one output value."
+  - q: "What is the impulse response of two systems in series?"
+    a: "The convolution of their impulse responses. The order does not matter, because convolution is commutative."
+  - q: "What is the difference between this convolution and the one in a neural network?"
+    a: "Neural networks usually do not flip the kernel, so they calculate a cross-correlation. The network learns the kernel, so the flip makes no practical difference."
+  - q: "What happens to a convolution under the Fourier transform?"
+    a: "It becomes a multiplication: Y = X · H. This is why filters are easy to understand in the frequency domain, and why long convolutions are calculated with the FFT."
+---
+
+## Definition
+
+<Definition>
+
+The **convolution** of an input $x$ and an impulse response $h$, written $x * h$, is the output of the linear time-invariant system for that input.
+
+</Definition>
+
+The lesson on [LTI systems](/topics/lti-systems/) showed that the impulse response describes such a system completely. Convolution is the calculation that uses this fact.
+
+## The formula
+
+<Key>
+
+$$
+y[n] = x[n] * h[n] = \sum_{k=-\infty}^{\infty} x[k]\,h[n - k]
+$$
+
+$$
+y(t) = x(t) * h(t) = \int_{-\infty}^{\infty} x(\tau)\,h(t - \tau)\,d\tau
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x$ | Input |
+| $h$ | Impulse response |
+| $n$ or $t$ | The time of the output value |
+| $k$ or $\tau$ | The time of the input, over which we add up |
+
+</Key>
+
+There are two ways to see this formula, and both are useful.
+
+### First view: a sum of responses
+
+Each input sample $x[k]$ is an impulse of height $x[k]$ at time $k$. It starts its own response $x[k]\,h[n-k]$. The output is the sum of all these responses.
+
+<ImpulseSum />
+
+### Second view: flip and slide
+
+For one output time $t$, the formula multiplies $x(\tau)$ by $h(t - \tau)$. As a function of $\tau$, this is $h$ flipped and moved to $t$. The output is the area under the product.
+
+In the figure, the input is a pulse from 0 to 1, and the impulse response is $h(t) = e^{-t}$ for $t \ge 0$. Move $t$, or press Play.
+
+<ConvolutionSlide />
+
+## Properties
+
+| Property | Formula | Meaning |
+|---|---|---|
+| Commutative | $x * h = h * x$ | You can flip either signal |
+| Associative | $(x * h_1) * h_2 = x * (h_1 * h_2)$ | Two systems in series act as one |
+| Distributive | $x * (h_1 + h_2) = x * h_1 + x * h_2$ | Two systems in parallel act as one |
+| Identity | $x * \delta = x$ | The impulse changes nothing |
+| Delay | $x[n] * \delta[n - n_0] = x[n - n_0]$ | A shifted impulse is a delay |
+
+## Assumptions
+
+- **The system is linear and time-invariant.** Otherwise there is no single impulse response.
+- **The system starts at rest.**
+- **The sum or integral converges.** This is guaranteed for a stable system with a bounded input.
+
+## Solved example 1: discrete signals
+
+**Problem.** Find $y = x * h$ for $x = [1, 2, 3]$ and $h = [2, 1, 1]$. Both start at $n = 0$.
+
+<Solve>
+
+<Do title="Write one row for each input sample">
+
+Multiply $h$ by each input sample, and shift the row to its starting time:
+
+| $n$ | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| $1 \cdot h[n]$ | 2 | 1 | 1 | | |
+| $2 \cdot h[n-1]$ | | 4 | 2 | 2 | |
+| $3 \cdot h[n-2]$ | | | 6 | 3 | 3 |
+
+</Do>
+
+<Do title="Add the columns">
+
+$$
+y = [2, 5, 9, 5, 3]
+$$
+
+</Do>
+
+<Do title="Check">
+
+The length is $3 + 3 - 1 = 5$, as it should be. The sum of $y$ is 24, which is the sum of $x$ times the sum of $h$: $6 \times 4 = 24$. This is a quick test for every convolution.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: continuous signals
+
+**Problem.** The input is $x(t) = 1$ for $0 \le t \le 1$. The system has $h(t) = e^{-t}$ for $t \ge 0$. Find $y(t)$.
+
+<Solve>
+
+<Do title="Before the input: t < 0">
+
+There is no overlap, so $y(t) = 0$.
+
+</Do>
+
+<Do title="During the input: 0 ≤ t ≤ 1">
+
+The overlap is from $\tau = 0$ to $\tau = t$:
+
+$$
+y(t) = \int_0^t e^{-(t - \tau)}\,d\tau = 1 - e^{-t}
+$$
+
+</Do>
+
+<Do title="After the input: t > 1">
+
+The overlap is from 0 to 1:
+
+$$
+y(t) = \int_0^1 e^{-(t-\tau)}\,d\tau = (e - 1)\,e^{-t}
+$$
+
+</Do>
+
+<Do title="Check that the parts fit">
+
+At $t = 1$, both formulas give $1 - e^{-1} = 0.632$. The output has no jump.
+
+</Do>
+
+</Solve>
+
+This is the shape of a capacitor that charges and then discharges.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Prepare the output">
+
+It has $N + M - 1$ samples.
+
+```python
+y = np.zeros(len(x) + len(h) - 1)
+```
+
+</Line>
+
+<Line title="Add the response of each input sample">
+
+$$
+y[k + m] \mathrel{+}= x[k]\,h[m]
+$$
+
+```python
+for k in range(len(x)):
+    for m in range(len(h)):
+        y[k + m] += x[k] * h[m]
+```
+
+</Line>
+
+<Line title="Continuous signals: multiply by the step">
+
+$$
+\int x(\tau)h(t-\tau)\,d\tau \approx \sum_k x[k]\,h[n-k]\,\Delta t
+$$
+
+```python
+y = np.convolve(pulse, decay)[:len(t)] * dt
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+def convolve(x, h):
+    y = np.zeros(len(x) + len(h) - 1)
+    for k in range(len(x)):
+        for m in range(len(h)):
+            y[k + m] += x[k] * h[m]
+    return y
+
+x = np.array([1, 2, 3])
+h = np.array([2, 1, 1])
+print("by hand:", convolve(x, h))
+print("NumPy:  ", np.convolve(x, h))
+
+# Convolution is commutative
+print("h * x:  ", np.convolve(h, x))
+
+# Continuous example: a pulse of length 1 into h(t) = exp(-t)
+dt = 0.001
+t = np.arange(0, 4, dt)
+pulse = (t < 1).astype(float)
+decay = np.exp(-t)
+y = np.convolve(pulse, decay)[:len(t)] * dt
+for time in (0.5, 1.0, 2.0):
+    exact = 1 - np.exp(-time) if time <= 1 else np.exp(-time) * (np.e - 1)
+    print(f"y({time}) = {y[int(round(time / dt))]:.3f}, exact {exact:.3f}")
+```
+
+```text
+by hand: [2. 5. 9. 5. 3.]
+NumPy:   [2 5 9 5 3]
+h * x:   [2 5 9 5 3]
+y(0.5) = 0.394, exact 0.393
+y(1.0) = 0.632, exact 0.632
+y(2.0) = 0.232, exact 0.233
+```
+
+## Common mistakes
+
+- **Forgetting to flip.** Without the flip, you calculate the cross-correlation.
+- **Using the wrong limits.** Draw both signals first, and find the range where they overlap.
+- **Forgetting $\Delta t$** when a sum approximates an integral.
+- **Losing the end of the output.** A filter with $M$ samples makes the output $M - 1$ samples longer.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Convolve [1, 1, 1] with [1, 1, 1].</summary>
+
+$[1, 2, 3, 2, 1]$. The convolution of two equal rectangles is a triangle.
+
+</details>
+
+<details class="check">
+<summary>2. What is x[n] * (δ[n] − δ[n − 1])?</summary>
+
+$x[n] - x[n-1]$, the difference between neighbouring samples.
+
+</details>
+
+<details class="check">
+<summary>3. Two systems with h₁ = [1, 1] and h₂ = [1, −1] are connected in series. What is the total impulse response?</summary>
+
+$[1, 1] * [1, -1] = [1, 0, -1]$.
+
+</details>
+
+<details class="check">
+<summary>4. A signal of 1,000 samples passes through a filter with 50 coefficients. How long is the full output?</summary>
+
+$1000 + 50 - 1 = 1049$ samples.
+
+</details>
+
+## Further reading
+
+- **Oppenheim and Willsky**, *Signals and Systems*, chapter 2.
+- [Convolution in neural networks](/topics/convolution/) uses the same operation on images.
+
+Next lesson: [Fourier series](/topics/fourier-series/).

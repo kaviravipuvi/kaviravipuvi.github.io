@@ -1,18 +1,22 @@
 ---
 title: "Hierarchical clustering"
-ask: "How many groups are there?"
-summary: "Do not decide yet. Build the family tree first, then cut it where you like."
-date: 2026-12-23
+summary: "Join the closest groups again and again, and read the result from a tree."
+notes: true
+date: 2026-12-24
 remember:
-  - "Join the closest groups again and again."
-  - "The dendrogram shows every number of groups at once."
-  - "Linkage decides the shape. Ward is a good start."
-example: "Nine towns. Five joins are short, up to 66. The next ones are 135, 217 and 301, so stop at four groups."
+  - "Start with every point as its own cluster. Join the two closest clusters until one is left."
+  - "The linkage defines the distance between clusters: single, complete, average or Ward."
+  - "The dendrogram shows all merges. Cut it at a height to get the clusters."
+example: "Cut into three clusters, average linkage matches the iris species with an adjusted Rand index of 0.76. Single linkage reaches only 0.56."
 questions:
   - q: "What does the height in a dendrogram mean?"
     a: "The distance at which two groups were joined. A big jump suggests a natural place to cut."
   - q: "What is the weakness of single linkage?"
     a: "Chaining: one row of points between two groups is enough to merge them."
+  - q: "What does Ward linkage do?"
+    a: "It joins the two clusters whose merge raises the total within-cluster sum of squares the least. It is related to k-means and tends to give compact clusters of similar size."
+  - q: "How does it compare with k-means?"
+    a: "It needs no K in advance, gives the same result every time and shows structure at all levels. But it needs all pairwise distances, so memory grows with the square of the number of points, and an early merge is never undone."
 tough:
   - kind: Why
     q: "You cluster customers by **age (18 to 90)** and **yearly income in rupees (2 lakh to 50 lakh)**. The groups turn out to be pure income bands.\n\nWhat went wrong? And after you fix it, a colleague asks: \"Are the groups real?\" How do you answer?"
@@ -23,105 +27,237 @@ tough:
     a: "**Units.** One lakh is 100,000, forty years are 40. Distance is income, and age does not exist. Take the log of income and divide both by their spread.\n\n**Are they real?** Clustering *always* returns groups, also in pure noise. Test:\n- **Stability:** cluster two random halves. Do the same people end up together (adjusted Rand index)?\n- **Compare with noise:** the same procedure on data with shuffled columns. Is the silhouette clearly better (gap statistic)?\n- **Use:** do the groups differ in something you did *not* use, such as returns or complaints?\n\n**What a strong candidate adds:** often the honest answer is \"no, customers form one smooth cloud, and we cut it into handy pieces\". That can still be useful for a mailing. Just do not call the pieces *types of people*, and do not be surprised when next month's run cuts elsewhere."
 ---
 
-<Story fig="ml/merge">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### Nine towns
+**Hierarchical clustering** builds a tree of nested clusters. The **agglomerative** version starts with every point as its own cluster and repeatedly joins the two closest clusters until only one is left. The tree is called a **dendrogram**.
 
-Everyone is their own group.
+</Definition>
 
-</Step>
+Unlike [k-means](/topics/k-means/), it does not need the number of clusters in advance, and it does not depend on a random start. It is popular in biology, for example to group genes or species.
 
-<Step do={{"k": 1}}>
+## The distance between clusters
 
-### Join the closest two
+The distance between two points is usually the Euclidean distance. For two **clusters** $A$ and $B$, we must define it. This choice is called the **linkage**:
 
-The two nearest become one. On the right, a small bridge appears. Its **height is the distance**.
+<Key>
 
-</Step>
+$$
+\begin{aligned}
+\text{Single:} \quad & \min_{a \in A,\, b \in B} d(a, b) \\[4pt]
+\text{Complete:} \quad & \max_{a \in A,\, b \in B} d(a, b) \\[4pt]
+\text{Average:} \quad & \frac{1}{|A|\,|B|}\sum_{a \in A}\sum_{b \in B} d(a, b) \\[4pt]
+\text{Ward:} \quad & \frac{|A|\,|B|}{|A| + |B|}\,\lVert \mu_A - \mu_B \rVert^2
+\end{aligned}
+$$
 
-<Step do={{"k": 5, "ms": 1800}}>
+$|A|$ is the number of points in $A$, and $\mu_A$ is its mean. The Ward value is the increase in the within-cluster sum of squares caused by the merge.
 
-### Keep joining
+</Key>
 
-Now four groups. All joins so far were short, up to a distance of 66.
+| Linkage | Tends to give | Weakness |
+|---|---|---|
+| Single | Long shapes | Chaining: a few points between two groups join them |
+| Complete | Compact groups of similar diameter | Sensitive to outliers |
+| Average | A compromise | Depends on the scale of the distances |
+| Ward | Compact groups of similar size | Splits large or long groups |
 
-</Step>
+## Reading a dendrogram
 
-<Step do={{"k": 8}}>
+In the figure, every merge is a horizontal line. Its **height** is the distance between the two clusters that were joined. Move the red cut. Every branch that it crosses becomes one cluster.
 
-### The last joins are long
+<DendrogramCut />
 
-The bridges suddenly get tall. Groups that far apart probably should **not** be joined. Cut the tree below them.
+A good place to cut is a large gap between two merge heights. There, the clusters below are compact and the clusters above are far apart. Change the linkage and compare the heights.
 
-</Step>
+The order of the points along the bottom has no meaning by itself. You can swap the two branches at any merge without changing the tree.
 
-<Step do={{"free": 1}}>
+## Assumptions
 
-### Your turn
+- **The distance fits the problem.** Standardise the columns if they have different units. For profiles where only the shape matters, use 1 − correlation as the distance.
+- **Nested clusters make sense.** Merges are never undone, so an early mistake stays.
+- **The data is not too large.** All pairwise distances are needed: 50,000 points have 1.25 billion pairs.
 
-Where would you cut for two groups? For four?
+## Solved example
 
-</Step>
+**Problem.** Cluster the numbers 2, 3, 6, 10 and 12 with average linkage.
 
-</Story>
+<Solve>
 
-<Below>
+<Do title="Join the closest points">
 
-<Insight>
+The smallest distance is $|3 - 2| = 1$. Join them into $\{2, 3\}$ at height 1.
 
-k-means wants the answer (how many?) before it starts. The tree shows **all answers at once**. And it often fits reality better: species, languages and product ranges really are nested groups. The price: a wrong early join is never undone.
+</Do>
 
-</Insight>
+<Do title="Next merge">
 
-<Tools>
+$|12 - 10| = 2$ is smaller than the distance from 6 to $\{2, 3\}$, which is $(4 + 3)/2 = 3.5$. Join $\{10, 12\}$ at height 2.
 
-## The tools you need
+</Do>
 
-| Linkage: distance between groups | Shape it likes |
-|---|---|
-| Single: closest pair | Long chains |
-| Complete: farthest pair | Tight, round |
-| Average | In between |
-| **Ward:** growth of the squared spread | Equal, round. A good default. |
+<Do title="Next merge">
 
-- **Bottom-up** (agglomerative) is usual. Top-down is rare.
-- **Cost:** memory $n^2$, so up to about 20,000 points.
-- **Where to cut:** at the biggest jump in height, or by the silhouette score.
-- **Silhouette** for one point: $\;s = \dfrac{b - a}{\max(a, b)}$, with $a$ the average distance inside its group and $b$ to the next group.
+6 has the distance 3.5 to $\{2, 3\}$ and $(4 + 6)/2 = 5$ to $\{10, 12\}$. Join $\{2, 3, 6\}$ at height 3.5.
 
-</Tools>
+</Do>
 
-<Terms>
+<Do title="Last merge">
 
-<Note term="Dendrogram">The family tree of the joins.</Note>
-<Note term="Linkage">How the distance between two groups is measured.</Note>
-<Note term="Cophenetic distance">The height at which two points first meet.</Note>
+The mean of all six distances between $\{2, 3, 6\}$ and $\{10, 12\}$ is
 
-</Terms>
+$$
+\frac{8 + 10 + 7 + 9 + 4 + 6}{6} = 7.33
+$$
 
-</Below>
+</Do>
 
-<Recipe steps={["Scale the columns", "Make every point its own group", "Find the two closest groups and join them. Note the distance.", "?More than one group left? | Yes: go back to step 3", "Draw the tree and look for the biggest jump", "Cut there"]}>
+<Do title="Choose the clusters">
+
+The heights are 1, 2, 3.5 and 7.33. The largest gap is between 3.5 and 7.33. A cut there gives two clusters: $\{2, 3, 6\}$ and $\{10, 12\}$.
+
+</Do>
+
+</Solve>
+
+With single linkage the heights are 1, 2, 3 and 4, without a clear gap. With complete linkage they are 1, 2, 4 and 10.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Start with one cluster per point">
+
+```python
+clusters = [[v] for v in x]
+```
+
+</Line>
+
+<Line title="Find the closest pair of clusters">
+
+`link` is `min` for single, `max` for complete and `np.mean` for average linkage.
+
+```python
+d = link([abs(a - b) for a in clusters[i] for b in clusters[j]])
+if best is None or d < best[0]:
+    best = (d, i, j)
+```
+
+</Line>
+
+<Line title="Join them and note the height">
+
+```python
+clusters[j] = sorted(clusters[j] + clusters[i])
+del clusters[i]
+heights.append(round(float(d), 2))
+```
+
+</Line>
+
+<Line title="Cut the tree">
+
+With SciPy, ask for a fixed number of clusters or cut at a height.
+
+```python
+labels = fcluster(Z, 3, criterion="maxclust")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from scipy.cluster.hierarchy import linkage, fcluster
+from scipy.cluster.hierarchy import linkage, fcluster, cophenet
+from scipy.spatial.distance import pdist
+from sklearn.datasets import load_iris
+from sklearn.metrics import adjusted_rand_score
 
-towns = np.array([[80, 230], [130, 260], [110, 190], [250, 90], [300, 70],
-                  [280, 130], [480, 210], [530, 240], [420, 120]])
-tree = linkage(towns, "average")
-heights = tree[:, 2]
-print("joins at:", heights.round(0))
-gap = (heights[1:] / heights[:-1]).argmax()
-print("biggest jump after join", gap + 1, "->", len(towns) - gap - 1, "groups:",
-      fcluster(tree, heights[gap] + 1, "distance"))
+def merge_heights(x, link):
+    clusters = [[v] for v in x]
+    heights = []
+    while len(clusters) > 1:
+        best = None
+        for i in range(len(clusters)):
+            for j in range(i):
+                d = link([abs(a - b) for a in clusters[i] for b in clusters[j]])
+                if best is None or d < best[0]:
+                    best = (d, i, j)
+        d, i, j = best
+        clusters[j] = sorted(clusters[j] + clusters[i])
+        del clusters[i]
+        heights.append(round(float(d), 2))
+    return heights
+
+x = [2, 3, 6, 10, 12]
+print("single:  ", merge_heights(x, min))
+print("complete:", merge_heights(x, max))
+print("average: ", merge_heights(x, np.mean))
+
+# The same with SciPy
+print("SciPy:   ", linkage(np.array(x)[:, None], "average")[:, 2].round(2).tolist())
+
+# Fisher's iris flowers, cut into 3 clusters
+iris = load_iris()
+for method in ("single", "complete", "average", "ward"):
+    Z = linkage(iris.data, method)
+    labels = fcluster(Z, 3, criterion="maxclust")
+    sizes = np.sort(np.bincount(labels)[1:])[::-1]
+    c = cophenet(Z, pdist(iris.data))[0]
+    print(f"{method:>8}: sizes {sizes.tolist()}, agreement with species {adjusted_rand_score(iris.target, labels):.2f}, cophenetic {c:.2f}")
 ```
 
 ```text
-joins at: [ 50.  50.  58.  59.  66. 135. 217. 301.]
-biggest jump after join 5 -> 4 groups: [4 4 4 3 3 3 1 1 2]
+single:   [1.0, 2.0, 3.0, 4.0]
+complete: [1.0, 2.0, 4.0, 10.0]
+average:  [1.0, 2.0, 3.5, 7.33]
+SciPy:    [1.0, 2.0, 3.5, 7.33]
+  single: sizes [98, 50, 2], agreement with species 0.56, cophenetic 0.86
+complete: sizes [72, 50, 28], agreement with species 0.64, cophenetic 0.73
+ average: sizes [64, 50, 36], agreement with species 0.76, cophenetic 0.88
+    ward: sizes [64, 50, 36], agreement with species 0.73, cophenetic 0.87
 ```
 
-</Recipe>
+The **adjusted Rand index** compares the clusters with the species. It is 1 for perfect agreement and about 0 for random groups. Single linkage performs worst here: chaining joins two species into one cluster of 98 flowers. The **cophenetic correlation** measures how well the heights in the tree match the original distances.
+
+## Common mistakes
+
+- **Using single linkage by default.** It is the best choice only for well-separated groups with long shapes.
+- **Judging similarity by the horizontal position.** Two points next to each other in the dendrogram may be very different. Look at the height where their branches meet.
+- **Forgetting to standardise** columns with different units.
+- **Using Ward with a non-Euclidean distance.** Its formula is based on means and squared Euclidean distances.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Cluster 1, 4, 5, 9 and 15 with single linkage. What are the heights, and which two clusters do you get?</summary>
+
+$\{4, 5\}$ at 1, then 1 joins at 3, 9 joins at 4, and 15 joins at 6. The two clusters are $\{1, 4, 5, 9\}$ and $\{15\}$.
+
+</details>
+
+<details class="check">
+<summary>2. Do the same with complete linkage.</summary>
+
+$\{4, 5\}$ at 1. Then 1 joins at height 4, because the farthest point is 5. The distance from 9 to $\{1, 4, 5\}$ is 8, but to 15 it is only 6, so $\{9, 15\}$ forms at 6. The last merge is at 14. The two clusters are $\{1, 4, 5\}$ and $\{9, 15\}$.
+
+</details>
+
+<details class="check">
+<summary>3. A cluster of 3 points has mean 2, and a cluster of 6 points has mean 5. How much does the within-cluster sum of squares grow if they are joined?</summary>
+
+$\frac{3 \times 6}{3 + 6}(5 - 2)^2 = 2 \times 9 = 18$.
+
+</details>
+
+## Further reading
+
+- **Ward**, "Hierarchical Grouping to Optimize an Objective Function", *Journal of the American Statistical Association*, 1963.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on unsupervised learning.
+
+Next lesson: [DBSCAN](/topics/dbscan/), for clusters of any shape and data with noise.

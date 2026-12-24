@@ -1,0 +1,31 @@
+---
+// A simulated heartbeat with 50 Hz hum and slow drift. Choose a filter and see the result and the frequency response.
+import Fig from '../Fig.astro';
+---
+<Fig name="filterbench" title="Clean a simulated heartbeat signal" box="0 0 640 520" alt="A noisy signal, the filtered signal and the frequency response of the filter">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-i="0">No filter</button>
+    <button class="btn plain" type="button" data-i="1">Moving average</button>
+    <button class="btn plain" type="button" data-i="2">Notch at 50 Hz</button>
+    <button class="btn plain" type="button" data-i="3">Low-pass at 5 Hz</button>
+    <button class="btn plain" type="button" data-i="4">Notch and high-pass</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, legend, trace, seg, label, C } from '../../lib/fig.js';
+  figure('filterbench', (el, $) => {
+    legend(el, [['Input', C.grey, 'line'], ['Output', C.main, 'line'], ['True heartbeat', C.gold, 'line'], ['Gain of the filter', C.blue, 'line']]);
+    const fs = 500, N = 3000, P = 2 * Math.PI, g = (t, m, w, a) => a * Math.exp(-(((t - m) / w) ** 2) / 2), beat = Array.from({ length: N }, (_, n) => { const t = (n / fs) % 0.8; return g(t, 0.2, 0.025, 0.12) + g(t, 0.335, 0.008, -0.12) + g(t, 0.36, 0.01, 1) + g(t, 0.385, 0.008, -0.2) + g(t, 0.58, 0.04, 0.25); }), x = beat.map((q, n) => q + 0.18 * Math.sin((P * 50 * n) / fs) + 0.35 * Math.sin((P * 0.3 * n) / fs));
+    // Filters as [b, a] with a[0] = 1.
+    const notch = (() => { const w = (P * 50) / fs, r = 0.97, k = (1 - 2 * r * Math.cos(w) + r * r) / (2 - 2 * Math.cos(w)); return [[k, -2 * k * Math.cos(w), k], [1, -2 * r * Math.cos(w), r * r]]; })(), low = (fc) => { const q = Math.tan((Math.PI * fc) / fs), b = q / (1 + q); return [[b, b], [1, (q - 1) / (q + 1)]]; }, high = (fc) => { const q = Math.tan((Math.PI * fc) / fs), b = 1 / (1 + q); return [[b, -b], [1, (q - 1) / (q + 1)]]; };
+    const S = [[[], 'The heartbeat is hidden in 50 Hz hum from the power line and in a slow drift from breathing.'], [[[Array(10).fill(0.1), [1]]], 'The average of 10 samples covers exactly one period of 50 Hz, so the hum disappears. But the sharp peaks become lower and arrive about 9 ms later.'], [[notch], 'The notch filter removes 50 Hz and leaves nearly everything else. The peaks keep their height, and the drift remains.'], [[low(5)], 'The cutoff is too low. The hum is weaker, but the sharp peaks are lost as well, because they need high frequencies.'], [[notch, high(0.7)], 'Two filters in series: the notch removes the hum, and the high-pass filter reduces the slow drift.']];
+    const run = ([b, a], u) => { const y = []; for (let n = 0; n < u.length; n++) { let s = 0; b.forEach((q, k) => { s += q * (u[n - k] || 0); }); for (let k = 1; k < a.length; k++) s -= a[k] * (y[n - k] || 0); y.push(s); } return y; }, gain = ([b, a], f) => { const e = (c) => { let r = 0, i = 0; c.forEach((q, k) => { r += q * Math.cos((P * f * k) / fs); i -= q * Math.sin((P * f * k) / fs); }); return Math.hypot(r, i); }; return e(b) / e(a); };
+    const show = (i) => {
+      const [F, msg] = S[i], y = F.reduce((u, f) => run(f, u), x), A = 1700, L = 1000, X = (n) => 40 + (n / L) * 590, cut = (u, y0) => u.slice(A, A + L).map((q, n) => [X(n), y0 - q * 80]), t = (v, s) => `<text x="4" y="${v}" font-size="14" fill="${C.ink}">${s}</text>`, FX = (f) => 40 + (f / 100) * 590, fl = Array.from({ length: 401 }, (_, k) => k / 4);
+      $('[data-main]').innerHTML = t(16, 'Input') + trace(cut(x, 125), C.grey, 1.8) + t(178, 'Output') + trace(cut(beat, 290), C.gold, 1.8) + trace(cut(y, 290), C.main, 2.4) + t(346, 'Gain') + [0, 1].map((q) => seg(40, 470 - q * 100, 630, 470 - q * 100, C.line, 1.2) + label(28, 475 - q * 100, String(q), C.muted, 13)).join('') + seg(FX(50), 470, FX(50), 360, C.red, 1.5, 'stroke-dasharray="4 4"') + trace(fl.map((f) => [FX(f), 470 - 100 * F.reduce((p, q) => p * gain(q, f), 1)]), C.blue, 3) + [0, 25, 50, 75, 100].map((f) => label(FX(f) - (f === 100 ? 8 : 0), 490, String(f), C.muted, 14)).join('') + label(335, 513, 'Frequency (Hz). The input and output show 2 seconds.', C.ink, 14);
+      $('[data-says]').textContent = msg; el.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('plain', +b.dataset.i !== i));
+    };
+    el.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
+    show(0);
+  });
+</script>

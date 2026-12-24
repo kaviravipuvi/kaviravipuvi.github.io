@@ -1,0 +1,31 @@
+---
+// Compare two proportions: the intervals of both groups and of their difference.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="proportiontest" title="Compare two versions" box="0 0 600 330" alt="The conversion rates of two groups and the confidence interval of their difference">
+  <Fragment slot="controls">
+    <Slide k="a" label="Rate of A" min={2} max={30} step={0.5} value={10} unit="%" dp={1} />
+    <Slide k="b" label="Rate of B" min={2} max={30} step={0.5} value={11} unit="%" dp={1} />
+    <Slide k="e" label="Users per group" min={2} max={5} step={0.05} value={3} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, text, label, C } from '../../lib/fig.js';
+  import { normCdf, minus, pv } from '../../lib/dist.js';
+  figure('proportiontest', (el, $) => {
+    legend(el, [['A', C.gold], ['B', C.main], ['B − A, with 95% confidence interval', C.ink], ['No difference', C.red, 'dash']]);
+    const [v] = controls(el, () => draw()), out = el.querySelector('[data-k="e"]').closest('label').querySelector('output');
+    function draw() {
+      const n = Math.round(10 ** v.e / 10) * 10, a = v.a / 100, b = v.b / 100, se = (p) => Math.sqrt((p * (1 - p)) / n), d = b - a, sd = Math.hypot(se(a), se(b)), q = (a + b) / 2, z = d / Math.sqrt((2 * q * (1 - q)) / n), p = 2 * normCdf(-Math.abs(z));
+      out.textContent = n.toLocaleString('en-US');
+      const top = Math.max(0.2, Math.max(a + 2.2 * se(a), b + 2.2 * se(b))), c = chart({ h: 200, x: [0, top], y: [0, 1], xl: 'Rate in each group', yl: '', xt: [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4].filter((x) => x <= top), fx: (x) => `${Math.round(x * 100)}%`, l: 40, t: 10 });
+      const W = Math.max(0.03, Math.abs(d) + 2.3 * sd), st = W > 0.2 ? 0.1 : W > 0.1 ? 0.05 : W > 0.05 ? 0.02 : 0.01, xs = []; for (let x = -Math.floor(W / st) * st; x <= W + 1e-9; x += st) xs.push(+x.toFixed(3));
+      const e = chart({ h: 330, x: [-W, W], y: [0, 1], xl: 'Difference B − A (percentage points)', yl: '', xt: xs, fx: (x) => minus(Math.round(x * 100)), l: 40, t: 220 });
+      const bar = (c, x, h, y, col) => seg(c.X(Math.max(x - h, 0)), y, c.X(x + h), y, col, 5) + dot(c.X(x), y, 8, col);
+      $('[data-main]').innerHTML = c.base + bar(c, a, 1.96 * se(a), 55, C.gold) + bar(c, b, 1.96 * se(b), 100, C.main) + label(20, 60, 'A', C.ink, 17) + label(20, 105, 'B', C.ink, 17) + e.base + seg(e.X(0), 214, e.X(0), e.Y(0), C.red, 2.5, 'stroke-dasharray="6 4"') + seg(e.X(d - 1.96 * sd), 240, e.X(d + 1.96 * sd), 240, C.ink, 5) + dot(e.X(d), 240, 8, C.ink);
+      $('[data-says]').textContent = `Difference: ${minus((d * 100).toFixed(1))} percentage points, 95% interval from ${minus(((d - 1.96 * sd) * 100).toFixed(1))} to ${minus(((d + 1.96 * sd) * 100).toFixed(1))}. z = ${minus(z.toFixed(2))}, p = ${pv(p)}. ${p < 0.05 ? 'The interval excludes zero.' : 'The interval contains zero, so the test does not show which version is better.'}`;
+    }
+    draw();
+  });
+</script>

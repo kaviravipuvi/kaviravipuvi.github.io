@@ -1,17 +1,20 @@
 ---
-title: "Analysis of variance"
-ask: "Do these three fertilisers really differ?"
-summary: "Compare the distance between the groups with the mess inside them."
-date: 2026-12-23
+title: "Analysis of variance (ANOVA)"
+summary: "Test whether several group means are equal by comparing the variation between groups with the variation within them."
+notes: true
+date: 2026-12-24
 remember:
-  - "F compares differences between groups with noise within groups."
-  - "A large F says that some group differs, not which one."
-  - "Many t-tests inflate false alarms. ANOVA asks once."
-example: "Between the groups 8.50, within the groups 0.57. The ratio F = 14.8 is far above the limit of 3.89."
-source: "Ronald Fisher, Rothamsted farm, 1920s."
+  - "Total variation = variation between groups + variation within groups."
+  - "$F = MS_{\\text{Treatments}}/MS_{\\text{Error}}$. If all means are equal, $F$ is close to 1."
+  - "A large $F$ says that at least one mean differs. Use a method such as Tukey's to find out which."
+example: "Paper strength with four hardwood concentrations gives F = 19.6 against a critical value of 3.10, so the concentration matters."
 questions:
   - q: "What does a significant F tell you?"
-    a: "That not all group averages are equal. It does not say which ones differ or by how much. For that, use Tukey's test or planned comparisons."
+    a: "That not all group means are equal. It does not say which ones differ or by how much. For that, use Tukey's test or planned comparisons."
+  - q: "Why not compare all pairs with t-tests?"
+    a: "Each test has its own risk of a false alarm, and the risks add up. With 4 groups there are 6 pairs, and the chance of at least one false alarm rises to about 26% if the tests were independent."
+  - q: "What are the assumptions of ANOVA?"
+    a: "Independent observations, normally distributed errors, and the same variance in every group. Check them with plots of the residuals."
   - q: "How is ANOVA related to regression?"
     a: "It is a regression on 0/1 columns for the groups. The F-test compares that model with one that has only an intercept."
 tough:
@@ -24,102 +27,343 @@ tough:
     a: "With equal sizes $n$ and $d = \\bar x_1 - \\bar x_2$, each group mean is $d/2$ from the middle. Between: $\\frac{2n(d/2)^2}{1} = \\frac{nd^2}{2}$. Within: the pooled variance $s^2$. So\n\n$$F = \\frac{n d^2/2}{s^2} = \\frac{d^2}{2s^2/n} = t^2$$\n\n$F = 4.0$ gives $|t| = 2.0$, just below 2.10: **not** significant. The limit for F is $2.10^2 = 4.41$, so both agree.\n\n**What a strong candidate adds:** F has no sign, so it cannot test \"B is better than A\" in one direction. If you had a clear question, such as \"does the dose help more and more?\", a planned contrast is stronger than the general F-test."
 ---
 
-<Story fig="stats/groups">
+## Definition
 
-<Step do={{"d": 1.5, "s": 1}}>
+<Definition>
 
-### Three groups, little noise
+**Analysis of variance** (ANOVA) tests whether the means of several groups are equal. It compares the variation **between** the group means with the variation **within** the groups.
 
-The averages differ, and the plots inside each group agree. F = 14.8: this is not luck.
+</Definition>
 
-</Step>
+The [t-test](/topics/choosing-a-test/) compares two means. ANOVA extends it to three or more. The quantity we measure is the **response**. The variable that defines the groups is the **factor**, and its values are the **levels** or **treatments**. One-way ANOVA has a single factor.
 
-<Step do={{"d": 1.5, "s": 3}}>
-
-### The same difference, more noise
-
-The averages are just as far apart. But the plots jump around so much that luck explains it. **Distance alone proves nothing.**
-
-</Step>
-
-<Step do={{"d": 3, "s": 1}}>
-
-### Larger differences
-
-
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find a pair of settings where F is close to 3.89. By eye, would you have known?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Why not simply run three t-tests? With 3 groups there are 3 pairs, with 10 groups 45. At 5% each, you would "find" a difference among 10 equal groups about 60% of the time. ANOVA asks **one** question first: is there anything here at all?
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+The hypotheses are
 
 $$
-F = \frac{\text{variance between groups}}{\text{variance within groups}} = \frac{\sum_i n_i(\bar x_i - \bar x)^2/(k - 1)}{\sum_{ij}(x_{ij} - \bar x_i)^2/(N - k)}
+\begin{aligned}
+H_0 &: \mu_1 = \mu_2 = \dots = \mu_a \\
+H_1 &: \text{at least one mean is different}
+\end{aligned}
 $$
 
-- If nothing differs, F is about 1.
-- **Afterwards:** Tukey's test compares all pairs and keeps the total error at 5%.
-- **Two-way ANOVA:** two factors and their **interaction**.
-- **Assumes** independent values, similar spread, roughly normal leftovers. If the spreads differ: Welch's ANOVA. If the shapes are odd: Kruskal-Wallis.
-- **Share explained:** $\eta^2 = SS_{\text{between}}/SS_{\text{total}}$, the same as R².
+### Why not many t-tests?
 
-</Tools>
+With 4 groups there are 6 pairs. If each test has a 5% risk of a false alarm, and the tests were independent, the risk of at least one false alarm would be $1 - 0.95^6 = 26\%$. ANOVA asks one question with one test and keeps the risk at 5%.
 
-<Terms>
+## The model
 
-<Note term="Between-group variance">How far apart the averages are.</Note>
-<Note term="Within-group variance">How messy each group is.</Note>
-<Note term="Post hoc test">Finding out which groups differ, afterwards.</Note>
+$$
+y_{ij} = \mu + \tau_i + \varepsilon_{ij}
+$$
 
-</Terms>
+Each value is the overall mean $\mu$, plus the effect $\tau_i$ of its treatment, plus a random error $\varepsilon_{ij}$. The null hypothesis says that all the effects $\tau_i$ are zero.
 
-</Below>
+## Splitting the variation
 
-<Recipe steps={["= 62. No doubt.", "Work out the average of each group and of everything", "Between: how far are the group averages from the overall one?", "Within: how far are the values from their own group average?", "F = between / within", "?Is F above the limit? | No: stop, no difference shown", "Compare the pairs with Tukey's test"]}>
+The distance of a value from the grand mean has two parts:
+
+$$
+\underbrace{y_{ij} - \bar{y}_{..}}_{\text{total}} = \underbrace{\bar{y}_{i.} - \bar{y}_{..}}_{\text{between groups}} + \underbrace{y_{ij} - \bar{y}_{i.}}_{\text{within the group}}
+$$
+
+If you square and add over all the values, the same is true for the sums of squares:
+
+<Key>
+
+$$
+\begin{aligned}
+SS_T &= \sum_{i=1}^{a}\sum_{j=1}^{n} (y_{ij} - \bar{y}_{..})^2 \\
+SS_{Tr} &= n\sum_{i=1}^{a} (\bar{y}_{i.} - \bar{y}_{..})^2 \\
+SS_E &= \sum_{i=1}^{a}\sum_{j=1}^{n} (y_{ij} - \bar{y}_{i.})^2 \\
+SS_T &= SS_{Tr} + SS_E
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $y_{ij}$ | The value number $j$ in group $i$ |
+| $\bar{y}_{i.}$ | The mean of group $i$ |
+| $\bar{y}_{..}$ | The grand mean of all values |
+| $a$ | The number of groups |
+| $n$ | The number of values in each group |
+
+</Key>
+
+The figure shows the data of the solved example. Switch between the three kinds of deviation.
+
+<AnovaPartition />
+
+## The F-test
+
+A sum of squares grows with the number of values. So we divide each one by its degrees of freedom to get a **mean square**:
+
+<Key>
+
+| Source | Sum of squares | Degrees of freedom | Mean square |
+|---|---|---|---|
+| Treatments | $SS_{Tr}$ | $a - 1$ | $MS_{Tr} = \frac{SS_{Tr}}{a-1}$ |
+| Error | $SS_E$ | $a(n-1)$ | $MS_E = \frac{SS_E}{a(n-1)}$ |
+| Total | $SS_T$ | $an - 1$ | |
+
+$$
+F = \frac{MS_{Tr}}{MS_E}
+$$
+
+</Key>
+
+$MS_E$ estimates the variance $\sigma^2$ of the errors. If $H_0$ is true, $MS_{Tr}$ estimates the same variance, and $F$ is close to 1. If the means differ, $MS_{Tr}$ becomes larger. We reject $H_0$ if $F$ is above the critical value $F_{\alpha,\,a-1,\,a(n-1)}$.
+
+In the figure, move the group means apart. Then increase the spread within the groups. The same distance between the means can be convincing or meaningless.
+
+<AnovaF />
+
+## Assumptions
+
+- **Independent observations**, collected in random order. This is the most important condition.
+- **Normal errors.** With similar group sizes, moderate deviations do little harm.
+- **Equal variances** in all groups. As a rough check, the largest standard deviation should be less than twice the smallest. If the variances clearly differ, use Welch's ANOVA.
+
+Check the last two with the residuals $y_{ij} - \bar{y}_{i.}$: draw a normal probability plot, and plot the residuals against the group means. If the errors are far from normal, the **Kruskal–Wallis test** uses ranks instead of the values.
+
+## Solved example: strength of paper
+
+<Source>
+
+From D. C. Montgomery and G. C. Runger, *Applied Statistics and Probability for Engineers*, chapter on single-factor experiments.
+
+</Source>
+
+**Problem.** A manufacturer wants to know whether the hardwood concentration in the pulp influences the tensile strength of paper bags. Six specimens are made at each of four concentrations and tested in random order. Use $\alpha = 0.05$.
+
+| Hardwood | Strength (psi) | Total | Mean |
+|---|---|---|---|
+| 5% | 7, 8, 15, 11, 9, 10 | 60 | 10.00 |
+| 10% | 12, 17, 13, 18, 19, 15 | 94 | 15.67 |
+| 15% | 14, 18, 19, 17, 16, 18 | 102 | 17.00 |
+| 20% | 19, 25, 22, 23, 18, 20 | 127 | 21.17 |
+| **All** | | **383** | **15.96** |
+
+<Solve>
+
+<Do title="Total sum of squares">
+
+By hand, this form is faster:
+
+$$
+SS_T = \sum\sum y_{ij}^2 - \frac{y_{..}^2}{N} = 6625 - \frac{383^2}{24} = 512.96
+$$
+
+</Do>
+
+<Do title="Treatment sum of squares">
+
+Use the totals $y_{i.}$ of the groups:
+
+$$
+\begin{aligned}
+SS_{Tr} &= \sum \frac{y_{i.}^2}{n} - \frac{y_{..}^2}{N} \\
+&= \frac{60^2 + 94^2 + 102^2 + 127^2}{6} - \frac{383^2}{24} = 382.79
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Error sum of squares">
+
+$$
+SS_E = 512.96 - 382.79 = 130.17
+$$
+
+</Do>
+
+<Do title="Fill in the table">
+
+| Source | SS | df | MS | F |
+|---|---|---|---|---|
+| Hardwood | 382.79 | 3 | 127.60 | 19.61 |
+| Error | 130.17 | 20 | 6.51 | |
+| Total | 512.96 | 23 | | |
+
+</Do>
+
+<Do title="Decide">
+
+The critical value is $F_{0.05,\,3,\,20} = 3.10$. Since $19.61 > 3.10$, we reject $H_0$. The p-value is about 0.0000036. The hardwood concentration influences the strength.
+
+</Do>
+
+</Solve>
+
+## Which means differ?
+
+After a significant $F$, compare the pairs with a method that controls the overall risk of a false alarm. **Tukey's method** compares all pairs of means. Two means differ if their distance is larger than
+
+$$
+T_\alpha = q_{\alpha}(a, f)\,\sqrt{\frac{MS_E}{n}}
+$$
+
+where $q_\alpha$ comes from the studentised range distribution and $f$ is the degrees of freedom of the error. Here, $q_{0.05}(4, 20) = 3.96$, so $T = 3.96\sqrt{6.51/6} = 4.12$ psi. The means at 10% and 15% are only 1.33 apart, which could be chance. All other pairs differ.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Group means and grand mean">
+
+```python
+grand = y.mean()
+means = y.mean(axis=1)
+```
+
+</Line>
+
+<Line title="Sums of squares">
+
+$$
+SS_{Tr} = n\sum (\bar{y}_{i.} - \bar{y}_{..})^2, \quad SS_E = \sum\sum (y_{ij} - \bar{y}_{i.})^2
+$$
+
+```python
+ss_treat = n * np.sum((means - grand) ** 2)
+ss_error = np.sum((y - means[:, None]) ** 2)
+```
+
+</Line>
+
+<Line title="Mean squares">
+
+Divide by the degrees of freedom.
+
+```python
+ms_treat = ss_treat / (a - 1)
+ms_error = ss_error / (a * (n - 1))
+```
+
+</Line>
+
+<Line title="F-value and p-value">
+
+$$
+F = \frac{MS_{Tr}}{MS_E}
+$$
+
+```python
+f = ms_treat / ms_error
+p = stats.f.sf(f, a - 1, a * (n - 1))
+```
+
+</Line>
+
+<Line title="Compare all pairs">
+
+```python
+tukey = stats.tukey_hsd(*y)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from scipy import stats
 
-rng = np.random.default_rng(1)
-A, B, C = (rng.normal(m, 1, 5) for m in (4.5, 6.3, 7.2))
+# Tensile strength of paper in psi, for four hardwood concentrations (Montgomery and Runger)
+groups = {5: [7, 8, 15, 11, 9, 10],
+          10: [12, 17, 13, 18, 19, 15],
+          15: [14, 18, 19, 17, 16, 18],
+          20: [19, 25, 22, 23, 18, 20]}
+y = np.array(list(groups.values()), dtype=float)
 
-F, p = stats.f_oneway(A, B, C)
-print(f"F = {F:.1f}, p = {p:.4f}, limit {stats.f.ppf(0.95, 2, 12):.2f}")
-r = stats.tukey_hsd(A, B, C)
-for i, j in ((0, 1), (0, 2), (1, 2)):
-    print("ABC"[i], "against", "ABC"[j], "p =", r.pvalue[i, j].round(3))
+a, n = y.shape
+grand = y.mean()
+means = y.mean(axis=1)
+ss_treat = n * np.sum((means - grand) ** 2)
+ss_error = np.sum((y - means[:, None]) ** 2)
+ss_total = np.sum((y - grand) ** 2)
+ms_treat = ss_treat / (a - 1)
+ms_error = ss_error / (a * (n - 1))
+f = ms_treat / ms_error
+p = stats.f.sf(f, a - 1, a * (n - 1))
 
-wins = [any(stats.ttest_ind(g[i], g[j]).pvalue < 0.05 for i in range(10) for j in range(i))
-        for g in rng.normal(size=(1000, 10, 20))]
-print(f"10 equal groups, all pairs tested: {np.mean(wins):.0%} find a 'difference'")
+print("means:", means.round(2), "grand mean:", round(grand, 2))
+print(f"treatments: SS {ss_treat:.2f}, df {a - 1}, MS {ms_treat:.2f}")
+print(f"error:      SS {ss_error:.2f}, df {a * (n - 1)}, MS {ms_error:.2f}")
+print(f"total:      SS {ss_total:.2f}, df {a * n - 1}")
+print(f"F = {f:.2f}, p = {p:.2e}, critical value {stats.f.ppf(0.95, a - 1, a * (n - 1)):.2f}")
+print("SciPy:", np.round(stats.f_oneway(*y).statistic, 2))
+
+# Which means differ? Tukey's method compares all pairs
+tukey = stats.tukey_hsd(*y)
+names = list(groups)
+for i in range(a):
+    for j in range(i + 1, a):
+        print(f"{names[i]}% and {names[j]}%: difference {means[j] - means[i]:.2f}, p = {tukey.pvalue[i, j]:.1e}")
 ```
 
 ```text
-F = 18.1, p = 0.0002, limit 3.89
-A against B p = 0.002
-A against C p = 0.0
-B against C p = 0.445
-10 equal groups, all pairs tested: 62% find a 'difference'
+means: [10.   15.67 17.   21.17] grand mean: 15.96
+treatments: SS 382.79, df 3, MS 127.60
+error:      SS 130.17, df 20, MS 6.51
+total:      SS 512.96, df 23
+F = 19.61, p = 3.59e-06, critical value 3.10
+SciPy: 19.61
+5% and 10%: difference 5.67, p = 5.1e-03
+5% and 15%: difference 7.00, p = 6.5e-04
+5% and 20%: difference 11.17, p = 1.5e-06
+10% and 15%: difference 1.33, p = 8.0e-01
+10% and 20%: difference 5.50, p = 6.6e-03
+15% and 20%: difference 4.17, p = 4.7e-02
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Concluding that all means differ.** The alternative is only that at least one is different.
+- **Running many t-tests after ANOVA without a correction.** Use Tukey's method for all pairs, or Bonferroni for a few planned comparisons.
+- **Treating repeated measurements as independent.** Six measurements of one specimen are not six specimens.
+- **Reporting only F and p.** Give the group means with confidence intervals as well.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Three groups have the values (4, 5, 6), (7, 8, 9) and (4, 6, 8). Find F.</summary>
+
+The means are 5, 8 and 6, and the grand mean is 6.33. $SS_{Tr} = 3(1.78 + 2.78 + 0.11) = 14$ and $SS_E = 2 + 2 + 8 = 12$. So
+
+$$
+F = \frac{14/2}{12/6} = 3.5
+$$
+
+The critical value $F_{0.05,\,2,\,6}$ is 5.14, so the difference is not significant.
+
+</details>
+
+<details class="check">
+<summary>2. An experiment with 5 groups of 6 values has a treatment sum of squares of 40 and an error sum of squares of 100. Complete the test.</summary>
+
+The degrees of freedom are 4 and 25. $MS_{Tr} = 10$ and $MS_E = 4$, so $F = 2.5$. The critical value is 2.76, so we do not reject $H_0$ at the 5% level.
+
+</details>
+
+<details class="check">
+<summary>3. You compare 5 groups with separate t-tests at the 5% level. How large is the risk of at least one false alarm?</summary>
+
+There are $\binom{5}{2} = 10$ pairs. If the tests were independent, the risk would be $1 - 0.95^{10} = 40\%$.
+
+</details>
+
+<details class="check">
+<summary>4. For two groups, how are F and t related?</summary>
+
+$F = t^2$, where $t$ comes from the pooled t-test. Both tests give the same p-value.
+
+</details>
+
+## Further reading
+
+- **Montgomery and Runger**, *Applied Statistics and Probability for Engineers*, chapter on single-factor experiments.
+- **Fisher**, *Statistical Methods for Research Workers*, 1925. The book that introduced ANOVA to researchers.
+
+Next lesson: [Two-way ANOVA](/topics/two-way-anova/), for two factors at once.

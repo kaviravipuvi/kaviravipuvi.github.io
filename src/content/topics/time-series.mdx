@@ -1,19 +1,23 @@
 ---
 title: "Time series"
-ask: "How do you forecast something that remembers?"
-summary: "Look at how today depends on yesterday. Then let the echo run on."
-date: 2026-12-23
+summary: "Describe data that is ordered in time by trend, season and autocorrelation, and use this to make forecasts."
+notes: true
+date: 2026-12-24
 remember:
-  - "Check for stationarity first, and take differences if needed."
-  - "The ACF and PACF show how the past matters."
-  - "Always compare with a naive forecast, and test forward in time."
-example: "With memory 0.8, the echo of a shock halves every 3.1 days."
-source: "George Box and Gwilym Jenkins, Time Series Analysis (1970)."
+  - "A time series can contain a trend, a seasonal pattern and a random remainder."
+  - "Autocorrelation is the correlation of a series with its own past."
+  - "The AR(1) model $y_t = c + \\phi y_{t-1} + \\varepsilon_t$ is stationary if $|\\phi| < 1$."
+  - "Test a forecast on later data, and compare it with a naive forecast."
+example: "For yearly sunspot numbers, an AR(2) model has a mean error of 8.2. The naive forecast, which repeats the last value, has 17.3."
 questions:
   - q: "What is stationarity and why does it matter?"
-    a: "The statistical properties do not change over time. Without it, averages and correlations estimated from the past do not describe the future, and regressions between trending series look strong by accident."
+    a: "The mean, the variance and the autocorrelation do not change over time. Without it, averages and correlations estimated from the past do not describe the future, and two series with trends can look related by accident."
+  - q: "What do the ACF and the PACF show?"
+    a: "The ACF shows the correlation with each earlier value. The PACF shows the correlation with the value k steps back after the values in between have been removed. For an AR(p) model, the PACF is close to zero after lag p."
   - q: "How do you cross-validate a time series?"
-    a: "Train on the past, test on the next block, move forward, repeat. Leave a gap if labels or features overlap in time."
+    a: "Train on the past, test on the next block, move forward, and repeat. Never shuffle the data, because the model would then learn from the future."
+  - q: "What is the difference between AR and MA models?"
+    a: "An AR model uses earlier values of the series. An MA model uses earlier random errors. ARMA combines both, and ARIMA first takes differences to remove a trend."
 tough:
   - kind: Why
     q: "You regress **ice cream sales in Delhi** on the **number of Bollywood films so far**, both measured monthly over 20 years. R² is 0.92 and p < 0.0001.\n\nWhy is the p-value worthless? Name two checks that reveal it and the right way to test for a relation."
@@ -24,114 +28,331 @@ tough:
     a: "Both simply **grow**. Any two trending series correlate strongly. The p-value assumes independent errors, but here each residual is almost equal to the last one. So you do not have 240 independent observations but perhaps three or four. The standard error is far too small.\n\nEven two independent **random walks**, with no trend, \"correlate\" significantly at 5% in most cases when they are long. That is *spurious regression* (Granger and Newbold, 1974).\n\n**Checks:** plot the residuals over time: long waves instead of noise. The Durbin-Watson statistic is near 0 instead of 2. A rule of thumb: be suspicious when R² is larger than Durbin-Watson.\n\n**Right:** compare the *changes* from month to month, after removing the season. If the levels should move together for a reason, test for cointegration.\n\n**What a strong candidate adds:** in machine learning the same thing shows up as a feature that is really a clock, such as an ever-growing customer number. It looks wonderful in a random split and is useless next year. A walk-forward test exposes it."
 ---
 
-<Story fig="stats/echo">
+## Definition
 
-<Step do={{"p": 0, "seed": 4}}>
+<Definition>
 
-### No memory
+A **time series** is a sequence of values $y_1, y_2, \dots, y_n$ measured at equally spaced times. Their order matters, because values that are close in time are usually related.
 
-Each day is a fresh draw. Nothing to forecast but the average. The gold bars stay in the grey band.
+</Definition>
 
-</Step>
+Most methods in statistics assume independent observations. In a time series this is almost never true. Today's temperature tells you something about tomorrow's. This dependence breaks the usual formulas, but it also makes forecasts possible.
 
-<Step do={{"p": 0.8, "seed": 4}}>
+## Trend, season and remainder
 
-### Some memory
+Many series are a sum of three parts:
 
-Good days follow good days. The bars fade slowly: each day keeps 80% of the last.
-
-</Step>
-
-<Step do={{"p": -0.8, "seed": 4}}>
-
-### Negative memory
-
-Up, down, up, down. Like a shop that orders too much, then too little.
-
-</Step>
-
-<Step do={{"p": 1, "seed": 4}}>
-
-### Total memory
-
-A **random walk**. It never comes home. Now correlations between two such series are usually nonsense.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Try to recognise φ from the bars alone.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Before any clever model, beat these two: "**tomorrow is like today**" and "**tomorrow is like the same day last week**". A shocking number of published models do not. Then test by walking forward in time. A random split lets the model see the future.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\text{AR}(1):\; x_t = c + \phi x_{t-1} + \epsilon_t \qquad\quad \text{MA}(1):\; x_t = \mu + \epsilon_t + \theta\epsilon_{t-1}
+y_t = T_t + S_t + R_t
 $$
 
-- **Stationary:** mean, spread and echo do not change over time. Most methods need it. Get there with differences, logs, and by removing the season.
-- **ARIMA(p, d, q):** $p$ lags, $d$ differences, $q$ past errors. **SARIMAX** adds seasons and outside inputs.
-- **Read the bars:** the ACF cuts off after $q$ (MA). The PACF cuts off after $p$ (AR).
-- **Tests:** ADF (guess: random walk), KPSS (guess: stationary), Ljung-Box (is anything left in the errors?).
-- **Other tools:** exponential smoothing (ETS), gradient boosting with lag features, deep models for thousands of series.
-- **Judge with** MASE: your error divided by that of the naive forecast. Below 1 is good.
+| Symbol | Name | Meaning |
+|---|---|---|
+| $T_t$ | Trend | The slow change of the level |
+| $S_t$ | Seasonal component | A pattern that repeats with a fixed period $m$ |
+| $R_t$ | Remainder | What is left |
 
-</Tools>
+</Key>
 
-<Terms>
+The classical method finds the trend with a **moving average** over one full period, which removes the seasonal pattern. For monthly data it averages 12 months. The seasonal component is the average difference from the trend, separately for each month.
 
-<Note term="Autocorrelation">Correlation of a series with its own past.</Note>
-<Note term="Unit root">φ = 1. Shocks never fade.</Note>
-<Note term="Seasonality">A pattern with a fixed period.</Note>
-<Note term="Lag">How many steps back.</Note>
+If the seasonal pattern grows with the level, the parts multiply instead: $y_t = T_t \times S_t \times R_t$. Taking logarithms turns the product into a sum.
 
-</Terms>
+<Source>
 
-</Below>
+Monthly CO₂ measurements at Mauna Loa, Hawaii, by C. D. Keeling and T. P. Whorf, as included in the Python library statsmodels. Five missing months were filled by interpolation.
 
-<Recipe steps={["Plot it. Look for trend, season, jumps and gaps.", "Set up the naive forecast as the one to beat", "?Is it stationary? | No: take the log, difference, or remove the season", "Look at the ACF and PACF and pick a few simple models", "Fit, and check that the errors contain no pattern", "Test by walking forward. Compare the MASE.", "?Better than naive? | No: use the naive one"]}>
+</Source>
+
+<Co2Decompose />
+
+## Autocorrelation
+
+<Key>
+
+$$
+r_k = \frac{\sum_{t=k+1}^{n} (y_t - \bar{y})(y_{t-k} - \bar{y})}{\sum_{t=1}^{n} (y_t - \bar{y})^2}
+$$
+
+$r_k$ is the **autocorrelation at lag $k$**. It compares each value with the value $k$ steps earlier. The list of all $r_k$ is the **autocorrelation function** (ACF).
+
+</Key>
+
+If the values were independent, about 95% of the $r_k$ would lie within $\pm 1.96/\sqrt{n}$.
+
+<Source>
+
+Yearly sunspot numbers, 1825 to 1944, as included in statsmodels. In 1927, G. Udny Yule invented autoregressive models to describe this series.
+
+</Source>
+
+The left side shows the pairs of values. The right side shows the autocorrelation for all lags. Move the slider to 5 and then to 11.
+
+<LagPlot />
+
+## Stationarity
+
+A series is **stationary** if its mean, its variance and its autocorrelations do not change over time. Most models need this, because they assume that the past behaves like the future.
+
+The CO₂ series is not stationary, because its mean rises. The usual remedies are to subtract the trend and the season, or to take **differences**: $y_t - y_{t-1}$ removes a linear trend, and $y_t - y_{t-12}$ removes a yearly pattern in monthly data.
+
+## Autoregressive models
+
+An **autoregressive model** of order $p$, written AR($p$), predicts each value from the $p$ values before it:
+
+<Key>
+
+$$
+y_t = c + \phi_1 y_{t-1} + \phi_2 y_{t-2} + \dots + \phi_p y_{t-p} + \varepsilon_t
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\phi_1, \dots, \phi_p$ | The weights of the earlier values |
+| $c$ | A constant. The mean of the process is $\mu = c/(1 - \phi_1 - \dots - \phi_p)$ |
+| $\varepsilon_t$ | Independent random errors with mean 0 and variance $\sigma^2$ |
+
+</Key>
+
+It is a [linear regression](/topics/linear-regression/) in which the inputs are earlier values of the same series. So the coefficients can be found with least squares.
+
+**AR(1)** is the simplest case. It is stationary if $|\phi| < 1$, and its autocorrelation at lag $k$ is $\phi^k$. With $\phi = 1$ it becomes a **random walk**, whose best forecast is the last value.
+
+**AR(2)** can produce irregular cycles, like those of the sunspots.
+
+### Forecasting several steps ahead
+
+For the first step, use the known values. For the next step, use the first forecast as an input, and so on. The errors add up, so the interval becomes wider, and the forecast returns to the mean.
+
+<ArForecast />
+
+## Assumptions
+
+- **Stationarity**, after removing trend and season if necessary.
+- **Independent errors with constant variance.** Check the autocorrelation of the residuals. It should be close to zero at all lags.
+- **Normal errors** for the prediction intervals. For sunspots this is only approximate: the lower limit of the interval can be negative, although the counts cannot.
+- **The future behaves like the past.** No model predicts a change of the system itself.
+
+## Solved example: forecasting sunspots
+
+**Problem.** An AR(2) model was fitted to the sunspot numbers up to 1924:
+
+$$
+\hat{y}_t = 15.59 + 1.322\,y_{t-1} - 0.660\,y_{t-2}
+$$
+
+The values for 1923 and 1924 are 5.8 and 16.7. Forecast 1925 and 1926, and find the mean of the process.
+
+<Solve>
+
+<Do title="One step ahead: 1925">
+
+$$
+\begin{aligned}
+\hat{y}_{1925} &= 15.59 + 1.322(16.7) - 0.660(5.8) \\
+&= 15.59 + 22.08 - 3.83 = 33.8
+\end{aligned}
+$$
+
+The observed value was 44.3. The error of 10.5 is smaller than the standard deviation of the errors, 15.6.
+
+</Do>
+
+<Do title="Two steps ahead: 1926">
+
+The value of 1925 is not known yet, so use its forecast:
+
+$$
+\hat{y}_{1926} = 15.59 + 1.322(33.8) - 0.660(16.7) = 49.3
+$$
+
+</Do>
+
+<Do title="Mean of the process">
+
+$$
+\mu = \frac{15.59}{1 - 1.322 + 0.660} = 46
+$$
+
+Forecasts far into the future approach this value.
+
+</Do>
+
+</Solve>
+
+The model also contains the length of the cycle. If $\phi_1^2 + 4\phi_2 < 0$, the average period is
+
+$$
+\frac{2\pi}{\cos^{-1}\left(\phi_1 / (2\sqrt{-\phi_2})\right)}
+$$
+
+Here it is 10.1 years, which is close to the known cycle of about 11 years.
+
+## Judging a forecast
+
+Keep the last part of the series as test data. Never choose the test data at random. Compare the error with that of a simple rule:
+
+- **Naive:** the forecast is the last value.
+- **Seasonal naive:** the forecast is the value one season ago.
+
+$$
+MAE = \frac{1}{h}\sum |y_t - \hat{y}_t|
+$$
+
+For the years 1925 to 1944, the AR(2) model has a mean absolute error of 8.2, and the naive forecast has 17.3. So the model is useful.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Autocorrelation">
+
+$$
+r_k = \frac{\sum (y_t - \bar{y})(y_{t-k} - \bar{y})}{\sum (y_t - \bar{y})^2}
+$$
+
+```python
+d = x - x.mean()
+return np.sum(d[k:] * d[:len(d) - k]) / np.sum(d ** 2)
+```
+
+</Line>
+
+<Line title="Fit AR(2) with least squares">
+
+The columns are a constant, the previous value and the value before it.
+
+```python
+X = np.column_stack([np.ones(len(train) - 2), train[1:-1], train[:-2]])
+c, phi1, phi2 = np.linalg.lstsq(X, train[2:], rcond=None)[0]
+```
+
+</Line>
+
+<Line title="Check the residuals">
+
+They should have no autocorrelation.
+
+```python
+resid = train[2:] - X @ [c, phi1, phi2]
+```
+
+</Line>
+
+<Line title="Forecast step by step">
+
+$$
+\hat{y}_{t+h} = c + \phi_1 \hat{y}_{t+h-1} + \phi_2 \hat{y}_{t+h-2}
+$$
+
+```python
+path.append(c + phi1 * path[-1] + phi2 * path[-2])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(1)
-n = 24 * 120                                               # 120 days, hourly demand
-hour = np.arange(n) % 24
-noise = np.zeros(n)
-for t in range(1, n):
-    noise[t] = 0.9 * noise[t - 1] + rng.normal(0, 1)
-y = 50 + 10 * np.sin((hour - 9) / 24 * 2 * np.pi) + noise
+# Yearly sunspot numbers, 1825 to 1944
+y = np.array([
+    16.6, 36.3, 49.6, 64.2, 67.0, 70.9, 47.8, 27.5, 8.5, 13.2, 56.9, 121.5, 138.3, 103.2, 85.7,
+    64.6, 36.7, 24.2, 10.7, 15.0, 40.1, 61.5, 98.5, 124.7, 96.3, 66.6, 64.5, 54.1, 39.0, 20.6,
+    6.7, 4.3, 22.7, 54.8, 93.8, 95.8, 77.2, 59.1, 44.0, 47.0, 30.5, 16.3, 7.3, 37.6, 74.0,
+    139.0, 111.2, 101.6, 66.2, 44.7, 17.0, 11.3, 12.4, 3.4, 6.0, 32.3, 54.3, 59.7, 63.7, 63.5,
+    52.2, 25.4, 13.1, 6.8, 6.3, 7.1, 35.6, 73.0, 85.1, 78.0, 64.0, 41.8, 26.2, 26.7, 12.1,
+    9.5, 2.7, 5.0, 24.4, 42.0, 63.5, 53.8, 62.0, 48.5, 43.9, 18.6, 5.7, 3.6, 1.4, 9.6,
+    47.4, 57.1, 103.9, 80.6, 63.6, 37.6, 26.1, 14.2, 5.8, 16.7, 44.3, 63.9, 69.0, 77.8, 64.9,
+    35.7, 21.2, 11.1, 5.7, 8.7, 36.1, 79.7, 114.4, 109.6, 88.8, 67.8, 47.5, 30.6, 16.3, 9.6])
+year = np.arange(1825, 1945)
 
-def features(t):                                           # known at time t − 1
-    return np.column_stack([np.ones(len(t)), y[t - 1], y[t - 24], y[t - 25]])
+def acf(x, k):
+    d = x - x.mean()
+    return np.sum(d[k:] * d[:len(d) - k]) / np.sum(d ** 2)
 
-train, test = np.arange(25, n - 240), np.arange(n - 240, n)
-w = np.linalg.lstsq(features(train), y[train], rcond=None)[0]
-mae = lambda f: abs(y[test] - f).mean().round(2)
-print("same as the last hour:", mae(y[test - 1]))
-print("same as yesterday:    ", mae(y[test - 24]))
-print("small regression:     ", mae(features(test) @ w))
+print("autocorrelation at lags 1, 5, 11:", [round(float(acf(y, k)), 2) for k in (1, 5, 11)])
+
+# Fit AR(2) by least squares, with data up to 1924
+train = y[year <= 1924]
+X = np.column_stack([np.ones(len(train) - 2), train[1:-1], train[:-2]])
+c, phi1, phi2 = np.linalg.lstsq(X, train[2:], rcond=None)[0]
+resid = train[2:] - X @ [c, phi1, phi2]
+print(f"model: y = {c:.2f} + {phi1:.3f} y1 + ({phi2:.3f}) y2, error sd {resid.std(ddof=3):.1f}")
+print(f"autocorrelation of the residuals at lag 1: {acf(resid, 1):.2f}")
+print(f"process mean {c / (1 - phi1 - phi2):.1f}")
+print(f"period {2 * np.pi / np.arccos(phi1 / (2 * np.sqrt(-phi2))):.1f} years")
+
+# One-step forecasts for 1925 to 1944, compared with the naive forecast
+t = np.where(year >= 1925)[0]
+model = c + phi1 * y[t - 1] + phi2 * y[t - 2]
+print(f"mean absolute error: AR(2) {np.mean(np.abs(y[t] - model)):.1f}, "
+      f"naive {np.mean(np.abs(y[t] - y[t - 1])):.1f}")
+
+# Forecast several years ahead from 1924: use forecasts as inputs
+path = [train[-2], train[-1]]
+for h in range(5):
+    path.append(c + phi1 * path[-1] + phi2 * path[-2])
+print("forecast 1925 to 1929:", np.round(path[2:], 1).tolist())
+print("observed 1925 to 1929:", y[year >= 1925][:5].tolist())
 ```
 
 ```text
-same as the last hour: 1.68
-same as yesterday:     1.66
-small regression:      0.93
+autocorrelation at lags 1, 5, 11: [0.79, -0.61, 0.63]
+model: y = 15.59 + 1.322 y1 + (-0.660) y2, error sd 15.6
+autocorrelation of the residuals at lag 1: -0.19
+process mean 46.0
+period 10.1 years
+mean absolute error: AR(2) 8.2, naive 17.3
+forecast 1925 to 1929: [33.8, 49.3, 58.4, 60.2, 56.6]
+observed 1925 to 1929: [44.3, 63.9, 69.0, 77.8, 64.9]
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Shuffling the data before splitting it.** The model then sees the future, and the error looks too small.
+- **Correlating two series with trends.** Any two growing series have a high correlation. Remove the trends first.
+- **Using the formula $s/\sqrt{n}$ for the error of the mean.** With positive autocorrelation, the real uncertainty is larger.
+- **Reporting a forecast without an interval.** The interval shows how quickly the knowledge fades.
+- **Not comparing with a naive forecast.** A complicated model that loses against "same as last year" is useless.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Find the autocorrelation at lag 1 of the series 1, 2, 4, 5, 3.</summary>
+
+The mean is 3, and the deviations are −2, −1, 1, 2, 0. The sum of the squares is 10. The products of neighbours are $2 - 1 + 2 + 0 = 3$. So $r_1 = 3/10 = 0.3$.
+
+</details>
+
+<details class="check">
+<summary>2. An AR(1) process has a mean of 50 and φ = 0.8. Today's value is 60. Forecast tomorrow and the value in three days.</summary>
+
+The distance to the mean shrinks by a factor of 0.8 each day. Tomorrow: $50 + 0.8 \times 10 = 58$. In three days: $50 + 0.8^3 \times 10 = 55.1$.
+
+</details>
+
+<details class="check">
+<summary>3. A series of 100 values has an autocorrelation of 0.15 at lag 1. Is this evidence of dependence?</summary>
+
+The limits are $\pm 1.96/\sqrt{100} = \pm 0.196$. The value 0.15 is inside, so it could be chance.
+
+</details>
+
+<details class="check">
+<summary>4. Monthly sales rise steadily and have a peak each December. How do you make the series stationary?</summary>
+
+Take the seasonal difference $y_t - y_{t-12}$. It removes the yearly pattern and a linear trend. If the peaks grow with the level, take logarithms first.
+
+</details>
+
+## Further reading
+
+- **Box and Jenkins**, *Time Series Analysis: Forecasting and Control*. The classic text on ARIMA models.
+- **Hyndman and Athanasopoulos**, *Forecasting: Principles and Practice*. Free online.
+- **Yule**, "On a Method of Investigating Periodicities in Disturbed Series", 1927. The origin of autoregressive models.

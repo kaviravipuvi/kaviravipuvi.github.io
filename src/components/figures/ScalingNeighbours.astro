@@ -1,0 +1,33 @@
+---
+// The nearest neighbours of one wine before and after standardising two inputs with very different units.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="scalingneighbours" title="The seven nearest neighbours of one wine" box="0 0 600 420" alt="Wines by alcohol and proline, with the seven nearest neighbours of a chosen wine">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-m="0">Raw units</button>
+    <button class="btn plain" type="button" data-m="1">Standardised</button>
+    <Slide k="i" label="Chosen wine" min={1} max={178} value={163} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  import W from '../../data/wine.json';
+  figure('scalingneighbours', (el, $) => {
+    const st = (k) => { const m = W.reduce((s, p) => s + p[k], 0) / W.length; return [m, Math.sqrt(W.reduce((s, p) => s + (p[k] - m) ** 2, 0) / W.length)]; }, [ma, sa] = st(0), [mp, sp] = st(1), K = [C.main, C.gold, C.blue]; let m = 0;
+    legend(el, [['Grape 1', K[0]], ['Grape 2', K[1]], ['Grape 3', K[2]], ['Chosen wine', C.ink, 'ring'], ['Its nearest neighbours', C.red, 'line']]);
+    const raw = chart({ h: 420, x: [10.8, 15.2], y: [200, 1750], xl: 'Alcohol (%)', yl: 'Proline (mg/l)', xt: [11, 12, 13, 14, 15], yt: [400, 800, 1200, 1600] }), z = chart({ h: 420, x: [(10.8 - ma) / sa, (15.2 - ma) / sa], y: [(200 - mp) / sp, (1750 - mp) / sp], xl: 'Alcohol (standard deviations from the mean)', yl: 'Proline (standard deviations from the mean)', xt: [-2, -1, 0, 1, 2], yt: [-1, 0, 1, 2, 3], fx: minus, fy: minus });
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const q = W[v.i - 1], a = m ? sa : 1, b = m ? sp : 1, near = W.map((p, i) => [Math.hypot((p[0] - q[0]) / a, (p[1] - q[1]) / b), i]).filter((r) => r[1] !== v.i - 1).sort((s, t) => s[0] - t[0]).slice(0, 7).map((r) => r[1]), c = m ? z : raw;
+      const P = (p) => (m ? [c.X((p[0] - ma) / sa), c.Y((p[1] - mp) / sp)] : [c.X(p[0]), c.Y(p[1])]), [x, y] = P(q);
+      $('[data-main]').innerHTML = c.base + near.map((i) => { const [s, t] = P(W[i]); return seg(x, y, s, t, C.red, 2); }).join('') + W.map((p, i) => { const [s, t] = P(p), on = near.includes(i); return dot(s, t, on ? 6 : 4, K[p[2]], `opacity="${on ? 1 : 0.4}"`); }).join('') + dot(x, y, 9, K[q[2]], `stroke="${C.ink}" stroke-width="3"`);
+      const same = near.filter((i) => W[i][2] === q[2]).length, d = near.reduce((s, i) => s + Math.abs(W[i][0] - q[0]), 0) / 7;
+      $('[data-says]').textContent = `${same} of the 7 neighbours come from the same kind of grape. Their alcohol differs by ${d.toFixed(2)} on average. ` + (m ? 'Both inputs now have the same weight in the distance.' : 'A difference of 1 mg/l of proline counts as much as 1% of alcohol, so alcohol is almost ignored.');
+      el.querySelectorAll('[data-m]').forEach((o) => o.classList.toggle('plain', +o.dataset.m !== m));
+    }
+    el.querySelectorAll('[data-m]').forEach((o) => o.addEventListener('click', () => { m = +o.dataset.m; draw(); }));
+    draw();
+  });
+</script>

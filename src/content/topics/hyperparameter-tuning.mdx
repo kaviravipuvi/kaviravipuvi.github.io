@@ -1,18 +1,22 @@
 ---
-title: "Tuning hyperparameters"
-ask: "You have nine tries. Where do you look?"
-summary: "A neat grid wastes most of them. Throwing darts is better. Learning from each throw is better still."
-date: 2026-12-23
+title: "Hyperparameter tuning"
+summary: "Search for good model settings with a grid, at random or with Bayesian optimisation, and judge the winner fairly."
+notes: true
+date: 2026-12-24
 remember:
-  - "Random search beats a grid when few settings matter."
-  - "Search learning rates and penalties on a log scale."
-  - "The winner's validation score is biased. Test once on fresh data."
-example: "Nine attempts on a grid test only three learning rates. Nine random ones test nine."
+  - "Hyperparameters are set before training. Choose them with cross-validation, never with the test data."
+  - "Search on a logarithmic scale for settings such as learning rates and penalties."
+  - "Random search tries more values of each setting than a grid with the same number of tries."
+example: "For a support vector machine on the breast cancer data, tuning raises the cross-validated accuracy from 98.1% to 98.6%. The test accuracy of the chosen model is 95.8%."
 questions:
-  - q: "Why is random search better than grid search?"
+  - q: "What is the difference between a parameter and a hyperparameter?"
+    a: "Parameters, such as regression coefficients, are learned from the training data. Hyperparameters, such as the strength of a penalty or the depth of a tree, are fixed before training and chosen by validation."
+  - q: "Why is random search often better than grid search?"
     a: "Usually only one or two settings matter. A grid repeats the same few values of them, while random search tries a new value every time."
   - q: "How does Bayesian optimisation work?"
-    a: "It fits a model of score against settings, with uncertainty, and picks the next try where the expected improvement is largest."
+    a: "It fits a model of the score as a function of the settings, with uncertainty, and tries next the point where the expected improvement is largest."
+  - q: "Why is the score of the best setting too optimistic?"
+    a: "It is the maximum of many noisy numbers, so it was probably lucky. Measure the final model once on separate test data, or use nested cross-validation."
 tough:
   - kind: Why
     q: "You tuned 500 settings and the best reached **0.86** on validation. On the test set it gets **0.81**. The default settings reach 0.80 on both.\n\nWhat happened? Was the tuning worthless? How could you have predicted the drop?"
@@ -23,105 +27,258 @@ tough:
     a: "The best of 500 is chosen **because** it was good, and part of that is luck. If the noise of one score is 0.018, the best of 500 equal settings lies about $3.0 \\times 0.018 = 0.055$ above the truth. So nearly the whole rise from 0.80 to 0.86 can be luck.\n\nWorthless? It gained perhaps 0.01. Whether that is real depends on the test set's own noise.\n\n**You can predict it:** train the default setting with 10 seeds or folds and measure the spread. Multiply by $\\sqrt{2\\ln 500} \\approx 3.5$ for an upper bound.\n\n**What a strong candidate adds:** use repeated folds to cut the noise first, and pick the *simplest* setting within one standard error of the best. And do not go back to tune again after seeing the 0.81, or the test set becomes a second validation set."
 ---
 
-<Story fig="stats/search">
+## Definition
 
-<Step do={{"v": "grid", "n": 9}}>
+<Definition>
 
-### A tidy grid
+A **hyperparameter** is a setting of a model that is fixed before training. **Tuning** is the search for the values that give the best performance on validation data.
 
-Nine runs. But one setting hardly matters, so three of them say the same thing. You tested only **three** learning rates.
+</Definition>
 
-</Step>
-
-<Step do={{"v": "random", "n": 9}}>
-
-### Random
-
-Nine runs, **nine** learning rates. One of them lands near the gold stripe. Bergstra and Bengio showed this in 2012.
-
-</Step>
-
-<Step do={{"v": "learning from results", "n": 9, "ms": 2000}}>
-
-### Learn as you go
-
-Each try starts from what the others found, first exploring, then refining.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Slide the attempts one by one and compare how fast each way gets there.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The biggest gain is not from the search. It is from knowing **which knob matters**. For boosting: the learning rate with early stopping, then depth. For networks: the learning rate, always first. Search on a **log scale**: the step from 0.001 to 0.01 is as big as from 0.1 to 1.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-| Method | Idea | When |
+| Model | Parameters, learned from data | Hyperparameters, chosen by you |
 |---|---|---|
-| Grid | All combinations | One or two settings |
-| Random | Draw from ranges | A strong default |
-| Bayesian (TPE, Gaussian process) | A model of the score chooses the next try | Expensive runs |
-| Successive halving, Hyperband | Start many, stop the worst early | Training shows progress |
-| Population based | Copy the winners and change them a bit | Large networks |
+| Ridge regression | Coefficients $\beta$ | Penalty $\lambda$ |
+| k-nearest neighbours | None | Number of neighbours $k$ |
+| Decision tree | Split points | Depth, smallest leaf size |
+| Support vector machine | Support vectors and their weights | $C$ and $\gamma$ |
+| Neural network | Weights | Learning rate, layers, batch size |
 
-- Random search: the chance to hit the best 5% at least once in 60 tries is $1 - 0.95^{60} = 95\%$.
-- Always compare on the **same folds** and the same seed.
-- Tuning is training. The best validation score is **too good**. Keep a test set that you touch once.
+The training error cannot choose the hyperparameters. It would always prefer the most flexible model. So we use a validation set or [cross-validation](/topics/cross-validation/).
 
-</Tools>
+## The formula
 
-<Terms>
+<Key>
 
-<Note term="Hyperparameter">A setting you choose, not one the model learns.</Note>
-<Note term="Early stopping">Stop when the validation score no longer improves.</Note>
-<Note term="Acquisition function">The rule that weighs trying the unknown against using the known.</Note>
+$$
+\hat{\theta} = \arg\max_{\theta \in \Theta}\; \frac{1}{K}\sum_{k=1}^{K} \text{Score}\left(\hat{f}_{\theta}^{(-k)},\; \text{fold } k\right)
+$$
 
-</Terms>
+| Symbol | Meaning |
+|---|---|
+| $\theta$ | One setting of all hyperparameters |
+| $\Theta$ | The set of settings that we try |
+| $\hat{f}_{\theta}^{(-k)}$ | The model with setting $\theta$, trained without fold $k$ |
 
-</Below>
+With $m$ settings and $K$ folds, the model is trained $m \times K$ times.
 
-<Recipe steps={["Set up a baseline with default settings", "Choose the two or three settings that matter, with wide ranges", "Try 20 to 60 random points, stop bad ones early", "?Is the best at the edge of a range? | Yes: widen the range", "Refine around the best, or hand over to Bayesian search", "Test the winner once on untouched data"]}>
+</Key>
+
+## Three ways to search
+
+**Grid search** tries every combination of a few values. It is simple, but the number of combinations grows quickly: 5 values for each of 4 settings are 625 combinations.
+
+**Random search** draws each setting at random from a range. If only one of two settings matters, a 5 × 5 grid tests only 5 values of it, while 25 random tries test 25 values. J. Bergstra and Y. Bengio showed this in 2012.
+
+**Bayesian optimisation** learns from the earlier tries. It fits a model of the score, often a [Gaussian process](/topics/gaussian-processes/), and chooses the next setting where an improvement is most likely. It is useful when one training run takes hours.
+
+The figure shows real cross-validation results for a [support vector machine](/topics/support-vector-machines/). Run a random search several times, and then search again near the best point.
+
+<GridRandomSearch />
+
+The good settings form a diagonal band: a smaller $\gamma$ needs a larger $C$. There are many good settings, not just one.
+
+### Use a logarithmic scale
+
+For settings such as penalties and learning rates, the ratio matters. The step from 0.001 to 0.01 is as important as the step from 0.1 to 1. So try 0.001, 0.01, 0.1, 1 and not 0.1, 0.2, 0.3, 0.4. To draw such a value at random, draw the exponent:
+
+$$
+\theta = 10^u, \qquad u \sim \text{Uniform}(-4, 0)
+$$
+
+## The winner is too optimistic
+
+Each validation score contains some luck. If you compare 200 settings and take the best, you also take the best luck. In the program below, 200 "models" guess at random on 100 cases. Their true accuracy is 50%, but the best one reaches 68%.
+
+So the score of the winner is not its real performance. Use one of these:
+
+- a **test set** that is used only once, after all decisions
+- **nested cross-validation**: an inner loop tunes, and an outer loop tests the whole procedure
+
+## Assumptions
+
+- **The validation data represents the future.** Tuning also fits the peculiarities of the validation data.
+- **Differences are larger than the noise.** If the best scores differ by less than one standard error, choose the simplest or the fastest model.
+- **All preparation is inside the pipeline**, so that nothing [leaks](/topics/leakage/).
+- **The range contains good values.** If the best value lies at the edge of the range, extend the range.
+
+## Solved example: read a search result
+
+**Problem.** A 5-fold cross-validation for the penalty $\lambda$ gives the table below. Which value do you choose with the one-standard-error rule? How many models were trained?
+
+| $\lambda$ | Mean error | Standard error |
+|---|---|---|
+| 0.01 | 12.9 | 0.6 |
+| 0.1 | 11.8 | 0.5 |
+| 1 | 11.4 | 0.5 |
+| 10 | 11.7 | 0.4 |
+| 100 | 15.2 | 0.6 |
+
+<Solve>
+
+<Do title="Find the smallest error">
+
+It is 11.4 at $\lambda = 1$, with a standard error of 0.5.
+
+</Do>
+
+<Do title="Find all values within one standard error">
+
+The limit is $11.4 + 0.5 = 11.9$. The values 0.1, 1 and 10 are all below it. The data cannot separate them.
+
+</Do>
+
+<Do title="Choose the simplest model">
+
+A larger penalty gives a simpler model, so choose $\lambda = 10$.
+
+</Do>
+
+<Do title="Count the models">
+
+$5 \times 5 = 25$ models, plus one final fit on all the training data.
+
+</Do>
+
+</Solve>
+
+The errors at both ends of the range are higher than in the middle, so the range was wide enough.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Set the test data aside">
+
+```python
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+```
+
+</Line>
+
+<Line title="Grid search">
+
+Every combination of the values, on a logarithmic scale.
+
+```python
+grid = {"svc__C": [0.1, 1, 10, 100, 1000], "svc__gamma": [1e-4, 1e-3, 1e-2, 1e-1, 1]}
+search = GridSearchCV(model, grid, cv=folds).fit(X_train, y_train)
+```
+
+</Line>
+
+<Line title="Random search">
+
+$$
+C = 10^u, \quad u \sim \text{Uniform}(-1, 3)
+$$
+
+```python
+space = {"svc__C": loguniform(0.1, 1000), "svc__gamma": loguniform(1e-4, 1)}
+random = RandomizedSearchCV(model, space, n_iter=25, cv=folds, random_state=0).fit(X_train, y_train)
+```
+
+</Line>
+
+<Line title="Test the winner once">
+
+```python
+print(f"test accuracy of the chosen model: {search.score(X_test, y_test):.4f}")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from scipy.stats import loguniform
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, StratifiedKFold, cross_val_score, train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
+# 569 tumours, 30 measurements, benign or malignant
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+
+model = make_pipeline(StandardScaler(), SVC())
+folds = StratifiedKFold(5, shuffle=True, random_state=0)
+
+default = cross_val_score(model, X_train, y_train, cv=folds).mean()
+print(f"default settings: {default:.4f}")
+
+# Grid search: every combination
+grid = {"svc__C": [0.1, 1, 10, 100, 1000], "svc__gamma": [1e-4, 1e-3, 1e-2, 1e-1, 1]}
+search = GridSearchCV(model, grid, cv=folds).fit(X_train, y_train)
+print(f"grid, {len(search.cv_results_['params'])} settings: {search.best_score_:.4f} with {search.best_params_}")
+
+# Random search on a logarithmic scale
+space = {"svc__C": loguniform(0.1, 1000), "svc__gamma": loguniform(1e-4, 1)}
+random = RandomizedSearchCV(model, space, n_iter=25, cv=folds, random_state=0).fit(X_train, y_train)
+C, gamma = random.best_params_["svc__C"], random.best_params_["svc__gamma"]
+print(f"random, 25 settings: {random.best_score_:.4f} with C = {C:.1f}, gamma = {gamma:.4f}")
+
+# The test set is used once, at the end
+print(f"test accuracy of the chosen model: {search.score(X_test, y_test):.4f}")
+
+# The best of many scores is too optimistic: 200 settings that are all pure guessing
 rng = np.random.default_rng(0)
-def score(log_lr, drop, best):                       # the learning rate matters, dropout hardly
-    return np.exp(-((log_lr - best) ** 2) / 0.05) * (0.95 + 0.1 * drop)
-
-lr, drop = np.meshgrid([-3.3, -2, -0.7], [0, 0.25, 0.5])
-grid, rand = [], []
-for _ in range(5000):                                # 5,000 problems, each with its own best rate
-    best = rng.uniform(-4, 0)
-    grid.append(score(lr, drop, best).max())
-    rand.append(score(rng.uniform(-4, 0, 9), rng.uniform(0, 0.5, 9), best).max())
-print(f"average best score: grid of 9 {np.mean(grid):.2f} | random 9 {np.mean(rand):.2f}")
-print(f"60 random tries hit the best 5%: {1 - 0.95**60:.0%}")
-
-# Why the winner's score is too good: 100 settings that are all equally good
-val = 0.80 + 0.02 * rng.normal(size=(5000, 100))
-print("true 0.80, best validation score:", val.max(1).mean().round(3))
+guesses = rng.random((200, 100)) < 0.5
+print(f"best of 200 random guessers on 100 cases: {guesses.mean(axis=1).max():.2f}")
 ```
 
 ```text
-average best score: grid of 9 0.30 | random 9 0.54
-60 random tries hit the best 5%: 95%
-true 0.80, best validation score: 0.85
+default settings: 0.9812
+grid, 25 settings: 0.9859 with {'svc__C': 100, 'svc__gamma': 0.001}
+random, 25 settings: 0.9882 with C = 25.8, gamma = 0.0151
+test accuracy of the chosen model: 0.9580
+best of 200 random guessers on 100 cases: 0.68
 ```
 
-</Recipe>
+The gain from tuning is small here: about 0.5 percentage points. With only 143 test cases, the test accuracy has a standard error of about 1.7 points, so one cannot say whether 95.8% is worse than expected or bad luck.
+
+## Common mistakes
+
+- **Tuning on the test data.** The final score is then too good, and nobody can check it.
+- **Searching on a linear scale** for settings that span several powers of ten.
+- **Tuning for days before trying better inputs.** [Better features](/topics/feature-engineering/) or more data usually help more.
+- **Comparing a tuned model with an untuned one.** Give both methods the same effort, or the comparison is unfair.
+
+## Practice problems
+
+<details class="check">
+<summary>1. You test 4 learning rates, 3 depths and 5 penalties in a grid with 10-fold cross-validation. How many models do you train?</summary>
+
+$4 \times 3 \times 5 \times 10 = 600$, plus one final fit.
+
+</details>
+
+<details class="check">
+<summary>2. The top 5% of all settings are "good enough". How many random tries give a 95% chance of finding at least one?</summary>
+
+The chance that all $n$ tries miss is $0.95^n$. We need $0.95^n \le 0.05$, so $n \ge \ln 0.05/\ln 0.95 = 58.4$. That is 59 tries, however many hyperparameters there are.
+
+</details>
+
+<details class="check">
+<summary>3. The best learning rate of your search is 0.1, the largest value you tried. What do you do?</summary>
+
+Extend the range, for example to 1. The true optimum may lie outside.
+
+</details>
+
+<details class="check">
+<summary>4. Two settings have cross-validated accuracies of 0.912 and 0.915, both with a standard error of 0.008. Which one is better?</summary>
+
+The data does not say. The difference is much smaller than the standard error. Choose the simpler or faster one.
+
+</details>
+
+## Further reading
+
+- **Bergstra and Bengio**, "Random Search for Hyper-Parameter Optimization", *Journal of Machine Learning Research*, 2012.
+- **Snoek, Larochelle and Adams**, "Practical Bayesian Optimization of Machine Learning Algorithms", 2012.
+- **Breast cancer data:** W. H. Wolberg, W. N. Street and O. L. Mangasarian, University of Wisconsin. Included with scikit-learn.

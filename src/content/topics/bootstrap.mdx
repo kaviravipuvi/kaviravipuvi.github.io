@@ -1,19 +1,22 @@
 ---
 title: "The bootstrap"
-ask: "How sure are you, if there is no formula?"
-summary: "Pretend your sample is the whole world, and draw from it again and again."
-date: 2026-12-23
+summary: "Find the standard error of almost any statistic by resampling your own data."
+notes: true
+date: 2026-12-24
 remember:
-  - "Resample rows with replacement and recompute the number."
-  - "The spread of the repeats is the uncertainty."
-  - "Resample the independent unit: people, not their rows."
-example: "40 waiting times have a median of 74.0 minutes. 95% of 2,000 repeats lie between 62.0 and 78.5."
-source: "Bradley Efron (1979). The data are waiting times at the Old Faithful geyser."
+  - "Draw $n$ values from your sample **with replacement**, calculate the statistic, and repeat thousands of times."
+  - "The standard deviation of the repeated values is the bootstrap standard error."
+  - "The 2.5% and 97.5% points give an approximate 95% confidence interval."
+example: "For 15 law schools, LSAT score and GPA have a correlation of 0.776, with a bootstrap standard error of about 0.13."
 questions:
+  - q: "Why must the bootstrap draw with replacement?"
+    a: "Without replacement, a sample of size n would always contain exactly the original values, and the statistic would never change. With replacement, each resample imitates a new sample from the population."
   - q: "What is the difference between the bootstrap and a permutation test?"
     a: "The bootstrap resamples with replacement to measure the uncertainty of an estimate. A permutation test shuffles labels to see what happens when there is no effect."
-  - q: "How would you bootstrap an AUC or a complicated metric?"
-    a: "Resample the test rows (or customers) with replacement, compute the metric each time, and take the quantiles. To compare two models, use the same resample for both."
+  - q: "How would you bootstrap an AUC or another complicated metric?"
+    a: "Resample the test rows (or customers) with replacement, calculate the metric each time, and take the percentiles. To compare two models, use the same resample for both."
+  - q: "When does the bootstrap fail?"
+    a: "For very small samples, for extreme statistics such as the maximum, for dependent data unless you resample blocks, and for samples that do not represent the population."
 tough:
   - kind: Why
     q: "You want a 95% interval for the **maximum** load of a power line. You have 365 daily values and bootstrap the maximum.\n\nWhy does this fail? What do you do instead?"
@@ -24,106 +27,244 @@ tough:
     a: "A resample can never exceed your largest value. So the interval ends exactly at the sample maximum, while the true risk lies **above** it.\n\nAnd the sample maximum is in a resample with chance $1 - (1 - 1/n)^n \\approx 1 - e^{-1} = 63\\%$. So 63% of the repeats give the very same number. That is a spike, not a distribution.\n\n**Instead:** model the tail. Take all values above a high threshold and fit a generalised Pareto distribution, or the yearly maxima with a GEV. From that you can read \"the load exceeded once in 50 years\", with an interval that reaches beyond your data.\n\n**What a strong candidate adds:** that interval will be very wide, and honestly so: one year of data says little about a 50-year event. More years, similar lines, or physics (a temperature that cannot be exceeded) help far more than a cleverer statistic."
 ---
 
-<Story fig="stats/boot">
+## Definition
 
-<Step do={{"m": 1, "what": "median"}}>
+<Definition>
 
-### One repeat
+The **bootstrap** estimates the uncertainty of a statistic by drawing many new samples from the observed data, **with replacement**, and calculating the statistic for each of them.
 
-From our 40 values, draw 40 **with replacement**: some appear twice, some not at all. Work out the median.
+</Definition>
 
-</Step>
+For a mean, there is a formula for the standard error: $s/\sqrt{n}$. For a median, a correlation or the accuracy of a model, the formulas are complicated or do not exist. Bradley Efron solved this problem in 1979 with one general method that needs a computer instead of a formula.
 
-<Step do={{"m": 50, "what": "median"}}>
+## The idea
 
-### Fifty repeats
+We would like to repeat the study many times, and see how much the result varies. That is usually impossible. But the sample is our best picture of the population. So we let the sample play the role of the population, and draw from it again and again.
 
-Each repeat gives a slightly different median. That variation is the uncertainty.
+| Real world | Bootstrap world |
+|---|---|
+| Population, unknown | The observed sample |
+| One sample of size $n$ | Many resamples of size $n$ |
+| True value $\theta$ | Estimate $\hat{\theta}$ from the sample |
+| Estimate $\hat{\theta}$ | Bootstrap estimates $\hat{\theta}^*$ |
 
-</Step>
+"With replacement" means that each value goes back before the next draw. So some values appear several times, and others not at all.
 
-<Step do={{"m": 2000, "what": "median", "ms": 2500}}>
+<Key>
 
-### Two thousand
+$$
+SE_{\text{boot}} = \sqrt{\frac{1}{B-1}\sum_{b=1}^{B}\left(\hat{\theta}^*_b - \bar{\theta}^*\right)^2}
+$$
 
-95% lie between 62.0 and 78.5. There is no simple formula for the median. We did not need one.
+| Symbol | Meaning |
+|---|---|
+| $B$ | The number of bootstrap samples, often 10,000 |
+| $\hat{\theta}^*_b$ | The statistic calculated from bootstrap sample $b$ |
+| $\bar{\theta}^*$ | The mean of all bootstrap values |
 
-</Step>
+The **95% percentile interval** goes from the 2.5% point to the 97.5% point of the values $\hat{\theta}^*_b$.
 
-<Step do={{"m": 2000, "what": "mean"}}>
+</Key>
 
-### The mean instead
+## Classic example: Efron's law schools
 
-Same procedure, another question. A smooth hill, and narrower.
+<Source>
 
-</Step>
+Average LSAT score and grade point average (GPA) of the 1973 entering classes at 15 American law schools. The data is used in B. Efron, "Bootstrap Methods: Another Look at the Jackknife", 1979, and in B. Efron and R. Tibshirani, *An Introduction to the Bootstrap*, 1993.
 
-<Step do={{"free": 1}}>
+</Source>
 
-### Your turn
+The [correlation](/topics/correlation/) between LSAT score and GPA in this sample is 0.776. How precise is this number? Draw one bootstrap sample at a time and watch the dots. Then draw 1,000.
 
-Look at the odd shape for the median: Old Faithful has short waits and long waits, with little in between.
+<BootstrapSchools />
 
-</Step>
+The histogram is not symmetric. A correlation cannot be larger than 1, so the values have a long tail to the left. The percentile interval respects this. The formula $\hat{\theta} \pm 1.96\,SE$ would give an upper limit above 1.
 
-</Story>
+## Assumptions
 
-<Below>
+- **The sample represents the population.** The bootstrap cannot repair a biased sample.
+- **The values are independent.** For repeated measurements, resample whole patients, not single rows. For time series, resample blocks of neighbouring values.
+- **The sample is not too small.** With 5 values, there is too little information about the population. Percentile intervals are then usually too narrow.
+- **The statistic is not extreme.** The bootstrap works badly for a maximum or a minimum, because no resample can go beyond the observed data.
 
-<Insight>
+## Solved example: a bootstrap by hand
 
-You would love to repeat the study a thousand times. You cannot. So you repeat it **inside the computer**, with the best picture of the world you have: your data. It gives no new information. It only shows how much your answer depends on which people happened to be in your sample.
+**Problem.** The sample is 3, 5 and 10. Find the exact bootstrap standard error of the mean.
 
-</Insight>
+<Solve>
 
-<Tools>
+<Do title="List all possible resamples">
 
-## The tools you need
+There are $3^3 = 27$ equally likely ordered resamples, from (3, 3, 3) to (10, 10, 10).
 
-1. Draw $n$ rows with replacement. 2. Compute your number. 3. Repeat 2,000 times or more. 4. Take the 2.5% and 97.5% quantiles.
+</Do>
 
-- Each repeat leaves out about $e^{-1} = 37\%$ of the rows. **Bagging** uses exactly these for testing (out-of-bag).
-- **BCa** interval: corrects bias and skew. A better default than plain quantiles.
-- **Dependent data:** draw whole blocks (time series) or whole customers (repeated rows).
+<Do title="Find the mean and variance of one draw">
 
-**It fails for** the maximum, for very small samples (below about 20), and for infinite variance.
+Each draw is 3, 5 or 10 with probability 1/3. Its mean is 6, and its variance is
 
-</Tools>
+$$
+\frac{(3-6)^2 + (5-6)^2 + (10-6)^2}{3} = \frac{26}{3} = 8.67
+$$
 
-<Terms>
+</Do>
 
-<Note term="Resampling">Drawing new samples from your own data.</Note>
-<Note term="With replacement">Put it back after each draw.</Note>
-<Note term="Percentile interval">The middle 95% of the repeats.</Note>
+<Do title="Find the standard error of the mean of three draws">
 
-</Terms>
+$$
+SE_{\text{boot}} = \sqrt{\frac{8.67}{3}} = 1.70
+$$
 
-</Below>
+</Do>
 
-<Recipe steps={["Decide what the independent unit is: a row, a customer or a week", "Draw as many units as you have, with replacement", "Compute your number", "?Fewer than 2,000 repeats? | Yes: go back to step 2", "Sort the results and cut off 2.5% at each end"]}>
+<Do title="Compare with the usual formula">
+
+$$
+\frac{s}{\sqrt{n}} = \frac{\sqrt{26/2}}{\sqrt{3}} = 2.08
+$$
+
+The bootstrap value is smaller by the factor $\sqrt{(n-1)/n}$, because the resampling divides by $n$ and not by $n - 1$. For $n = 3$ this matters. For large samples it does not.
+
+</Do>
+
+</Solve>
+
+## How much of the data does one resample contain?
+
+A particular value is missed in one draw with probability $1 - 1/n$, and in all $n$ draws with probability $(1 - 1/n)^n$. For large $n$, this approaches $e^{-1} = 0.368$. So a bootstrap sample contains about 63% of the original values. [Random forests](/topics/random-forests/) use the other 37% as free test data.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate the statistic for the original sample">
+
+```python
+r = np.corrcoef(lsat, gpa)[0, 1]
+```
+
+</Line>
+
+<Line title="Draw n rows with replacement">
+
+Keep the pairs together: draw schools, not separate scores.
+
+```python
+rows = rng.integers(0, n, n)
+```
+
+</Line>
+
+<Line title="Calculate the statistic for the resample">
+
+Repeat this step and the last one $B$ times.
+
+```python
+boot[i] = np.corrcoef(lsat[rows], gpa[rows])[0, 1]
+```
+
+</Line>
+
+<Line title="Standard error and percentile interval">
+
+$$
+SE_{\text{boot}} = \text{standard deviation of } \hat{\theta}^*_1, \dots, \hat{\theta}^*_B
+$$
+
+```python
+se = boot.std(ddof=1)
+low, high = np.percentile(boot, [2.5, 97.5])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+# Average LSAT score and GPA of 15 law schools (Efron, 1979)
+lsat = np.array([576, 635, 558, 578, 666, 580, 555, 661, 651, 605, 653, 575, 545, 572, 594])
+gpa = np.array([3.39, 3.30, 2.81, 3.03, 3.44, 3.07, 3.00, 3.43, 3.36, 3.13, 3.12, 2.74, 2.76, 2.88, 2.96])
+
+n = len(lsat)
+r = np.corrcoef(lsat, gpa)[0, 1]
+print(f"correlation in the sample: {r:.3f}")
+
 rng = np.random.default_rng(0)
+B = 10_000
+boot = np.empty(B)
+for i in range(B):
+    rows = rng.integers(0, n, n)
+    boot[i] = np.corrcoef(lsat[rows], gpa[rows])[0, 1]
 
-def interval(x, f, repeats=5000):
-    return np.percentile([f(rng.choice(x, len(x))) for _ in range(repeats)], [2.5, 97.5]).round(1)
+se = boot.std(ddof=1)
+low, high = np.percentile(boot, [2.5, 97.5])
+print(f"bootstrap standard error: {se:.3f}")
+print(f"95% percentile interval: {low:.2f} to {high:.2f}")
+print(f"normal interval: {r - 1.96 * se:.2f} to {r + 1.96 * se:.2f}")
 
-x = rng.lognormal(3, 0.8, 60)                          # 60 repair costs, lopsided
-print("mean  ", x.mean().round(1), interval(x, np.mean))
-print("median", np.median(x).round(1), interval(x, np.median))
-print("90%   ", np.quantile(x, 0.9).round(1), interval(x, lambda v: np.quantile(v, 0.9)))
+# How many different schools does a bootstrap sample contain?
+unique = [len(np.unique(rng.integers(0, n, n))) for _ in range(10_000)]
+print(f"share of schools in one sample: {np.mean(unique) / n:.3f}, theory {1 - (1 - 1 / n) ** n:.3f}")
 
-i = rng.integers(0, 1000, (2000, 1000))
-print("rows left out per repeat:", f"{np.mean([1 - len(set(r)) / 1000 for r in i]):.1%}")
+# Check on a case with a known formula: the standard error of a mean
+x = lsat
+means = x[rng.integers(0, n, (B, n))].mean(axis=1)
+print(f"mean LSAT: bootstrap SE {means.std(ddof=1):.2f}, formula {x.std(ddof=1) / np.sqrt(n):.2f}")
 ```
 
 ```text
-mean   27.4 [22.5 32.8]
-median 21.7 [17.3 26.7]
-90%    59.0 [38.5 67.4]
-rows left out per repeat: 36.7%
+correlation in the sample: 0.776
+bootstrap standard error: 0.135
+95% percentile interval: 0.46 to 0.96
+normal interval: 0.51 to 1.04
+share of schools in one sample: 0.645, theory 0.645
+mean LSAT: bootstrap SE 10.36, formula 10.79
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Drawing without replacement.** Then every resample is the same.
+- **Using a different sample size.** Always draw $n$ values. Smaller resamples exaggerate the uncertainty.
+- **Resampling the columns separately.** This destroys the relationship between the variables.
+- **Believing that more resamples add information.** A larger $B$ only removes the randomness of the simulation. The precision of the estimate depends on $n$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The sample is 1, 2, 3, 4 and 5. Which of these are possible bootstrap samples: (2, 2, 5, 1, 2), (1, 2, 3, 6, 5), (1, 2, 3, 4)?</summary>
+
+Only the first. The second contains 6, which is not in the data. The third has only four values.
+
+</details>
+
+<details class="check">
+<summary>2. You have 50 patients with 20 blood pressure readings each. What do you resample?</summary>
+
+The 50 patients, each with all 20 readings. The readings of one patient are not independent. Resampling 1,000 single readings would give intervals that are much too narrow.
+
+</details>
+
+<details class="check">
+<summary>3. For n = 10, what is the probability that a certain value does not appear in a bootstrap sample?</summary>
+
+$(1 - 1/10)^{10} = 0.9^{10} = 0.349$.
+
+</details>
+
+<details class="check">
+<summary>4. A bootstrap of the difference between two medians gives a 95% interval from −0.4 to 2.9. What do you conclude?</summary>
+
+The interval contains 0, so the data does not rule out equal medians. But it also does not rule out a difference of almost 3. More data is needed.
+
+</details>
+
+## Further reading
+
+- **Efron and Tibshirani**, *An Introduction to the Bootstrap*. It starts from very simple examples, including the law schools.
+- **James, Witten, Hastie and Tibshirani**, *An Introduction to Statistical Learning*, chapter on resampling methods.
+
+Next lesson: [Design of experiments](/topics/design-of-experiments/).

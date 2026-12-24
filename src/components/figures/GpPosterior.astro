@@ -1,0 +1,36 @@
+---
+// A Gaussian process posterior: mean, uncertainty band and the effect of the length scale. New points can be added.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="gpposterior" title="A prediction with its uncertainty" box="0 0 600 400" alt="A curve through measured points with a band that is wide where there is no data">
+  <Fragment slot="controls">
+    <Slide k="l" label="Length scale ℓ" min={0.2} max={4} step={0.1} value={1.5} dp={1} />
+    <Slide k="s" label="Noise" min={0.02} max={0.6} step={0.02} value={0.1} dp={2} />
+    <button class="btn" type="button" data-add>Measure where it is most unsure</button>
+    <button class="btn plain" type="button" data-clear>Start over</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, trace, plot, path, seg, C } from '../../lib/fig.js';
+  import { minus } from '../../lib/dist.js';
+  figure('gpposterior', (el, $) => {
+    legend(el, [['Measurement', C.ink], ['Mean prediction', C.main, 'line'], ['Mean ± 2 standard deviations', C.main, 'box'], ['True curve', C.gold, 'dash']]);
+    const c = chart({ h: 400, x: [0, 10], y: [-3, 3], xl: 'x', yl: 'y', xt: [0, 2, 4, 6, 8, 10], yt: [-2, 0, 2], fy: minus }), G = Array.from({ length: 121 }, (_, i) => i / 12), first = [1, 3, 5, 6, 7, 8]; let X = [...first], got = null;
+    const [v] = controls(el, () => draw());
+    function solve() {
+      const n = X.length, k = (a, b) => Math.exp(-((a - b) ** 2) / (2 * v.l ** 2)), L = X.map(() => Array(n).fill(0)), y = X.map(Math.sin);
+      for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) { let s = k(X[i], X[j]) + (i === j ? v.s ** 2 : 0); for (let q = 0; q < j; q++) s -= L[i][q] * L[j][q]; L[i][j] = i === j ? Math.sqrt(Math.max(1e-12, s)) : s / L[j][j]; }
+      const down = (b) => { const z = []; for (let i = 0; i < n; i++) { let s = b[i]; for (let q = 0; q < i; q++) s -= L[i][q] * z[q]; z.push(s / L[i][i]); } return z; }, yz = down(y);
+      return G.map((g) => { const z = down(X.map((x) => k(x, g))); return [z.reduce((s, q, i) => s + q * yz[i], 0), Math.sqrt(Math.max(0, 1 - z.reduce((s, q) => s + q * q, 0)))]; });
+    }
+    function draw() {
+      const p = solve(); got = p; const cl = (q) => Math.max(-3, Math.min(3, q)), up = p.map(([m, s], i) => [c.X(G[i]), c.Y(cl(m + 2 * s))]), lo = p.map(([m, s], i) => [c.X(G[i]), c.Y(cl(m - 2 * s))]).reverse(), w = p.reduce((a, q, i) => (q[1] > p[a][1] ? i : a), 0);
+      $('[data-main]').innerHTML = c.base + `<path d="${path([...up, ...lo])}Z" fill="${C.main}" opacity=".18"/>` + plot(c, Math.sin, 0, 10, C.gold, 2.5, 'stroke-dasharray="7 5"') + trace(p.map(([m], i) => [c.X(G[i]), c.Y(cl(m))]), C.main, 4) + X.map((x) => dot(c.X(x), c.Y(Math.sin(x)), 7, C.ink)).join('') + seg(c.X(G[w]), c.Y(-3), c.X(G[w]), c.Y(-2.7), C.red, 4);
+      $('[data-says]').textContent = `${X.length} measurements. The model is most unsure at x = ${G[w].toFixed(1)} (red mark), with a standard deviation of ${p[w][1].toFixed(2)}.` + (v.l < 0.5 ? ' A short length scale lets the curve return to 0 between the points.' : v.l > 3 ? ' A very long length scale makes the curve too stiff, and the band is too narrow.' : '');
+    }
+    $('[data-add]').addEventListener('click', () => { if (X.length > 14) return; const w = got.reduce((a, q, i) => (q[1] > got[a][1] ? i : a), 0); X.push(G[w]); draw(); });
+    $('[data-clear]').addEventListener('click', () => { X = [...first]; draw(); });
+    draw();
+  });
+</script>

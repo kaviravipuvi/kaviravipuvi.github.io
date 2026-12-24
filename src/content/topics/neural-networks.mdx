@@ -1,20 +1,22 @@
 ---
 title: "Neural networks"
-summary: "One neuron cannot solve this puzzle. A few can."
-date: 2026-12-23
+summary: "Stack simple units in layers to learn functions that no straight line can describe."
+notes: true
+date: 2026-12-24
 remember:
-  - "A neuron multiplies, adds, and bends."
-  - "Each hidden neuron draws one soft line. Together they build shapes."
-  - "Without the bend, any number of layers is only one layer."
-example: "XOR: one neuron draws one line and fails. Four neurons draw four lines and solve it."
-source: "The XOR problem, from Minsky and Papert, Perceptrons (1969). It is also the first worked example in Goodfellow, Bengio and Courville, Deep Learning, chapter 6."
+  - "One unit calculates $a = g(\\mathbf{w}^T\\mathbf{x} + b)$: a weighted sum, a bias and an activation function."
+  - "One layer in matrix form: $\\mathbf{z} = W\\mathbf{a}_{\\text{previous}} + \\mathbf{b}$, then $\\mathbf{a} = g(\\mathbf{z})$."
+  - "Without a nonlinear activation, any number of layers is equal to one linear layer."
+example: "Two hidden ReLU units are enough to compute XOR, which no single linear unit can."
 questions:
-  - q: Why does a neural network need a nonlinear activation?
-    a: Without it, any stack of layers collapses into one linear layer. The nonlinearity lets the network build curved boundaries.
-  - q: What does a hidden neuron do?
-    a: It takes a weighted sum of its inputs, adds a bias and passes the result through a nonlinear function. In two dimensions, each one draws a soft line, and later layers combine those lines into shapes.
-  - q: Why can the same network train well one time and get stuck another time?
-    a: The weights start at random values and training only goes downhill from there. A poor start can lead to a poor solution. More neurons or a few restarts usually help.
+  - q: "Why does a neural network need a nonlinear activation?"
+    a: "Without it, any stack of layers collapses into one linear layer. The nonlinearity lets the network build curved boundaries."
+  - q: "What does a hidden neuron do?"
+    a: "It takes a weighted sum of its inputs, adds a bias and passes the result through a nonlinear function. Later layers combine the results of many such units into more complex shapes."
+  - q: "Why can the same network train well one time and get stuck another time?"
+    a: "The weights start at random values, and the loss is not convex. A poor start can lead to a poor solution. More units or a few restarts usually help."
+  - q: "How many parameters does a fully connected layer have?"
+    a: "Inputs times outputs for the weights, plus one bias per output. A layer from 64 inputs to 32 units has 64·32 + 32 = 2,080."
 tough:
   - kind: Why
     q: "You start **all weights with the same number**, 0.5. The network has 100 hidden neurons. After a long training it is no better than one with a single hidden neuron.\n\nWhy? And what happens if you start with zeros everywhere? Is any part of the network allowed to start at zero?"
@@ -25,102 +27,286 @@ tough:
     a: "All 100 neurons compute the same, get the same gradient and make the same step. **They stay twins for ever.** 100 copies of one neuron are one neuron. Randomness must break the symmetry.\n\n**All zero with tanh:** the hidden values are 0, so the output weights get no gradient. The output weights are 0, so nothing is passed back to the first layer. Only the last bias learns. The network ends as a constant: the average.\n\n**Zero is fine** for all biases, and for the *last* layer alone: then the first step gives it different values, since the hidden neurons already differ. It even helps, as the first predictions are not absurd. LoRA uses exactly that: one matrix random, the other zero.\n\n**What a strong candidate adds:** the size matters too, not only being different. Too small and the signal dies over the layers, too large and it explodes: choose a variance of $2/n$ for ReLU."
 ---
 
-This is **XOR**, the puzzle that stalled neural networks for years. Opposite corners have the same colour. In 1969, Minsky and Papert showed that a single layer of neurons can never separate them. Try it.
+## Definition
 
-<Xor />
+<Definition>
 
-## Try this
+A **neural network** is a function built from layers of simple units. Each unit calculates a weighted sum of its inputs, adds a bias, and applies a nonlinear **activation function**. The weights and biases are learned from data.
 
-1. Press **Train** with **1** hidden neuron. It gets stuck.
-2. Go up to **4** and train again. The checkerboard appears.
-3. Look at the network on the right. Thick lines are the connections that matter most.
+</Definition>
 
-## What is going on
+You already know one unit. [Logistic regression](/topics/logistic-regression/) is a neural network with a single unit and the sigmoid as its activation. A network connects many of these units, so that the outputs of one layer are the inputs of the next.
 
-Each hidden neuron draws **one soft line** across the picture. One line cannot separate a checkerboard. Several lines, combined by the last neuron, can.
+## One unit
 
-A neuron multiplies its inputs by weights, adds them up, and **bends** the result. The bend is essential. Without it, a hundred layers would still only draw one straight line.
-
-<Maths>
-
-Each hidden neuron computes
+<Key>
 
 $$
-a_j = \tanh(w_{1j}\,x_1 + w_{2j}\,x_2 + b_j)
+z = \mathbf{w}^T\mathbf{x} + b, \qquad a = g(z)
 $$
 
-and the last neuron combines them into a probability:
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{x}$ | The inputs $x_1, \dots, x_n$ |
+| $\mathbf{w}$ | One weight for each input |
+| $b$ | The bias: it shifts the point at which the unit switches on |
+| $g$ | The [activation function](/topics/activation-functions/), such as ReLU, $g(z) = \max(0, z)$ |
+| $a$ | The output of the unit, called its activation |
+
+</Key>
+
+## Layers
+
+Layers between the input and the output are called **hidden layers**. In a **fully connected** network, every unit receives all outputs of the previous layer. For layer $l$, all units together are
+
+<Key>
 
 $$
-p = \sigma\Big(\sum_j v_j\,a_j + c\Big)
+\mathbf{z}^{[l]} = W^{[l]}\,\mathbf{a}^{[l-1]} + \mathbf{b}^{[l]}
 $$
 
-Why the bend matters: without $\tanh$, two layers give
-
 $$
-W_2(W_1 x) = (W_2 W_1)x
+\mathbf{a}^{[l]} = g\left(\mathbf{z}^{[l]}\right), \qquad \mathbf{a}^{[0]} = \mathbf{x}
 $$
 
-which is just one layer again.
+If layer $l - 1$ has $n$ units and layer $l$ has $m$ units, $W^{[l]}$ is an $m \times n$ matrix and $\mathbf{b}^{[l]}$ has $m$ entries.
 
-</Maths>
+</Key>
 
-<Below>
+Calculating the layers one after the other, from the input to the output, is the **forward pass**. The number of parameters of a layer is $m \times n + m$.
 
-<Insight>
+## Why hidden layers? The XOR problem
 
-Each hidden neuron draws **one line**. The next layer combines these lines into shapes, the next one shapes into things. Nobody tells it which lines. The only instruction is "a bit less wrong, please", a million times.
+The function **XOR** is 1 if exactly one of its two inputs is 1. If you draw the four cases in a plane, no straight line separates the ones from the zeros. So no single linear unit can compute XOR. One hidden layer with two ReLU units can. Select an input and follow the numbers.
 
-</Insight>
+<NetXor />
 
-<Tools>
+The hidden layer changes the representation. The inputs $(0, 1)$ and $(1, 0)$ both become $(1, 0)$, and in the new coordinates a linear output unit is enough.
 
-## The tools you need
+## What a hidden layer can represent
 
-- **One layer:** $h = \phi(Wx + b)$. **Weights:** in × out, plus out.
-- **Output:** sigmoid for yes/no, softmax for one of many, nothing for a number.
-- **Loss:** cross-entropy for classes, squared error for numbers.
-- **Universal approximation:** one wide layer *can* represent anything. It does not say that training finds it, or how wide.
-- **Depth:** folds space again and again, so the number of pieces can grow exponentially with depth.
+A ReLU unit is a straight line with one bend. The sum of many such units is a curve made of straight pieces:
 
-</Tools>
+<HiddenBends />
 
-<Terms>
+With enough hidden units, a network can approximate any continuous function on a bounded region as closely as you like. This is the **universal approximation theorem**. It says that suitable weights exist. It does not say that training will find them, or that the network will work well on new data.
 
-<Note term="Epoch">Once through all the data.</Note>
-<Note term="Bias (of a neuron)">Moves its line away from the origin.</Note>
+Deeper networks can often represent the same function with fewer units, because each layer builds on the features of the previous one.
 
-</Terms>
+## The output layer and the loss
 
-</Below>
+| Task | Output activation | Loss |
+|---|---|---|
+| Regression | None (linear) | Mean squared error |
+| Two classes | Sigmoid | Binary cross-entropy (log loss) |
+| Several classes | Softmax | Cross-entropy |
 
-<Recipe steps={["Forward: multiply by the weights, add the bias, bend, layer by layer", "Compare with the truth: the loss", "Backward: work out how each weight changes the loss", "Move every weight a small step downhill", "?Does the loss on unseen data still fall? | Yes: go back to step 1"]}>
+Training finds the weights with the smallest loss by [gradient descent](/topics/gradients/). The gradients come from [backpropagation](/topics/backpropagation/).
+
+## Assumptions
+
+- **iid data:** the training examples are independent, and new data comes from the same distribution.
+- **Enough data** for the number of parameters. Otherwise the network [overfits](/topics/overfitting/), unless you use regularisation or stop early.
+- **Scaled inputs.** Bring the features to a similar range, such as 0 to 1. Training is much slower without it.
+- For small tables of data, tree-based models are often as good or better, and need less care.
+
+## Solved example: XOR by hand
+
+<Source>
+
+This solution of XOR is discussed in I. Goodfellow, Y. Bengio and A. Courville, *Deep Learning*, chapter 6.
+
+</Source>
+
+**Problem.** A network has the weights below, ReLU in the hidden layer and a linear output. Calculate its output for $\mathbf{x} = (1, 1)$. Then explain why it fails without the ReLU.
+
+$$
+W^{[1]} = \begin{pmatrix} 1 & 1 \\ 1 & 1 \end{pmatrix}, \quad \mathbf{b}^{[1]} = \begin{pmatrix} 0 \\ -1 \end{pmatrix}, \quad \mathbf{w}^{[2]} = \begin{pmatrix} 1 \\ -2 \end{pmatrix}, \quad b^{[2]} = 0
+$$
+
+<Solve>
+
+<Do title="Weighted sums of the hidden layer">
+
+$$
+\mathbf{z}^{[1]} = \begin{pmatrix} 1 + 1 + 0 \\ 1 + 1 - 1 \end{pmatrix} = \begin{pmatrix} 2 \\ 1 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Apply ReLU">
+
+Both values are positive, so $\mathbf{a}^{[1]} = (2, 1)$.
+
+</Do>
+
+<Do title="Output">
+
+$$
+\hat{y} = 1 \times 2 - 2 \times 1 = 0
+$$
+
+This is correct, because both inputs are 1. The program below checks all four cases.
+
+</Do>
+
+<Do title="Remove the ReLU">
+
+Without it, the network is
+
+$$
+\hat{y} = (x_1 + x_2) - 2(x_1 + x_2 - 1) = 2 - x_1 - x_2
+$$
+
+This is a plain linear function. It gives 2, 1, 1 and 0 for the four cases instead of 0, 1, 1 and 0.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Weighted sums of the hidden layer">
+
+Each row of `X` is one example, so the matrix is transposed.
+
+$$
+Z = X\,W^{[1]T} + \mathbf{b}^{[1]}
+$$
+
+```python
+Z1 = X @ W1.T + b1
+```
+
+</Line>
+
+<Line title="Activation">
+
+$$
+A = \max(0, Z)
+$$
+
+```python
+A1 = relu(Z1)
+```
+
+</Line>
+
+<Line title="Output layer">
+
+$$
+\hat{\mathbf{y}} = A\,\mathbf{w}^{[2]}
+$$
+
+```python
+out = A1 @ w2
+```
+
+</Line>
+
+<Line title="Train a network on real data">
+
+scikit-learn finds the weights. This network has 64 inputs, 32 hidden units and 10 outputs.
+
+```python
+net = MLPClassifier(hidden_layer_sizes=(32,), max_iter=600, random_state=0).fit(Xtr, ytr)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part uses 1,797 real handwritten digits that come with scikit-learn. It trains on 70% of them and tests on the rest.
 
 ```python
 import numpy as np
+from sklearn.datasets import load_digits
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.neural_network import MLPClassifier
 
-rng = np.random.default_rng(1)
-X = np.array([[0, 0], [0, 1], [1, 0], [1, 1.0]]); y = np.array([[0], [1], [1], [0.0]])     # XOR
-sig = lambda z: 1 / (1 + np.exp(-z))
+def relu(z):
+    return np.maximum(0, z)
 
-def train(hidden, steps=5000, lr=0.5):
-    if hidden == 0:
-        w, b = np.zeros((2, 1)), 0.0
-        for _ in range(steps): e = sig(X @ w + b) - y; w -= lr * X.T @ e; b -= lr * e.sum()
-        return sig(X @ w + b)
-    W, b, V, c = rng.normal(size=(2, hidden)), np.zeros(hidden), rng.normal(size=(hidden, 1)), 0.0
-    for _ in range(steps):
-        h = np.tanh(X @ W + b); p = sig(h @ V + c)          # forward
-        e = p - y; back = e @ V.T * (1 - h**2)              # backward
-        V -= lr * h.T @ e; c -= lr * e.sum(); W -= lr * X.T @ back; b -= lr * back.sum(0)
-    return p
-print("one neuron:       ", train(0).ravel().round(2))
-print("4 hidden neurons: ", train(4).ravel().round(2), "  wanted: [0 1 1 0]")
+# XOR with two hidden units and weights chosen by hand
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+W1 = np.array([[1, 1], [1, 1]])
+b1 = np.array([0, -1])
+w2 = np.array([1, -2])
+Z1 = X @ W1.T + b1
+A1 = relu(Z1)
+out = A1 @ w2
+print("hidden layer:", A1.tolist())
+print("XOR output:", out.tolist())
+
+# Without the activation, the two layers are one linear layer
+print("one linear layer:", (w2 @ W1).tolist(), "bias", int(w2 @ b1))
+
+# Handwritten digits: 1,797 images with 8 x 8 pixels
+images, digit = load_digits(return_X_y=True)
+Xtr, Xte, ytr, yte = train_test_split(images / 16, digit, test_size=0.3, random_state=0, stratify=digit)
+linear = LogisticRegression(max_iter=2000).fit(Xtr, ytr)
+net = MLPClassifier(hidden_layer_sizes=(32,), max_iter=600, random_state=0).fit(Xtr, ytr)
+count = sum(w.size for w in net.coefs_) + sum(b.size for b in net.intercepts_)
+print(f"logistic regression: {linear.score(Xte, yte):.3f} correct")
+print(f"network 64-32-10: {net.score(Xte, yte):.3f} correct, {count} parameters")
 ```
 
 ```text
-one neuron:        [0.5 0.5 0.5 0.5]
-4 hidden neurons:  [0. 1. 1. 0.]   wanted: [0 1 1 0]
+hidden layer: [[0, 0], [1, 0], [1, 0], [2, 1]]
+XOR output: [0, 1, 1, 0]
+one linear layer: [-1, -1] bias 2
+logistic regression: 0.970 correct
+network 64-32-10: 0.978 correct, 2410 parameters
 ```
 
-</Recipe>
+The network is only slightly better than logistic regression here, because these digits are an easy problem. On large images, sound and text, the difference is much larger.
+
+## Common mistakes
+
+- **Starting all weights at zero.** All units in a layer then calculate the same value and get the same update, so they stay equal. Start with small random weights.
+- **Forgetting to scale the inputs.**
+- **Choosing the size of the network with the test data.** Use a validation set.
+- **Reading the units as real brain cells.** The name comes from a loose analogy. The mathematics is matrix multiplication and a simple nonlinear function.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A network has 3 inputs, a hidden layer with 4 units and 1 output. How many parameters does it have?</summary>
+
+The hidden layer has $3 \times 4 + 4 = 16$ and the output layer has $4 \times 1 + 1 = 5$. In total, 21.
+
+</details>
+
+<details class="check">
+<summary>2. A unit has the weights (2, −1), the bias 0.5 and ReLU. What is its output for (1, 3) and for (2, 1)?</summary>
+
+For $(1, 3)$: $z = 2 - 3 + 0.5 = -0.5$, so the output is 0. For $(2, 1)$: $z = 4 - 1 + 0.5 = 3.5$, so the output is 3.5.
+
+</details>
+
+<details class="check">
+<summary>3. Choose weights for one unit with a step function (1 if z &gt; 0, otherwise 0) so that it computes AND.</summary>
+
+For example, $z = x_1 + x_2 - 1.5$. It is positive only for $(1, 1)$. AND is linearly separable, so one unit is enough.
+
+</details>
+
+<details class="check">
+<summary>4. What are the shapes of W and b in the second layer of a 784-128-10 network?</summary>
+
+$W^{[2]}$ is $10 \times 128$ and $\mathbf{b}^{[2]}$ has 10 entries, which is 1,290 parameters.
+
+</details>
+
+## Further reading
+
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapter 6. Free online.
+- **Nielsen**, *Neural Networks and Deep Learning*. A free online book with a gentle start.
+- **Cybenko**, "Approximation by Superpositions of a Sigmoidal Function", 1989. One of the first proofs of universal approximation.
+
+Next lesson: [Activation functions](/topics/activation-functions/).

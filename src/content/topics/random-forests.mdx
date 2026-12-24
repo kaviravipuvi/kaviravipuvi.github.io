@@ -1,19 +1,20 @@
 ---
 title: "Random forests"
-ask: "Why ask 500 mediocre trees instead of one good one?"
-summary: "One tree makes wild mistakes. Different trees make different ones, and they cancel out."
-date: 2026-12-23
+summary: "Improve bagged trees by letting each split choose from only a few random features."
+notes: true
+date: 2026-12-24
 remember:
-  - "Average many deep trees that were made to differ."
-  - "Random rows and random columns lower the correlation."
-  - "More trees never hurt, except in time."
-example: "One tree gets 89% of new points right with a jagged border. Sixty trees get 91% with a smooth one."
-source: "Leo Breiman (2001), building on Tin Kam Ho (1995)."
+  - "Random forest = bagged deep trees + a random choice of features at every split."
+  - "The random features lower the correlation $\\rho$ between the trees, and with it the variance $\\rho\\sigma^2$ that averaging cannot remove."
+  - "More trees never cause overfitting. The out-of-bag error tests the forest without a separate test set."
+example: "On handwritten digits, 200 bagged trees reach an out-of-bag accuracy of 95.4%. A random forest reaches 97.6%."
 questions:
   - q: "Why does a random forest not overfit with more trees?"
     a: "Trees are independent draws given the data. Averaging more of them converges to a limit. It lowers variance and does not add flexibility."
   - q: "Random forest or gradient boosting?"
     a: "Forests work well out of the box, train in parallel and are hard to break. Boosting is usually more accurate on tables but needs tuning and can overfit."
+  - q: "How many features should each split consider?"
+    a: "Common starting values are the square root of the number of features for classification and one third for regression. Tune the value with the out-of-bag error or cross-validation."
 tough:
   - kind: Maths
     q: "Each tree has an error variance of **1**. Any two trees have a correlation of **0.4**.\n\nWhat is the variance of a forest of 10, 100 and infinitely many trees? You can halve the correlation, but then each tree gets worse: variance 1.3. Is it worth it?"
@@ -24,101 +25,243 @@ tough:
     a: "- 10 trees: $0.4 + 0.06 = 0.46$\n- 100 trees: $0.4 + 0.006 = 0.406$\n- Infinitely many: **0.40**\n\nBeyond 100 trees almost nothing happens.\n\nWith half the correlation: $0.2 \\times 1.3 =$ **0.26**. Each tree is 30% worse, and the forest is 35% **better**.\n\n**What a strong candidate adds:** the formula leaves out *bias*. Hiding columns also raises the bias, and averaging does not remove that. If only 2 of 100 columns carry information, a split that sees 10 random ones misses both in about 81% of cases, so the trees are nearly blind. Then use more columns per split."
 ---
 
-<Story fig="ml/woods">
+## Definition
 
-<Step do={{"n": 1}}>
+<Definition>
 
-### One tree
+A **random forest** is a collection of deep decision trees. Each tree is trained on its own bootstrap sample, and each split may choose only from a small random set of features. The trees vote or are averaged.
 
-Hard corners, and islands around single points. It has learned the accidents of its data.
+</Definition>
 
-</Step>
+Leo Breiman introduced the method in 2001. It is one of the most reliable methods for data in tables, and it works well with almost no tuning.
 
-<Step do={{"n": 5}}>
+## Why random features?
 
-### Five trees
+[Bagging](/topics/bagging/) averages trees that were trained on random rows. But if one feature is very strong, nearly every tree starts with it, and all trees look alike. The average of $B$ trees with variance $\sigma^2$ and correlation $\rho$ has the variance
 
-Each tree saw a slightly different sample, and may only look at **some of the columns** for each question. They disagree.
-
-</Step>
-
-<Step do={{"n": 60, "ms": 2500}}>
-
-### Sixty
-
-The vote is calm. What all trees share is the truth. What each one invented is gone.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Add trees one by one. It never overfits by having too many. It only stops improving.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The clever part is making the trees **worse**. If they were all excellent they would all be the same, and a vote among copies is worthless. Hiding columns at each split makes single trees weaker but **more different**. The group gains more than each one loses.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Bagging + random columns.** For $B$ trees with variance $\sigma^2$ and correlation $\rho$:
+<Key>
 
 $$
-\mathrm{Var} = \rho\sigma^2 + \frac{1 - \rho}{B}\sigma^2
+\text{Var} = \rho\sigma^2 + \frac{1 - \rho}{B}\,\sigma^2
 $$
 
-- More trees remove the second part. Only **less correlation** reduces the first.
-- Columns per split: $\sqrt p$ for classes, $p/3$ for numbers. This is the main setting.
-- Grow the trees deep. The averaging handles the variance.
-- **Out-of-bag:** each tree misses about 37% of the rows. Test it on those: a free validation score.
-- **Cannot extrapolate:** the prediction is an average of seen values, never above the largest.
+Averaging removes the second term. It cannot remove the first term. A lower $\rho$ is the only way to go further.
 
-</Tools>
+</Key>
 
-<Terms>
+<CorrelationFloor />
 
-<Note term="Bootstrap sample">As many rows as before, drawn with replacement.</Note>
-<Note term="Out-of-bag error">Error on rows a tree has not seen.</Note>
-<Note term="Extra trees">Splits are chosen at random as well.</Note>
+A random forest lowers $\rho$ with a simple trick. At **every split**, it draws $m$ of the $p$ features at random and searches only among them.
 
-</Terms>
+| Value | Common choice |
+|---|---|
+| $m$ for classification | $\sqrt{p}$ |
+| $m$ for regression | $p/3$ |
+| Number of trees | 100 to 500 |
+| Depth | No limit, or a small minimum number of cases per leaf |
 
-</Below>
+Each single tree becomes a little worse, because it cannot always use the best feature. But the trees differ more, and the average improves.
 
-<Recipe steps={["Draw rows with replacement", "Grow a deep tree. At each split, look only at a few random columns.", "?Enough trees? | No: go back to step 1", "New case: ask every tree", "Classes: count votes. Numbers: average.", "Check with the rows each tree did not see"]}>
+<Source>
+
+Handwritten digits from the UCI Machine Learning Repository: 1,797 images with 8 × 8 pixels, included in scikit-learn. The curves come from one split into 1,198 training and 599 test images.
+
+</Source>
+
+<ForestCurve />
+
+## The out-of-bag error
+
+Each tree misses about 37% of the rows. To test the forest, predict each row with only those trees that did **not** see it. This is the **out-of-bag** (OOB) estimate. In the program, it gives an accuracy of 0.965 for the breast cancer data, the same as 10-fold cross-validation, without training any extra model.
+
+## Feature importance
+
+A forest cannot be read like a single tree. But it can tell which features it uses:
+
+- **Impurity importance:** the total drop in impurity from all splits on this feature. It is fast, but it favours features with many different values.
+- **Permutation importance:** shuffle one feature in the test data and measure how much the error grows. This is more reliable.
+
+If two features contain the same information, they share the importance, and both can look weak.
+
+## Assumptions
+
+- **The rows are independent.** Otherwise the out-of-bag error is too optimistic.
+- **The future is like the past.** A forest averages values from the training data, so it can never predict beyond their range.
+- **Enough useful features.** If only 2 of 1,000 features matter, a random choice of $\sqrt{1000} \approx 32$ often misses both. Then use a larger $m$.
+
+No scaling is needed, because trees compare each feature only with a threshold.
+
+## Solved example: how often is the best feature available?
+
+**Problem.** The data has $p = 16$ features, and one of them is much stronger than the others. The forest uses $m = \sqrt{16} = 4$. (a) How often can a split use the strong feature? (b) How many of 200 trees can use it for the first split? (c) With $\sigma^2 = 1$ and 200 trees, compare the variance for $\rho = 0.6$ (bagging) and $\rho = 0.3$ (forest).
+
+<Solve>
+
+<Do title="(a) Probability for one split">
+
+Four of the 16 features are drawn, so
+
+$$
+P = \frac{m}{p} = \frac{4}{16} = 0.25
+$$
+
+</Do>
+
+<Do title="(b) First splits">
+
+On average $0.25 \times 200 = 50$ trees. The other 150 must start with another feature. They discover patterns that the strong feature would have hidden.
+
+</Do>
+
+<Do title="(c) Variance of the average">
+
+$$
+\begin{aligned}
+\text{Bagging:} \quad & 0.6 + \frac{0.4}{200} = 0.602 \\
+\text{Forest:} \quad & 0.3 + \frac{0.7}{200} = 0.3035
+\end{aligned}
+$$
+
+The forest has half the variance, as long as $\sigma^2$ stays the same. In practice, the single trees become slightly worse, so the gain is a little smaller.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Draw a bootstrap sample">
+
+```python
+rows = rng.integers(0, n, n)
+```
+
+</Line>
+
+<Line title="Grow a deep tree with random features">
+
+At each split, only `max_features` randomly chosen features are searched.
+
+```python
+tree = DecisionTreeClassifier(max_features=features, random_state=int(rng.integers(10**6)))
+tree.fit(X[rows], y[rows])
+```
+
+</Line>
+
+<Line title="Let the tree vote on the rows it has not seen">
+
+```python
+out = np.setdiff1d(np.arange(n), rows)
+votes[out, tree.predict(X[out])] += 1
+```
+
+</Line>
+
+<Line title="After all trees: compare the winners with the labels">
+
+```python
+return np.mean(votes[seen].argmax(axis=1) == y[seen])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from sklearn.datasets import make_classification
+from sklearn.datasets import load_breast_cancer, load_digits
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score
 from sklearn.tree import DecisionTreeClassifier
 
-X, y = make_classification(6000, 20, n_informative=8, flip_y=0.05, random_state=0)
-a, b, ya, yb = X[:2000], X[2000:], y[:2000], y[2000:]
+def forest(X, y, trees, features, rng):
+    n = len(y)
+    votes = np.zeros((n, y.max() + 1))
+    for _ in range(trees):
+        rows = rng.integers(0, n, n)
+        tree = DecisionTreeClassifier(max_features=features, random_state=int(rng.integers(10**6)))
+        tree.fit(X[rows], y[rows])
+        out = np.setdiff1d(np.arange(n), rows)
+        votes[out, tree.predict(X[out])] += 1
+    seen = votes.sum(axis=1) > 0
+    return np.mean(votes[seen].argmax(axis=1) == y[seen])
 
-print(f"one tree:      {DecisionTreeClassifier(random_state=0).fit(a, ya).score(b, yb):.1%}")
-for columns, name in ((None, "all columns  "), ("sqrt", "some columns ")):
-    f = RandomForestClassifier(300, max_features=columns, oob_score=True, random_state=0).fit(a, ya)
-    votes = np.array([t.predict(b) for t in f.estimators_[:40]])
-    print(f"{name}: {f.score(b, yb):.1%} (out-of-bag {f.oob_score_:.1%}),"
-          f" trees agree with each other {np.corrcoef(votes)[np.triu_indices(40, 1)].mean():.2f}")
+# Handwritten digits: 1,797 images with 64 pixels
+digits = load_digits()
+rng = np.random.default_rng(0)
+for features in (None, "sqrt"):
+    oob = forest(digits.data, digits.target, 200, features, rng)
+    print(f"digits, features per split {features}: out-of-bag accuracy {oob:.3f}")
+
+# Breast cancer data: scikit-learn, 10-fold cross-validation
+data = load_breast_cancer()
+X, y = data.data, data.target
+for name, model in (("one tree", DecisionTreeClassifier(random_state=0)),
+                    ("forest of 300", RandomForestClassifier(300, random_state=0))):
+    print(f"{name}: {cross_val_score(model, X, y, cv=10).mean():.3f}")
+
+rf = RandomForestClassifier(300, oob_score=True, random_state=0).fit(X, y)
+print(f"out-of-bag accuracy of the forest: {rf.oob_score_:.3f}")
+for i in np.argsort(-rf.feature_importances_)[:3]:
+    print(f"{data.feature_names[i]}: importance {rf.feature_importances_[i]:.3f}")
+
+# Variance of an average of B trees with correlation rho
+for rho in (0.0, 0.3, 0.6):
+    print(f"rho = {rho}: variance {rho + (1 - rho) / 100:.3f} for 100 trees, limit {rho}")
 ```
 
 ```text
-one tree:      86.8%
-all columns  : 93.5% (out-of-bag 93.2%), trees agree with each other 0.65
-some columns : 93.9% (out-of-bag 94.2%), trees agree with each other 0.55
+digits, features per split None: out-of-bag accuracy 0.954
+digits, features per split sqrt: out-of-bag accuracy 0.976
+one tree: 0.917
+forest of 300: 0.965
+out-of-bag accuracy of the forest: 0.965
+worst radius: importance 0.125
+worst concave points: importance 0.125
+worst perimeter: importance 0.120
+rho = 0.0: variance 0.010 for 100 trees, limit 0.0
+rho = 0.3: variance 0.307 for 100 trees, limit 0.3
+rho = 0.6: variance 0.604 for 100 trees, limit 0.6
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Reading importance as cause.** An important feature helps to predict. It need not cause the outcome.
+- **Tuning the number of trees for accuracy.** Take as many as your time allows. Tune $m$ and the size of the leaves instead.
+- **Using a forest to extrapolate a trend.** For next year's sales, it cannot predict more than the largest value it has seen.
+- **Trusting the vote share as a probability.** [Calibrate](/topics/calibration-and-imbalance/) it if you need a real probability.
+
+## Practice problems
+
+<details class="check">
+<summary>1. How many features does each split consider for classification with 100 features?</summary>
+
+$\sqrt{100} = 10$.
+
+</details>
+
+<details class="check">
+<summary>2. What happens if m = p?</summary>
+
+Every split can use every feature, so the forest is plain bagging.
+
+</details>
+
+<details class="check">
+<summary>3. A forest has 500 trees. About how many of them are used for the out-of-bag prediction of one row?</summary>
+
+About 37%, so $0.368 \times 500 = 184$ trees.
+
+</details>
+
+## Further reading
+
+- **Breiman**, "Random Forests", *Machine Learning*, 2001.
+- **Hastie, Tibshirani and Friedman**, *The Elements of Statistical Learning*, chapter on random forests. Free online.
+
+Next lesson: [Boosting](/topics/boosting/).

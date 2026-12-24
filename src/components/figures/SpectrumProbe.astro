@@ -1,0 +1,24 @@
+---
+// The Fourier transform as a test: multiply the signal by a sinusoid of the test frequency and take the average.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="spectrumprobe" title="Test the signal with one frequency at a time" box="0 0 600 470" alt="A signal, its product with a test cosine, and the resulting spectrum">
+  <Fragment slot="controls"><Slide k="f" label="Test frequency" min={0} max={8} step={0.1} value={3} unit=" Hz" dp={1} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, trace, seg, dot, label, C } from '../../lib/fig.js';
+  figure('spectrumprobe', (el, $) => {
+    legend(el, [['Signal x(t)', C.main, 'line'], ['Test cosine', C.gold, 'line'], ['Product: positive', C.blue, 'box'], ['Product: negative', C.red, 'box']]);
+    const L = 4, P = 2 * Math.PI, x = (t) => 0.5 + 0.9 * Math.cos(P * 3 * t) + 0.5 * Math.cos(P * 5 * t), T = Array.from({ length: 801 }, (_, i) => (i * L) / 800), X = (t) => 45 + (t / L) * 535, avg = (f) => { let s = 0; for (let i = 0; i < 800; i++) { const t = ((i + 0.5) * L) / 800; s += x(t) * Math.cos(P * f * t); } return s / 800; };
+    const F = Array.from({ length: 161 }, (_, i) => i / 20).map((f) => [f, avg(f)]), FX = (f) => 45 + (f / 8) * 535, FY = (a) => 425 - a * 130, [v] = controls(el, () => draw()), t = (y, s) => `<text x="4" y="${y}" font-size="14" fill="${C.ink}">${s}</text>`;
+    function draw() {
+      const f = v.f, A = (y) => 75 - y * 26, B = (y) => 205 - y * 26, p = (u) => x(u) * Math.cos(P * f * u), a = avg(f), area = (g) => `M${X(0)} ${B(0)}` + T.map((u) => `L${X(u).toFixed(1)} ${B(g(p(u))).toFixed(1)}`).join('') + `L${X(L)} ${B(0)}Z`;
+      $('[data-main]').innerHTML = t(16, 'Signal and test cosine') + seg(45, A(0), 580, A(0), C.line, 1.5) + trace(T.map((u) => [X(u), A(Math.cos(P * f * u))]), C.gold, 1.8) + trace(T.map((u) => [X(u), A(x(u))]), C.main, 2.8)
+        + t(146, 'Product of the two') + `<path d="${area((q) => Math.max(q, 0))}" fill="${C.blue}" opacity=".6"/><path d="${area((q) => Math.min(q, 0))}" fill="${C.red}" opacity=".6"/>` + seg(45, B(0), 580, B(0), C.grey, 1.5)
+        + t(284, 'Average of the product') + [0, 0.25, 0.5].map((q) => seg(45, FY(q), 580, FY(q), C.line, 1) + label(24, FY(q) + 5, String(q), C.muted, 13)).join('') + trace(F.map(([g, q]) => [FX(g), FY(q)]), C.ink, 2.5) + seg(FX(f), FY(0), FX(f), FY(a), C.gold, 3) + dot(FX(f), FY(a), 7, C.gold) + [0, 1, 2, 3, 4, 5, 6, 7, 8].map((g) => label(FX(g), 445, String(g), C.muted, 14)).join('') + label(312, 466, 'Test frequency (Hz)', C.ink, 14);
+      $('[data-says]').textContent = `At ${f.toFixed(1)} Hz, the average of the product is ${a.toFixed(3).replace('-', '−')}. ` + (Math.abs(a) > 0.2 ? 'The signal contains this frequency, so the positive areas win.' : Math.abs(a) < 0.03 ? 'The positive and negative areas cancel. The signal does not contain this frequency.' : 'The areas cancel only in part, because the signal is cut off after 4 seconds.');
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,32 @@
+---
+// Two independent groups: the t-value compares the distance of the means with the spread and the sample size.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="twogroups" title="Is the difference large compared with the noise?" alt="Two groups of points with their means and 95% confidence intervals">
+  <Fragment slot="controls">
+    <Slide k="d" label="Difference of the means" min={0} max={10} step={0.5} value={4} dp={1} />
+    <Slide k="s" label="Standard deviation" min={1} max={10} step={0.5} value={5} dp={1} />
+    <Slide k="n" label="Values per group" min={3} max={50} value={10} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, arrow, label, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  import { tCdf, tOf, pv } from '../../lib/dist.js';
+  figure('twogroups', (el, $) => {
+    const r = rng(4), raw = [0, 1].map(() => Array.from({ length: 50 }, () => [gauss(r), r()])), c = chart({ x: [0, 2], y: [-15, 25], xl: '', yl: 'Measured value', yt: [-10, 0, 10, 20], fy: (q) => String(q + 50), r: 60 });
+    legend(el, [['Group A', C.main], ['Group B', C.gold], ['Mean with 95% confidence interval', C.ink, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const { d, s, n } = v, se = s * Math.sqrt(2 / n), t = d / se, df = 2 * n - 2, p = 2 * (1 - tCdf(t, df)), h = (tOf(0.975, n - 1) * s) / Math.sqrt(n), Y = (q) => c.Y(Math.max(-15, Math.min(25, q)));
+      // Shift and scale each group so that it has exactly the chosen mean and standard deviation.
+      const g = raw.map((q, k) => { const z = q.slice(0, n), m = z.reduce((a, b) => a + b[0], 0) / n, e = Math.sqrt(z.reduce((a, b) => a + (b[0] - m) ** 2, 0) / (n - 1)); return z.map(([x, u]) => [0.5 + k + (u - 0.5) * 0.45, k * d + ((x - m) / e) * s]); });
+      let o = c.base; g.forEach((q, k) => { o += q.map(([x, y]) => dot(c.X(x), Y(y), 5, k ? C.gold : C.main, 'opacity=".55"')).join('') + seg(c.X(0.5 + k), Y(k * d - h), c.X(0.5 + k), Y(k * d + h), C.ink, 4) + seg(c.X(0.24 + k), c.Y(k * d), c.X(0.76 + k), c.Y(k * d), C.ink, 3) + label(c.X(0.5 + k), 325, k ? 'Group B' : 'Group A', C.ink, 16); });
+      if (d) o += seg(c.X(0.76), c.Y(0), c.X(1), c.Y(0), C.red, 1.5, 'stroke-dasharray="4 4"') + arrow(c.X(1), c.Y(0), c.X(1), c.Y(d), C.red, 3) + label(c.X(1) - 24, c.Y(d / 2) + 5, d.toFixed(1), C.red, 15, 'font-weight="600"');
+      $('[data-main]').innerHTML = o;
+      $('[data-says]').textContent = `The standard error of the difference is ${s.toFixed(1)} × √(2/${n}) = ${se.toFixed(2)}. So t = ${d.toFixed(1)} / ${se.toFixed(2)} = ${t.toFixed(2)} with ${df} degrees of freedom, and p = ${pv(p)}. ${p < 0.05 ? 'The difference is significant at the 5% level.' : 'The difference is not significant at the 5% level.'}`;
+    }
+    draw();
+  });
+</script>

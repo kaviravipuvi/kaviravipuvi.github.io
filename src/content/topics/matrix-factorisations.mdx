@@ -1,0 +1,435 @@
+---
+title: "Cholesky and QR decomposition"
+summary: "Two more ways to split a matrix into simple factors, and the safest way to solve least squares."
+notes: true
+date: 2026-12-24
+remember:
+  - "Cholesky: $A = LL^T$ for symmetric positive definite matrices. It needs half the work of LU and no pivoting."
+  - "QR: $A = QR$, where $Q$ has orthonormal columns and $R$ is upper triangular."
+  - "Least squares with QR: solve $R\\boldsymbol\\beta = Q^T\\mathbf{y}$. This avoids $X^TX$, whose condition number is the square of that of $X$."
+example: "For a polynomial of degree 12, QR finds the coefficients to seven decimals, while the normal equations miss them completely."
+questions:
+  - q: "When can you use the Cholesky decomposition?"
+    a: "When the matrix is symmetric and positive definite. Covariance matrices with linearly independent variables are the most common case. If a square root of a negative number appears, the matrix is not positive definite, so Cholesky is also the standard test."
+  - q: "Why is QR better than the normal equations for least squares?"
+    a: "Forming XᵀX squares the condition number, so up to twice as many digits are lost. QR works directly with X. For a well-conditioned X both give the same answer, and the normal equations are faster."
+  - q: "What is the difference between Gram-Schmidt and Householder?"
+    a: "Both give a QR decomposition. Gram-Schmidt makes the columns orthogonal one by one, which can lose orthogonality through rounding. Householder uses reflections, which keep all lengths, so it is more stable. Libraries use Householder."
+  - q: "What are orthonormal columns good for?"
+    a: "QᵀQ is the identity, so the inverse step costs nothing: multiply by Qᵀ. Multiplying by Q also keeps lengths, so errors are not magnified."
+  - q: "How do you choose between LU, Cholesky, QR and SVD?"
+    a: "LU for general square systems, Cholesky for symmetric positive definite ones, QR for least squares, and SVD when the matrix is singular or nearly singular, or when you need its rank."
+---
+
+## Definition
+
+<Definition>
+
+A **matrix factorisation** (or **decomposition**) writes a matrix as a product of simpler matrices. The **Cholesky decomposition** is $A = LL^T$ with a lower triangular $L$. The **QR decomposition** is $A = QR$ with orthonormal columns in $Q$ and an upper triangular $R$.
+
+</Definition>
+
+The [LU decomposition](/topics/gaussian-elimination/) works for general square matrices. But many matrices have a special structure, and many problems have more equations than unknowns. For these cases, Cholesky and QR are the better tools.
+
+| Factorisation | Matrix | Main use | Operations |
+|---|---|---|---|
+| $A = LU$ | Square | Linear systems | $\frac{2}{3}n^3$ |
+| $A = LL^T$ | Symmetric, positive definite | Covariance matrices, optimisation | $\frac{1}{3}n^3$ |
+| $A = QR$ | Any $m \times n$ with $m \ge n$ | Least squares, eigenvalues | $2mn^2 - \frac{2}{3}n^3$ |
+| $A = U\Sigma V^T$ | Any | Rank, compression, see [SVD](/topics/svd/) | More |
+
+## The Cholesky decomposition
+
+A symmetric matrix is **positive definite** if $\mathbf{x}^TA\mathbf{x} > 0$ for every $\mathbf{x} \ne \mathbf{0}$. Such a matrix has a kind of square root:
+
+<Key>
+
+$$
+A = LL^T
+$$
+
+$$
+\begin{aligned}
+l_{jj} &= \sqrt{a_{jj} - \sum_{k<j} l_{jk}^2} \\[4pt]
+l_{ij} &= \frac{1}{l_{jj}}\Big(a_{ij} - \sum_{k<j} l_{ik}\,l_{jk}\Big), \quad i > j
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $a_{ij}$ | An element of $A$ |
+| $l_{ij}$ | An element of the lower triangular matrix $L$ |
+
+</Key>
+
+The formulas come from multiplying out $LL^T$ and comparing it with $A$, column by column. To solve $A\mathbf{x} = \mathbf{b}$, solve $L\mathbf{y} = \mathbf{b}$ forward and $L^T\mathbf{x} = \mathbf{y}$ backward, as with LU.
+
+Cholesky needs half the work of LU because of the symmetry, and it is stable without row swaps.
+
+## The QR decomposition
+
+<Key>
+
+$$
+A = QR, \qquad Q^TQ = I
+$$
+
+$Q$ has the same size as $A$. Its columns $\mathbf{q}_1, \dots, \mathbf{q}_n$ are **orthonormal**: they have length 1 and are perpendicular to each other. They span the same space as the columns of $A$.
+
+</Key>
+
+### Gram-Schmidt
+
+The Gram-Schmidt process builds $Q$ one column at a time. From each new column, remove its [projections](/topics/projections/) on the earlier directions. Then scale what is left to length 1:
+
+$$
+\begin{aligned}
+r_{ij} &= \mathbf{q}_i^T\mathbf{a}_j, \quad i < j \\[2pt]
+\mathbf{u}_j &= \mathbf{a}_j - \sum_{i<j} r_{ij}\,\mathbf{q}_i \\[2pt]
+r_{jj} &= \lVert\mathbf{u}_j\rVert, \qquad \mathbf{q}_j = \frac{\mathbf{u}_j}{r_{jj}}
+\end{aligned}
+$$
+
+<GramSchmidtSteps />
+
+Go through the steps, and then make the angle small. When the columns are almost parallel, only a tiny remainder is left, and its direction depends on rounding errors. The **modified** Gram-Schmidt process reduces the problem by using the remainder $\mathbf{u}$ in each projection instead of the original column. The program below does this.
+
+### Householder reflections
+
+Alston Householder proposed a more stable way in 1958. It does not build $Q$ column by column. It reflects the whole matrix so that zeros appear below the diagonal:
+
+<Key>
+
+$$
+H = I - 2\,\frac{\mathbf{v}\mathbf{v}^T}{\mathbf{v}^T\mathbf{v}}, \qquad \mathbf{v} = \mathbf{x} \pm \lVert\mathbf{x}\rVert\,\mathbf{e}_1
+$$
+
+$H\mathbf{x}$ has the same length as $\mathbf{x}$, but only its first element is not zero. Choose the sign of $x_1$, so that no cancellation occurs.
+
+</Key>
+
+<HouseholderMirror />
+
+One reflection clears the first column below the diagonal, the next one the second column, and so on. A reflection keeps all lengths, so it does not magnify errors. `np.linalg.qr` uses this method.
+
+## Least squares with QR
+
+In [linear regression](/topics/linear-regression/), we look for the coefficients $\boldsymbol\beta$ that make $\lVert\mathbf{y} - X\boldsymbol\beta\rVert$ as small as possible. The usual formula is the system of **normal equations**, $X^TX\boldsymbol\beta = X^T\mathbf{y}$. Insert $X = QR$:
+
+$$
+R^TQ^TQR\,\boldsymbol\beta = R^TQ^T\mathbf{y}
+$$
+
+Since $Q^TQ = I$, and $R^T$ has an inverse, this becomes
+
+<Key>
+
+$$
+R\,\boldsymbol\beta = Q^T\mathbf{y}
+$$
+
+This is a triangular system. Back substitution gives $\boldsymbol\beta$.
+
+</Key>
+
+Why not simply use the normal equations? Forming $X^TX$ **squares the condition number**. If $X$ has a condition number of $10^8$, then $X^TX$ has $10^{16}$, and all 16 digits of a double-precision number can be lost.
+
+## Assumptions
+
+- **Cholesky:** $A$ is symmetric and positive definite. A covariance matrix fails this if one variable is a combination of the others.
+- **QR with an invertible $R$:** the columns of $A$ are linearly independent. Otherwise some $r_{jj}$ is zero. Then use QR with column pivoting, or the SVD.
+- **Least squares:** $X$ has at least as many rows as columns.
+
+## Solved example 1: Cholesky
+
+**Problem.** Find the Cholesky decomposition of
+
+$$
+A = \begin{pmatrix} 4 & 2 & 2 \\ 2 & 5 & 3 \\ 2 & 3 & 6 \end{pmatrix}
+$$
+
+<Solve>
+
+<Do title="First column">
+
+$$
+l_{11} = \sqrt{4} = 2, \quad l_{21} = \frac{2}{2} = 1, \quad l_{31} = \frac{2}{2} = 1
+$$
+
+</Do>
+
+<Do title="Second column">
+
+$$
+l_{22} = \sqrt{5 - 1^2} = 2, \quad l_{32} = \frac{3 - 1 \times 1}{2} = 1
+$$
+
+</Do>
+
+<Do title="Third column">
+
+$$
+l_{33} = \sqrt{6 - 1^2 - 1^2} = 2
+$$
+
+</Do>
+
+<Do title="Write down L">
+
+$$
+L = \begin{pmatrix} 2 & 0 & 0 \\ 1 & 2 & 0 \\ 1 & 1 & 2 \end{pmatrix}
+$$
+
+All square roots were real, so $A$ is positive definite. Its determinant is $(2 \times 2 \times 2)^2 = 64$.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: QR with Gram-Schmidt
+
+**Problem.** Find the QR decomposition of $A = \begin{pmatrix} 3 & 2 \\ 4 & 1 \end{pmatrix}$.
+
+<Solve>
+
+<Do title="Normalise the first column">
+
+$$
+r_{11} = \sqrt{3^2 + 4^2} = 5, \quad \mathbf{q}_1 = \begin{pmatrix} 0.6 \\ 0.8 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Remove the projection from the second column">
+
+$$
+r_{12} = 0.6 \times 2 + 0.8 \times 1 = 2
+$$
+
+$$
+\mathbf{u}_2 = \begin{pmatrix} 2 \\ 1 \end{pmatrix} - 2\begin{pmatrix} 0.6 \\ 0.8 \end{pmatrix} = \begin{pmatrix} 0.8 \\ -0.6 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Normalise the remainder">
+
+$r_{22} = \sqrt{0.8^2 + 0.6^2} = 1$, so $\mathbf{q}_2 = \mathbf{u}_2$:
+
+$$
+Q = \begin{pmatrix} 0.6 & 0.8 \\ 0.8 & -0.6 \end{pmatrix}, \quad R = \begin{pmatrix} 5 & 2 \\ 0 & 1 \end{pmatrix}
+$$
+
+</Do>
+
+</Solve>
+
+## Solved example 3: a least squares line
+
+**Problem.** Fit a line $\hat{y} = \beta_0 + \beta_1 x$ to the points $(1, 2)$, $(1, 3)$, $(3, 6)$ and $(3, 7)$.
+
+<Solve>
+
+<Do title="Decompose X">
+
+The first column of $X$ holds four ones and has length 2. The second is $(1, 1, 3, 3)$:
+
+$$
+Q = \frac{1}{2}\begin{pmatrix} 1 & -1 \\ 1 & -1 \\ 1 & 1 \\ 1 & 1 \end{pmatrix}, \quad R = \begin{pmatrix} 2 & 4 \\ 0 & 2 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Multiply y by the transpose of Q">
+
+$$
+Q^T\mathbf{y} = \frac{1}{2}\begin{pmatrix} 2 + 3 + 6 + 7 \\ -2 - 3 + 6 + 7 \end{pmatrix} = \begin{pmatrix} 9 \\ 4 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Substitute back">
+
+$$
+\beta_1 = \frac{4}{2} = 2, \quad \beta_0 = \frac{9 - 4 \times 2}{2} = 0.5
+$$
+
+The line is $\hat{y} = 0.5 + 2x$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Cholesky: the diagonal">
+
+$$
+l_{jj} = \sqrt{a_{jj} - \sum_{k<j} l_{jk}^2}
+$$
+
+```python
+L[j, j] = np.sqrt(A[j, j] - L[j, :j] @ L[j, :j])
+```
+
+</Line>
+
+<Line title="Cholesky: below the diagonal">
+
+$$
+l_{ij} = \frac{a_{ij} - \sum_{k<j} l_{ik}l_{jk}}{l_{jj}}
+$$
+
+```python
+L[i, j] = (A[i, j] - L[i, :j] @ L[j, :j]) / L[j, j]
+```
+
+</Line>
+
+<Line title="Gram-Schmidt: remove, then normalise">
+
+$$
+\mathbf{u} \leftarrow \mathbf{u} - (\mathbf{q}_i^T\mathbf{u})\,\mathbf{q}_i, \quad \mathbf{q}_j = \frac{\mathbf{u}}{\lVert\mathbf{u}\rVert}
+$$
+
+```python
+u = u - R[i, j] * Q[:, i]
+R[j, j] = np.linalg.norm(u)
+Q[:, j] = u / R[j, j]
+```
+
+</Line>
+
+<Line title="Householder reflection">
+
+$$
+H\mathbf{x} = \mathbf{x} - 2\,\frac{\mathbf{v}^T\mathbf{x}}{\mathbf{v}^T\mathbf{v}}\,\mathbf{v}
+$$
+
+```python
+v[0] += np.copysign(np.linalg.norm(x), x[0])
+return x - 2 * v * (v @ x) / (v @ v)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+from scipy.linalg import cho_factor, cho_solve
+
+def cholesky(A):
+    n = len(A)
+    L = np.zeros((n, n))
+    for j in range(n):
+        L[j, j] = np.sqrt(A[j, j] - L[j, :j] @ L[j, :j])
+        for i in range(j + 1, n):
+            L[i, j] = (A[i, j] - L[i, :j] @ L[j, :j]) / L[j, j]
+    return L
+
+def gram_schmidt(A):
+    m, n = A.shape
+    Q, R = np.zeros((m, n)), np.zeros((n, n))
+    for j in range(n):
+        u = A[:, j].astype(float)
+        for i in range(j):
+            R[i, j] = Q[:, i] @ u          # modified version: use what is left of u
+            u = u - R[i, j] * Q[:, i]
+        R[j, j] = np.linalg.norm(u)
+        Q[:, j] = u / R[j, j]
+    return Q, R
+
+def householder(x):
+    v = x.astype(float).copy()
+    v[0] += np.copysign(np.linalg.norm(x), x[0])
+    return x - 2 * v * (v @ x) / (v @ v)
+
+# Cholesky of a symmetric positive definite matrix
+A = np.array([[4, 2, 2], [2, 5, 3], [2, 3, 6]])
+b = np.array([14, 21, 26])
+print("L =", cholesky(A).tolist(), "| NumPy agrees:", np.allclose(cholesky(A), np.linalg.cholesky(A)))
+print("solution:", cho_solve(cho_factor(A), b).round(6))
+
+# QR of a 2 x 2 matrix, and one Householder reflection
+Q, R = gram_schmidt(np.array([[3, 2], [4, 1]]))
+print("Q =", Q.round(4).tolist(), "R =", R.round(4).tolist())
+print("Householder sends (3, 4) to", householder(np.array([3, 4])).round(6))
+
+# Least squares: a line through four points
+x, y = np.array([1, 1, 3, 3]), np.array([2, 3, 6, 7])
+X = np.column_stack([np.ones(4), x])
+Q, R = gram_schmidt(X)
+print("least squares with QR:", np.linalg.solve(R, Q.T @ y).round(6), "| NumPy:", np.linalg.lstsq(X, y)[0].round(6))
+
+# Polynomial of degree 12 with known coefficients 1, 1, ..., 1
+t = np.linspace(0, 1, 50)
+V = np.vander(t, 13, increasing=True)
+target = V.sum(axis=1)
+Q, R = np.linalg.qr(V)
+by_qr = np.linalg.solve(R, Q.T @ target)
+by_normal = np.linalg.solve(V.T @ V, V.T @ target)
+print(f"condition number: X {np.linalg.cond(V):.0e}, X^T X above 1e15: {np.linalg.cond(V.T @ V) > 1e15}")
+print("largest error below 0.0001: QR", np.max(np.abs(by_qr - 1)) < 1e-4, "| normal equations", np.max(np.abs(by_normal - 1)) < 1e-4)
+```
+
+```text
+L = [[2.0, 0.0, 0.0], [1.0, 2.0, 0.0], [1.0, 1.0, 2.0]] | NumPy agrees: True
+solution: [1. 2. 3.]
+Q = [[0.6, 0.8], [0.8, -0.6]] R = [[5.0, 2.0], [0.0, 1.0]]
+Householder sends (3, 4) to [-5.  0.]
+least squares with QR: [0.5 2. ] | NumPy: [0.5 2. ]
+condition number: X 7e+08, X^T X above 1e15: True
+largest error below 0.0001: QR True | normal equations False
+```
+
+The last lines show the difference in practice. The data follows a polynomial of degree 12 exactly. QR finds the 13 coefficients, but the normal equations do not.
+
+## Common mistakes
+
+- **Using Cholesky for a matrix that is not symmetric.** NumPy reads only the lower triangle and gives no warning.
+- **Forming $X^TX$ when the columns of $X$ are strongly correlated.** Use QR, or `np.linalg.lstsq`, which uses the SVD and is also safe.
+- **Comparing signs of $Q$ and $R$ between programs.** You can multiply a column of $Q$ and the same row of $R$ by −1, and the product stays the same.
+- **Writing $QQ^T = I$ for a tall $Q$.** Only $Q^TQ = I$ holds. $QQ^T$ is the projection on the column space of $A$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Find the Cholesky factor of the matrix with rows (9, 3) and (3, 5).</summary>
+
+$l_{11} = 3$, $l_{21} = 3/3 = 1$ and $l_{22} = \sqrt{5 - 1} = 2$. So $L = \begin{pmatrix} 3 & 0 \\ 1 & 2 \end{pmatrix}$.
+
+</details>
+
+<details class="check">
+<summary>2. Try the same for the matrix with rows (1, 2) and (2, 1). What do you conclude?</summary>
+
+$l_{11} = 1$, $l_{21} = 2$, and $l_{22} = \sqrt{1 - 4}$ is not real. The matrix is not positive definite. Check: with $\mathbf{x} = (1, -1)$, $\mathbf{x}^TA\mathbf{x} = -2$.
+
+</details>
+
+<details class="check">
+<summary>3. Reflect x = (3, 4) with a Householder matrix so that the second element becomes zero.</summary>
+
+$\lVert\mathbf{x}\rVert = 5$ and $x_1 > 0$, so $\mathbf{v} = (3 + 5, 4) = (8, 4)$. Then $\mathbf{v}^T\mathbf{x} = 40$ and $\mathbf{v}^T\mathbf{v} = 80$. So $H\mathbf{x} = (3, 4) - 2 \times \frac{40}{80}(8, 4) = (-5, 0)$.
+
+</details>
+
+<details class="check">
+<summary>4. X has a condition number of 10⁵. About how many of 16 digits can you lose with the normal equations?</summary>
+
+$X^TX$ has a condition number of $10^{10}$, so up to about 10 digits, which leaves about 6. This is still enough for many problems.
+
+</details>
+
+## Further reading
+
+- **Trefethen and Bau**, *Numerical Linear Algebra*, lectures on QR, Householder reflections and least squares.
+- **Golub and Van Loan**, *Matrix Computations*. The standard reference.
+- **Strang**, *Introduction to Linear Algebra*, chapter on orthogonality.
+
+Next lesson: [Jacobi and Gauss-Seidel](/topics/iterative-solvers/).

@@ -1,0 +1,30 @@
+---
+// A pair of poles in the z-plane, the impulse response and the frequency response that belong to it.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="poleplane" title="Poles decide how the system behaves" box="0 0 640 470" alt="The unit circle with two poles, the impulse response, and the frequency response">
+  <Fragment slot="controls">
+    <Slide k="r" label="Pole radius r" min={0.3} max={1.05} step={0.01} value={0.9} dp={2} />
+    <Slide k="a" label="Pole angle" min={0} max={180} step={5} value={45} unit="°" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, trace, label, C } from '../../lib/fig.js';
+  figure('poleplane', (el, $) => {
+    legend(el, [['Poles', C.red, 'line'], ['Impulse response h[n]', C.main], ['Frequency response |H|', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), cx = 140, cy = 150, R = 105;
+    function draw() {
+      const { r } = v, th = (v.a * Math.PI) / 180, a1 = 2 * r * Math.cos(th), a2 = -r * r, h = []; for (let n = 0; n < 40; n++) h.push((n === 0 ? 1 : 0) + a1 * (h[n - 1] || 0) + a2 * (h[n - 2] || 0));
+      const px = R * r * Math.cos(th), py = R * r * Math.sin(th), cross = (x, y) => seg(x - 7, y - 7, x + 7, y + 7, C.red, 3.5) + seg(x - 7, y + 7, x + 7, y - 7, C.red, 3.5);
+      let s = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${r < 1 ? C.main : C.red}" fill-opacity=".08" stroke="${C.ink}" stroke-width="2"/>` + seg(15, cy, 265, cy, C.grey, 1.2) + seg(cx, 28, cx, 272, C.grey, 1.2) + label(258, cy - 7, 'Re', C.muted, 13) + label(cx + 14, 36, 'Im', C.muted, 13) + cross(cx + px, cy - py) + cross(cx + px, cy + py) + dot(cx, cy, 5, 'none', `stroke="${C.blue}" stroke-width="2.5"`) + label(cx, 292, 'z-plane and unit circle', C.ink, 14);
+      const top = Math.max(1.2, ...h.map(Math.abs)), X = (n) => 310 + n * 8.1, Y = (y) => cy - (y / top) * 105;
+      s += `<text x="306" y="22" font-size="14" fill="${C.ink}">Impulse response</text>` + seg(304, cy, 632, cy, C.grey, 1.2) + h.map((q, n) => seg(X(n), cy, X(n), Y(q), C.main, 2) + dot(X(n), Y(q), 3.4, C.main)).join('') + [0, 10, 20, 30].map((n) => label(X(n), 276, String(n), C.muted, 13)).join('') + label(470, 292, 'n', C.ink, 14);
+      const H = (w) => { const re = 1 - a1 * Math.cos(w) - a2 * Math.cos(2 * w), im = a1 * Math.sin(w) + a2 * Math.sin(2 * w); return 1 / Math.max(1e-6, Math.hypot(re, im)); }, G = Array.from({ length: 361 }, (_, i) => (i * Math.PI) / 360).map((w) => [w, H(w)]), pk = Math.max(...G.map((q) => q[1])), FX = (w) => 60 + (w / Math.PI) * 560;
+      s += `<text x="4" y="322" font-size="14" fill="${C.ink}">Frequency response${r < 1 ? `, highest value ${pk.toFixed(1)}` : ''}</text>` + seg(60, 430, 620, 430, C.grey, 1.5) + (r < 1 ? trace(G.map(([w, q]) => [FX(w), 430 - (q / pk) * 92]), C.gold, 3.5) : label(340, 385, 'An unstable system has no frequency response.', C.red, 15)) + ['0', 'π/4', 'π/2', '3π/4', 'π'].map((q, i) => label(FX((i * Math.PI) / 4), 448, q, C.muted, 14)).join('') + label(340, 466, 'Frequency ω (radians per sample)', C.ink, 14);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = (r < 1 ? 'Both poles are inside the unit circle, so the impulse response decays and the system is stable.' : r > 1 ? 'The poles are outside the unit circle. The impulse response grows, and the system is unstable.' : 'The poles are on the unit circle. The impulse response never decays, so the system is not stable.') + (r > 0.85 && r < 1 ? ` The gain has a peak near ω = ${v.a}°, the angle of the poles.` : '');
+    }
+    draw();
+  });
+</script>

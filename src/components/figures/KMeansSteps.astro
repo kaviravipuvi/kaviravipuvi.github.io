@@ -1,0 +1,39 @@
+---
+// k-means on the Old Faithful data, one half-step at a time: assign the points, then move the centres.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="kmeanssteps" title="k-means, one step at a time: 272 eruptions of Old Faithful" box="0 0 600 400" alt="Points coloured by their nearest centre, with the centres and their paths">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-step>Next step</button>
+    <button class="btn plain" type="button" data-new>New start</button>
+    <Slide k="k" label="Clusters K" min={2} max={5} value={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, dot, seg, trace, SET, C } from '../../lib/fig.js';
+  import data from '../../data/classics.json';
+  figure('kmeanssteps', (el, $) => {
+    const c = chart({ h: 400, x: [-2.2, 2.2], y: [-2.6, 2.2], xl: 'Eruption time (standardised)', yl: 'Waiting time (standardised)', xt: [-2, -1, 0, 1, 2], yt: [-2, -1, 0, 1, 2], fx: (q) => String(q).replace('-', '−'), fy: (q) => String(q).replace('-', '−') });
+    const st = (j) => { const a = data.faithful.map((p) => p[j]), m = a.reduce((x, y) => x + y) / a.length, s = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1)); return a.map((x) => (x - m) / s); };
+    const u = st(0), w = st(1), P = u.map((x, i) => [x, w[i]]), d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+    let centres, path, lab, phase, round, note;
+    const [v] = controls(el, () => start());
+    const cost = () => P.reduce((s, p, i) => s + d2(p, centres[lab[i]]), 0);
+    function start() { centres = Array.from({ length: v.k }, () => [...P[Math.floor(Math.random() * P.length)]]); path = centres.map((q) => [[...q]]); lab = null; phase = 0; round = 0; note = 'The centres start at randomly chosen points. Select "Next step" to assign every point to its nearest centre.'; draw(); }
+    function step() {
+      if (phase === 2) return;
+      if (phase === 0) { const old = lab; lab = P.map((p) => centres.reduce((b, q, j) => (d2(p, q) < d2(p, centres[b]) ? j : b), 0)); round++; if (old && old.every((q, i) => q === lab[i])) { phase = 2; note = `Round ${round}: no point changed its cluster, so the algorithm stops. The cost is J = ${cost().toFixed(1)}.`; } else { phase = 1; note = `Round ${round}, assignment: every point now belongs to its nearest centre. J = ${cost().toFixed(1)}.`; } }
+      else { centres = centres.map((q, j) => { const g = P.filter((_, i) => lab[i] === j); return g.length ? [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length] : q; }); centres.forEach((q, j) => path[j].push([...q])); phase = 0; note = `Round ${round}, update: every centre moved to the mean of its points. J = ${cost().toFixed(1)}, which is never larger than before.`; }
+      draw();
+    }
+    function draw() {
+      let s = c.base; if (lab) s += P.map((p, i) => seg(c.X(p[0]), c.Y(p[1]), c.X(centres[lab[i]][0]), c.Y(centres[lab[i]][1]), SET[lab[i]], 1, 'opacity=".16"')).join('');
+      s += P.map((p, i) => dot(c.X(p[0]), c.Y(p[1]), 4, lab ? SET[lab[i]] : C.grey, 'opacity=".7"')).join('');
+      s += path.map((q) => trace(q.map((p) => [c.X(p[0]), c.Y(p[1])]), C.ink, 2)).join('') + centres.map((q, j) => dot(c.X(q[0]), c.Y(q[1]), 11, SET[j], `stroke="${C.ink}" stroke-width="3.5"`)).join('');
+      $('[data-main]').innerHTML = s; $('[data-says]').textContent = note; $('[data-step]').disabled = phase === 2;
+      legend(el, [['Point, in the colour of its cluster', lab ? C.main : C.grey], ['Centre', C.ink, 'ring'], ['Path of a centre', C.ink, 'line']]);
+    }
+    $('[data-step]').addEventListener('click', step); $('[data-new]').addEventListener('click', start); start();
+  });
+</script>

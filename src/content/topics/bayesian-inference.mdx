@@ -1,18 +1,22 @@
 ---
 title: "Bayesian inference"
-ask: "Would seven heads in ten make you distrust a coin?"
-summary: "It depends on what you believed before. Bayes shows exactly how much to change your mind."
-date: 2026-12-23
+summary: "Describe an unknown parameter with a probability distribution, and update it with data."
+notes: true
+date: 2026-12-24
 remember:
-  - "Posterior = prior × likelihood, rescaled."
-  - "A prior acts like extra data."
-  - "More data makes the prior matter less."
-example: "Start with a belief worth 10 heads and 10 tails. After 7 heads and 3 tails it moves from 0.50 to 0.57."
+  - "Posterior ∝ likelihood × prior."
+  - "A Beta$(a, b)$ prior and $k$ successes in $n$ trials give a Beta$(a + k,\\; b + n - k)$ posterior."
+  - "The posterior mean lies between the prior mean and the data. More data gives the data more weight."
+example: "With a flat prior and 10 rough bearings among 85, the share of rough bearings lies between 6.6% and 20.3% with 95% probability."
 questions:
   - q: "What is the difference between a credible and a confidence interval?"
-    a: "A 95% credible interval contains the parameter with 95% probability, given prior and data. A 95% confidence interval is made by a method that covers the truth in 95% of repeated studies."
+    a: "A 95% credible interval contains the parameter with 95% probability, given the prior and the data. A 95% confidence interval is made by a method that covers the true value in 95% of repeated studies."
+  - q: "What is a conjugate prior?"
+    a: "A prior that gives a posterior from the same family, so that you only update its parameters. Examples are the beta prior for a binomial proportion, and the normal prior for a normal mean with known variance."
+  - q: "How does the prior affect the result?"
+    a: "It acts like extra data. A Beta(a, b) prior has about the weight of a + b observations. With much more data than this, the prior hardly matters."
   - q: "What is shrinkage in a hierarchical model?"
-    a: "Estimates of small groups are pulled towards the overall average, more strongly the less data they have. That lowers the total error."
+    a: "Estimates of small groups are pulled towards the overall average, more strongly the less data they have. This lowers the total error."
 tough:
   - kind: Case
     q: "You rank **500 delivery drivers** by their share of late deliveries. The ten worst all have fewer than 20 deliveries. So do the ten best.\n\nWhy? What do you show the manager instead? How strong should the prior be?"
@@ -23,113 +27,302 @@ tough:
     a: "With few deliveries, a share swings wildly: 2 late of 10 is 20%, by pure luck. So the extremes at **both ends** are always the small ones. The ranking measures how few deliveries someone had.\n\n**Do this:** a Beta prior for all drivers together. If the average is 6% late, and drivers truly vary by about 2 percentage points, then\n\n$$a + b \\approx \\frac{0.06 \\times 0.94}{0.02^2} - 1 = 140$$\n\nso the prior is worth 140 deliveries. The driver with 2 late of 10 gets $\\frac{8.4 + 2}{140 + 10} = 6.9\\%$: hardly different from anyone. One with 200 late of 2000 gets $\\frac{208.4}{2140} = 9.7\\%$: that is real.\n\n**Show** the shrunken value with its interval, and rank by the *chance of being above 8%*, not by the estimate.\n\n**What a strong candidate adds:** routes differ. A city centre at rush hour is not the driver's fault. Put route and hour into the model before anyone is judged. This way of learning the prior from all drivers is called *empirical Bayes*."
 ---
 
-<Story fig="stats/belief">
+## Definition
 
-<Step do={{"a": 10, "b": 10, "h": 0, "t": 0}}>
+<Definition>
 
-### What you believe
+In **Bayesian inference**, an unknown parameter has a probability distribution that describes what we know about it. The **prior** is this distribution before the data, and the **posterior** is the distribution after the data.
 
-Most coins are fair. So your belief is a hill around 0.5: as if you had already seen 10 heads and 10 tails.
+</Definition>
 
-</Step>
+[Bayes' theorem](/topics/bayes/) tells us how to go from one to the other. The result is a full distribution instead of a single estimate. You can read from it any probability you need, such as the probability that a defect rate is below 5%.
 
-<Step do={{"a": 10, "b": 10, "h": 7, "t": 3}}>
+## The formula
 
-### Ten tosses
-
-7 heads. The data alone say 0.70. Your belief moves to **0.57**: a compromise, weighted by how much each side knows.
-
-</Step>
-
-<Step do={{"a": 1, "b": 1, "h": 7, "t": 3}}>
-
-### No opinion
-
-With a flat belief, the data decide nearly alone: 0.67, and very unsure.
-
-</Step>
-
-<Step do={{"a": 10, "b": 10, "h": 70, "t": 30}}>
-
-### A hundred tosses
-
-Now the data win: 0.67. With enough evidence, everybody ends up in the same place.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Make the first belief very strong. How much evidence does it take to move it?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Look at the numbers: belief 10 + data 7 = 17. **You simply add.** A prior is only imaginary data. That makes the dispute about priors harmless: say how many cases your belief is worth, and everyone can judge whether that is fair.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-p(\theta \mid \text{data}) = \frac{p(\text{data} \mid \theta)\,p(\theta)}{p(\text{data})} \propto \text{likelihood} \times \text{prior}
+p(\theta \mid x) = \frac{p(x \mid \theta)\,p(\theta)}{p(x)} \;\propto\; p(x \mid \theta)\,p(\theta)
 $$
 
-| Data | Prior | Posterior |
+| Term | Name | Meaning |
 |---|---|---|
-| $k$ heads in $n$ | Beta$(a, b)$ | Beta$(a + k,\; b + n - k)$ |
-| Counts | Gamma$(a, b)$ | Gamma$(a + \sum x,\; b + n)$ |
-| Normal, known noise | Normal | Normal, weighted by precision |
+| $p(\theta)$ | Prior | What we know about $\theta$ before the data |
+| $p(x \mid \theta)$ | Likelihood | How well each $\theta$ explains the data |
+| $p(\theta \mid x)$ | Posterior | What we know after the data |
+| $p(x)$ | Evidence | A constant that makes the total area equal to 1 |
 
-- **Credible interval:** "with 95% probability θ lies here". That is what people *think* a confidence interval says.
-- **Prediction:** average over all θ, not only the best one.
-- **When there is no formula:** MCMC (exact in the long run) or variational inference (fast, approximate).
-- **Hierarchical models:** small groups borrow strength from the rest.
+</Key>
 
-</Tools>
+The sign $\propto$ means "proportional to". Multiply the prior by the likelihood for each value of $\theta$, and then rescale.
 
-<Terms>
+## Estimating a proportion
 
-<Note term="Prior">What you believe before the data.</Note>
-<Note term="Posterior">What you believe afterwards.</Note>
-<Note term="Conjugate">Prior and posterior have the same form, so you only add.</Note>
+For a proportion $p$, the usual prior is a **beta distribution**. It lives on the interval from 0 to 1, and its density is proportional to $p^{a-1}(1-p)^{b-1}$. Its mean is $\frac{a}{a+b}$.
 
-</Terms>
+If you observe $k$ successes in $n$ trials, the likelihood is proportional to $p^k(1-p)^{n-k}$. The product has the same form, so the posterior is also a beta distribution:
 
-</Below>
+<Key>
 
-<Recipe steps={["Write down what you believe, and how many cases it is worth", "Collect data", "Multiply belief by likelihood, or simply add the counts", "Read off the average, the interval and any probability you need", "?More data coming? | Yes: today's posterior is tomorrow's prior"]}>
+$$
+\text{Beta}(a, b) \;\longrightarrow\; \text{Beta}(a + k,\; b + n - k)
+$$
+
+$$
+E[p \mid \text{data}] = \frac{a + k}{a + b + n}
+$$
+
+</Key>
+
+A prior that keeps its form in this way is called **conjugate**. The numbers $a$ and $b$ act like successes and failures that you have already seen. Beta(1, 1) is flat: every value of $p$ is equally plausible.
+
+The figure starts with a strong prior: earlier production had about 5% rough bearings. Now 10 of 85 new bearings are rough. The posterior is a compromise between the two.
+
+<BetaUpdate />
+
+Set $a = b = 1$ to see that a flat prior gives a posterior with the same shape as the likelihood. Then set $n = 300$ and $k = 35$, and see how the data takes over.
+
+## Credible intervals
+
+A **95% credible interval** contains the parameter with a probability of 95%, given the prior and the data. The most common choice cuts off 2.5% of the posterior on each side.
+
+This is the statement that many people wrongly make about a [confidence interval](/topics/confidence-intervals/). A confidence interval describes how often the method works in repeated studies. The credible interval needs a prior for its simpler interpretation.
+
+## Estimating a normal mean
+
+Suppose the data has a known standard deviation $\sigma$, and the prior for $\mu$ is normal with mean $\mu_0$ and standard deviation $\tau$. Then the posterior is normal too. The **precision** is one divided by the variance, and precisions add:
+
+<Key>
+
+$$
+\frac{1}{\sigma_{\text{post}}^2} = \frac{1}{\tau^2} + \frac{n}{\sigma^2}
+$$
+
+$$
+\mu_{\text{post}} = \sigma_{\text{post}}^2\left(\frac{\mu_0}{\tau^2} + \frac{n\,\bar{x}}{\sigma^2}\right)
+$$
+
+</Key>
+
+So the posterior mean is an average of the prior mean and the sample mean, weighted by their precisions.
+
+<NormalShrink />
+
+## Assumptions
+
+- **The likelihood describes the data correctly.** As in all of statistics, this includes independence.
+- **The prior is reasonable and stated openly.** Others must be able to judge it.
+- **The conclusion should not depend too much on the prior.** Repeat the calculation with another reasonable prior. This is a **sensitivity analysis**.
+- **The prior is not 0 where the truth could be.** A value with prior probability 0 can never get a positive posterior probability.
+
+## Solved example 1: rough bearings
+
+<Source>
+
+Examples 1 and 2 use data from D. C. Montgomery and G. C. Runger, *Applied Statistics and Probability for Engineers*. The priors are chosen for this lesson.
+
+</Source>
+
+**Problem.** 10 of 85 bearings have a surface that is too rough. Find the posterior distribution of the share $p$ with a flat prior, the posterior mean and a 95% credible interval.
+
+<Solve>
+
+<Do title="Choose the prior">
+
+Flat: Beta(1, 1).
+
+</Do>
+
+<Do title="Update it">
+
+Add the 10 rough and the 75 good bearings:
+
+$$
+\text{Beta}(1 + 10,\; 1 + 75) = \text{Beta}(11, 76)
+$$
+
+</Do>
+
+<Do title="Find the mean">
+
+$$
+E[p \mid \text{data}] = \frac{11}{87} = 0.126
+$$
+
+The share in the sample is $10/85 = 0.118$. The prior mean of 0.5 pulls the estimate up a little.
+
+</Do>
+
+<Do title="Find the credible interval">
+
+The 2.5% and 97.5% points of Beta(11, 76) are 0.066 and 0.203. With 95% probability, between 6.6% and 20.3% of all bearings are too rough.
+
+</Do>
+
+</Solve>
+
+With the stronger prior Beta(5, 95), the posterior is Beta(15, 170), and its mean is $15/185 = 0.081$.
+
+## Solved example 2: burning rate
+
+**Problem.** The burning rate of a propellant has a known standard deviation of $\sigma = 2$ cm/s. Before the test, you expect a mean of 50 with a standard deviation of $\tau = 1$. A sample of 25 gives $\bar{x} = 51.3$. Find the posterior of the mean.
+
+$$
+\frac{1}{\sigma_{\text{post}}^2} = \frac{1}{1^2} + \frac{25}{2^2} = 1 + 6.25 = 7.25, \qquad \sigma_{\text{post}} = 0.371
+$$
+
+$$
+\mu_{\text{post}} = \frac{1 \times 50 + 6.25 \times 51.3}{7.25} = 51.12
+$$
+
+The 95% credible interval is $51.12 \pm 1.96 \times 0.371$, from 50.39 to 51.85.
+
+## Historical example: Laplace and the birth ratio
+
+In the late 18th century, Pierre-Simon Laplace asked whether more boys than girls are born. In Paris, 251,527 boys and 241,945 girls were born between 1745 and 1770. He used a flat prior and calculated the posterior probability that the share of boys is 0.5 or less. The result is about $10^{-42}$, so he called it morally certain that the share is above one half.
+
+## When there is no formula
+
+For most real models, the posterior has no simple form. There are two general methods:
+
+- **Grid:** calculate prior × likelihood on many parameter values, and divide by the sum. This works for one or two parameters.
+- **Markov chain Monte Carlo (MCMC):** build a [Markov chain](/topics/markov-chains/) whose long-run distribution is the posterior, and use its steps as samples. Programs such as Stan and PyMC do this.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Update a beta prior">
+
+$$
+\text{Beta}(a + k,\; b + n - k)
+$$
+
+```python
+a_post, b_post = a + k, b + n - k
+```
+
+</Line>
+
+<Line title="Read the credible interval">
+
+Take the 2.5% and the 97.5% points of the posterior.
+
+```python
+low, high = post.ppf([0.025, 0.975])
+```
+
+</Line>
+
+<Line title="Or use a grid, for any prior">
+
+$$
+w_j = p_j^k (1-p_j)^{n-k}\, p(p_j), \quad \text{then divide by } \textstyle\sum w_j
+$$
+
+```python
+weight = p ** k * (1 - p) ** (n - k) * stats.beta.pdf(p, a, b)
+weight = weight / weight.sum()
+```
+
+</Line>
+
+<Line title="Normal mean: add the precisions">
+
+$$
+\mu_{\text{post}} = \frac{\mu_0/\tau^2 + n\bar{x}/\sigma^2}{1/\tau^2 + n/\sigma^2}
+$$
+
+```python
+precision = 1 / tau ** 2 + m / sigma ** 2
+mean = (mu0 / tau ** 2 + m * xbar / sigma ** 2) / precision
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from scipy import stats
 
-a, b = 10, 10                                   # belief worth 20 tosses
-post = stats.beta(a + 7, b + 3)
-lo, hi = post.interval(0.95)
-print(f"after 7 of 10: {post.mean():.2f}, 95% sure between {lo:.2f} and {hi:.2f}")
-print(f"chance that the coin favours heads: {post.sf(0.5):.0%}")
+# A proportion: 10 of 85 bearings are rough, prior Beta(1, 1)
+k, n = 10, 85
+a, b = 1, 1
+a_post, b_post = a + k, b + n - k
+post = stats.beta(a_post, b_post)
+low, high = post.ppf([0.025, 0.975])
+print(f"posterior Beta({a_post}, {b_post}): mean {post.mean():.3f}, 95% interval {low:.3f} to {high:.3f}")
+print(f"P(p < 0.15) = {post.cdf(0.15):.3f}")
 
-# Two products: 4.8 stars from 5 reviews, or 4.6 from 200?
-like = {"X": (5, 5), "Y": (184, 200)}           # liked it, of all
-for name, (k, n) in like.items():
-    print(name, "raw", f"{k / n:.0%}", "| with a prior worth 20 reviews at 80%:",
-          f"{(16 + k) / (20 + n):.0%}")
+# The same on a grid, which works for any prior
+p = np.linspace(0, 1, 2001)
+weight = p ** k * (1 - p) ** (n - k) * stats.beta.pdf(p, a, b)
+weight = weight / weight.sum()
+print(f"grid: mean {np.sum(p * weight):.3f}")
+
+# A stronger prior: earlier production had about 5% rough bearings
+strong = stats.beta(5 + k, 95 + n - k)
+print(f"prior Beta(5, 95): posterior mean {strong.mean():.3f}")
+
+# A normal mean with known sigma: propellant burning rate
+mu0, tau, sigma, m, xbar = 50, 1, 2, 25, 51.3
+precision = 1 / tau ** 2 + m / sigma ** 2
+mean = (mu0 / tau ** 2 + m * xbar / sigma ** 2) / precision
+sd = np.sqrt(1 / precision)
+print(f"normal mean: posterior mean {mean:.3f}, sd {sd:.3f}")
+print(f"95% credible interval {mean - 1.96 * sd:.2f} to {mean + 1.96 * sd:.2f}")
+
+# Laplace: 251,527 boys and 241,945 girls born in Paris, 1745 to 1770
+print(f"P(share of boys <= 0.5) = {stats.beta.cdf(0.5, 251528, 241946):.1e}")
 ```
 
 ```text
-after 7 of 10: 0.57, 95% sure between 0.39 and 0.74
-chance that the coin favours heads: 77%
-X raw 100% | with a prior worth 20 reviews at 80%: 84%
-Y raw 92% | with a prior worth 20 reviews at 80%: 91%
+posterior Beta(11, 76): mean 0.126, 95% interval 0.066 to 0.203
+P(p < 0.15) = 0.760
+grid: mean 0.126
+prior Beta(5, 95): posterior mean 0.081
+normal mean: posterior mean 51.121, sd 0.371
+95% credible interval 50.39 to 51.85
+P(share of boys <= 0.5) = 1.1e-42
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Choosing the prior after looking at the data.** The data is then used twice.
+- **Reporting only the posterior mean.** Always give an interval or the whole distribution.
+- **Believing that a flat prior is always neutral.** A prior that is flat for $p$ is not flat for the odds $p/(1-p)$.
+- **Using yesterday's posterior and yesterday's data again.** When the posterior becomes the new prior, use only the new data.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Your prior for a click rate is Beta(2, 18). You then see 9 clicks in 80 views. Find the posterior and its mean.</summary>
+
+Beta$(2 + 9,\; 18 + 71)$ = Beta(11, 89), with mean $11/100 = 0.11$. The prior mean was 0.10, and the share in the data is 0.1125.
+
+</details>
+
+<details class="check">
+<summary>2. A normal sample of size 10 has mean 0.75 and known variance 4. The prior is normal with mean 0 and variance 1. Find the posterior mean. (Montgomery and Runger)</summary>
+
+The precisions are 1 for the prior and $10/4 = 2.5$ for the data. So $\mu_{\text{post}} = (0 + 2.5 \times 0.75)/3.5 = 0.536$. It lies between 0 and 0.75.
+
+</details>
+
+<details class="check">
+<summary>3. With a flat prior, a new treatment works for 3 of 3 patients. What is the posterior mean of the success rate?</summary>
+
+Beta(4, 1) has mean $4/5 = 0.8$. The MLE would be 1, which is far too optimistic after three patients. The estimate $(k+1)/(n+2)$ is known as Laplace's rule of succession.
+
+</details>
+
+## Further reading
+
+- **Gelman and others**, *Bayesian Data Analysis*. The standard text. It also discusses Laplace's birth data.
+- **McElreath**, *Statistical Rethinking*. A clear introduction with code.
+- **Montgomery and Runger**, *Applied Statistics and Probability for Engineers*, section on Bayesian estimation.
+
+Next lesson: [The bootstrap](/topics/bootstrap/).

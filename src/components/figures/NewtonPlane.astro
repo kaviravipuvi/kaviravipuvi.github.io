@@ -1,0 +1,32 @@
+---
+// Newton's method for two equations: the curves, their linear models at the guess, and the next guess.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="newtonplane" title="Newton's method with two unknowns" box="0 0 600 440" alt="A circle and a hyperbola, the tangent lines used by Newton's method, and the path of the guesses">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-s="3,0.4">Start (3, 0.4)</button>
+    <button class="btn plain" type="button" data-s="0.3,1">Start (0.3, 1)</button>
+    <button class="btn plain" type="button" data-s="-3,-0.5">Start (−3, −0.5)</button>
+    <Slide k="n" label="Step" min={0} max={5} value={0} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, trace, arrow, C } from '../../lib/fig.js';
+  figure('newtonplane', (el, $) => {
+    const c = chart({ h: 440, x: [-4.4, 4.4], y: [-2.9, 2.9], xl: 'x', yl: 'y', xt: [-4, -2, 0, 2, 4], yt: [-2, 0, 2], fx: (q) => String(q).replace('-', '−'), fy: (q) => String(q).replace('-', '−') });
+    legend(el, [['x² + y² = 5', C.purple, 'line'], ['xy = 2', C.gold, 'line'], ['Linear models at the guess', C.grey, 'dash'], ['Guesses', C.main]]);
+    let s0 = [3, 0.4]; const [v, set] = controls(el, () => draw());
+    // Straight line p x + q y = r, cut to the frame
+    const line = (p, q, r, col) => { const P = []; for (let i = 0; i <= 880; i++) { const x = -4.4 + i / 100, y = (r - p * x) / q; if (Math.abs(q) > 1e-9 && Math.abs(y) <= 2.9) P.push([x, y]); } if (P.length < 8) { P.length = 0; for (let i = 0; i <= 580; i++) { const y = -2.9 + i / 100, x = (r - q * y) / p; if (Math.abs(x) <= 4.4) P.push([x, y]); } } return P.length > 1 ? seg(c.X(P[0][0]), c.Y(P[0][1]), c.X(P.at(-1)[0]), c.Y(P.at(-1)[1]), col, 2.2, 'stroke-dasharray="6 5"') : ''; };
+    function draw() {
+      const P = [s0]; for (let i = 0; i < 6; i++) { const [x, y] = P.at(-1), f = x * x + y * y - 5, g = x * y - 2, D = 2 * x * x - 2 * y * y; P.push([x - (x * f - 2 * y * g) / D, y - (-y * f + 2 * x * g) / D]); }
+      const [x, y] = P[v.n], R = Math.sqrt(5), circle = trace(Array.from({ length: 181 }, (_, i) => [c.X(R * Math.cos(i * Math.PI / 90)), c.Y(R * Math.sin(i * Math.PI / 90))]), C.purple, 3), hyp = [1, -1].map((k) => trace(Array.from({ length: 101 }, (_, i) => { const u = 2 / 2.9 + (i / 100) * (4.4 - 2 / 2.9); return [c.X(k * u), c.Y(k * 2 / u)]; }), C.gold, 3)).join('');
+      const nx = P[v.n + 1], inside = Math.abs(nx[0]) < 4.4 && Math.abs(nx[1]) < 2.9;
+      $('[data-main]').innerHTML = c.base + circle + hyp + (v.n < 4 ? line(2 * x, 2 * y, 5 + x * x + y * y, C.grey) + line(y, x, 2 + x * y, C.grey) : '') + P.slice(1, v.n + 1).map((p, i) => seg(c.X(P[i][0]), c.Y(P[i][1]), c.X(p[0]), c.Y(p[1]), C.main, 2)).join('') + (v.n < 4 && inside ? arrow(c.X(x), c.Y(y), c.X(nx[0]), c.Y(nx[1]), C.main, 3) : '') + P.slice(0, v.n + 1).map((p) => dot(c.X(p[0]), c.Y(p[1]), 6, C.main)).join('') + dot(c.X(x), c.Y(y), 8, C.ink, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `Step ${v.n}: x = ${x.toFixed(5).replace('-', '−')}, y = ${y.toFixed(5).replace('-', '−')}. ${v.n < 4 ? 'The next guess is the point where the two dashed lines meet.' : `Newton has found the solution (${Math.round(x)}, ${Math.round(y)}).`.replace(/-/g, '−')}`;
+    }
+    el.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { s0 = b.dataset.s.split(',').map(Number); set('n', 0); el.querySelectorAll('[data-s]').forEach((q) => q.classList.toggle('plain', q !== b)); draw(); }));
+    draw();
+  });
+</script>
