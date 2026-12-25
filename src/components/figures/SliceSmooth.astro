@@ -1,0 +1,26 @@
+---
+// Points along a surface are sorted softly into slices by their state, averaged, and handed back.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="slicesmooth" title="Sort the points into slices by their state" box="0 0 600 380" alt="Pressure along a surface, coloured by slice, and the values that the points get back from the tokens">
+  <Fragment slot="controls">
+    <Slide k="m" label="Slices M" min={1} max={5} value={3} />
+    <Slide k="t" label="Softness τ" min={0.05} max={1.5} step={0.05} value={0.3} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, dot, seg, SET, C } from '../../lib/fig.js';
+  figure('slicesmooth', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Point, coloured by its largest slice', C.main], ['Token: average of a slice', C.ink, 'dash'], ['Value handed back', C.ink, 'line']]);
+    const N = 90, f = (s) => (s < 0.12 ? 1 - 14 * s * s : s < 0.55 ? 0.8 - 1.6 * Math.sin(((s - 0.12) / 0.43) * Math.PI) ** 0.8 : s < 0.8 ? 0.55 - 0.3 * (s - 0.55) : -0.45 + 0.1 * Math.sin(20 * s)), S = Array.from({ length: N }, (_, i) => i / (N - 1)), p = S.map(f);
+    function draw() {
+      const c = chart({ h: 380, x: [0, 1], y: [-1.1, 1.3], xl: 'Position along the surface', yl: 'Pressure (scaled)', xt: [0, 0.5, 1], yt: [-1, 0, 1], fy: (q) => String(q).replace('-', '−') }), M = v.m, cen = Array.from({ length: M }, (_, j) => (M === 1 ? 0 : 1 - (1.85 * j) / (M - 1)));
+      const W = p.map((q) => { const e = cen.map((m) => Math.exp(-Math.abs(q - m) / v.t)), t = e.reduce((a, b) => a + b); return e.map((x) => x / t); }), z = cen.map((_, j) => W.reduce((s, w, i) => s + w[j] * p[i], 0) / W.reduce((s, w) => s + w[j], 0)), back = W.map((w) => w.reduce((s, q, j) => s + q * z[j], 0));
+      $('[data-main]').innerHTML = c.base + z.map((q) => seg(c.X(0), c.Y(q), c.X(1), c.Y(q), C.ink, 1.5, 'stroke-dasharray="4 5"')).join('') + trace(back.map((q, i) => [c.X(S[i]), c.Y(q)]), C.ink, 2.5) + p.map((q, i) => dot(c.X(S[i]), c.Y(q), 5, SET[W[i].indexOf(Math.max(...W[i]))])).join('');
+      const err = Math.sqrt(p.reduce((s, q, i) => s + (q - back[i]) ** 2, 0) / N), top = Math.max(...W[0]);
+      $('[data-says]').textContent = `The first point belongs ${(100 * top).toFixed(0)}% to its largest slice. ${M} ${M === 1 ? 'token replaces' : 'tokens replace'} ${N} points, and the values handed back differ from the pressure by ${err.toFixed(2)} on average (root mean square).` + (M > 1 ? ' Points that are far apart can share a slice.' : '');
+    }
+    draw();
+  });
+</script>

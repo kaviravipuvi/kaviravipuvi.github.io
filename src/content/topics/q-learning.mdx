@@ -1,130 +1,333 @@
 ---
 title: "Q-learning"
-summary: "Nobody tells this agent how to run the air conditioning. It finds out from the bill."
-date: 2026-12-23
+summary: "Learn the value of every action by trying, without a model of the environment."
+notes: true
+date: 2026-12-24
 remember:
-  - "Learn by trying: state, action, reward, next state."
-  - "Q(s, a) is how good an action is, counting the future."
-  - "γ sets how far ahead it cares. Exploring finds better actions."
-example: "An agent that only sees its bill learns to cool the room before 17:00, when power gets expensive, and halves the cost."
-source: "The method is from Watkins (1989) and is taught in Sutton and Barto, Reinforcement Learning, chapter 6. The room is a small simulation made for this page."
+  - "$Q(s, a)$ is the expected sum of discounted rewards after action $a$ in state $s$, if all later actions are the best ones."
+  - "Update: move $Q(s, a)$ by the share $\\alpha$ towards $r + \\gamma \\max_{a'} Q(s', a')$."
+  - "The agent must sometimes explore, for example with a random action with probability $\\varepsilon$."
+  - "The maximum of noisy estimates is too high on average. Double Q-learning corrects this."
+example: "An agent that sees only its cost learns to cool a room before 17:00, when electricity becomes expensive, and pays 20 instead of 40."
 questions:
-  - q: How is reinforcement learning different from supervised learning?
-    a: Supervised learning is given the right answer for each example. A reinforcement learning agent only gets a reward for what it did, the reward may come much later, and its own actions decide what data it sees next.
-  - q: What is the Markov property, and what do you do when it fails?
-    a: The current state holds everything from the past that matters for predicting what comes next. If it fails, add the missing information to the state, such as recent readings, the hour, or a forecast, or use a model with memory.
-  - q: What does the discount factor control?
-    a: How much future rewards count today. A reward k steps away is weighted by γ to the power k, so the agent looks roughly 1/(1−γ) steps ahead. Low γ gives a short-sighted agent. γ near 1 plans further but usually makes learning slower and noisier.
-  - q: What is the difference between V(s) and Q(s, a)?
-    a: V(s) is the expected return from state s when you follow the policy. Q(s, a) is the expected return if you take action a first and follow the policy afterwards. With Q you can pick the best action directly, without a model of the environment.
-  - q: Why is Q-learning called off-policy?
-    a: Its update assumes the best next action, whatever the agent actually does next. So it can learn about the greedy policy while behaving differently, for example while exploring at random.
-  - q: Why does an agent need to explore, and why is that hard in a real building?
-    a: Without exploring it never finds out whether an untried action is better. In a real building a bad experiment means uncomfortable people or stressed equipment, so agents are usually trained in simulation first and limited by safety rules when deployed.
+  - q: "How is reinforcement learning different from supervised learning?"
+    a: "Supervised learning gets the right answer for each example. A reinforcement learning agent gets only a reward for its action, the reward may come much later, and its own actions decide which data it sees next."
+  - q: "What is the Markov property, and what do you do when it fails?"
+    a: "The present state contains everything from the past that matters for the future. If it fails, add the missing information to the state, such as recent readings, the hour or a forecast, or use a model with memory."
+  - q: "What is the difference between V(s) and Q(s, a)?"
+    a: "V(s) is the expected return from state s under a policy. Q(s, a) is the expected return if you take action a first and follow the policy afterwards. With Q you can choose the best action directly, without a model of the environment."
+  - q: "Why is Q-learning called off-policy?"
+    a: "Its update assumes the best next action, whatever the agent does next. So it learns about the greedy policy while it behaves differently, for example while it explores."
+  - q: "Why does an agent need to explore, and why is this hard in a real building?"
+    a: "Without exploration it never finds out whether an untried action is better. In a real building a bad action means uncomfortable people or worn equipment, so agents are usually trained in simulation first and limited by safety rules."
 tough:
   - kind: Maths
-    q: "In some state there are **10 actions, all worth exactly 0**. After a few tries your estimates have random errors with a spread of 1.\n\nWhich value does Q-learning pass on to the state before? What happens over many steps? How do you repair it?"
+    q: "In some state there are **10 actions, all worth exactly 0**. After a few tries, the estimates have independent normal errors with a standard deviation of 1.\n\nWhich value does Q-learning pass on to the previous state? What happens over many steps? How do you correct it?"
     hints:
-      - "It takes the *maximum* of ten noisy numbers."
-      - "The average maximum of 10 standard normal values is 1.54."
-      - "What if one estimate chooses the action and another one judges it?"
-    a: "It passes on the maximum: on average **+1.54** instead of 0. Not because the action is good, but because its error was the luckiest. This is **maximisation bias**.\n\nThe next state back takes a maximum again, over values that are already too high. With $\\gamma = 0.99$ the error builds up over many steps, and in deep networks values can grow far beyond anything possible.\n\n**Repair:** *Double Q-learning*. Two independent tables. One picks the action, the **other** says what it is worth. The luck of the first is not repeated in the second, so the average is 0.\n\n**What a strong candidate adds:** it is the same mistake as reporting the validation score of the best of 500 models. The bias is largest where the agent has tried little, which even helps it explore, but offline, with a fixed data set, it is deadly: the agent falls in love with actions nobody ever tried. Therefore conservative methods (CQL) push down values of unseen actions."
+      - "The update uses the *maximum* of ten noisy numbers."
+      - "The expected maximum of 10 standard normal values is 1.54."
+      - "What if one set of estimates chooses the action and another set evaluates it?"
+    a: "It passes on the maximum, which is **+1.54** on average instead of 0. The chosen action is not good. Its error was only the largest. This is **maximisation bias**.\n\nThe update of the state before takes a maximum again, over values that are already too high. With $\\gamma = 0.99$ the error adds up over many steps, and in deep networks the values can become larger than any possible return.\n\n**Correction:** *Double Q-learning* keeps two independent tables. One chooses the action, and the **other** gives its value. The error of the first is not repeated in the second, so the average is 0 in this example.\n\n**A further point:** the same error occurs if you report the validation score of the best of 500 models. The bias is largest for actions with little data. During exploration this can even help. With a fixed data set it is harmful, because the agent prefers actions that were never tried. Conservative methods for such data, for example CQL, therefore lower the values of unseen actions."
 ---
 
-A room heats up during the day. Electricity costs **three times more** from 17:00 to 21:00. An agent chooses every hour: cool, or do not cool. It pays for electricity, and it is fined when the room is uncomfortable. It starts knowing nothing.
+## Definition
+
+<Definition>
+
+**Q-learning** is a method of reinforcement learning. An agent learns the value $Q(s, a)$ of every action $a$ in every state $s$ from its own experience, and it does not need a model of the environment.
+
+</Definition>
+
+In **reinforcement learning**, an agent acts and receives rewards. Nobody tells it the right action. The problem is a [Markov decision process](/topics/markov-decision-processes/), but the transition probabilities and rewards are unknown.
+
+Value iteration calculates the values from a known model. Q-learning replaces the model by samples: the agent takes an action, observes what happens, and corrects its estimate a little.
+
+## The formula
+
+<Key>
+
+$$
+\text{target} = r + \gamma \max_{a'} Q(s', a')
+$$
+
+$$
+Q(s, a) \leftarrow Q(s, a) + \alpha\,\big[\text{target} - Q(s, a)\big]
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $s,\ a$ | State and the action that was taken |
+| $r$ | Observed reward |
+| $s'$ | Observed next state |
+| $\max_{a'} Q(s', a')$ | Value of the best action in the next state, by the present estimates |
+| $\gamma$ | Discount factor, between 0 and 1 |
+| $\alpha$ | Learning rate: the share of the difference that is corrected |
+
+</Key>
+
+The part in brackets is the **temporal-difference error** (TD error). It is the difference between a new estimate, which contains one real reward, and the old estimate. If the next state ends the episode, the target is only $r$.
+
+The target contains an estimate itself. Learning an estimate from another estimate is called **bootstrapping**. In this way, knowledge about a late reward moves back step by step to the earlier states.
+
+### Exploration
+
+An agent that always takes the best known action may never discover a better one. With the **ε-greedy** rule it takes a random action with probability $\varepsilon$ and the best known action otherwise. The lesson on [bandits](/topics/bandits/) compares this rule with others. In practice, $\varepsilon$ starts high and becomes smaller.
+
+### Watch the table being filled
+
+This is the grid world of the previous lesson, but now the agent does not know where the goal is. It starts in the lower left corner with $\gamma = 0.9$. Each field has four triangles, one for the value of each direction. Press **One episode** a few times and see how the values spread backwards from the goal. Then press **200 episodes**.
+
+<QGrid />
+
+## Example: cooling a room
+
+A room becomes warmer during the day. Electricity costs three times more from 17:00 to 21:00. Every hour, the agent chooses between cooling and no cooling. It pays for the electricity, and there is a penalty if the temperature is outside the comfort limits. The room is a simulation with invented numbers.
+
+Press **Train** four or five times. Then set $\gamma$ to 0 and train again.
 
 <Room />
 
-## Try this
+A simple thermostat has a cost of 40 for the day. After about 1,000 days of practice, the agent almost always reaches 20, the lowest possible cost. It learned to cool **before** the price rises. At 16:00 this looks like a waste, because the benefit comes only some hours later. With $\gamma = 0$ the agent ignores later rewards. It does not cool in advance, and its cost stays at 52.
 
-1. Press **Train** four or five times. The cost falls from very high down to **20**.
-2. Look at the blocks at the bottom. It learned to cool **before** 17:00 and coast through the expensive hours.
-3. Set γ to **0** and train again. It stops caring about later, and never cools early.
+## Assumptions
 
-## What is going on
+- **The state has the Markov property.** For the room, the state must contain the hour and the temperature.
+- **Few states and actions.** The method uses a table with one number for each pair. For large problems, a neural network replaces the table. See [deep Q-networks](/topics/deep-q-networks/).
+- **Every pair is visited again and again.** Watkins and Dayan proved in 1992 that Q-learning with a table converges to the correct values if this holds and the learning rate falls in a suitable way.
+- **Mistakes are acceptable** during the learning. If they are not, train in a simulation.
 
-The agent keeps a score for every situation and action: *at 16:00 and 25 °C, how good is cooling?* It tries things, sees the bill, and corrects the score a little. After a thousand practice days the scores are good.
+## Solved example: three episodes in a corridor
 
-Cooling at 16:00 looks like a waste at that moment. The reward comes at 18:00. **γ** is how much the agent cares about rewards that come later.
+**Problem.** A corridor has the states A and B and then the goal. The agent always moves forward. The step from B to the goal gives the reward 1, and the step from A to B gives 0. Use $\alpha = 0.5$ and $\gamma = 0.9$, and start with zeros.
 
-<Maths>
+<Solve>
 
-$Q(s, a)$ is the score for action $a$ in state $s$, here the hour and the temperature. After each step:
-
-$$
-Q(s,a) \leftarrow Q(s,a) + \alpha\big[\underbrace{r + \gamma \max_{a'} Q(s',a')}_{\text{what I now think}} - \underbrace{Q(s,a)}_{\text{what I thought}}\big]
-$$
-
-The part in brackets is the surprise. The agent looks about $1/(1-\gamma)$ steps ahead, so $\gamma = 0.95$ is about 20 hours.
-
-It must also try actions it does not believe in. Here it picks at random 20% of the time (**ε-greedy**).
-
-This room needs 816 scores. A real building needs far too many for a table, so a neural network estimates them instead. That is **deep** reinforcement learning.
-
-</Maths>
-
-<Below>
-
-<Insight>
-
-The agent never gets told what was right. It only hears "that cost 5", often long after the mistake. The trick is to **learn a guess from the next guess**: today's value is the reward plus what I think of tomorrow. Bit by bit, knowledge about the end creeps back to the beginning.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Do title="Episode 1">
 
 $$
-Q(s, a) \leftarrow Q(s, a) + \alpha\Bigl[r + \gamma\max_{a'}Q(s', a') - Q(s, a)\Bigr]
+\begin{aligned}
+Q(A) &\leftarrow 0 + 0.5\,(0 + 0.9 \times 0 - 0) = 0 \\
+Q(B) &\leftarrow 0 + 0.5\,(1 - 0) = 0.5
+\end{aligned}
 $$
 
-- **γ:** how much the future counts. It sees about $1/(1 - \gamma)$ steps ahead.
-- **ε:** how often it tries something random. Start high, end low.
-- **Off-policy:** it learns the best way while behaving otherwise. **SARSA** learns the way it really behaves, and is more careful near cliffs.
-- **DQN:** a network instead of the table, plus a memory of past steps and a slow copy as target.
+Only the last step before the goal has learned something.
 
-</Tools>
+</Do>
 
-<Terms>
+<Do title="Episode 2">
 
-<Note term="TD error">Reward plus next guess minus old guess.</Note>
-<Note term="Exploration">Trying what may look worse.</Note>
+$$
+\begin{aligned}
+Q(A) &\leftarrow 0 + 0.5\,(0.9 \times 0.5 - 0) = 0.225 \\
+Q(B) &\leftarrow 0.5 + 0.5\,(1 - 0.5) = 0.75
+\end{aligned}
+$$
 
-</Terms>
+Now the value has moved back to A.
 
-</Below>
+</Do>
 
-<Recipe steps={["Start with a table of zeros: one value for each state and action", "In state s: mostly the best known action, sometimes a random one", "Do it, and see the reward and the next state", "Target = reward + γ × best value of the next state", "Move the table value a bit towards the target", "?End of the day? | No: go back to step 2", "Repeat for many days, and explore less and less"]}>
+<Do title="Episode 3">
+
+$$
+\begin{aligned}
+Q(A) &\leftarrow 0.225 + 0.5\,(0.675 - 0.225) = 0.45 \\
+Q(B) &\leftarrow 0.75 + 0.5\,(1 - 0.75) = 0.875
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The values approach $Q(B) = 1$ and $Q(A) = 0.9 \times 1 = 0.9$. These are the solutions of the Bellman equation.
+
+</Do>
+
+</Solve>
+
+## Q-learning and SARSA
+
+**SARSA** uses the action $a'$ that the agent really takes next, and not the best one:
+
+$$
+\text{target} = r + \gamma\,Q(s', a')
+$$
+
+Q-learning is **off-policy**: it learns the values of the best policy while the agent explores. SARSA is **on-policy**: it learns the values of the policy that the agent really follows, including its random actions. Near a dangerous state, SARSA therefore learns a more careful path as long as the agent explores.
+
+## Maximisation bias
+
+The maximum of several noisy estimates is too high on average, even if each single estimate is correct on average. For ten actions with the true value 0 and standard normal errors, the mean of the maximum is 1.54. **Double Q-learning** uses one set of estimates to choose the action and a second, independent one to evaluate it. In the same experiment the mean is then 0.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Start with a table of zeros">
+
+One value for each state and action. Here a state is the hour and the temperature.
+
+```python
+Q = np.zeros((9, 8, 2))                                # hour, temperature, action. Hour 8 is the end: value 0
+```
+
+</Line>
+
+<Line title="Choose an action (ε-greedy)">
+
+```python
+a = rng.integers(2) if rng.random() < epsilon else int(Q[h, t].argmax())
+```
+
+</Line>
+
+<Line title="Act and observe">
+
+```python
+new, r = step(h, t, a)
+```
+
+</Line>
+
+<Line title="Calculate the target">
+
+$$
+r + \gamma\max_{a'} Q(s', a')
+$$
+
+```python
+target = r + gamma * Q[h + 1, new].max()
+```
+
+</Line>
+
+<Line title="Correct the table">
+
+$$
+Q(s,a) \leftarrow Q(s,a) + \alpha[\text{target} - Q(s,a)]
+$$
+
+```python
+Q[h, t, a] += alpha * (target - Q[h, t, a])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+# Solved example: a corridor A -> B -> goal, reward 1 at the goal, alpha 0.5, gamma 0.9
+QA = QB = 0.0
+for episode in range(1, 4):
+    QA += 0.5 * (0 + 0.9 * QB - QA)
+    QB += 0.5 * (1 + 0 - QB)
+    print(f"episode {episode}: Q(A) = {QA:.3f}, Q(B) = {QB:.3f}")
+
+# A room with a cooling machine. Electricity is cheap in hours 0 to 3 and expensive in hours 4 to 7.
 rng = np.random.default_rng(0)
-price = [1, 1, 1, 1, 5, 5, 5, 5]                              # cheap until hour 4, then dear
-def step(h, t, cool):                                         # t = 0 (cold) to 7 (hot)
+price = [1, 1, 1, 1, 5, 5, 5, 5]
+
+def step(h, t, cool):                                  # t = temperature level, 0 (cold) to 7 (hot)
     new = min(max(t + (-2 if cool else 1), 0), 7)
-    return new, -(price[h] * cool + (8 if new > 5 else 0))    # pay for power, and for a hot room
+    reward = -(price[h] * cool + (8 if new > 5 else 0))
+    return new, reward
 
-Q = np.zeros((9, 8, 2))
+alpha, gamma = 0.1, 1.0                                # the day has only 8 steps, so no discount is needed
+Q = np.zeros((9, 8, 2))                                # hour, temperature, action. Hour 8 is the end: value 0
 for day in range(20_000):
-    t, eps = 5, max(0.05, 1 - day / 8000)
+    t = 5
+    epsilon = max(0.05, 1 - day / 8000)
     for h in range(8):
-        a = rng.integers(2) if rng.random() < eps else int(Q[h, t].argmax())
+        a = rng.integers(2) if rng.random() < epsilon else int(Q[h, t].argmax())
         new, r = step(h, t, a)
-        Q[h, t, a] += 0.1 * (r + Q[h + 1, new].max() - Q[h, t, a]); t = new
+        target = r + gamma * Q[h + 1, new].max()
+        Q[h, t, a] += alpha * (target - Q[h, t, a])
+        t = new
 
-def bill(policy):
-    t, total, acts = 5, 0, ""
-    for h in range(8): a = policy(h, t); t, r = step(h, t, a); total -= r; acts += "C" if a else "."
-    return acts, total
-print("learned:             ", bill(lambda h, t: int(Q[h, t].argmax())))
-print("only cool when needed:", bill(lambda h, t: int(t >= 5)))
+def cost(policy):
+    t, total, actions = 5, 0, ""
+    for h in range(8):
+        a = policy(h, t)
+        t, r = step(h, t, a)
+        total -= r
+        actions += "C" if a else "."
+    return f"{actions}  cost {total}"
+
+print("learned policy:       ", cost(lambda h, t: int(Q[h, t].argmax())))
+print("cool only when needed:", cost(lambda h, t: int(t >= 5)))
+
+# The best possible cost, from all 256 plans
+plans = [[(k >> h) & 1 for h in range(8)] for k in range(256)]
+print("best of all 256 plans:", min(int(cost(lambda h, t: plan[h]).split()[-1]) for plan in plans))
+
+# Maximisation bias: ten actions that are all worth 0, with noisy estimates
+first, second = rng.normal(0, 1, (2, 100_000, 10))
+print("mean of the maximum:", first.max(axis=1).mean().round(2))
+chosen = second[np.arange(100_000), first.argmax(axis=1)]
+print("choose with one set, evaluate with the other:", abs(chosen.mean()).round(2))
 ```
 
 ```text
-learned:              ('C.CC....', 3)
-only cool when needed: ('C..C..C.', 7)
+episode 1: Q(A) = 0.000, Q(B) = 0.500
+episode 2: Q(A) = 0.225, Q(B) = 0.750
+episode 3: Q(A) = 0.450, Q(B) = 0.875
+learned policy:        C.CC....  cost 3
+cool only when needed: C..C..C.  cost 7
+best of all 256 plans: 3
+mean of the maximum: 1.54
+choose with one set, evaluate with the other: 0.0
 ```
 
-</Recipe>
+`C` means cooling. The learned policy cools three times in the cheap hours and never in the expensive ones. A comparison with all 256 possible plans shows that its cost is the lowest possible.
+
+## Common mistakes
+
+- **Adding the value of a next state after the end of an episode.** At the last step, the target is only the reward.
+- **No exploration, or too little.** The agent then repeats the first acceptable solution that it found.
+- **Judging the agent while it explores.** Test it with $\varepsilon = 0$.
+- **Missing information in the state.** Without the hour, the agent cannot learn to cool before the price rises.
+- **A learning rate that is too high in a random environment.** The values then follow the last few results and do not settle.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Q(s, a) = 2, r = 1, the best value in the next state is 5, γ = 0.8 and α = 0.1. What is the new value?</summary>
+
+The target is $1 + 0.8 \times 5 = 5$. The new value is $2 + 0.1 \times (5 - 2) = 2.3$.
+
+</details>
+
+<details class="check">
+<summary>2. The same step ends the episode. What is the new value?</summary>
+
+The target is only $r = 1$. The new value is $2 + 0.1 \times (1 - 2) = 1.9$.
+
+</details>
+
+<details class="check">
+<summary>3. The next state has the action values 4 and 1, and the agent takes the second action at random. With r = 0 and γ = 1, what are the targets of Q-learning and SARSA?</summary>
+
+Q-learning uses the maximum, 4. SARSA uses the action that was taken, 1.
+
+</details>
+
+<details class="check">
+<summary>4. How many entries does the table have for 24 hours, 17 temperatures and 2 actions?</summary>
+
+$24 \times 17 \times 2 = 816$. This is the size of the table in the room example.
+
+</details>
+
+## Further reading
+
+- **Watkins and Dayan**, "Q-learning", *Machine Learning*, 1992. The method comes from Watkins' thesis *Learning from Delayed Rewards*, 1989.
+- **van Hasselt**, "Double Q-learning", 2010.
+- **Sutton and Barto**, *Reinforcement Learning: An Introduction*, second edition, chapter on temporal-difference learning.
+
+Next lesson: [Deep Q-networks](/topics/deep-q-networks/), for problems that are too large for a table.

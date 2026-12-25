@@ -1,0 +1,31 @@
+---
+// Which entries of a 16 x 16 causal attention matrix are calculated in sparse patterns.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="attentionmasks" title="Masks for full and sparse causal attention" box="0 0 600 420" alt="A sixteen by sixteen attention matrix in which the calculated entries are filled">
+  <Fragment slot="controls">
+    <label>Pattern <select data-k="p"><option value="win">Sliding window</option><option value="full">Full causal</option><option value="dil">Dilated window</option><option value="glob">Window + 2 global tokens</option><option value="block">Window + 1 selected block</option></select></label>
+    <Slide k="w" label="Window w" min={1} max={8} value={4} />
+    <Slide k="r" label="Row (query)" min={1} max={16} value={13} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, C } from '../../lib/fig.js';
+  figure('attentionmasks', (el, $) => {
+    const n = 16, [v] = controls(el, () => draw());
+    const near = (i, j) => j <= i && i - j < v.w, pick = (i) => { const b = Math.floor(i / 4); return b ? (i * 5) % b : -1; };
+    const P = { full: (i, j) => (j <= i ? 1 : 0), win: (i, j) => (near(i, j) ? 1 : 0), dil: (i, j) => (j <= i && (i - j) % 3 === 0 && (i - j) / 3 < v.w ? 1 : 0), glob: (i, j) => (near(i, j) ? 1 : j < 2 && j <= i ? 2 : 0), block: (i, j) => (near(i, j) ? 1 : j < i && Math.floor(j / 4) === pick(i) ? 2 : 0) };
+    function draw() {
+      const f = P[v.p], c = 23, x0 = 62, y0 = 32, r = v.r - 1; let s = '', count = 0; const row = [];
+      legend(el, [['Calculated', C.main, 'box'], ...(v.p === 'glob' ? [['Global token', C.gold, 'box']] : v.p === 'block' ? [['Block selected by its content', C.gold, 'box']] : []), ['Skipped', C.pale, 'box'], ['Later token, hidden', C.line, 'box']]);
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const q = f(i, j); if (q) { count++; if (i === r) row.push(j + 1); } s += rect(x0 + j * c + 1, y0 + i * c + 1, c - 2, c - 2, q === 1 ? C.main : q === 2 ? C.gold : j <= i ? C.pale : C.line, `rx="3" ${!q && j > i ? 'opacity=".5"' : ''}`); }
+      [1, 4, 8, 12, 16].forEach((q) => { s += label(x0 + (q - 0.5) * c, 24, q, C.muted, 14) + text(x0 - 10, y0 + (q - 0.5) * c + 6, q, 'text-anchor="end"'); });
+      s += `<rect x="${x0 - 1}" y="${y0 + r * c - 1}" width="${n * c + 2}" height="${c + 2}" rx="5" fill="none" stroke="${C.ink}" stroke-width="3"/>`;
+      s += label(516, 110, 'calculated', C.ink, 16) + label(516, 144, count, C.main, 26, 'font-weight="600"') + label(516, 174, 'of 136', C.ink, 16) + label(516, 236, 'share', C.ink, 16) + label(516, 268, `${Math.round((100 * count) / 136)}%`, C.main, 24, 'font-weight="600"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Token ${v.r} attends to ${row.length === 1 ? 'token' : 'tokens'} ${row.join(', ')}. ` + { full: 'Every token sees all earlier tokens. The number of entries is n(n + 1)/2.', win: 'Every token sees itself and the tokens just before it. The window size sets the cost.', dil: 'Every third token is used, so the same number of entries reaches three times as far, with gaps.', glob: 'The first two tokens are visible to everyone, in addition to the window.', block: 'In addition to the window, each token reads one earlier block of four tokens. The choices here are invented. A real model selects blocks by their scores.' }[v.p];
+    }
+    draw();
+  });
+</script>

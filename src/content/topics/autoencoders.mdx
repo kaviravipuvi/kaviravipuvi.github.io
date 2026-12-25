@@ -1,126 +1,337 @@
 ---
 title: "Autoencoders and VAEs"
-ask: "How few numbers describe a face?"
-summary: "Squeeze it through a narrow door, and learn to unfold it on the other side."
-date: 2026-12-23
+summary: "Compress the data to a short code and rebuild them from it. The variational version can also create new data."
+notes: true
+date: 2026-12-24
 remember:
-  - "Encode into few numbers, decode, compare with the original."
-  - "The KL term makes the space smooth and without gaps."
-  - "Reparametrisation lets gradients pass through sampling."
-example: "Two knobs change a whole drawn face: its width and eyes, and its smile."
-source: "The variational autoencoder: Kingma and Welling (2013)."
+  - "An autoencoder learns an encoder $z = f(x)$ and a decoder $\\hat{x} = g(z)$ so that the copy $\\hat{x}$ is close to $x$."
+  - "A linear autoencoder with squared error finds the same space as PCA."
+  - "A VAE adds the KL term, which keeps the codes close to a standard normal distribution."
+  - "The reparametrisation $z = \\mu + \\sigma\\epsilon$ lets gradients pass through the random draw."
+example: "For handwritten digits with 64 pixels, a code of 16 numbers loses 15% of the variance."
 questions:
-  - q: "Why are VAE pictures often blurry?"
-    a: "When several pictures fit the same code, squared error is lowest for their average, and an average of sharp pictures is blurry."
+  - q: "Why are the pictures of a VAE often blurry?"
+    a: "Several pictures can fit the same code. The squared error is then smallest for their average, and an average of sharp pictures is blurry."
   - q: "What is the reparametrisation trick for?"
-    a: "You cannot differentiate through drawing a random number. Writing z = μ + σ·ε moves the chance into ε, so μ and σ get gradients."
+    a: "The gradient cannot pass through the drawing of a random number. If z is written as μ + σ·ε, the randomness is only in ε, and μ and σ get ordinary gradients."
+  - q: "What is the difference between an autoencoder and PCA?"
+    a: "PCA is linear and has an exact solution. An autoencoder can use nonlinear layers, so it can also describe data on curved surfaces, but it must be trained."
+  - q: "Why can a plain autoencoder not create good new data?"
+    a: "Its codes may lie anywhere, with gaps between them. A random code may fall into a gap, where the decoder was never trained."
+  - q: "What does the KL term do?"
+    a: "It measures how much the code distribution of an example differs from a standard normal distribution. As a penalty, it keeps the codes together and without large gaps."
 tough:
   - kind: Case
-    q: "You train an autoencoder on **healthy** machine sounds. A large copying error should mean a fault. In tests it finds loud faults, but it copies one serious fault, a slow **periodic knocking**, almost perfectly.\n\nHow can it copy what it has never seen? What do you try?"
+    q: "You train an autoencoder on the sounds of **healthy** machines. A large copy error should indicate a fault. In tests it finds loud faults, but it copies one serious fault, a slow **periodic knocking**, almost perfectly.\n\nHow can it copy something it has never seen? What do you try?"
     hints:
-      - "What did it learn: these sounds, or how to copy in general?"
-      - "How large is the bottleneck?"
-      - "Is the error averaged over the whole clip?"
-    a: "With a wide bottleneck it learned a general way to **copy**, not what healthy sounds are. A soft periodic pattern is simple, so it passes easily. And averaged over a clip of 10 seconds, short errors at each knock vanish.\n\n**Try:**\n1. **Narrow** the bottleneck, or use a VAE and add the KL part to the score: \"is this code usual?\"\n2. **Predict instead of copying:** hide the next half second and guess it from what came before. Knocking is then a surprise.\n3. Look at the **largest** error in short windows and in each frequency band, not at the average.\n4. Give it the right view: the spectrum of the envelope shows a knocking period directly. That is standard for bearings.\n\n**What a strong candidate adds:** collect every real fault, even 20, and keep them only for **testing**. Without them you are choosing settings blind. And compare with the simple rule \"energy in the band around the bearing frequency\". It is often hard to beat, and the technician understands it."
+      - "Did it learn these sounds, or how to copy sounds in general?"
+      - "How large is the code?"
+      - "Is the error averaged over the whole recording?"
+    a: "With a large code, the network learned a general way to **copy**, not what healthy sounds are. A soft periodic pattern is simple, so it passes easily. In addition, the error is averaged over a recording of 10 seconds, and the short errors at each knock disappear in this average.\n\n**What to try:**\n\n- Make the code **smaller**, or use a VAE and add the KL term to the score. It measures whether a code is usual.\n- **Predict instead of copying:** hide the next half second and predict it from the sound before. A knock is then hard to predict.\n- Use the **largest** error over short windows and over frequency bands instead of the average.\n- Choose a better input. The spectrum of the envelope shows the period of a knock directly. This is a standard method for bearings.\n\n**A further point:** collect every real fault, even if there are only 20, and use them only for **testing**. Without them, you choose the settings blindly. Also compare with a simple rule, such as the energy in the frequency band of the bearing. It is often hard to beat, and technicians understand it."
 ---
 
-<Story fig="deep/latent">
+## Definition
 
-<Step do={{"a": 0, "b": 0, "kl": "yes (VAE)"}}>
+<Definition>
 
-### Two numbers
+An **autoencoder** is a neural network that learns to copy its input through a narrow middle layer. The **encoder** turns the input into a short **code**. The **decoder** rebuilds the input from the code. A **variational autoencoder** (VAE) gives each input a small distribution of codes instead of a single code, so that new data can be created.
 
-An **encoder** turns the picture into two numbers, a point on the left. A **decoder** draws the picture from them. Both learn by comparing copy and original.
+</Definition>
 
-</Step>
+The training needs no labels, because the target is the input itself. The copy is not the goal. The goal is the code: if a few numbers are enough to rebuild a picture, they contain its most important properties.
 
-<Step do={{"a": 1.4, "b": 1.4, "kl": "yes (VAE)"}}>
+## The autoencoder
 
-### Turn a knob
-
-Move the point and the face changes **smoothly**. The network has found what varies between faces.
-
-</Step>
-
-<Step do={{"a": 0, "b": 0, "kl": "no (plain autoencoder)"}}>
-
-### Without order
-
-A plain autoencoder puts its faces anywhere, with holes between them. In a hole, the decoder has never been. It draws nonsense.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Walk through the space, with and without order.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A plain autoencoder is a good **compressor** but a bad **inventor**. The VAE forces the codes into one round, gap-free cloud. Then any random point gives something sensible. Latent diffusion models, which paint most AI pictures, work inside exactly such a space, because it is much smaller than the pixels.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-L = \underbrace{\lVert x - \hat x \rVert^2}_{\text{good copy}} + \beta\,\underbrace{KL\bigl(q(z \mid x)\,\|\,N(0, I)\bigr)}_{\text{orderly codes}}
+z = f(x), \qquad \hat{x} = g(z)
 $$
 
-- The encoder returns a mean and a spread. **Reparametrisation:** $z = \mu + \sigma\epsilon$, so gradients can pass through the chance.
-- $KL = \frac{1}{2}\sum(\mu^2 + \sigma^2 - \ln\sigma^2 - 1)$
-- A **linear** autoencoder finds the same space as PCA.
-- **Denoising** autoencoder: repair damaged inputs. **Masked** autoencoder: fill in hidden patches.
-- **VQ-VAE:** codes from a fixed list, so a picture becomes tokens.
-- **Uses:** compression, anomaly detection (large copying error), pretraining.
+$$
+L = \lVert x - \hat{x} \rVert^2
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $x$ | Input, for example a picture with 64 pixels |
+| $f$, $g$ | Encoder and decoder, two neural networks |
+| $z$ | The code, with $k$ numbers. Its space is called the **latent space** |
+| $\hat{x}$ | The copy |
+| $L$ | Copy error, added over all pixels |
 
-<Terms>
+</Key>
 
-<Note term="Latent space">The space of the short codes.</Note>
-<Note term="Bottleneck">The narrow layer in the middle.</Note>
-<Note term="Posterior collapse">The decoder ignores the code.</Note>
+The code must be smaller than the input, or limited in another way. Otherwise the network can simply pass everything on and learns nothing useful.
 
-</Terms>
+In the figure, encoder and decoder are linear, and the pictures are real handwritten digits. Change the number of values in the code.
 
-</Below>
+<DigitCode />
 
-<Recipe steps={["Encoder: from the picture to a mean and a spread", "Draw ε and compute the code z = μ + σ·ε", "Decoder: from the code back to a picture", "Loss = copying error + KL", "Backpropagate through both", "?Finished training? | No: next batch", "To create: draw z from a normal distribution and decode it"]}>
+If encoder and decoder are linear and the loss is the squared error, the best code spans the same space as the first $k$ components of [PCA](/topics/pca/) (Baldi and Hornik, 1989). Nonlinear layers can do better, because they can follow curved shapes in the data.
+
+## The variational autoencoder
+
+A plain autoencoder can put its codes anywhere. Between them there may be gaps, and the decoder gives meaningless results there. A VAE avoids this in two ways. The encoder returns a mean $\mu$ and a standard deviation $\sigma$ for each number of the code, and the code is drawn at random from this distribution. A second term in the loss pulls all these distributions towards the standard normal distribution.
+
+<Key>
+
+$$
+z = \mu + \sigma\,\epsilon, \qquad \epsilon \sim N(0, 1)
+$$
+
+$$
+L = \lVert x - \hat{x} \rVert^2 + \beta\,\text{KL}
+$$
+
+$$
+\text{KL} = \frac{1}{2}\sum_{j=1}^{k}\left(\mu_j^2 + \sigma_j^2 - \ln\sigma_j^2 - 1\right)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mu$, $\sigma$ | Outputs of the encoder for the input $x$ |
+| $\epsilon$ | A random number from the standard normal distribution |
+| KL | **Kullback-Leibler divergence**: how much $N(\mu, \sigma^2)$ differs from $N(0, 1)$ |
+| $\beta$ | Weight of the KL term |
+
+</Key>
+
+The KL term is 0 only for $\mu = 0$ and $\sigma = 1$, and otherwise positive. Move $\mu$ and $\sigma$ in the figure, and draw some codes.
+
+<KlBells />
+
+The two terms work against each other. The copy error wants precise and well separated codes. The KL term wants all codes to look alike. The result is a compromise in which similar inputs get overlapping codes, so the space has few gaps.
+
+To create something new, draw $z$ from $N(0, 1)$ and send it through the decoder. The encoder is not needed.
+
+### The reparametrisation trick
+
+Training needs the derivative of the loss with respect to $\mu$ and $\sigma$. We cannot differentiate the instruction "draw a random number from $N(\mu, \sigma^2)$". But we can draw $\epsilon$ first and calculate $z = \mu + \sigma\epsilon$. For a given $\epsilon$, this is an ordinary formula with $\frac{\partial z}{\partial \mu} = 1$ and $\frac{\partial z}{\partial \sigma} = \epsilon$. So [backpropagation](/topics/backpropagation/) works.
+
+## Assumptions
+
+- **The data can be compressed.** Pictures of random noise cannot, because no pixel says anything about the others.
+- **The copy error measures what matters.** Squared error treats all pixels alike. A small but important detail may be lost.
+- **The VAE assumes normally distributed codes**, independent of each other for a given input.
+- **New inputs are similar to the training data.** The decoder only knows the region of codes it was trained on.
+
+## Solved example: the loss of a VAE
+
+**Problem.** For the input $x = (1, 0, 1)$, the encoder returns $\mu = (1, -0.5)$ and $\sigma = (0.5, 1)$. The random numbers are $\epsilon = (0.4, -1)$. The decoder returns $\hat{x} = (0.8, 0.1, 0.7)$. Calculate the code and the loss for $\beta = 1$.
+
+<Solve>
+
+<Do title="Code">
+
+$$
+\begin{aligned}
+z_1 &= 1 + 0.5 \times 0.4 = 1.2 \\
+z_2 &= -0.5 + 1 \times (-1) = -1.5
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Copy error">
+
+$$
+0.2^2 + 0.1^2 + 0.3^2 = 0.14
+$$
+
+</Do>
+
+<Do title="KL term of the first number">
+
+$$
+\begin{aligned}
+\tfrac{1}{2}(1 + 0.25 - \ln 0.25 - 1) &= \tfrac{1}{2}(0.25 + 1.3863) \\
+&= 0.8181
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="KL term of the second number">
+
+$$
+\frac{1}{2}(0.25 + 1 - 0 - 1) = 0.125
+$$
+
+</Do>
+
+<Do title="Loss">
+
+$$
+L = 0.14 + 0.8181 + 0.125 = 1.0831
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains a linear autoencoder with gradient descent. `X` contains one picture in each row, with the mean picture subtracted.
+
+<Algo>
+
+<Line title="Encode">
+
+$$
+Z = XE
+$$
+
+```python
+Z = X @ E
+```
+
+</Line>
+
+<Line title="Decode and compare">
+
+$$
+R = ZD - X
+$$
+
+```python
+R = Z @ D - X
+```
+
+</Line>
+
+<Line title="Gradients by backpropagation">
+
+The common factor 2 is included in the learning rate.
+
+$$
+\nabla_E = \frac{1}{m}X^T R D^T, \qquad \nabla_D = \frac{1}{m}Z^T R
+$$
+
+```python
+grad_E, grad_D = X.T @ R @ D.T / len(X), Z.T @ R / len(X)
+```
+
+</Line>
+
+<Line title="For a VAE: draw the code">
+
+```python
+z = mu + sigma * eps
+```
+
+</Line>
+
+<Line title="For a VAE: the KL term">
+
+```python
+kl = 0.5 * np.sum(mu ** 2 + sigma ** 2 - np.log(sigma ** 2) - 1)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_digits
 
 rng = np.random.default_rng(0)
-t = rng.uniform(0, 1, (2000, 2))                        # two hidden causes
-mix = rng.normal(size=(2, 30))
-X = np.tanh(t @ mix) + rng.normal(0, 0.02, (2000, 30)); X -= X.mean(0)
 
-def autoencoder(k, steps=3000):                         # linear, trained by gradient descent
-    E, D = rng.normal(0, .1, (30, k)), rng.normal(0, .1, (k, 30))
-    for _ in range(steps):
-        Z = X @ E; R = Z @ D - X
-        E, D = E - 0.05 * X.T @ R @ D.T / 2000, D - 0.05 * Z.T @ R / 2000
-    return ((X @ E @ D - X) ** 2).sum() / (X**2).sum()
+# Part 1: the solved example of a variational autoencoder
+mu, sigma, eps = np.array([1.0, -0.5]), np.array([0.5, 1.0]), np.array([0.4, -1.0])
+z = mu + sigma * eps
+kl = 0.5 * np.sum(mu ** 2 + sigma ** 2 - np.log(sigma ** 2) - 1)
+copy_error = np.sum((np.array([1, 0, 1]) - np.array([0.8, 0.1, 0.7])) ** 2)
+print(f"code {z}, KL {kl:.4f}, copy error {copy_error:.2f}, loss {copy_error + kl:.4f}")
 
+# Check the KL formula with random draws: the average of ln q(z) - ln p(z)
+draws = mu + sigma * rng.normal(size=(1000000, 2))
+log_q = -0.5 * ((draws - mu) / sigma) ** 2 - np.log(sigma)
+log_p = -0.5 * draws ** 2
+print(f"KL from a million draws: {np.mean(np.sum(log_q - log_p, axis=1)):.3f}")
+
+# Part 2: a linear autoencoder on 1797 handwritten digits, compared with PCA
+X = load_digits().data / 16
+X = X - X.mean(axis=0)
 s = np.linalg.svd(X, compute_uv=False) ** 2
-for k in (1, 2, 3):
-    print(f"{k} numbers: lost {autoencoder(k):.2%} | PCA loses {1 - s[:k].sum() / s.sum():.2%}")
+
+def train(k, steps=3000, rate=0.2):
+    E, D = rng.normal(0, 0.1, (64, k)), rng.normal(0, 0.1, (k, 64))
+    for _ in range(steps):
+        Z = X @ E
+        R = Z @ D - X
+        grad_E, grad_D = X.T @ R @ D.T / len(X), Z.T @ R / len(X)
+        E, D = E - rate * grad_E, D - rate * grad_D
+    return np.sum((X @ E @ D - X) ** 2) / np.sum(X ** 2)
+
+for k in (2, 8, 16):
+    print(f"{k} numbers per picture: autoencoder loses {train(k):.1%}, PCA loses {1 - s[:k].sum() / s.sum():.1%}")
 ```
 
 ```text
-1 numbers: lost 24.60% | PCA loses 24.59%
-2 numbers: lost 2.45% | PCA loses 2.45%
-3 numbers: lost 1.81% | PCA loses 1.18%
+code [ 1.2 -1.5], KL 0.9431, copy error 0.14, loss 1.0831
+KL from a million draws: 0.944
+2 numbers per picture: autoencoder loses 71.5%, PCA loses 71.5%
+8 numbers per picture: autoencoder loses 32.6%, PCA loses 32.6%
+16 numbers per picture: autoencoder loses 15.1%, PCA loses 15.1%
 ```
 
-</Recipe>
+The random draws confirm the formula of the KL term. In the second part, gradient descent finds an autoencoder that loses as much as PCA with the same number of components. This agrees with the theory.
+
+## Other kinds of autoencoders
+
+- A **denoising** autoencoder gets a damaged input and must rebuild the clean one.
+- A **masked** autoencoder hides parts of the input and fills them in. This is used to pretrain large networks for pictures.
+- A **VQ-VAE** uses codes from a fixed list, so a picture becomes a sequence of symbols.
+- **Latent [diffusion models](/topics/diffusion-models/)** first compress pictures with an autoencoder and then work on the codes, which are much smaller than the pictures.
+
+Autoencoders are also used to find unusual data. If the network was trained only on normal examples, a large copy error can indicate an anomaly. See also [anomaly detection](/topics/anomaly-detection/).
+
+## Common mistakes
+
+- **Making the code too large.** The network then copies everything, including anomalies, and the code is not useful.
+- **Judging a VAE only by the copy error.** Also draw random codes and look at the results.
+- **Predicting $\sigma$ directly.** It must be positive. Let the encoder predict $\ln\sigma^2$ instead.
+- **Adding one term and averaging the other.** If the copy error is averaged over the pixels but the KL term is summed over the code, their balance changes without notice.
+- **Ignoring posterior collapse.** If the KL term becomes almost 0, the codes contain no information, and the decoder ignores them. Reduce $\beta$, or increase it slowly during training.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The encoder returns μ = 0 and σ = 1 for every input. What is the KL term, and what is wrong?</summary>
+
+The KL term is $\frac{1}{2}(0 + 1 - 0 - 1) = 0$. All inputs have the same code distribution, so the code contains no information. This is posterior collapse.
+
+</details>
+
+<details class="check">
+<summary>2. Calculate the KL term for μ = 2 and σ = 1.</summary>
+
+$\frac{1}{2}(4 + 1 - 0 - 1) = 2$.
+
+</details>
+
+<details class="check">
+<summary>3. An autoencoder compresses pictures of 28 × 28 pixels to 32 numbers. What is the ratio?</summary>
+
+$784 / 32 = 24.5$. The code has 24.5 times fewer numbers.
+
+</details>
+
+<details class="check">
+<summary>4. For μ = 0.5, σ = 2 and ε = −0.25, find z and the derivatives of z with respect to μ and σ.</summary>
+
+$z = 0.5 + 2 \times (-0.25) = 0$. The derivatives are $\frac{\partial z}{\partial \mu} = 1$ and $\frac{\partial z}{\partial \sigma} = \epsilon = -0.25$.
+
+</details>
+
+## Further reading
+
+- **Kingma and Welling**, "Auto-Encoding Variational Bayes", 2014 (preprint 2013). The paper that introduced the VAE.
+- **Baldi and Hornik**, "Neural Networks and Principal Component Analysis: Learning from Examples Without Local Minima", 1989.
+- **Goodfellow, Bengio and Courville**, *Deep Learning*, chapter 14. Free online.
+
+Next lesson: [Generative adversarial networks](/topics/generative-adversarial-networks/).

@@ -1,0 +1,28 @@
+---
+// Heat spreads along a rod with cold ends. Arrows show the curvature, which sets the rate of change.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="heatrod" title="Heat spreads along a rod" box="0 0 600 440" alt="Temperature along a rod with arrows that show how fast each point warms or cools">
+  <Fragment slot="controls">
+    <Slide k="t" label="Time" min={0} max={2000} step={5} value={40} unit=" s" />
+    <button class="btn" type="button" data-go>Play</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, arrow, rect, text, span, whileVisible, C } from '../../lib/fig.js';
+  figure('heatrod', (el, $) => {
+    const c = chart({ h: 360, x: [0, 100], y: [0, 110], xl: 'Position x (cm)', yl: 'Temperature u (°C)', xt: [0, 20, 40, 60, 80, 100], yt: [0, 25, 50, 75, 100] }), B = Array.from({ length: 160 }, (_, i) => { const n = i + 1; return (200 / (n * Math.PI)) * (Math.cos((n * Math.PI) / 3) - Math.cos((2 * n * Math.PI) / 3)); }); let go = false;
+    legend(el, [['Temperature now', C.main, 'line'], ['At the start', C.grey, 'dash'], ['Warming', C.red, 'line'], ['Cooling', C.purple, 'line']]);
+    const [v, set] = controls(el, () => { go = false; draw(); }), S = [[0, 0], [100 / 3, 0], [100 / 3, 100], [200 / 3, 100], [200 / 3, 0], [100, 0]].map(([x, y]) => [c.X(x), c.Y(y)]);
+    function draw() {
+      const t = v.t, sum = (x, g) => B.reduce((s, b, i) => { const k = ((i + 1) * Math.PI) / 100; return s + b * Math.exp(-k * k * t) * Math.sin(k * x) * g(k); }, 0), u = t ? (x) => sum(x, () => 1) : (x) => (x > 33.33 && x < 66.67 ? 100 : 0), r = (x) => sum(x, (k) => -k * k), X = span(0, 100, 100), U = X.map(u);
+      let s = c.base + trace(S, C.grey, 2, 'stroke-dasharray="6 5"') + (t ? trace(U.map((y, i) => [c.X(i), c.Y(y)]), C.main, 3.5) : trace(S, C.main, 3.5));
+      if (t >= 20) { const R = span(5, 95, 18).map((x) => [x, r(x)]), M = Math.max(...R.map((q) => Math.abs(q[1]))); for (const [x, q] of R) { const L = (42 * q) / M; if (Math.abs(L) > 5) s += arrow(c.X(x), c.Y(u(x)), c.X(x), c.Y(u(x)) - L, q > 0 ? C.red : C.purple, 2); } }
+      s += text(4, 386, 'The rod, seen from above', 'class="axis"') + U.slice(0, 100).map((_, i) => rect(c.X(i), 398, c.X(1) - c.X(0) + 0.6, 30, C.red, `fill-opacity="${Math.max(0.03, Math.min(1, (U[i] + U[i + 1]) / 200)).toFixed(3)}"`)).join('');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = t === 0 ? 'At the start, the middle third has 100 °C and the rest has 0 °C. The ends are kept at 0 °C.' : `The centre has ${u(50).toFixed(1)} °C, and it is ${r(50) < 0 ? 'cooling' : 'warming'} at ${(Math.abs(r(50)) * 60).toFixed(2)} °C per minute. Points where the curve bends down cool, and points where it bends up warm.`;
+    }
+    $('[data-go]').addEventListener('click', () => { set('t', 0); go = true; }); let q = 0; whileVisible(el, (dt) => { if (!go) { q = 0; return; } q = Math.min(12, q + dt); const t = Math.round((2000 * (q / 12) ** 2) / 5) * 5; set('t', t); if (q >= 12) go = false; draw(); }); draw();
+  });
+</script>

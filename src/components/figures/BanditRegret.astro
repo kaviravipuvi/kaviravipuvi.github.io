@@ -1,0 +1,33 @@
+---
+// Average regret of four bandit rules over 2,000 visitors, simulated in the browser.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="banditregret" title="What each rule loses while it learns" box="0 0 600 390" alt="Average regret over 2,000 visitors for greedy, epsilon-greedy, UCB1 and Thompson sampling">
+  <Fragment slot="controls">
+    <Slide k="e" label="ε" min={0} max={0.5} step={0.01} value={0.1} dp={2} />
+    <button class="btn plain" type="button" data-new>Simulate again</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('banditregret', (el, $) => {
+    const p = [0.3, 0.45, 0.6, 0.5], T = 2000, RUNS = 40, best = 0.6, names = ['Greedy', 'ε-greedy', 'UCB1', 'Thompson sampling'], col = [C.grey, C.gold, C.blue, C.main];
+    legend(el, names.map((n, i) => [n, col[i], 'line']));
+    const gam = (a, r) => { const d = a - 1 / 3, c = 1 / Math.sqrt(9 * d); for (;;) { const x = gauss(r), v = (1 + c * x) ** 3; if (v > 0 && Math.log(1 - r()) < 0.5 * x * x + d - d * v + d * Math.log(v)) return d * v; } }, beta = (a, b, r) => { const x = gam(a, r); return x / (x + gam(b, r)); };
+    const max = (f) => { let q = -1, k = 0; for (let i = 0; i < 4; i++) { const z = f(i); if (z > q) { q = z; k = i; } } return k; };
+    let seed = 1, L = [];
+    const sim = (rule, eps) => { const sum = new Float64Array(T / 20 + 1), end = []; for (let m = 0; m < RUNS; m++) { const r = rng(seed * 1000 + m * 7 + rule * 131), w = [0, 0, 0, 0], n = [0, 0, 0, 0]; let g = 0; for (let t = 1; t <= T; t++) { let a; if (rule === 3) a = max((i) => beta(w[i] + 1, n[i] - w[i] + 1, r)); else if (t <= 4) a = t - 1; else if (rule === 2) { const l = 2 * Math.log(t); a = max((i) => w[i] / n[i] + Math.sqrt(l / n[i])); } else a = rule === 1 && r() < eps ? Math.floor(4 * r()) : max((i) => w[i] / n[i]); n[a]++; if (r() < p[a]) w[a]++; g += best - p[a]; if (t % 20 === 0) sum[t / 20] += g / RUNS; } end.push(g); } return { y: [...sum], worst: Math.max(...end) }; };
+    const all = () => { L = [0, 1, 2, 3].map((k) => sim(k, v.e)); draw(); };
+    const [v] = controls(el, () => { L[1] = sim(1, v.e); draw(); });
+    function draw() {
+      const top = Math.max(120, ...L.map((q) => q.y.at(-1))) * 1.05, st = top > 250 ? 100 : 50, yt = []; for (let q = 0; q <= top; q += st) yt.push(q);
+      const c = chart({ h: 390, x: [0, T], y: [0, top], xl: 'Visitors', yl: 'Average regret (clicks lost)', xt: [0, 500, 1000, 1500, 2000], yt });
+      $('[data-main]').innerHTML = c.base + L.map((q, i) => trace(q.y.map((z, k) => [c.X(k * 20), c.Y(z)]), col[i], 3.5)).join('');
+      $('[data-says]').textContent = `Average of ${RUNS} runs after 2,000 visitors, with the worst run in brackets: ` + names.map((n, i) => `${n} ${L[i].y.at(-1).toFixed(0)} (${L[i].worst.toFixed(0)})`).join(', ') + '.' + (v.e === 0 ? ' With ε = 0 the second rule is also greedy.' : '');
+    }
+    $('[data-new]').addEventListener('click', () => { seed++; all(); });
+    all();
+  });
+</script>

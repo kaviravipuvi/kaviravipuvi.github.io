@@ -1,131 +1,334 @@
 ---
 title: "Neural operators"
-ask: "Can one network solve a whole family of equations?"
-summary: "Do not learn one answer. Learn the rule that turns any question into its answer."
-date: 2026-12-23
+summary: "Learn the map from an input function to a solution function, for a whole family of differential equations."
+notes: true
+date: 2026-12-24
 remember:
-  - "Learn the map from input field to solution field."
-  - "The Fourier layer mixes globally by scaling a few waves."
-  - "Trained on one grid, usable on another."
-example: "Eleven waves describe this field exactly, on a grid with 32 points as well as with 128."
-source: "DeepONet: Lu and others (2019). Fourier neural operator: Li and others (2020)."
+  - "A neural operator maps a function to a function, for example a starting temperature to a later temperature."
+  - "The Fourier layer: transform, multiply the low waves by learned factors, transform back."
+  - "The learned factors belong to waves, not to grid points, so the grid can change."
+  - "Outside the training range, the result is not reliable."
+example: "Trained on 200 solved cases with 32 points, a Fourier layer predicts a new case on 256 points with an error of 0.02%."
 questions:
-  - q: "How does a neural operator differ from a PINN?"
-    a: "A PINN solves one case from the equation. An operator learns from many solved cases and then answers new ones instantly."
-  - q: "Why keep only the low modes?"
-    a: "Smooth solutions have little energy in high waves, it saves parameters, and it makes the layer independent of the grid. The local path and the bend bring fine details back."
+  - q: "How does a neural operator differ from a physics-informed network?"
+    a: "A physics-informed network solves one case, using the equation. A neural operator learns from many solved cases and then answers new cases in a single pass."
+  - q: "Why does the Fourier layer keep only the low waves?"
+    a: "Smooth solutions have little energy in the high waves. Keeping the low ones saves weights and makes the layer independent of the grid. The local path and the activation function can bring back fine details."
+  - q: "What is the training data of a neural operator?"
+    a: "Pairs of input functions and solutions, usually calculated with an ordinary numerical solver. This is often the most expensive part."
+  - q: "What is DeepONet?"
+    a: "A neural operator with two networks. The branch network reads the input function, and the trunk network reads the position. The output is the scalar product of their results."
 tough:
   - kind: Why
-    q: "Your operator predicts the flow **one second ahead** with an error of 1%. You feed its output back in to get 100 seconds. After 40 steps the picture is **garbage**, although 1% × 40 = 40% at worst.\n\nWhy does it break down so completely? Name three countermeasures."
+    q: "Your operator predicts a flow **one second ahead** with an error of 1%. You feed its output back in to get 100 seconds. After 40 steps the result is **useless**, although you expected at most 1% × 40 = 40%.\n\nWhy does it fail so completely? Name three countermeasures."
     hints:
-      - "Are errors simply added?"
-      - "What does step 2 get as input? Has the network ever seen such input?"
+      - "Are the errors simply added?"
+      - "What does step 2 get as input? Has the network seen such inputs in training?"
       - "Which waves does the network neglect?"
-    a: "Errors are not added but **multiplied**: if a small error grows by 10% per step, after 40 steps it is $1.1^{40} = 45$ times larger. And the input of step 2 is slightly unphysical, something the training never contained. So the error of step 2 is larger than 1%, and so on. Small high-frequency errors that the model ignores pile up, since nothing removes them.\n\n**Countermeasures:**\n1. **Train on rollouts:** let it run 4 to 10 steps in training and compare all of them.\n2. **Add noise to the inputs** in training, so it learns to pull back towards physical states.\n3. **Take larger steps:** predict 10 seconds at once, so 10 steps instead of 100.\n\nAlso: enforce conservation of mass or energy, or correct with a solver now and then.\n\n**What a strong candidate adds:** for chaotic flows no method can keep the exact picture. Ask instead for the right **statistics**: spectrum, average drag, frequency of eddies. A model may be useless as a forecast and excellent for that."
+    a: "Old errors are not only added. Each step can also **multiply** them. If an error grows by 10% per step, it is $1.1^{40} = 45$ times larger after 40 steps. In addition, the input of step 2 is slightly unphysical, and the training contained no such inputs. So the error of step 2 is larger than 1%, and so on. Small errors in the high waves, which the model neglects, also accumulate, because nothing removes them.\n\n**Countermeasures:**\n\n- **Train on rollouts:** let the model run for 4 to 10 steps in training and compare all of them with the truth.\n- **Add noise to the inputs** in training, so that the model learns to return to physical states.\n- **Take larger steps:** predict 10 seconds at once, so that 10 steps are enough instead of 100.\n\nIt can also help to enforce the conservation of mass or energy, or to correct the state with a solver from time to time.\n\n**A further point:** for chaotic flows, no method can predict the exact state for a long time. Ask instead for correct **statistics**, such as the spectrum, the average drag and the frequency of eddies. A model can be useless as a long forecast and still be very good for these."
 ---
 
-<Story fig="deep/modes">
+## Definition
 
-<Step do={{"m": 3, "n": 32}}>
+<Definition>
 
-### A field is a sum of waves
+An **operator** is a rule that turns a function into another function. A **neural operator** is a neural network that learns such a rule from examples. Typically, it learns to turn the input of a differential equation, such as the starting state, into the solution.
 
-The grey curve could be a temperature or a wind speed. Three waves give the rough shape.
+</Definition>
 
-</Step>
+An ordinary network maps a fixed number of values to a fixed number of values. If we train it on a grid with 32 points, it cannot be used on 256 points. A neural operator is built so that its weights do not depend on the grid.
 
-<Step do={{"m": 11, "n": 32}}>
+The purpose is speed. An engineer may need the solution of the same equation for thousands of starting states or materials. A numerical solver starts again each time. A trained operator needs a single pass through a network.
 
-### Eleven waves
+| | One solved case | Many cases |
+|---|---|---|
+| Numerical solver | Exact and reliable | Full cost each time |
+| [Physics-informed network](/topics/physics-informed-networks/) | Needs one training | Needs a new training each time |
+| Neural operator | Not worthwhile | Expensive training once, then very fast |
 
-Now it fits exactly. The gold bars are the **strengths** of the waves. The network works on these, not on the points.
+## The idea: work on waves instead of points
 
-</Step>
-
-<Step do={{"m": 11, "n": 128}}>
-
-### A finer grid
-
-Four times as many points, and the same bars. So a network that learned on a coarse grid **can be used on a fine one**.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-How many waves do you need before the eye is happy?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-An ordinary network maps numbers to numbers: change the grid and it is useless. An operator maps a **function to a function**. Train it once on many solved cases, and each new case takes milliseconds. Weather models of this kind make a 10-day forecast in about a minute.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**One Fourier layer:**
+Every periodic function is a sum of waves (see [Fourier series](/topics/fourier-series/)). Many linear equations have a simple effect on each wave. Take a ring with the temperature $u(x)$, on which heat spreads for a time $t$. The wave with $k$ periods keeps its shape and is multiplied by
 
 $$
-v_{l+1}(x) = \sigma\Bigl( W v_l(x) + \mathcal{F}^{-1}\bigl( R_l \cdot \mathcal{F}(v_l) \bigr)(x) \Bigr)
+R_k = e^{-(2\pi k)^2\,\alpha t}
 $$
 
-1. FFT. 2. Keep the lowest $k$ waves and multiply each by a learned matrix $R$. 3. Back again. 4. Add a local path $W$, and bend.
+where $\alpha$ is the thermal diffusivity. We take $\alpha = 1$ in suitable units. High waves disappear quickly, so the temperature becomes smooth. In the figure, the bars show the strength of the waves before and after.
 
-- **Global in one layer:** every point influences every other. Cost $n\log n$.
-- **DeepONet:** one network reads the input function (branch), one reads the place (trunk): $\;G(u)(y) = \sum_k b_k(u)\,t_k(y)$.
-- **Needs regular grids.** For odd shapes: Geo-FNO, graph networks, Transolver.
-- **Weak points:** sharp fronts, shapes and conditions beyond the training range, errors that add up over many time steps.
+<FourierLayer />
 
-</Tools>
+Change the number of points. The factors do not change, because they belong to the waves. If an operator learns these factors on a coarse grid, it can use them on a fine grid.
 
-<Terms>
+## The Fourier neural operator
 
-<Note term="Operator">A rule from functions to functions.</Note>
-<Note term="Mode">One wave with its own frequency.</Note>
-<Note term="Discretisation invariant">Works on any grid.</Note>
+The **Fourier neural operator** (FNO) of Li and others (2021) stacks several layers of this kind. The factors are learned, and a local path and a nonlinear function are added, so that the layer can also describe nonlinear equations.
 
-</Terms>
+<Key>
 
-</Below>
+$$
+v_{l+1}(x) = \sigma\left(W v_l(x) + \mathcal{F}^{-1}\left(R_l \cdot \mathcal{F}(v_l)\right)(x)\right)
+$$
 
-<Recipe steps={["Solve a few hundred to a few thousand cases with a trusted solver", "Read the input field on a grid", "Fourier transform, multiply the low waves by learned matrices, transform back", "Add the local path and the bend. Repeat for 4 layers.", "Compare with the solver's answer and train", "?New case outside the training range? | Yes: do not trust it, ask the solver", "New case: one pass, milliseconds"]}>
+| Symbol | Meaning |
+|---|---|
+| $v_l(x)$ | A vector with several channels at each position $x$, in layer $l$ |
+| $\mathcal{F}$, $\mathcal{F}^{-1}$ | [Fourier transform](/topics/discrete-fourier-transform/) and its inverse |
+| $R_l$ | Learned factors for the lowest waves. All higher waves are set to 0. With several channels, $R_l$ is a matrix for each wave |
+| $W$ | Learned local path, the same at every position |
+| $\sigma$ | [Activation function](/topics/activation-functions/) |
+
+</Key>
+
+- **Global in one layer:** each wave covers the whole region, so every point influences every other point at once.
+- **Fast:** with the fast Fourier transform, a layer needs about $n \log n$ operations for $n$ points.
+- **Size in the paper:** four layers, with 16 waves for problems in one dimension and 12 waves in each direction in two dimensions.
+
+### DeepONet
+
+**DeepONet** (Lu and others, 2021) uses two networks. The **branch** network reads the input function $u$ at fixed sensors. The **trunk** network reads the position $y$ at which we want the answer:
+
+$$
+G(u)(y) \approx \sum_{k=1}^{p} b_k(u)\,t_k(y)
+$$
+
+So the output can be calculated at any position. The FNO needs a regular grid, but DeepONet does not.
+
+## Many time steps: the rollout
+
+For a prediction over a long time, the output is used as the next input. This is called a **rollout**. Then errors can grow. A simple model is
+
+$$
+e_{n+1} = g\,e_n + \delta
+$$
+
+where $e_n$ is the error after $n$ steps, $\delta$ is the new error in each step, and $g$ is the factor by which an old error grows.
+
+<RolloutGrowth />
+
+For $g < 1$, the equation dampens old errors, as in heat flow. For $g > 1$, as in turbulent flow, even a small error becomes large. A test of a single step does not show this.
+
+## Assumptions
+
+- **Training and use have similar inputs.** The operator learns from examples. It does not know the equation.
+- **The training solutions are correct.** An operator repeats the errors of the solver.
+- **The solution is smooth enough** for a few waves. Sharp fronts need many.
+- **The FNO needs a regular grid.** For irregular shapes, use other methods, such as [MeshGraphNets](/topics/mesh-graph-nets/) or [Transolver](/topics/transolver/).
+
+## Solved example: one Fourier layer by hand
+
+**Problem.** A ring has 4 points at $x = 0, \frac{1}{4}, \frac{1}{2}, \frac{3}{4}$ with the values $u = (3, 1, -1, 1)$. The layer multiplies wave 0 by 1 and wave 1 by 0.5, and removes the rest. Find the output on these points, and at $x = \frac{1}{8}$.
+
+<Solve>
+
+<Do title="Write the input as waves">
+
+The mean is $\frac{3 + 1 - 1 + 1}{4} = 1$. The rest is $(2, 0, -2, 0)$, which is one cosine wave with strength 2:
+
+$$
+u(x) = 1 + 2\cos(2\pi x)
+$$
+
+</Do>
+
+<Do title="Multiply each wave by its factor">
+
+$$
+v(x) = 1 \times 1 + 0.5 \times 2\cos(2\pi x) = 1 + \cos(2\pi x)
+$$
+
+</Do>
+
+<Do title="Go back to the points">
+
+$$
+v = (2, 1, 0, 1)
+$$
+
+</Do>
+
+<Do title="Evaluate between the points">
+
+$$
+v\left(\tfrac{1}{8}\right) = 1 + \cos\left(\tfrac{\pi}{4}\right) = 1.707
+$$
+
+The same two factors give the answer on any grid. The program confirms this for 8 points.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program learns the spreading of heat from 200 solved cases on 32 points. This equation is linear, so one Fourier layer without $W$ and $\sigma$ is enough, and the best factors can be calculated directly with [least squares](/topics/linear-regression/).
+
+<Algo>
+
+<Line title="Create training pairs with a solver">
+
+```python
+U = np.array([field(32, rng.normal(size=(6, 2)) * size) for _ in range(200)])
+Y = solver(U) + rng.normal(0, 0.01, U.shape)   # the training answers contain small errors
+```
+
+</Line>
+
+<Line title="Transform inputs and answers">
+
+```python
+A, B = np.fft.rfft(U)[:, :7], np.fft.rfft(Y)[:, :7]
+```
+
+</Line>
+
+<Line title="One least-squares factor for each wave">
+
+$$
+R_k = \frac{\sum_i \text{Re}\left(A_{ik}^*\,B_{ik}\right)}{\sum_i |A_{ik}|^2}
+$$
+
+The star means the complex conjugate.
+
+```python
+R = np.sum(np.conj(A) * B, axis=0).real / (np.sum(np.abs(A) ** 2, axis=0) + 1e-9)
+```
+
+</Line>
+
+<Line title="Apply the layer on any grid">
+
+```python
+waves = np.fft.rfft(u)
+out = np.zeros_like(waves)
+out[:len(R)] = R * waves[:len(R)]
+return np.fft.irfft(out, len(u))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+# Part 1: the solved example, one Fourier layer on 4 points and on 8 points
+R = np.array([1.0, 0.5])                       # factors for the waves 0 and 1
+
+def fourier_layer(u, R):
+    waves = np.fft.rfft(u)
+    out = np.zeros_like(waves)
+    out[:len(R)] = R * waves[:len(R)]
+    return np.fft.irfft(out, len(u))
+
+for n in (4, 8):
+    x = np.arange(n) / n
+    print(f"{n} points:", fourier_layer(1 + 2 * np.cos(2 * np.pi * x), R).round(3) + 0.0)
+
+# Part 2: learn how heat spreads on a ring, from 200 solved cases on 32 points
 rng = np.random.default_rng(0)
-def field(n, coef):                                   # random smooth starting temperature on a ring
+
+def field(n, coef):                            # a random smooth temperature with 6 waves
     x = np.arange(n) / n
     return sum(a * np.cos(2 * np.pi * k * x) + b * np.sin(2 * np.pi * k * x) for k, (a, b) in enumerate(coef, 1))
 
-def heat(u, t=0.01):                                  # the trusted solver
-    k = np.fft.rfftfreq(u.shape[-1], 1 / u.shape[-1])
+def solver(u, t=0.01):                         # exact solution of the heat equation
+    k = np.arange(u.shape[-1] // 2 + 1)
     return np.fft.irfft(np.fft.rfft(u) * np.exp(-(2 * np.pi * k) ** 2 * t), u.shape[-1])
 
-cases = rng.normal(size=(200, 6, 2)) / np.arange(1, 7)[:, None]
-U = np.array([field(32, c) for c in cases]); Y = heat(U)
+def error(a, b):
+    return np.linalg.norm(a - b) / np.linalg.norm(b)
 
-A, B = np.fft.rfft(U)[:, :8], np.fft.rfft(Y)[:, :8]   # learn one number per wave: least squares
-R = (np.conj(A) * B).sum(0) / ((abs(A) ** 2).sum(0) + 1e-9)
+size = 1 / np.arange(1, 7)[:, None]
+U = np.array([field(32, rng.normal(size=(6, 2)) * size) for _ in range(200)])
+Y = solver(U) + rng.normal(0, 0.01, U.shape)   # the training answers contain small errors
 
-for n in (32, 256):                                   # never trained on 256 points
-    u = field(n, rng.normal(size=(6, 2)) / np.arange(1, 7)[:, None])
-    v = np.fft.rfft(u); v[:8] *= R; v[8:] = 0
-    print(f"grid {n:>3}: relative error {np.linalg.norm(np.fft.irfft(v, n) - heat(u)) / np.linalg.norm(heat(u)):.1e}")
+A, B = np.fft.rfft(U)[:, :7], np.fft.rfft(Y)[:, :7]
+R = np.sum(np.conj(A) * B, axis=0).real / (np.sum(np.abs(A) ** 2, axis=0) + 1e-9)
+print("learned factors, waves 1 to 4:", R[1:5].round(3))
+print("exact factors:                ", np.exp(-(2 * np.pi * np.arange(1, 5)) ** 2 * 0.01).round(3))
+
+for n in (32, 256):
+    u = field(n, rng.normal(size=(6, 2)) * size)
+    print(f"new case on {n} points: relative error {error(fourier_layer(u, R), solver(u)):.2%}")
+
+# Outside the training range: a field with only the wave 9, and a much shorter time
+x = np.arange(256) / 256
+print(f"wave 9, never seen: relative error {error(fourier_layer(np.cos(18 * np.pi * x), R), solver(np.cos(18 * np.pi * x))):.0%}")
+u = field(256, rng.normal(size=(6, 2)) * size)
+print(f"time 0.002 instead of 0.01: relative error {error(fourier_layer(u, R), solver(u, 0.002)):.0%}")
+
+# Part 3: errors in a rollout. Each step adds 1% and multiplies the old error by 1.1
+e = 0
+for step in range(40):
+    e = 1.1 * e + 0.01
+print(f"error after 40 steps: {e:.2f}")
 ```
 
 ```text
-grid  32: relative error 1.1e-14
-grid 256: relative error 1.1e-14
+4 points: [2. 1. 0. 1.]
+8 points: [2.    1.707 1.    0.293 0.    0.293 1.    1.707]
+learned factors, waves 1 to 4: [0.674 0.206 0.029 0.002]
+exact factors:                 [0.674 0.206 0.029 0.002]
+new case on 32 points: relative error 0.05%
+new case on 256 points: relative error 0.02%
+wave 9, never seen: relative error 100%
+time 0.002 instead of 0.01: relative error 32%
+error after 40 steps: 4.43
 ```
 
-</Recipe>
+The learned factors agree with the exact ones. The operator was trained only on 32 points, but it works equally well on 256 points.
+
+The last tests show the limits. For wave 9, which never appeared in training, the answer is 0, so the error is 100%. For a different time, the error is 32%, because the time was not an input of the operator.
+
+## Speed in practice
+
+For flows on a grid of 256 × 256 points, Li and others report about 0.005 seconds for the FNO and 2.2 seconds for the solver that produced the training data. Such numbers do not include the time for creating the training data and for training. Global weather forecasting is another use of learned models. GraphCast, which is based on graph networks, calculates a forecast for 10 days in less than a minute.
+
+## Common mistakes
+
+- **Testing only on the training distribution.** Also test other shapes, materials and strengths, as they occur in use.
+- **Testing only one step.** Measure the error of the complete rollout.
+- **Forgetting the cost of the data.** If you need only a few hundred solutions, the solver alone may be cheaper.
+- **Expecting new details on a finer grid.** The operator can be evaluated on a finer grid, but it cannot know fine structures that were missing in the training.
+- **Using the FNO on a region that is not periodic without care.** The Fourier transform assumes a periodic function. Extending the region with zeros helps, and so does the local path $W$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Heat spreads for t = 0.01 on the ring with α = 1. By which factor is the wave k = 2 multiplied?</summary>
+
+$R_2 = e^{-(4\pi)^2 \times 0.01} = e^{-1.579} = 0.206$. The program learns the same value.
+
+</details>
+
+<details class="check">
+<summary>2. The solver needs 10 minutes for one case, and training needs 500 cases. The training itself takes 5 hours. From how many cases on is the operator faster?</summary>
+
+The preparation takes $500 \times 10$ minutes plus 300 minutes, which is 5,300 minutes. This is as much as 530 cases with the solver. The operator is only worthwhile for more than about 530 cases.
+
+</details>
+
+<details class="check">
+<summary>3. An error grows by the factor g = 0.9 per step, and each step adds 1%. What is the largest error in a long rollout?</summary>
+
+In the limit, $e = 0.9e + 1\%$, so $e = 10\%$. The error stays limited, because old errors are dampened.
+
+</details>
+
+<details class="check">
+<summary>4. A Fourier layer in one dimension keeps 16 waves and has 64 channels. How many complex numbers does R have?</summary>
+
+One $64 \times 64$ matrix for each wave: $16 \times 64 \times 64 = 65{,}536$. This does not depend on the number of grid points.
+
+</details>
+
+## Further reading
+
+- **Li and others**, "Fourier Neural Operator for Parametric Partial Differential Equations", 2021.
+- **Lu, Jin, Pang, Zhang and Karniadakis**, "Learning Nonlinear Operators via DeepONet Based on the Universal Approximation Theorem of Operators", *Nature Machine Intelligence*, 2021.
+- **Lam and others**, "Learning Skillful Medium-Range Global Weather Forecasting", *Science*, 2023. The GraphCast paper.
+
+Next lesson: [MeshGraphNets](/topics/mesh-graph-nets/).

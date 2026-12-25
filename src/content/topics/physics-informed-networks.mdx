@@ -1,132 +1,308 @@
 ---
 title: "Physics-informed neural networks"
-ask: "Can three measurements be enough?"
-summary: "Yes, if you also know the law. Then the law is worth more than data."
-date: 2026-12-23
+summary: "Put a differential equation into the loss, so that a network fits the measurements and obeys the physical law."
+notes: true
+date: 2026-12-24
 remember:
-  - "The loss contains the differential equation itself."
-  - "No mesh and few data, but slow and hard to balance."
-  - "Best for inverse problems and scattered measurements."
-example: "Three temperature readings in the first 2.2 minutes. With the cooling law, the network is right for all 10 minutes."
-source: "Raissi, Perdikaris and Karniadakis (2019)."
+  - "The loss is the data error plus $\\lambda$ times the squared residual of the differential equation."
+  - "The residual is checked at collocation points. No measurements are needed there."
+  - "For a known equation, an ordinary solver is usually faster and more exact."
+  - "The method is most useful for unknown constants and for few, scattered measurements."
+example: "Three temperatures from the first 2.2 minutes are enough. With the law of cooling, the fit is correct at 8 minutes: 21.6 °C."
 questions:
-  - q: "When would you not use a PINN?"
-    a: "For a well-known equation on a fixed shape. A finite element solver is faster, more exact and comes with error estimates."
-  - q: "How does a PINN find an unknown constant?"
-    a: "The constant is a trainable parameter in the law's residual. It is learned together with the network by fitting data and law at once."
+  - q: "When would you not use a physics-informed network?"
+    a: "For a well-known equation on a fixed shape. A standard solver, for example with finite elements, is faster and more exact, and its error can be estimated."
+  - q: "How does such a network find an unknown constant?"
+    a: "The constant is a trainable parameter in the residual of the law. It is learned together with the network, by fitting data and law at the same time."
+  - q: "What is a collocation point?"
+    a: "A place or a time at which the differential equation is checked. It needs no measurement, so you can choose as many as you like."
+  - q: "How are the derivatives in the equation calculated?"
+    a: "By automatic differentiation of the network with respect to its inputs. This gives exact derivatives of the network, without a grid."
+  - q: "Why is the training difficult?"
+    a: "The loss has several terms with different sizes, and their gradients can compete. One term may dominate, so that the network fits the law but not the data, or the reverse."
 tough:
   - kind: Case
-    q: "A team wants to replace a finite element solver with a PINN for the **temperature in a battery pack**. The solver takes 20 minutes per design. The PINN takes **5 hours to train**, for a single design.\n\nIs this a good idea? What would you propose for 2,000 designs? And where *would* a PINN help here?"
+    q: "A team wants to replace a finite element solver with a physics-informed network for the **temperature in a battery pack**. The solver needs 20 minutes for one design. The network needs **5 hours of training** for one design.\n\nIs this a good idea? What would you propose for 2,000 designs? Where *would* a physics-informed network help?"
     hints:
-      - "What does one trained PINN know about the next design?"
-      - "Which method learns from many solved designs?"
+      - "What does a trained network know about the next design?"
+      - "Which methods learn from many solved designs?"
       - "Which quantities in a real battery are unknown?"
-    a: "**No.** A PINN solves *one* case, 15 times slower and less exactly.\n\n**For 2,000 designs:** run the solver on 200 to 400 well-spread designs (one weekend on a small cluster) and train a **surrogate** on them: a neural operator, a MeshGraphNet, or a Gaussian process if the design has only about 10 numbers. It then answers in milliseconds. Check the best 20 candidates with the real solver.\n\n**Where a PINN helps:** the *inverse* problem. A real pack has 8 temperature sensors, and you want the heat produced in each cell and the contact resistance, which nobody can measure. Data, law and unknowns in one loss.\n\n**What a strong candidate adds:** count the whole cost: 300 runs × 20 minutes = 100 hours of computing. Below about 500 needed designs, just run the solver. And reduced-order models (project the solver onto a few modes) are a boring, fast and trustworthy alternative with error bounds."
+    a: "**No.** The network solves *one* case, takes 15 times as long and is less exact.\n\n**For 2,000 designs:** run the solver for 200 to 400 designs that cover the range well, and train a **surrogate model** on the results. This can be a neural operator, a MeshGraphNet, or a Gaussian process if a design is described by only about 10 numbers. It then answers in a fraction of a second. Check the best 20 candidates with the real solver.\n\n**Where a physics-informed network helps:** in the *inverse* problem. A real pack has, for example, 8 temperature sensors. You want to know the heat produced in each cell and the thermal contact resistances, which are hard to measure. Data, law and unknown quantities can be combined in one loss.\n\n**A further point:** count the whole cost. 300 runs of 20 minutes are 100 hours of computing. If only a few hundred designs are needed, simply run the solver for all of them. Reduced-order models, which describe the solution with a few basic shapes, are another fast alternative, and for some equations they come with error bounds."
 ---
 
-<Story fig="deep/collocate">
+## Definition
 
-<Step do={{"n": 100, "phys": "no", "ms": 2000}}>
+<Definition>
 
-### Only three points
+A **physics-informed neural network** (PINN) is a neural network that approximates the solution of a differential equation. Its loss has two parts: the error at the measurements, and the amount by which the network violates the equation.
 
-The network passes through all three measurements. After them it does what it likes, and that is **nonsense**.
+</Definition>
 
-</Step>
+The method became widely known through a paper by Raissi, Perdikaris and Karniadakis (2019). The input of the network is a position or a time, and the output is a physical quantity such as a temperature. An ordinary network needs many measurements. If the physical law is known, it can replace a large part of them.
 
-<Step do={{"n": 0, "phys": "yes"}}>
+## What does it mean to obey a law?
 
-### Tell it the law
-
-Newton's law: $\frac{dT}{dt} = -k(T - 20)$. The gold points are places where we **check the law**, without any measurement.
-
-</Step>
-
-<Step do={{"n": 100, "phys": "yes", "ms": 2500}}>
-
-### Now train
-
-It must fit the points **and** obey the law everywhere. Only one curve does both.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Train step by step, with and without the physics.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A network can be differentiated **exactly** with respect to its input. So you can ask it: "what is your slope here?" and compare with the law. No mesh, no time steps. The law acts like an endless supply of free training data. This shines for **inverse** problems: when you have data but do not know a constant in the law.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+Take a cup of tea that cools in a room with 20 °C. **Newton's law of cooling** is the [differential equation](/topics/differential-equations/)
 
 $$
-L = \underbrace{\frac{1}{N_d}\sum \lvert u_\theta(x_i) - u_i \rvert^2}_{\text{data}} + \lambda\,\underbrace{\frac{1}{N_f}\sum \lvert \mathcal{N}[u_\theta](x_j) \rvert^2}_{\text{law}} + \text{(edges, start)}
+T'(t) = -k\,(T(t) - 20)
 $$
 
-- **Forward problem:** law known, find the solution. An ordinary solver is usually **faster and more exact**.
-- **Inverse problem:** find $k$ too. Make it a learnable number. Here PINNs are strong.
-- **Trouble:** balancing the terms, sharp fronts, fast waves, long times. Each new geometry needs new training.
-- **Helps:** build the edges into the network, Fourier features, more points where the error is large, growing the time window.
+It says how steep the temperature curve must be at every temperature. For any trial curve, we can compare its slope with the slope that the law demands. The difference is called the **residual**:
 
-</Tools>
+$$
+r(t) = T'(t) + k\,(T(t) - 20)
+$$
 
-<Terms>
+A curve that solves the equation has the residual 0 everywhere. In the figure, $k = 0.45$ per minute, and the residual is checked at six points. Change the curve until the slopes agree.
 
-<Note term="Collocation point">A place where the law is checked.</Note>
-<Note term="Residual">How far the law is violated.</Note>
-<Note term="Automatic differentiation">Exact slopes of a program.</Note>
+<LawResidual />
 
-</Terms>
+No measurement was used here. The law itself tells us whether the curve is possible.
 
-</Below>
+## The loss
 
-<Recipe steps={["Build a network that maps place and time to the quantity", "Pick points: with measurements, on the edges, and anywhere inside", "Compute the network's derivatives at the inside points", "Loss = data error + law violation + edge error", "?Does one term dominate? | Yes: change the weights", "Step with Adam, later L-BFGS, and draw new points"]}>
+<Key>
+
+$$
+L = \underbrace{\frac{1}{N_d}\sum_{i=1}^{N_d}\left(u_\theta(t_i) - u_i\right)^2}_{\text{data}} + \lambda\,\underbrace{\frac{1}{N_f}\sum_{j=1}^{N_f} r_\theta(t_j)^2}_{\text{law}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $u_\theta(t)$ | The network with weights $\theta$: the approximate solution |
+| $(t_i, u_i)$ | The $N_d$ measurements |
+| $t_j$ | The $N_f$ **collocation points**, at which the law is checked |
+| $r_\theta$ | Residual: what is left when the network is inserted into the equation |
+| $\lambda$ | Weight of the law |
+
+</Key>
+
+Starting values and conditions at the boundary get further terms of the same kind. For the residual, we need the derivative of the network with respect to its **input** $t$. Automatic differentiation calculates it exactly, with the same technique as [backpropagation](/topics/backpropagation/).
+
+The figure fits ten polynomials to three measurements from the first 2.2 minutes. This is a linear stand-in for a network, but the loss is the same. Switch the law on.
+
+<PinnFit />
+
+Without the law, the curve passes through the measurements but is wrong afterwards. With the law, only one curve fits everything.
+
+## Two kinds of problems
+
+- **Forward problem:** the law and the starting values are known, and we look for the solution. An ordinary numerical solver, such as a [Runge-Kutta method](/topics/numerical-solvers/) or [finite differences](/topics/boundary-value-problems/), is usually the better choice. A study by Grossmann and others (2023) compared the approach with the finite element method on several equations. In that study, the networks were not better in terms of solution time and accuracy.
+- **Inverse problem:** we have measurements, but a constant in the law is unknown. Here we make $k$ a learnable number. Try it in the figure: with a wrong $k$, a part of the loss remains. The best $k$ is the one with the smallest loss.
+
+## Assumptions
+
+- **The law is correct.** If the equation leaves out an important effect, the network is forced to a wrong solution.
+- **The solution is smooth.** Sharp fronts and fast oscillations are hard to learn.
+- **The collocation points cover the whole region.** Between them, the law is not checked.
+- **The terms of the loss are balanced.** They have different units and sizes. Scale all quantities to about size 1.
+
+## Solved example by hand
+
+**Problem.** Solve $u' + u = 0$ with $u(0) = 1$ approximately. Use the trial function $u(t) = 1 + ct$ and the collocation points $t = 0$ and $t = 1$.
+
+<Solve>
+
+<Do title="Starting value">
+
+$u(0) = 1$ for every $c$. The condition is built into the trial function, so it needs no term in the loss.
+
+</Do>
+
+<Do title="Residual">
+
+$$
+r(t) = u' + u = c + 1 + ct
+$$
+
+At the two points, $r(0) = c + 1$ and $r(1) = 2c + 1$.
+
+</Do>
+
+<Do title="Loss">
+
+$$
+L(c) = (c + 1)^2 + (2c + 1)^2
+$$
+
+</Do>
+
+<Do title="Minimise">
+
+$$
+\begin{aligned}
+L'(c) = 2(c + 1) + 4(2c + 1) &= 0 \\
+10c + 6 &= 0 \\
+c &= -0.6
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Compare">
+
+The approximation gives $u(1) = 0.4$. The exact solution is $u(1) = e^{-1} = 0.368$. The remaining loss is $0.4^2 + (-0.2)^2 = 0.2$. It is not 0, because a straight line cannot solve this equation. A more flexible function, such as a network, can come closer.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program uses $u(t) = \sum_k \theta_k \varphi_k(t)$ with ten fixed polynomials $\varphi_k$ (Chebyshev polynomials). Then the residual is linear in $\theta$, and the smallest loss is found directly with [least squares](/topics/multiple-linear-regression/). A real network is trained with [gradient descent](/topics/optimisers/) instead.
+
+<Algo>
+
+<Line title="Data term: one row for each measurement">
+
+$$
+\sum_k \theta_k\varphi_k(t_i) = u_i
+$$
+
+```python
+rows = [phi(t_data) / np.sqrt(3), 1e-4 * np.eye(10)]
+right = [y / np.sqrt(3), np.zeros(10)]
+```
+
+</Line>
+
+<Line title="Law term: one row for each collocation point">
+
+$$
+\sum_k \theta_k\left(\varphi_k'(t_j) + k\varphi_k(t_j)\right) = 0
+$$
+
+```python
+rows.append(np.sqrt(weight / 40) * (dphi(t_law) + k * phi(t_law)))
+right.append(np.zeros(40))
+```
+
+</Line>
+
+<Line title="Minimise the sum of both terms">
+
+```python
+A, b = np.vstack(rows), np.concatenate(right)
+theta = np.linalg.lstsq(A, b, rcond=None)[0]
+```
+
+</Line>
+
+<Line title="Inverse problem: choose the k with the smallest loss">
+
+```python
+print("k from exact measurements:", ks[np.argmin([fit(k, 1)[1] for k in ks])].round(3))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The measurements are simulated from the exact solution with $k = 0.45$. The small extra rows with $10^{-4}$ select one solution when the data alone do not determine it.
 
 ```python
 import numpy as np
+from numpy.polynomial import chebyshev
 
+# Part 1: the solved example, u' + u = 0 with u(0) = 1 and the trial u = 1 + c t
+t = np.array([0.0, 1.0])
+c = -np.sum(1 + t) / np.sum((1 + t) ** 2)
+print(f"c = {c:.2f}, law loss {np.sum((c * (1 + t) + 1) ** 2):.2f}, u(1) = {1 + c:.2f}, exact {np.exp(-1):.3f}")
+
+# Part 2: a cup of tea cools. Three measurements in the first 2.2 minutes, law T' = -k (T - 20)
+def true_temperature(t):
+    return 20 + 60 * np.exp(-0.45 * t)
+
+t_data = np.array([0, 1.0, 2.2])
+T_data = true_temperature(t_data)
+t_law = np.linspace(0, 10, 40)
+
+def phi(t):                                  # the basis: 10 Chebyshev polynomials on 0 to 10 minutes
+    return chebyshev.chebvander(np.asarray(t) / 5 - 1, 9)
+
+def dphi(t):                                 # their derivatives with respect to t
+    slopes = [chebyshev.chebval(np.asarray(t) / 5 - 1, chebyshev.chebder(row)) / 5 for row in np.eye(10)]
+    return np.stack(slopes, axis=-1)
+
+def fit(k, weight, y=T_data - 20):
+    rows = [phi(t_data) / np.sqrt(3), 1e-4 * np.eye(10)]
+    right = [y / np.sqrt(3), np.zeros(10)]
+    if weight > 0:
+        rows.append(np.sqrt(weight / 40) * (dphi(t_law) + k * phi(t_law)))
+        right.append(np.zeros(40))
+    A, b = np.vstack(rows), np.concatenate(right)
+    theta = np.linalg.lstsq(A, b, rcond=None)[0]
+    return theta, np.sum((A @ theta - b) ** 2)
+
+for weight in (0, 1):
+    theta, loss = fit(0.45, weight)
+    print(f"weight of the law {weight}: temperature at 8 minutes {20 + (phi([8.0]) @ theta)[0]:.1f}, true {true_temperature(8.0):.1f}")
+
+# Inverse problem: the constant k is unknown, and the measurements have small errors
+ks = np.linspace(0.1, 1, 181)
+print("k from exact measurements:", ks[np.argmin([fit(k, 1)[1] for k in ks])].round(3))
 rng = np.random.default_rng(0)
-t_data = np.array([0, 1.0, 2.2]); T_data = 20 + 60 * np.exp(-0.45 * t_data)
-t_law = np.linspace(0, 10, 60)
-
-# One hidden layer with fixed random features: the output weights solve a linear problem
-w, b = rng.normal(0, 0.7, 80), rng.uniform(-3, 3, 80)
-phi = lambda t: np.tanh(np.outer(t, w) + b)
-dphi = lambda t: (1 - phi(t) ** 2) * w
-
-def fit(k, law):
-    rows, rhs = [phi(t_data) * 10], [(T_data - 20) * 10]
-    if law: rows.append(dphi(t_law) + k * phi(t_law)); rhs.append(np.zeros(60))     # u' + k·u = 0
-    A, y = np.vstack(rows), np.concatenate(rhs)
-    c = np.linalg.solve(A.T @ A + 1e-6 * np.eye(80), A.T @ y)
-    return c, ((A @ c - y) ** 2).sum()
-
-truth = lambda t: 20 + 60 * np.exp(-0.45 * t)
-for law in (False, True):
-    c, _ = fit(0.45, law)
-    print(f"law {law!s:5}: at 8 minutes {20 + (phi(np.array([8.0])) @ c)[0]:.1f} °C, true {truth(8.0):.1f} °C")
-
-ks = np.linspace(0.1, 1.0, 181)                       # now pretend that k is unknown
-print("found k =", ks[np.argmin([fit(k, True)[1] for k in ks])].round(3), "(true 0.45)")
+noisy = []
+for _ in range(20):
+    y = T_data - 20 + rng.normal(0, 0.5, 3)
+    noisy.append(ks[np.argmin([fit(k, 1, y)[1] for k in ks])])
+print(f"k from 20 noisy repeats: mean {np.mean(noisy):.3f}, standard deviation {np.std(noisy):.3f}")
 ```
 
 ```text
-law False: at 8 minutes 10.0 °C, true 21.6 °C
-law True : at 8 minutes 21.6 °C, true 21.6 °C
-found k = 0.45 (true 0.45)
+c = -0.60, law loss 0.20, u(1) = 0.40, exact 0.368
+weight of the law 0: temperature at 8 minutes 32.1, true 21.6
+weight of the law 1: temperature at 8 minutes 21.6, true 21.6
+k from exact measurements: 0.45
+k from 20 noisy repeats: mean 0.449, standard deviation 0.008
 ```
 
-</Recipe>
+Without the law, the prediction at 8 minutes is wrong by more than 10 °C. With the law, it is correct. The program also finds the unknown constant $k = 0.45$ from only three measurements. If the measurements have random errors with a standard deviation of 0.5 °C, the result varies by about 0.008.
+
+## Common mistakes
+
+- **Using the method where a standard solver works well.** Compare the time and the accuracy first.
+- **Expecting the trained network to work for a new case.** A PINN solves one problem. For new shapes or starting values, it must be trained again. [Neural operators](/topics/neural-operators/) learn a whole family of problems.
+- **Looking only at the total loss.** Watch each term separately. A small total can hide a badly violated boundary condition.
+- **Using ReLU for equations with second derivatives.** The second derivative of ReLU is 0 almost everywhere. Use a smooth [activation function](/topics/activation-functions/) such as tanh.
+- **Trusting a small residual without a test.** Compare with a known solution or with measurements that were not used in the training.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The trial solution of T′ = −0.5(T − 20) is T(t) = 20 + 60e^(−0.3t). What is the residual at t = 0?</summary>
+
+$T'(0) = -0.3 \times 60 = -18$. The law demands $-0.5 \times 60 = -30$. The residual is $-18 + 30 = 12$ °C per minute.
+
+</details>
+
+<details class="check">
+<summary>2. Repeat the solved example with a single collocation point at t = 0. What are c and u(1)?</summary>
+
+$r(0) = c + 1 = 0$ gives $c = -1$ and $u(1) = 0$. The loss is 0, but the solution is worse than before. A small residual at few points is no guarantee.
+
+</details>
+
+<details class="check">
+<summary>3. The data loss is 0.001 and the law loss is 40. What do you check first?</summary>
+
+The network fits the measurements but breaks the law. Check the units, the scaling and the weight $\lambda$, and check that the equation in the code is correct. If all of this is right, the law may not describe the data.
+
+</details>
+
+<details class="check">
+<summary>4. A rod has the heat equation u_t = α u_xx. Which derivatives of the network do you need for the residual?</summary>
+
+The first derivative with respect to $t$ and the second derivative with respect to $x$. The residual is $r = u_t - \alpha u_{xx}$.
+
+</details>
+
+## Further reading
+
+- **Raissi, Perdikaris and Karniadakis**, "Physics-Informed Neural Networks", *Journal of Computational Physics*, 2019.
+- **Grossmann, Komorowska, Latz and Schönlieb**, "Can Physics-Informed Neural Networks Beat the Finite Element Method?", preprint 2023.
+
+Next lesson: [Neural operators](/topics/neural-operators/).

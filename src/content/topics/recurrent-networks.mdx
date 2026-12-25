@@ -1,139 +1,340 @@
 ---
 title: "Recurrent networks and LSTM"
-ask: "\"The keys to the old cabinet ...\" is or are?"
-summary: "Read word by word, and carry a memory along. The trouble is what the memory forgets."
-date: 2026-12-23
+summary: "Read a sequence step by step and carry a memory from each step to the next."
+notes: true
+date: 2026-12-24
 remember:
-  - "An RNN carries a hidden state from step to step."
-  - "Plain RNNs forget because gradients vanish over time."
-  - "LSTM gates and an additive memory keep information longer."
-example: "Five words later a plain network has 9% of the clue \"keys\" left. An LSTM has 82%."
-source: "Hochreiter and Schmidhuber (1997)."
+  - "A recurrent network updates a hidden state: $h_t = \\tanh(Wx_t + Uh_{t-1} + b)$. The weights are the same in every step."
+  - "In a plain network, the gradient is multiplied by a similar factor in each step, so it vanishes or explodes."
+  - "An LSTM updates its memory by adding: $c_t = f_t \\odot c_{t-1} + i_t \\odot \\tilde{c}_t$. If the forget gate is close to 1, the memory lasts."
+example: "After 50 steps, 0.4% of the influence of the first input is left in a plain network. In an LSTM with open forget gates, it is 47%."
 questions:
-  - q: "How does an LSTM avoid vanishing gradients?"
-    a: "The cell state is updated by adding, and the slope from one step to the next is the forget gate. When that is close to 1, the gradient passes nearly unchanged."
-  - q: "Why did transformers replace RNNs?"
-    a: "They look at all positions at once, so they train in parallel and connect distant words directly instead of through many steps."
+  - q: "How does an LSTM reduce the problem of vanishing gradients?"
+    a: "The memory cell is updated by adding, and the direct slope from one step to the next is the forget gate. When the gate is close to 1, the gradient passes almost unchanged."
+  - q: "Why did transformers replace recurrent networks in many language tasks?"
+    a: "They look at all positions at once. So they can be trained in parallel, and distant words are connected directly instead of through many steps."
+  - q: "What is backpropagation through time?"
+    a: "The network is written out step by step, like a deep network whose layers share the same weights. Then ordinary backpropagation is used, and the gradients of all steps are added."
+  - q: "What do you do against exploding gradients?"
+    a: "Clip the gradient: if its length is above a limit, scale it down to this limit. This keeps its direction."
+  - q: "What is the difference between an LSTM and a GRU?"
+    a: "A GRU has two gates and no separate memory cell. It has fewer weights and often gives similar results."
 tough:
   - kind: Case
-    q: "You forecast the **heat demand of a building** every 15 minutes. An LSTM with 5 million weights gets an error of 4.1%. A gradient boosting model with lags gets **3.9%** in a hundredth of the time.\n\nAre you surprised? When would you choose the sequence model? What do you deliver?"
+    q: "You forecast the **heat demand of a building** every 15 minutes. An LSTM with 5 million weights has an error of 4.1%. A gradient boosting model with lagged values has an error of **3.9%** and needs a hundredth of the training time.\n\nIs this surprising? When would you choose the sequence model? What do you deliver?"
     hints:
       - "How many independent days are in two years of data?"
-      - "What does the building's demand depend on? How far back?"
-      - "What changes if you have 5,000 buildings?"
-    a: "**Not surprising.** Two years are 70,000 rows but only 730 days, strongly related. The demand depends on a few known things: outside temperature, hour, weekday, and the last few hours, because the building stores heat. If you hand these to a tree model as columns, there is little left to discover. 5 million weights mostly learn noise.\n\n**A sequence model pays off with:** thousands of buildings trained together, raw signals at high rate, long and irregular patterns, or when you need many steps ahead jointly.\n\n**Deliver** the boosting model, with quantiles, because operators need to know the *worst case*. Compare with the naive \"same as yesterday, corrected for temperature\".\n\n**What a strong candidate adds:** the weather *forecast* is an input, so train with stored forecasts, not with the weather that really came. Otherwise both models look better offline than they are. That mistake often matters more than the choice of model."
+      - "What does the demand of a building depend on, and how far back in time?"
+      - "What changes if you have data from 5,000 buildings?"
+    a: "**It is not surprising.** Two years give about 70,000 rows, but only 730 days, and neighbouring days are strongly related. The demand depends on a few known things: the outside temperature, the hour, the day of the week and the last few hours, because the building stores heat. If a tree model gets these as columns, little is left to discover. Most of the 5 million weights only learn noise.\n\n**A sequence model is useful** for thousands of buildings that are trained together, for raw signals at a high rate, for long and irregular patterns, or if many future steps must be predicted jointly.\n\n**Deliver** the boosting model with quantiles, because the operators need to know unfavourable cases as well. Compare it with a simple rule, such as yesterday's demand corrected for the temperature.\n\n**A further point:** in use, the model gets a weather *forecast*. So train and test it with stored forecasts, not with the weather that was measured later. Otherwise both models look better in the test than they are. This mistake often matters more than the choice of the model."
 ---
 
-<Story fig="deep/memory">
+## Definition
 
-<Step do={{"t": 2, "kind": "plain RNN"}}>
+<Definition>
 
-### The second word
+A **recurrent neural network** (RNN) processes a sequence one element at a time. After each element, it updates a vector called the **hidden state**, which is its memory of everything so far. The same weights are used in every step.
 
-The network reads one word at a time. At "keys" it notes: plural. That note sits in its **memory**.
+</Definition>
 
-</Step>
+Sequences include text, sound, sensor readings and prices. In the phrase "the keys to the old cabinet **are** missing", the verb must agree with "keys", which came five words earlier. A model that reads word by word must keep this information while it reads the words in between.
 
-<Step do={{"t": 7, "kind": "plain RNN", "ms": 2500}}>
+## The plain recurrent network
 
-### Five words later
-
-Every new word overwrites a part. At "are" only 9% is left. It might guess "is", because of "cabinet".
-
-</Step>
-
-<Step do={{"t": 7, "kind": "LSTM", "ms": 2500}}>
-
-### A memory with gates
-
-An LSTM has little doors. "**Keep** this, ignore that." The clue survives.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Compare the two, word by word.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The LSTM's memory line is an **addition**, not a multiplication: old memory times a gate, plus something new. It is the same trick as in residual networks, eighteen years earlier, and through time instead of depth. Transformers then asked: why pass it along at all, if you can look back directly?
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Plain:** $h_t = \tanh(W x_t + U h_{t-1})$
-
-**LSTM:**
+<Key>
 
 $$
-f = \sigma(\cdot),\; i = \sigma(\cdot),\; o = \sigma(\cdot), \qquad c_t = f \odot c_{t-1} + i \odot \tilde c_t, \qquad h_t = o \odot \tanh(c_t)
+h_t = \tanh\left(Wx_t + Uh_{t-1} + b\right)
 $$
 
-- **Forget** gate $f$, **input** gate $i$, **output** gate $o$. All see $x_t$ and $h_{t-1}$.
-- **GRU:** two gates, no separate memory. Fewer numbers, similar results.
-- **Backpropagation through time:** unroll and use the chain rule. Vanishing if $\lVert U\rVert < 1$, exploding if above. Clip against exploding.
-- **Slow to train:** word 100 must wait for word 99.
-- **Still useful:** streams, small devices, signals. State-space models such as **Mamba** are modern relatives.
+| Symbol | Meaning |
+|---|---|
+| $x_t$ | Input at step $t$, for example a word vector |
+| $h_t$ | Hidden state after step $t$ |
+| $W$, $U$, $b$ | Weights and bias, the same in all steps |
 
-</Tools>
+</Key>
 
-<Terms>
+To train it, write the network out step by step. It then looks like a deep network with one layer for each step, and all layers share their weights. [Backpropagation](/topics/backpropagation/) on this network is called **backpropagation through time**.
 
-<Note term="Hidden state">The memory passed from step to step.</Note>
-<Note term="Gate">A number between 0 and 1 that lets something through.</Note>
-<Note term="Sequence to sequence">One network reads, another writes.</Note>
+### The problem: vanishing and exploding gradients
 
-</Terms>
+By the [chain rule](/topics/chain-rule/), the influence of an early state on a later one is a product with one factor for each step:
 
-</Below>
+$$
+\frac{\partial h_t}{\partial h_0} = \prod_{k=1}^{t} \text{diag}\left(1 - h_k^2\right)U
+$$
 
-<Recipe steps={["Start with an empty memory", "Read the next item", "Forget gate: how much of the old memory stays?", "Input gate: how much of the new goes in?", "Update the memory, then compute the output from it", "?More items? | Yes: go back to step 2"]}>
+If these factors are typically smaller than 1, the product shrinks exponentially with $t$. The network cannot learn that an early input matters. If they are larger than 1, the product can explode. This is the same problem as in very deep networks without [shortcuts](/topics/residual-networks/).
+
+## The LSTM
+
+The **long short-term memory** network (Hochreiter and Schmidhuber, 1997) has a second vector, the **memory cell** $c_t$. **Gates** control what happens to it. A gate is a number between 0 and 1, calculated with a sigmoid function from $x_t$ and $h_{t-1}$.
+
+<Key>
+
+$$
+c_t = f_t \odot c_{t-1} + i_t \odot \tilde{c}_t
+$$
+
+$$
+h_t = o_t \odot \tanh(c_t)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $c_t$ | Memory cell after step $t$ |
+| $f_t$ | **Forget gate**: the share of the old memory that stays |
+| $i_t$ | **Input gate**: the share of the new value that is added |
+| $\tilde{c}_t$ | New value, $\tanh(W_c x_t + U_c h_{t-1} + b_c)$ |
+| $o_t$ | **Output gate**: the share of the memory that is shown to the rest of the network |
+| $\odot$ | Multiply entry by entry |
+
+</Key>
+
+Each gate has its own weights, for example $f_t = \sigma(W_f x_t + U_f h_{t-1} + b_f)$. Set the gates yourself in the figure. The old memory is 2.
+
+<LstmGates />
+
+### Why this helps the gradient
+
+The memory is updated by an **addition**. The direct slope from $c_{t-1}$ to $c_t$ is only the forget gate $f_t$, without a matrix and without a tanh. After $t$ steps with the same gate, a share of $f^t$ is left. Compare it with a plain network.
+
+<MemoryDecay />
+
+A factor of 0.8 leaves almost nothing after 20 steps. A forget gate of 0.98 still leaves two thirds. The network learns to set the gate, so it can also delete the memory when it is no longer needed.
+
+The first version of 1997 had no forget gate. Gers, Schmidhuber and Cummins added it in 2000.
+
+## Assumptions
+
+- **Order matters.** If the order of the inputs has no meaning, use another model.
+- **The same rule holds at every step**, because the weights are shared.
+- **The memory is large enough.** Everything the network knows about the past must fit into $h_t$ and $c_t$.
+- **Steps are processed one after another.** So training cannot be spread over the steps, and long sequences are slow.
+
+## Solved example: one LSTM step
+
+**Problem.** An LSTM with one unit has $h_{t-1} = 0.5$ and $c_{t-1} = 2$, and the input is $x_t = 1$. Calculate $c_t$ and $h_t$ with these weights:
+
+| Part | Weight of $x$ | Weight of $h$ | Bias |
+|---|---|---|---|
+| Forget gate | 1 | 2 | 0 |
+| Input gate | 1 | −2 | 0 |
+| New value | 0.5 | 0 | 0 |
+| Output gate | 0 | 1 | 0.5 |
+
+<Solve>
+
+<Do title="Forget gate">
+
+$$
+f = \sigma(1 \times 1 + 2 \times 0.5) = \sigma(2) = 0.8808
+$$
+
+</Do>
+
+<Do title="Input gate and new value">
+
+$$
+\begin{aligned}
+i &= \sigma(1 - 1) = \sigma(0) = 0.5 \\
+\tilde{c} &= \tanh(0.5) = 0.4621
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="New memory">
+
+$$
+\begin{aligned}
+c_t &= 0.8808 \times 2 + 0.5 \times 0.4621 \\
+&= 1.7616 + 0.2311 = 1.9927
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Output gate and hidden state">
+
+$$
+\begin{aligned}
+o &= \sigma(0.5 + 0.5) = \sigma(1) = 0.7311 \\
+h_t &= 0.7311 \times \tanh(1.9927) = 0.7044
+\end{aligned}
+$$
+
+The unit kept 88% of its old memory and added a small new part.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Four weighted sums from input, state and bias">
+
+```python
+zf, zi, zn, zo = np.split(W @ np.concatenate([x, h, [1]]), 4)
+```
+
+</Line>
+
+<Line title="Gates and new value">
+
+$$
+f, i, o = \sigma(\cdot), \qquad \tilde{c} = \tanh(\cdot)
+$$
+
+```python
+f, i, o = sigmoid(zf), sigmoid(zi), sigmoid(zo)
+new = np.tanh(zn)
+```
+
+</Line>
+
+<Line title="Update the memory">
+
+$$
+c_t = f \odot c_{t-1} + i \odot \tilde{c}
+$$
+
+```python
+c = f * c + i * new
+```
+
+</Line>
+
+<Line title="Calculate the new hidden state">
+
+$$
+h_t = o \odot \tanh(c_t)
+$$
+
+```python
+h = o * np.tanh(c)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part measures the memory of two untrained networks with 16 units. It changes the first input a little and observes how much the state changes after many steps.
 
 ```python
 import numpy as np
 
-sig = lambda z: 1 / (1 + np.exp(-z))
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
 
 def lstm_step(x, h, c, W):
-    f, i, o, new = np.split(W @ np.r_[x, h, 1], 4)
-    c = sig(f) * c + sig(i) * np.tanh(new)
-    return sig(o) * np.tanh(c), c
+    zf, zi, zn, zo = np.split(W @ np.concatenate([x, h, [1]]), 4)
+    f, i, o = sigmoid(zf), sigmoid(zi), sigmoid(zo)
+    new = np.tanh(zn)
+    c = f * c + i * new
+    h = o * np.tanh(c)
+    return h, c
 
+# Part 1: the solved example. Columns of W: weight of x, weight of h, bias
+W = np.array([[1, 2, 0], [1, -2, 0], [0.5, 0, 0], [0, 1, 0.5]])
+h, c = lstm_step(np.array([1.0]), np.array([0.5]), np.array([2.0]), W)
+print(f"one LSTM step: c = {c[0]:.4f}, h = {h[0]:.4f}")
+
+# Part 2: how much does the first input still matter after many steps?
 rng = np.random.default_rng(0)
 n = 16
-W = rng.normal(0, 0.1, (4 * n, 1 + n + 1))
-W[:n, -1] = 3                                             # start with the forget gate open
 U = rng.normal(0, 0.8 / np.sqrt(n), (n, n))
+W = rng.normal(0, 0.02, (4 * n, 1 + n + 1))
+W[:n, -1] = 4                      # bias of the forget gates: start with open gates
 
-def influence(kind, steps, eps=1e-5):                     # does the first input still matter?
-    out = []
+def influence(kind, steps, eps=1e-5):
+    end = []
     for first in (1.0, 1.0 + eps):
         h, c = np.zeros(n), np.zeros(n)
         for t in range(steps):
             x = np.array([first if t == 0 else 0.0])
-            if kind == "LSTM": h, c = lstm_step(x, h, c, W)
-            else: h = np.tanh(np.ones(n) * x + U @ h)
-        out.append(h)
-    return np.linalg.norm(out[1] - out[0]) / eps
+            if kind == "LSTM":
+                h, c = lstm_step(x, h, c, W)
+            else:
+                h = np.tanh(x + U @ h)
+        end.append(h)
+    return np.linalg.norm(end[1] - end[0]) / eps
 
-for kind in ("plain", "LSTM"):
-    print(f"{kind:5}: {influence(kind, 50) / influence(kind, 1):.1%} of the influence is left after 50 steps")
+for steps in (10, 25, 50):
+    left = [influence(kind, steps) / influence(kind, 1) for kind in ("plain", "LSTM")]
+    print(f"after {steps} steps: plain {left[0]:.1%}, LSTM {left[1]:.1%} of the influence is left")
+print(f"forget gate {sigmoid(4):.3f}, to the power of 49: {sigmoid(4) ** 49:.1%}")
 ```
 
 ```text
-plain: 0.6% of the influence is left after 50 steps
-LSTM : 51.3% of the influence is left after 50 steps
+one LSTM step: c = 1.9927, h = 0.7044
+after 10 steps: plain 3.8%, LSTM 89.1% of the influence is left
+after 25 steps: plain 1.2%, LSTM 71.6% of the influence is left
+after 50 steps: plain 0.4%, LSTM 47.2% of the influence is left
+forget gate 0.982, to the power of 49: 41.1%
 ```
 
-</Recipe>
+In the plain network, almost nothing of the first input is left after 50 steps. In the LSTM, 47% is left. The forget gates alone would leave about 41%. The rest comes from the small additional path through $h$.
+
+The forget gates start open because their bias is set to 4. A positive starting bias, usually 1 or 2, is a common choice in practice.
+
+## Variants and alternatives
+
+- A **GRU** (Cho and others, 2014) has two gates and no separate memory cell. It has fewer weights than an LSTM.
+- A **bidirectional** network reads the sequence in both directions. This is possible only if the whole sequence is known.
+- An **encoder-decoder** network reads one sequence and writes another, for example in translation.
+- **[Transformers](/topics/transformers/)** look at all positions directly with [attention](/topics/attention/). They have replaced recurrent networks in most language tasks.
+
+Recurrent networks are still useful for data that arrive continuously and for small devices, because each step needs a fixed amount of memory and work.
+
+## Common mistakes
+
+- **Not clipping gradients.** One exploding gradient can destroy the weights. If the length of the gradient is above a limit, scale it down to the limit.
+- **Keeping the hidden state between unrelated sequences.** Reset it at the start of each new sequence.
+- **Splitting a time series at random.** Train on the past and test on the future, as in [cross-validation](/topics/cross-validation/) for ordered data.
+- **Expecting an unlimited memory.** An LSTM also forgets: $0.98^{200} = 0.018$.
+- **Not trying a simple model first.** For short tables of measurements, a tree model with lagged values is often as good.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An LSTM cell has c = 3, f = 0.9, i = 0.2 and a new value of −0.5. What is the new memory?</summary>
+
+$c_t = 0.9 \times 3 + 0.2 \times (-0.5) = 2.7 - 0.1 = 2.6$.
+
+</details>
+
+<details class="check">
+<summary>2. Which gate values copy the memory without any change?</summary>
+
+$f = 1$ and $i = 0$. Then $c_t = c_{t-1}$.
+
+</details>
+
+<details class="check">
+<summary>3. The forget gate is 0.95 in every step. After how many steps is less than half of the memory left?</summary>
+
+$0.95^t = 0.5$ gives $t = \ln 0.5 / \ln 0.95 = 13.5$. So after 14 steps, less than half is left.
+
+</details>
+
+<details class="check">
+<summary>4. How many weights does an LSTM layer with 10 inputs and 20 units have, including one bias per unit in each part?</summary>
+
+Each of the 4 parts has $20 \times (10 + 20 + 1) = 620$ weights. Together, that is $2{,}480$.
+
+</details>
+
+## Further reading
+
+- **Hochreiter and Schmidhuber**, "Long Short-Term Memory", *Neural Computation*, 1997.
+- **Gers, Schmidhuber and Cummins**, "Learning to Forget: Continual Prediction with LSTM", *Neural Computation*, 2000.
+- **Pascanu, Mikolov and Bengio**, "On the Difficulty of Training Recurrent Neural Networks", 2013. Includes gradient clipping.
+- **Cho and others**, "Learning Phrase Representations using RNN Encoder-Decoder for Statistical Machine Translation", 2014.
+
+Next lesson: [Autoencoders](/topics/autoencoders/).

@@ -1,0 +1,30 @@
+---
+// Simulated results of a seller who hedges a one-year call a given number of times.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="hedgehistogram" title="Results of 2,000 sellers of the same option" box="0 0 600 380" alt="A histogram of the profit or loss after hedging a sold call">
+  <Fragment slot="controls">
+    <label>Hedge <select data-k="n"><option value="0">never</option><option value="1">once, at the start</option><option value="4" selected>4 times a year</option><option value="12">monthly</option><option value="52">weekly</option><option value="250">daily</option></select></label>
+    <Slide k="v" label="Real volatility" min={5} max={50} step={5} value={20} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, rect, seg, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('hedgehistogram', (el, $) => {
+    // Fast approximation of the normal distribution function (Abramowitz and Stegun 26.2.17)
+    const N = (x) => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), p = 0.3989423 * Math.exp((-x * x) / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return x > 0 ? 1 - p : p; }, d1 = (S, t) => (Math.log(S / 100) + 0.07 * t) / (0.2 * Math.sqrt(t));
+    legend(el, [['Sellers with this result', C.main, 'box'], ['Average', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), M = 2000, m = (q) => (Math.abs(q) < 0.005 ? 0 : q).toFixed(2).replace('-', '−');
+    function draw() {
+      const r = rng(11), n = +v.n, k = Math.max(n, 1), dt = 1 / k, s = v.v / 100, R = [];
+      for (let j = 0; j < M; j++) { let S = 100, D = n ? N(d1(100, 1)) : 0, cash = 10.4506 - D * S; for (let i = 1; i <= k; i++) { S *= Math.exp((0.08 - (s * s) / 2) * dt + s * Math.sqrt(dt) * gauss(r)); cash *= Math.exp(0.05 * dt); if (i < k) { const q = N(d1(S, 1 - i * dt)); cash -= (q - D) * S; D = q; } } R.push(cash + D * S - Math.max(S - 100, 0)); }
+      const a = R.reduce((x, y) => x + y, 0) / M, sd = Math.sqrt(R.reduce((x, y) => x + (y - a) ** 2, 0) / M), lo = -40, w = 1.5, H = Array(40).fill(0); R.forEach((q) => H[Math.max(0, Math.min(39, Math.floor((q - lo) / w)))]++);
+      const top = Math.max(...H) * 1.08, c = chart({ h: 380, x: [-40, 20], y: [0, top], xl: 'Profit or loss of the seller after one year', yl: 'Number of sellers', xt: [-40, -30, -20, -10, 0, 10, 20], yt: [0, Math.round(top / 2.2 / 10) * 10, Math.round(top / 1.1 / 10) * 10], l: 66 });
+      $('[data-main]').innerHTML = c.base + H.map((h, i) => rect(c.X(lo + i * w) + 0.5, c.Y(h), c.X(lo + w) - c.X(lo) - 1, c.Y(0) - c.Y(h), C.main, 'opacity=".8"')).join('') + seg(c.X(0), c.Y(0), c.X(0), c.Y(top), C.ink, 1.5, 'stroke-dasharray="4 4"') + seg(c.X(Math.max(-40, a)), c.Y(0), c.X(Math.max(-40, a)), c.Y(top), C.gold, 3.5);
+      $('[data-says]').textContent = `Average ${m(a)}, standard deviation ${sd.toFixed(2)} (simulated). The option was sold for 10.45, the price at 20% volatility. ` + (v.v === 20 ? 'The real volatility is the same, so hedging brings the results close to zero, and more often is better.' : v.v > 20 ? 'The share moves more than the price assumed, so a seller who hedges loses on average.' : 'The share moves less than the price assumed, so a seller who hedges gains on average.') + (R.some((q) => q < -40) ? ' The bar on the left also contains all larger losses.' : '');
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,25 @@
+---
+// The part of the BM25 score for one word: saturation with the count and correction for the length.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bm25term" title="How one word contributes to the BM25 score" box="0 0 600 360" alt="Contribution of a word against its count in the passage, for the chosen passage length and an average one">
+  <Fragment slot="controls">
+    <Slide k="f" label="Count f in the passage" min={0} max={10} value={2} />
+    <Slide k="l" label="Length / average length" min={0.2} max={3} step={0.1} value={1} dp={1} />
+    <Slide k="n" label="Passages with it, of 100" min={1} max={100} value={5} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, C } from '../../lib/fig.js';
+  figure('bm25term', (el, $) => {
+    legend(el, [['This passage', C.main, 'line'], ['Passage of average length', C.grey, 'dash'], ['Upper limit, idf × 2.5', C.red, 'dash']]);
+    const [v] = controls(el, () => draw()), tf = (f, l) => (f * 2.5) / (f + 1.5 * (0.25 + 0.75 * l));
+    function draw() {
+      const idf = Math.log(1 + (100 - v.n + 0.5) / (v.n + 0.5)), top = 11, c = chart({ w: 600, h: 360, x: [0, 10], y: [0, top], xl: 'count f of the word in the passage', yl: 'contribution to the score', xt: [0, 2, 4, 6, 8, 10], yt: [0, 2, 4, 6, 8, 10] }), y = idf * tf(v.f, v.l);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(2.5 * idf), c.X(10), c.Y(2.5 * idf), C.red, 2.5, 'stroke-dasharray="8 5"') + plot(c, (f) => idf * tf(f, 1), 0, 10, C.grey, 3, 'stroke-dasharray="6 5"') + plot(c, (f) => idf * tf(f, v.l), 0, 10, C.main, 4) + seg(c.X(v.f), c.Y(0), c.X(v.f), c.Y(y), C.gold, 2.5) + dot(c.X(v.f), c.Y(y), 8, C.gold, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `idf = ${idf.toFixed(2)} and the count factor is ${tf(v.f, v.l).toFixed(2)}, so the word adds ${y.toFixed(2)} to the score. ` + (v.n > 60 ? 'The word occurs in most passages, so it says little.' : v.n < 4 ? 'The word is rare, so a match is important.' : 'The first occurrences count most. Further ones add less and less.') + (v.l > 1.5 ? ' The passage is long, so the same count is worth less.' : v.l < 0.6 ? ' The passage is short, so the same count is worth more.' : '');
+    }
+    draw();
+  });
+</script>

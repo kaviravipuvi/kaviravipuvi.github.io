@@ -1,142 +1,360 @@
 ---
 title: "How powerful are GNNs?"
-ask: "Can a GNN tell a ring from two triangles?"
-summary: "No. And that one failure explains a whole branch of research."
-date: 2026-12-23
+summary: "Find out which graphs a GNN can tell apart and which it cannot, using a simple colour test from 1968."
+notes: true
+date: 2026-12-24
 remember:
-  - "Ordinary GNNs can never beat the Weisfeiler-Leman test."
-  - "Sum keeps more information than mean or maximum."
-  - "GIN, sum plus an MLP, reaches the limit."
-example: "A ring of 6 nodes and two separate triangles. Every node has 2 neighbours, so an ordinary GNN sees no difference."
-source: "Weisfeiler and Leman (1968). GIN: Xu and others (2019). Section follows Stanford CS224W, lecture 6."
+  - "A message passing GNN can never separate two graphs that the Weisfeiler-Leman colour test cannot separate."
+  - "The aggregation should be **injective**: different collections of neighbours must give different results."
+  - "GIN adds up the neighbours and applies a network: $\\text{MLP}\\big((1 + \\epsilon)\\mathbf{h}_v + \\sum_u \\mathbf{h}_u\\big)$. It can reach the limit of the test."
+  - "Additional features, such as triangle counts, can go beyond the limit."
+example: "A ring of six nodes and two separate triangles look the same to every message passing GNN with equal node features."
 questions:
-  - q: "Why is sum more expressive than mean?"
-    a: "Mean only sees the proportions of neighbours, not how many there are. Sum with a suitable network can represent the whole multiset."
-  - q: "Name something an ordinary GNN cannot do."
-    a: "Count triangles or other cycles, tell a 6-ring from two 3-rings, or separate two nodes with the same local surroundings but different places in the graph."
+  - q: "Why is the sum more expressive than the mean?"
+    a: "The mean only depends on the proportions of the neighbours, not on their number. A sum, applied after a suitable function, can represent the whole collection of neighbours."
+  - q: "Name something that an ordinary GNN cannot do."
+    a: "With equal node features it cannot count triangles, tell a ring of six nodes from two triangles, or separate two nodes that have the same surroundings but lie in different places."
+  - q: "What does it mean if the colour test finds no difference?"
+    a: "The two graphs may be the same or not. The test is only conclusive when the colour counts differ."
+  - q: "What does injective mean here?"
+    a: "Two different collections of neighbour vectors never give the same result. If an aggregation is not injective, some differences between nodes are lost."
+  - q: "How can you go beyond the limit of the colour test?"
+    a: "Give the nodes extra features, such as triangle counts, random walk return probabilities or positional encodings, or use a higher-order network that works on groups of nodes."
 tough:
   - kind: Why
-    q: "You predict the solubility of molecules. GIN uses **sum** and is the most powerful. Yet a colleague gets better results with **mean** on a different task, classifying papers by topic.\n\nHow can the weaker aggregation win?"
+    q: "You predict the solubility of molecules. GIN uses the **sum** and is the most expressive message passing network. A colleague gets better results with the **mean** in another task, the classification of papers by topic.\n\nHow can the less expressive aggregation be better?"
     hints:
-      - "What does a mean forget? Is that information or noise here?"
-      - "For a molecule, does the number of atoms matter? For a paper's topic, does the number of citations matter?"
-      - "Think about what happens to a sum at a node with 10,000 neighbours."
-    a: "\"More powerful\" means it **can** tell more things apart. It does not mean it should.\n\n- **Molecules:** two OH groups or three OH groups is a real chemical difference. The count matters. Sum wins.\n- **Papers:** the topic depends on the **mix** of the cited papers, not on how many there are. Mean throws away a nuisance, so it generalises better.\n\nThere is also a practical reason. A sum over 10,000 neighbours is huge and destabilises training. A mean stays in range.\n\n**What a strong candidate adds:** choose by asking whether the target changes when you duplicate every neighbour. Or let the model decide: PNA uses mean, max, min and standard deviation together. The WL ranking only covers graphs with a few discrete features. With rich continuous features nearly all nodes differ already, and expressiveness is rarely the bottleneck."
+      - "What does a mean ignore? Is this information or noise in the two tasks?"
+      - "Does the number of atoms matter for a molecule? Does the number of citations matter for the topic of a paper?"
+      - "What happens to a sum at a node with 10,000 neighbours?"
+    a: "\"More expressive\" means that the network **can** separate more cases. It does not mean that it should.\n\n- **Molecules:** two or three OH groups are a real chemical difference. The number matters, so the sum is suitable.\n- **Papers:** the topic depends on the **mixture** of the cited papers, not on how many there are. The mean ignores the number, which is noise here, so it generalises better.\n\nThere is also a numerical reason. A sum over 10,000 neighbours is very large and can make training unstable. A mean stays in the range of the inputs.\n\n**A further point:** ask whether the target would change if every neighbour were duplicated. If yes, use the sum. If not, use the mean. A model can also use several aggregations at once. In addition, the ranking by the colour test matters mainly for graphs with few discrete features. With rich continuous features, nearly all nodes already differ, and expressive power is rarely the limiting factor."
 ---
 
-<Story fig="graphs/wl">
+## Definition
 
-<Step do={{"pair": "a path or a star", "k": 0, "cyc": "no"}}>
+<Definition>
 
-### A 1968 colouring game
+The **expressive power** of a graph neural network is its ability to give different results for graphs that are different. Two graphs are the same, or **isomorphic**, if one becomes the other by renumbering its nodes.
 
-Give every node the same colour. In each round, a node's new colour depends on its own colour and the **set of colours around it**.
+</Definition>
 
-</Step>
+If a network gives two graphs the same vector, no amount of training can make it predict different labels for them. So before you blame the data or the training, ask whether the network is able to see the difference.
 
-<Step do={{"pair": "a path or a star", "k": 1, "cyc": "no"}}>
+## The colour test
 
-### One round
+The **Weisfeiler-Leman test** compares two graphs with a simple procedure. It is named after Boris Weisfeiler and Andrei Leman, who described it in 1968. The name Leman is often written Lehman.
 
-Ends, middles and the hub get different colours. The colour counts differ, so the graphs differ.
+<Key>
 
-</Step>
+$$
+c_v^{(k+1)} = \text{HASH}\Big(c_v^{(k)},\; \{\!\{\,c_u^{(k)} : u \in N(v)\,\}\!\}\Big)
+$$
 
-<Step do={{"pair": "one ring or two triangles", "k": 0, "cyc": "no"}}>
+| Symbol | Meaning |
+|---|---|
+| $c_v^{(k)}$ | Colour of node $v$ after $k$ rounds. At the start, all nodes have the same colour |
+| $N(v)$ | Neighbours of $v$ |
+| $\{\!\{\dots\}\!\}$ | A **multiset**: a collection without order in which a value can occur several times |
+| HASH | Gives a new colour to every different input, and the same colour to equal inputs |
 
-### Now the hard pair
+</Key>
 
-A ring of six, or two triangles. Everybody has exactly two neighbours.
+After each round, count how many nodes have each colour in both graphs.
 
-</Step>
+- If the counts differ, the graphs are different.
+- If the counts are equal and no new colours appear, stop. The test has **no answer**: the graphs may be the same or not.
 
-<Step do={{"pair": "one ring or two triangles", "k": 3, "cyc": "no"}}>
+Try the three pairs in the figure. All of them are pairs of different graphs.
 
-### Stuck for ever
+<ColourTest />
 
-Every node keeps the same colour, however many rounds. A GNN plays this same game, so **no GNN of this kind can win it**.
+The path and the star differ after one round, and the two trees after two. In the ring and the two triangles, every node has two neighbours of the same colour in every round. The test never finds the difference.
 
-</Step>
+## The limit of message passing
 
-<Step do={{"pair": "one ring or two triangles", "k": 1, "cyc": "yes"}}>
+One layer of a [graph neural network](/topics/graph-neural-networks/) has the same form as one round of the test: it combines the node's own vector with the collection of the neighbours' vectors. Equal inputs always give equal outputs. This leads to the main result:
 
-### One extra clue
+<Key>
 
-Tell each node how many triangles it is in, and it is solved at once.
+If the colour test cannot separate two graphs, then **no** message passing GNN can separate them, whatever its weights and its number of layers.
 
-</Step>
+A GNN is **as powerful** as the test if its aggregation, its update and its final readout are injective.
 
-<Step do={{"free": 1}}>
+</Key>
 
-### Your turn
+The result assumes that the nodes start with the same information in the GNN and in the test. It was proved in 2019 by two groups, Xu and others, and Morris and others.
 
-Try the easy pair with triangle counts. They do not help there, and are not needed.
+## Sum, mean or maximum?
 
-</Step>
+An aggregation is **injective** if different multisets always give different results. The mean loses the number of neighbours. The maximum loses everything except the largest value. Compare them in the figure.
 
-</Story>
+<AggCompare />
 
-<Below>
+The third pair shows that a plain sum is not injective either, because $1 + 3 = 2 + 2$. It works if a suitable function is applied to each value **before** the sum. With squares, the results are $1 + 9 = 10$ and $4 + 4 = 8$. The function can be a small neural network that is learned. This is the idea of the **graph isomorphism network (GIN)**:
 
-<Insight>
+<Key>
 
-The limit is not training and not data. It is **what one node can see**: only the tree of messages that arrives, never whether two branches of it are the same person. So when a GNN fails, first ask: "could it possibly know?"
+$$
+\mathbf{h}_v^{(k+1)} = \text{MLP}^{(k)}\Big((1 + \epsilon)\,\mathbf{h}_v^{(k)} + \sum_{u \in N(v)}\mathbf{h}_u^{(k)}\Big)
+$$
 
-</Insight>
+$$
+\mathbf{h}_G = \sum_{v}\mathbf{h}_v^{(K)}
+$$
 
-<Tools>
+| Symbol | Meaning |
+|---|---|
+| MLP | A small fully connected network with at least one hidden layer. It also prepares the values for the sum in the next layer |
+| $\epsilon$ | A number, learned or set to 0, that distinguishes the node itself from its neighbours |
+| $\mathbf{h}_G$ | Vector of the whole graph after $K$ layers. The original version uses the results of all layers |
 
-## The tools you need
+</Key>
 
-- A GNN is at most as powerful as the **WL test**.
-- It reaches that limit only if the aggregation is **injective**: different sets of neighbours must give different results.
+## Beyond the limit
 
-| Neighbours | Mean | Max | Sum |
+| Method | Idea | Cost |
+|---|---|---|
+| Extra features | Add triangle or cycle counts, or random walk return probabilities | Small |
+| [Positional encodings](/topics/graph-positions/) | Tell each node where it is | One eigenvalue problem per graph |
+| Random features | Give every node random numbers, so that no two are equal | Small, but the results become random |
+| Higher-order networks | Pass messages between pairs or triples of nodes | High: $n^2$ or $n^3$ vectors |
+
+## Assumptions
+
+- **The nodes have equal or few discrete features.** With rich features, most nodes differ from the start, and the test separates most graphs.
+- **The network is large enough and the features are countable.** The proof for GIN uses both.
+- **Being able to separate is not the same as predicting well.** The theory says nothing about training or about new data.
+
+## Solved example
+
+**Problem.** Graph 1 is a path with 4 nodes. Graph 2 is a star with one centre and 3 outer nodes. (a) Apply the colour test. (b) Apply one GIN layer with $\epsilon = 0$, $h_v = 1$ for all nodes and the function $f(x) = x^2$ instead of a trained network. (c) What happens without $f$?
+
+<Solve>
+
+<Do title="Round 0">
+
+All nodes have the colour A. Both graphs have 4 nodes with A, so the counts are equal.
+
+</Do>
+
+<Do title="Round 1">
+
+The new colour depends on the node's colour and on the neighbours' colours:
+
+| Input | New colour | Path | Star |
 |---|---|---|---|
-| {1, 1} and {1, 1, 1} | same | same | **2 and 3** |
-| {1, 2} and {1, 1, 2, 2} | same | same | **3 and 6** |
+| A with neighbours A | B | 2 end nodes | 3 outer nodes |
+| A with neighbours A, A | C | 2 middle nodes | none |
+| A with neighbours A, A, A | D | none | 1 centre |
 
-- So **sum** is the strongest of the three. With a small network it gives **GIN**:
+The counts differ, so the graphs are different.
+
+</Do>
+
+<Do title="GIN: sums at the nodes">
+
+Each node adds its own 1 and the 1 of each neighbour, which gives $1 + d_v$. The path has the values 2, 3, 3 and 2. The star has 4 for the centre and 2, 2 and 2 for the others.
+
+</Do>
+
+<Do title="GIN: apply f and add up">
 
 $$
-h_v \leftarrow \mathrm{MLP}\!\left((1 + \epsilon)\,h_v + \sum_{u \in N(v)} h_u\right)
+\begin{aligned}
+\text{path: } & 2^2 + 3^2 + 3^2 + 2^2 = 26 \\
+\text{star: } & 4^2 + 2^2 + 2^2 + 2^2 = 28
+\end{aligned}
 $$
 
-</Tools>
+The two results differ, so the network separates the graphs.
 
-<Terms>
+</Do>
 
-<Note term="Injective">Different inputs always give different outputs.</Note>
-<Note term="Multiset">A set where the same value may occur several times.</Note>
-<Note term="Isomorphic">The same graph with the names changed.</Note>
+<Do title="Without f">
 
-</Terms>
+The sums are $2 + 3 + 3 + 2 = 10$ and $4 + 2 + 2 + 2 = 10$. They are equal. Without a nonlinear function, one layer only counts nodes and edges: the total is $n + 2m$ in every graph.
 
-</Below>
+</Do>
 
-<Recipe steps={["Give every node the same colour", "New label = own colour + sorted list of neighbour colours", "Give every different label a new colour", "?Did the number of colours grow? | Yes: go back to step 2", "Count the colours in both graphs", "?Are the counts equal? | No: the graphs differ. Yes: maybe the same, the test cannot say."]}>
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Compare the counts of the colours">
+
+If they differ, the graphs are different.
 
 ```python
-import networkx as nx
+counts = [Counter(c.values()) for c in colour]
+if counts[0] != counts[1]:
+    return f"different after round {r}"
+```
+
+</Line>
+
+<Line title="Collect own colour and neighbour colours">
+
+Sorting removes the order of the neighbours.
+
+$$
+\left(c_v, \{\!\{c_u\}\!\}\right)
+$$
+
+```python
+label = [{v: (c[v], tuple(sorted(c[u] for u in G[v]))) for v in G} for G, c in zip(graphs, colour)]
+```
+
+</Line>
+
+<Line title="Give each different label a number">
+
+Both graphs must use the same table.
+
+```python
+every = sorted({x for one in label for x in one.values()})
+number = {x: i for i, x in enumerate(every)}       # one table for both graphs
+```
+
+</Line>
+
+<Line title="GIN layer and readout">
+
+$$
+\mathbf{h} \leftarrow f\left(\mathbf{h} + A\mathbf{h}\right), \quad h_G = \sum_v h_v
+$$
+
+```python
+h = (h + A @ h) ** 2
+return h.sum()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The last part builds a GIN with random weights. A random network is enough to show the limit, because the result holds for all weights.
+
+```python
 from collections import Counter
+import networkx as nx
+import numpy as np
 
-def colours(G, rounds=3, start=None):
-    c = start or {v: 0 for v in G}
-    for _ in range(rounds):
-        c = {v: hash((c[v], tuple(sorted(c[u] for u in G[v])))) for v in G}
-    return Counter(c.values())
+def colour_test(G1, G2, rounds, start=None):
+    graphs = [G1, G2]
+    colour = start or [{v: 0 for v in G} for G in graphs]
+    for r in range(rounds + 1):
+        counts = [Counter(c.values()) for c in colour]
+        if counts[0] != counts[1]:
+            return f"different after round {r}"
+        label = [{v: (c[v], tuple(sorted(c[u] for u in G[v]))) for v in G} for G, c in zip(graphs, colour)]
+        every = sorted({x for one in label for x in one.values()})
+        number = {x: i for i, x in enumerate(every)}       # one table for both graphs
+        colour = [{v: number[one[v]] for v in one} for one in label]
+    return "no difference found"
 
-ring = nx.cycle_graph(6)
-two = nx.disjoint_union(nx.cycle_graph(3), nx.cycle_graph(3))
+path, star = nx.path_graph(4), nx.star_graph(3)
+tree1 = nx.Graph([(0, 1), (0, 2), (0, 3), (3, 4), (4, 5)])
+tree2 = nx.Graph([(0, 1), (0, 2), (2, 4), (0, 3), (3, 5)])
+ring, triangles = nx.cycle_graph(6), nx.disjoint_union(nx.cycle_graph(3), nx.cycle_graph(3))
+print("path and star:", colour_test(path, star, 4))
+print("two trees:", colour_test(tree1, tree2, 6))
+print("ring and two triangles:", colour_test(ring, triangles, 6))
+print("really the same graph?", nx.is_isomorphic(ring, triangles))
+extra = [nx.triangles(ring), nx.triangles(triangles)]
+print("with triangle counts:", colour_test(ring, triangles, 6, start=extra))
 
-print("told apart:", colours(ring) != colours(two))
-print("with triangle counts:",
-      colours(ring, start=nx.triangles(ring)) != colours(two, start=nx.triangles(two)))
+# Aggregations of three pairs of neighbourhoods
+for a, b in [([1, 1], [1, 1, 1]), ([1, 2], [1, 1, 2, 2]), ([1, 3], [2, 2])]:
+    a, b = np.array(a), np.array(b)
+    same = {"mean": a.mean() == b.mean(), "max": a.max() == b.max(),
+            "sum": a.sum() == b.sum(), "sum of squares": (a ** 2).sum() == (b ** 2).sum()}
+    print(a, b, "not separated by:", [name for name, s in same.items() if s])
+
+# One GIN layer with the network f(x) = x^2, then a sum over all nodes
+def gin_square(G):
+    A = nx.to_numpy_array(G)
+    h = np.ones(len(G))
+    h = (h + A @ h) ** 2
+    return h.sum()
+
+print("path and star:", gin_square(path), gin_square(star))
+
+# A random GIN with two layers
+def gin_random(G, seed=0):
+    rng = np.random.default_rng(seed)
+    A = nx.to_numpy_array(G)
+    H = np.ones((len(G), 1))
+    for _ in range(2):
+        W1, W2 = rng.normal(size=(H.shape[1], 8)), rng.normal(size=(8, 8))
+        H = np.tanh((H + A @ H) @ W1) @ W2
+    return H.sum(axis=0)
+
+print("random GIN separates path and star:", not np.allclose(gin_random(path), gin_random(star)))
+print("random GIN separates ring and triangles:", not np.allclose(gin_random(ring), gin_random(triangles)))
 ```
 
 ```text
-told apart: False
-with triangle counts: True
+path and star: different after round 1
+two trees: different after round 2
+ring and two triangles: no difference found
+really the same graph? False
+with triangle counts: different after round 0
+[1 1] [1 1 1] not separated by: ['mean', 'max']
+[1 2] [1 1 2 2] not separated by: ['mean', 'max']
+[1 3] [2 2] not separated by: ['mean', 'sum']
+path and star: 26.0 28.0
+random GIN separates path and star: True
+random GIN separates ring and triangles: False
 ```
 
-</Recipe>
+networkx confirms that the ring and the two triangles are different graphs. The colour test and the random GIN cannot separate them. The number of triangles at each node separates them at once: 0 in the ring and 1 in the triangles.
+
+## Common mistakes
+
+- **Reading "no difference found" as "the same graph".** The test can only prove that graphs are different.
+- **Using a separate colour table for each graph.** The same colour must mean the same thing in both graphs.
+- **Hoping that more layers or more data will help.** They cannot overcome this limit. Different features or a different architecture can.
+- **Choosing the most expressive network without a reason.** If the number of neighbours is irrelevant for the task, a mean may generalise better.
+- **Applying the result to nodes with different features.** The limit for the ring and the triangles holds only if the features do not already differ.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Which of sum, mean and maximum separate the neighbourhoods {2, 2} and {2, 2, 2}?</summary>
+
+Only the sum: 4 and 6. The mean and the maximum are 2 in both cases.
+
+</details>
+
+<details class="check">
+<summary>2. In a graph, every node has exactly 3 neighbours, and all features are equal. What does the colour test give after any number of rounds?</summary>
+
+All nodes keep one common colour, because every node has the same input in every round. Such a graph is called regular. The test cannot separate two regular graphs with the same degree and the same number of nodes.
+
+</details>
+
+<details class="check">
+<summary>3. Find two different multisets with the same sum and the same maximum. Does a sum of squares separate them?</summary>
+
+For example {3, 1, 1, 1} and {3, 3}: the sum is 6 and the maximum is 3 for both. The sums of squares are $9 + 1 + 1 + 1 = 12$ and $9 + 9 = 18$, so they are separated.
+
+</details>
+
+<details class="check">
+<summary>4. Show that the GIN layer without a function gives the total n + 2m for h = 1 and ε = 0.</summary>
+
+Node $v$ gets $1 + d_v$. The sum over all nodes is $n + \sum_v d_v = n + 2m$, because the degrees add up to twice the number of edges.
+
+</details>
+
+## Further reading
+
+- **Weisfeiler and Leman**, "The Reduction of a Graph to Canonical Form and the Algebra Which Appears Therein", 1968. An English translation is available online.
+- **Xu, Hu, Leskovec and Jegelka**, "How Powerful are Graph Neural Networks?", ICLR 2019. The GIN paper.
+- **Morris and others**, "Weisfeiler and Leman Go Neural: Higher-order Graph Neural Networks", AAAI 2019.
+
+Next lesson: [Positions in a graph](/topics/graph-positions/).

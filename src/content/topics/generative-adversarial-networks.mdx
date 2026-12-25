@@ -1,132 +1,350 @@
 ---
 title: "Generative adversarial networks"
-ask: "How do you train a forger?"
-summary: "Hire a detective. They make each other better."
-date: 2026-12-23
+summary: "Train two networks against each other: one creates data, and the other tries to recognise the created data."
+notes: true
+date: 2026-12-24
 remember:
-  - "Generator and discriminator play against each other."
-  - "At balance the discriminator says one half everywhere."
-  - "Sharp and fast, but unstable to train."
-example: "After 60 rounds the fakes lie on top of the real data, and the detective can only guess."
-source: "Ian Goodfellow and others (2014)."
+  - "The generator $G$ turns noise into fakes. The discriminator $D$ estimates the probability that its input is real."
+  - "For a fixed generator, the best discriminator is $D^*(x) = \\frac{p(x)}{p(x) + q(x)}$."
+  - "If the fakes have exactly the distribution of the real data, $D^* = \\frac{1}{2}$ everywhere."
+  - "In practice, the generator minimises $-\\ln D(G(z))$, because this gives a strong gradient at the start."
+example: "A tiny GAN learns to create numbers with mean 4.00 and standard deviation 1.25, although its generator never sees a real number."
 questions:
   - q: "What is mode collapse?"
-    a: "The generator finds a few outputs that fool the discriminator and produces only those, so variety is lost."
-  - q: "Why is the original generator loss changed in practice?"
-    a: "Early on the discriminator wins easily and ln(1 − D) is flat, so the generator gets no gradient. Maximising ln D gives a strong signal."
+    a: "The generator finds a few outputs that fool the discriminator and produces only these. The variety of the data is lost."
+  - q: "Why is the original loss of the generator changed in practice?"
+    a: "At the start, the discriminator recognises fakes easily, so D is near 0. There, ln(1 − D) is almost flat and gives nearly no gradient. The loss −ln D is steep in this region."
+  - q: "Does the generator see the real data?"
+    a: "No. It only gets the gradient that comes through the discriminator. All its information about the real data comes from there."
+  - q: "How do you measure the quality of a GAN?"
+    a: "Look at samples and use a distance between real and generated data, such as the Fréchet Inception Distance (FID) for pictures. A lower value is better. The losses alone do not show the quality."
+  - q: "What is the advantage of a GAN over a diffusion model?"
+    a: "It creates a sample in a single pass through the network, so it is fast. Diffusion models need several steps, but their training is more stable and their results are more varied."
 tough:
   - kind: Maths
-    q: "Show that for a fixed generator the best discriminator is $D^*(x) = \\dfrac{p(x)}{p(x) + q(x)}$.\n\nWhat is the value of the game when $q = p$? What do you conclude if your discriminator loss settles at **1.386**?"
+    q: "Show that for a fixed generator the best discriminator is $D^*(x) = \\dfrac{p(x)}{p(x) + q(x)}$.\n\nWhat is the value of the game when $q = p$? What do you conclude if the loss of your discriminator settles at **1.386**?"
     hints:
-      - "For each $x$ maximise $p\\ln D + q\\ln(1 - D)$."
-      - "Set the derivative to zero."
-      - "At $D = \\frac12$ both terms are $\\ln\\frac12$."
-    a: "For a fixed $x$: derivative $\\frac{p}{D} - \\frac{q}{1 - D} = 0$ gives $D = \\frac{p}{p + q}$. The second derivative is negative, so it is a maximum.\n\nWith $q = p$: $D = \\frac12$ and the value is $\\ln\\frac12 + \\ln\\frac12 = -2\\ln 2 =$ **−1.386**. So the discriminator's loss (the negative) is 1.386.\n\nIf your loss settles there, *either* the fakes are perfect, *or* the discriminator has learned nothing at all and always says one half. The number alone cannot tell.\n\n**What a strong candidate adds:** so never judge a GAN by its losses. Look at samples, FID, and precision and recall for generative models. The value equals $2\\,JS(p \\| q) - 2\\ln 2$, and the Jensen-Shannon distance is **constant** when the two do not overlap, which gives no gradient. That observation led to the Wasserstein GAN."
+      - "For each $x$, maximise $p\\ln D + q\\ln(1 - D)$."
+      - "Set the derivative with respect to $D$ to zero."
+      - "At $D = \\frac12$, both terms contain $\\ln\\frac12$."
+    a: "For a fixed $x$, the derivative is $\\frac{p}{D} - \\frac{q}{1 - D}$. Setting it to 0 gives $D = \\frac{p}{p + q}$. The second derivative is negative, so this is a maximum.\n\nFor $q = p$, we get $D = \\frac12$, and the value is $\\ln\\frac12 + \\ln\\frac12 = -2\\ln 2 =$ **−1.386**. The loss of the discriminator is the negative of the value, so it is 1.386.\n\nIf the loss settles there, *either* the fakes are perfect, *or* the discriminator has learned nothing and always returns one half. The number alone cannot distinguish the two cases.\n\n**A further point:** do not judge a GAN by its losses. Look at samples, at the FID, and at precision and recall for generative models. With the best discriminator, the value equals $2\\,JS(p \\| q) - 2\\ln 2$, where $JS$ is the Jensen-Shannon divergence. This divergence is **constant** when the two distributions do not overlap, so it gives no gradient. This observation led to the Wasserstein GAN."
 ---
 
-<Story fig="deep/forger">
+## Definition
 
-<Step do={{"n": 0}}>
+<Definition>
 
-### Two beginners
+A **generative adversarial network** (GAN) consists of two neural networks that are trained against each other. The **generator** creates new data from random noise. The **discriminator** gets real and generated data and estimates which of them are real.
 
-Gold: the real thing. The forger's work is in quite a different place. The detective tells them apart easily.
+</Definition>
 
-</Step>
+The method was introduced by Goodfellow and others in 2014. The aim is a generator whose results have the same distribution as the real data, for example pictures of faces that do not exist. We call the generated data **fakes**.
 
-<Step do={{"n": 15, "ms": 1800}}>
+The generator never sees a real example. It learns only from the discriminator, through [backpropagation](/topics/backpropagation/): the gradient tells it how to change a fake so that it looks more real.
 
-### The detective points the way
+## The game
 
-The red curve says where things look real. The forger moves **towards higher red**.
-
-</Step>
-
-<Step do={{"n": 60, "ms": 3000}}>
-
-### A draw
-
-The fakes match. The red curve is flat at 50%. The detective has nothing to go on.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Go back and forth. Note how the two sides overshoot.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The forger **never sees a real picture**. He only hears from the detective whether he was caught. This was the first method to make sharp faces, because it never averages. But the two must stay equally strong. If one wins outright, learning stops. Diffusion models are slower and much calmer, so they took over most of the field.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\min_G \max_D\; \mathbb{E}_{x}\bigl[\ln D(x)\bigr] + \mathbb{E}_z\bigl[\ln(1 - D(G(z)))\bigr]
+\min_G \max_D\; V = E_{x}\left[\ln D(x)\right] + E_{z}\left[\ln\left(1 - D(G(z))\right)\right]
 $$
 
-- Best detective: $\;D^*(x) = \dfrac{p_{\text{data}}(x)}{p_{\text{data}}(x) + p_G(x)}$. At the optimum it is $\frac{1}{2}$ everywhere.
-- **In practice** the forger maximises $\ln D(G(z))$: stronger gradients at the start.
-
-| Trouble | Remedy |
+| Symbol | Meaning |
 |---|---|
-| Mode collapse: always the same picture | Minibatch statistics, unrolled steps |
-| Detective too strong | Wasserstein loss with gradient penalty, spectral norm |
-| Going in circles | Different learning rates, averaged weights |
+| $z$ | Random noise, for example from a normal distribution |
+| $G(z)$ | A fake |
+| $D(x)$ | Estimated probability that $x$ is real, between 0 and 1 |
+| $E_x$, $E_z$ | Averages over the real data and over the noise |
+| $V$ | Value of the game |
 
-- **Conditional GAN**, pix2pix, CycleGAN (without pairs), StyleGAN (faces).
-- **Judge:** FID, the distance between features of real and fake pictures. Lower is better.
-- **Today:** used where speed counts: one step, upscaling, voices.
+</Key>
 
-</Tools>
+The discriminator makes $V$ large: $D(x)$ should be near 1 for real data and $D(G(z))$ near 0 for fakes. This is ordinary [logistic regression](/topics/logistic-regression/) loss with the labels 1 and 0. The generator can only influence the second term, and it makes $V$ small.
 
-<Terms>
+### The best discriminator
 
-<Note term="Generator">Turns noise into samples.</Note>
-<Note term="Discriminator">Says real or fake.</Note>
-<Note term="Mode collapse">The generator makes only a few kinds.</Note>
+Let $p(x)$ be the density of the real data and $q(x)$ the density of the fakes. At each $x$, the discriminator should answer with the share of real data at this place:
 
-</Terms>
+$$
+D^*(x) = \frac{p(x)}{p(x) + q(x)}
+$$
 
-</Below>
+Move the fakes in the figure until they match the real data.
 
-<Recipe steps={["Draw noise and let the generator make fakes", "Train the discriminator: real is 1, fake is 0", "Draw new noise, and train the generator so that the discriminator says 1", "?Is one side winning clearly? | Yes: slow it down, or change the loss", "?Do fakes look good and varied (FID)? | No: go back to step 1"]}>
+<BestDiscriminator />
+
+When the two distributions are equal, $D^* = \frac{1}{2}$ everywhere, and $V = 2\ln\frac{1}{2} = -1.386$. This is the smallest value that a generator can reach against the best discriminator. So at the end of an ideal training, the discriminator can only guess.
+
+## The loss of the generator in practice
+
+At the start, the fakes are poor, and the discriminator recognises them easily. Then $D(G(z))$ is near 0. The figure compares two losses for the generator. The discriminator calculates a score $s$ and returns $D = \sigma(s)$.
+
+<GeneratorLoss />
+
+The slopes with respect to the score are
+
+$$
+\frac{d}{ds}\ln(1 - D) = -D, \qquad \frac{d}{ds}(-\ln D) = -(1 - D)
+$$
+
+For $D \approx 0$, the first slope is almost 0 and the second is almost $-1$. So the generator usually minimises $-\ln D(G(z))$. Both losses have the same aim, but only the second one gives a useful gradient when the fakes are poor.
+
+<Key>
+
+$$
+\begin{aligned}
+L_D &= -E_x\left[\ln D(x)\right] - E_z\left[\ln(1 - D(G(z)))\right] \\[4pt]
+L_G &= -E_z\left[\ln D(G(z))\right]
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $L_D$ | Loss of the discriminator, the negative of $V$ |
+| $L_G$ | Loss of the generator, as used in practice |
+
+</Key>
+
+## Assumptions
+
+- **Both networks are similarly strong.** If the discriminator is perfect, or if it learns nothing, the generator gets no useful gradient.
+- **The two distributions overlap.** Without overlap, a perfect discriminator exists, and the original loss gives no direction.
+- **Alternating steps come close to a balance.** This is not guaranteed. The two networks can go round in circles.
+- **There are enough varied real data.** With few examples, the discriminator learns them by heart.
+
+## Solved example
+
+**Problem.** A discriminator gives the values 0.8 and 0.9 to two real examples and the values 0.3 and 0.1 to two fakes. Calculate both losses. Also, at some point $x$ the real density is $p = 0.3$ and the density of the fakes is $q = 0.1$. What should the best discriminator answer there?
+
+<Solve>
+
+<Do title="Real examples">
+
+$$
+-\frac{1}{2}(\ln 0.8 + \ln 0.9) = \frac{0.2231 + 0.1054}{2} = 0.1643
+$$
+
+</Do>
+
+<Do title="Fakes">
+
+$$
+-\frac{1}{2}(\ln 0.7 + \ln 0.9) = \frac{0.3567 + 0.1054}{2} = 0.2310
+$$
+
+</Do>
+
+<Do title="Loss of the discriminator">
+
+$$
+L_D = 0.1643 + 0.2310 = 0.3953
+$$
+
+This is far below 1.386, so the discriminator is winning.
+
+</Do>
+
+<Do title="Loss of the generator">
+
+$$
+\begin{aligned}
+L_G &= -\tfrac{1}{2}(\ln 0.3 + \ln 0.1) \\
+&= \tfrac{1}{2}(1.2040 + 2.3026) = 1.7533
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Best discriminator">
+
+$$
+D^* = \frac{0.3}{0.3 + 0.1} = 0.75
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains a GAN for single numbers. The real numbers have mean 4 and standard deviation 1.25. The generator is $G(z) = az + b$, and the discriminator is a logistic regression with the features $1$, $x$ and $x^2/10$. The scaling keeps the features at a similar size.
+
+<Algo>
+
+<Line title="Create fakes from noise">
+
+$$
+G(z) = az + b
+$$
+
+```python
+fake = a * z + b
+```
+
+</Line>
+
+<Line title="Improve the discriminator">
+
+It moves up the gradient of $V$. The last term is a small [weight decay](/topics/regularisation/), which keeps the training stable.
+
+$$
+\nabla_w V = E[(1 - D(x))\,\phi(x)] - E[D(G(z))\,\phi(G(z))]
+$$
+
+```python
+up_real = features(real) * (1 - sigmoid(w @ features(real)))
+up_fake = features(fake) * sigmoid(w @ features(fake))
+w += 0.03 * (up_real.mean(axis=1) - up_fake.mean(axis=1)) - 0.0003 * w
+```
+
+</Line>
+
+<Line title="Gradient for each fake">
+
+How should each fake change to look more real? The score is $s = w_0 + w_1x + w_2x^2/10$.
+
+$$
+\frac{d \ln D}{dx} = (1 - D)\,\frac{ds}{dx}
+$$
+
+```python
+g = (1 - sigmoid(w @ features(fake))) * (w[1] + w[2] * fake / 5)
+```
+
+</Line>
+
+<Line title="Improve the generator">
+
+```python
+a += 0.005 * np.mean(g * z)
+b += 0.005 * np.mean(g)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from scipy.stats import norm
 
+def sigmoid(z):
+    return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+
+# Part 1: the solved example
+D_real, D_fake = np.array([0.8, 0.9]), np.array([0.3, 0.1])
+loss_D = -np.mean(np.log(D_real)) - np.mean(np.log(1 - D_fake))
+loss_G = -np.mean(np.log(D_fake))
+print(f"loss of the discriminator {loss_D:.4f}, loss of the generator {loss_G:.4f}")
+
+# Part 2: the best discriminator and the value of the game, for normal distributions
+x = np.linspace(-20, 25, 90001)
+def value(m, s):
+    p, q = norm.pdf(x, 4, 1.25), norm.pdf(x, m, s)
+    D = p / (p + q + 1e-300)
+    inside = p * np.log(D + 1e-300) + q * np.log(1 - D + 1e-300)
+    return np.sum(inside) * (x[1] - x[0])
+for m, s in ((0, 1.25), (3, 1.25), (4, 1.25)):
+    print(f"fakes N({m}, {s}): value of the game {value(m, s):.3f}")
+
+# Part 3: train a tiny GAN. Fakes are a*z + b, the discriminator uses the features 1, x, x^2
 rng = np.random.default_rng(0)
-real = lambda n: rng.normal(4.0, 1.25, n)
-sig = lambda z: 1 / (1 + np.exp(-np.clip(z, -30, 30)))
-feats = lambda x: np.stack([np.ones_like(x), x, x**2 / 10])
+def features(x):
+    return np.stack([np.ones_like(x), x, x ** 2 / 10])
 
-a, b, w = 1.0, 0.0, np.zeros(3)                    # fakes = a·z + b, detective = w · features
+a, b, w = 1.0, 0.0, np.zeros(3)
 history = []
-for step in range(1, 20001):
-    x, z = real(128), rng.normal(size=128)
-    f = a * z + b
+for step in range(1, 12001):
+    real, z = rng.normal(4, 1.25, 128), rng.normal(size=128)
+    fake = a * z + b
     for _ in range(3):
-        w += 0.03 * ((feats(x) * (1 - sig(w @ feats(x)))).mean(1) - (feats(f) * sig(w @ feats(f))).mean(1)) - 0.0003 * w
-    g = (1 - sig(w @ feats(f))) * (w[1] + w[2] * f / 5)
-    a += 0.005 * (g * z).mean(); b += 0.005 * g.mean()
-    if step > 10000: history.append((abs(a), b, sig(w @ feats(real(500))).mean()))
-A, B, D = np.mean(history, 0)
-print(f"real data: 4.00 ± 1.25 | fakes: {B:.2f} ± {A:.2f} | detective says 'real': {D:.0%}")
+        up_real = features(real) * (1 - sigmoid(w @ features(real)))
+        up_fake = features(fake) * sigmoid(w @ features(fake))
+        w += 0.03 * (up_real.mean(axis=1) - up_fake.mean(axis=1)) - 0.0003 * w
+    g = (1 - sigmoid(w @ features(fake))) * (w[1] + w[2] * fake / 5)
+    a += 0.005 * np.mean(g * z)
+    b += 0.005 * np.mean(g)
+    if step > 6000:
+        history.append((abs(a), b, np.mean(sigmoid(w @ features(real)))))
+    if step in (1, 1000, 3000):
+        print(f"step {step}: fakes have mean {b:.2f} and standard deviation {abs(a):.2f}")
+A, B, D = np.mean(history, axis=0)
+print(f"average of steps 6001 to 12000: mean {B:.2f}, standard deviation {A:.2f}, D(real) {D:.2f}")
 ```
 
 ```text
-real data: 4.00 ± 1.25 | fakes: 4.00 ± 1.25 | detective says 'real': 50%
+loss of the discriminator 0.3953, loss of the generator 1.7533
+fakes N(0, 1.25): value of the game -0.277
+fakes N(3, 1.25): value of the game -1.238
+fakes N(4, 1.25): value of the game -1.386
+step 1: fakes have mean 0.00 and standard deviation 1.00
+step 1000: fakes have mean 3.70 and standard deviation 0.61
+step 3000: fakes have mean 4.12 and standard deviation 0.98
+average of steps 6001 to 12000: mean 4.00, standard deviation 1.25, D(real) 0.50
 ```
 
-</Recipe>
+The value of the game falls to $-1.386$ when the fakes match the real data. In the training, the fakes first move to the correct mean and are too narrow. Later the spread grows as well. The parameters keep moving around the solution, so the program prints an average over many steps. At the end, the discriminator gives real numbers a value of 0.50 on average, so it can only guess.
+
+## Problems in training
+
+| Problem | What you see | Possible remedies |
+|---|---|---|
+| **Mode collapse** | The fakes are all similar | Let the discriminator compare whole batches, or use a Wasserstein loss |
+| Discriminator too strong | The loss $L_G$ rises and the fakes do not improve | Wasserstein loss with a gradient penalty, or a smaller learning rate for $D$ |
+| Going round in circles | The quality rises and falls | Different learning rates, or averaged weights of the generator |
+
+The **Wasserstein GAN** (Arjovsky, Chintala and Bottou, 2017) replaces the probability $D$ by a score without limits. Its loss estimates how far one distribution must be moved to match the other. This gives a useful gradient even if the two do not overlap.
+
+## Measuring the quality
+
+The losses of a GAN do not show whether the fakes are good, because each loss depends on the current opponent. For pictures, the usual measure is the **Fréchet Inception Distance** (FID). It passes real and generated pictures through a trained network and compares the means and covariances of the features. Lower is better. Compare FID values only if they were calculated with the same number of pictures and the same network.
+
+Today, [diffusion models](/topics/diffusion-models/) are used for most picture generation, because their training is more stable. GANs are still useful where speed matters, because they need only one pass through the network.
+
+## Common mistakes
+
+- **Stopping when the loss is small.** A small loss of the generator can also mean that the discriminator is weak.
+- **Updating the generator while training the discriminator.** In the step for $D$, the fakes must be treated as fixed data.
+- **Reading a discriminator loss of 1.386 as success.** A discriminator that has learned nothing gives the same value.
+- **Judging only the best pictures.** Look at a random selection, and check the variety.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The discriminator returns 0.5 for all inputs. What are the losses of both networks?</summary>
+
+$L_D = -\ln 0.5 - \ln 0.5 = 1.386$ and $L_G = -\ln 0.5 = 0.693$.
+
+</details>
+
+<details class="check">
+<summary>2. At a point x, there are four times as many fakes as real data. What does the best discriminator return?</summary>
+
+$D^* = \frac{1}{1 + 4} = 0.2$.
+
+</details>
+
+<details class="check">
+<summary>3. A fake gets D = 0.01. Compare the slopes of the two generator losses with respect to the score.</summary>
+
+The slope of $\ln(1 - D)$ is $-0.01$. The slope of $-\ln D$ is $-0.99$, which is 99 times as steep.
+
+</details>
+
+<details class="check">
+<summary>4. A generator for handwritten digits creates only ones, but they look perfect. What is this problem called, and why does the generator loss not show it?</summary>
+
+It is mode collapse. The loss judges each fake separately, and each single fake looks real at the moment. Nothing in the loss of one fake says that the other digits are missing.
+
+</details>
+
+## Further reading
+
+- **Goodfellow and others**, "Generative Adversarial Nets", 2014.
+- **Arjovsky, Chintala and Bottou**, "Wasserstein GAN", 2017.
+- **Heusel and others**, "GANs Trained by a Two Time-Scale Update Rule Converge to a Local Nash Equilibrium", 2017. Introduces the FID.
+
+Next lesson: [Diffusion models](/topics/diffusion-models/).

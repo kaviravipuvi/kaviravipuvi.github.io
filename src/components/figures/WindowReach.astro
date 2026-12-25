@@ -1,0 +1,32 @@
+---
+// How far back a token can receive information through several layers of window attention.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="windowreach" title="Information travels one window per layer" box="0 0 600 350" alt="Layers of tokens with lines from the last token back to all tokens that can influence it">
+  <Fragment slot="controls">
+    <Slide k="L" label="Layers L" min={1} max={4} value={3} />
+    <Slide k="w" label="Window w" min={2} max={5} value={3} />
+    <label><input type="checkbox" data-k="d" /> Dilation 1, 2, 4, 8</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, label, text, C } from '../../lib/fig.js';
+  figure('windowreach', (el, $) => {
+    legend(el, [['Can influence the last token', C.main], ['Cannot influence it', C.pale], ['Last token', C.gold]]);
+    const n = 16, [v] = controls(el, () => draw());
+    function draw() {
+      const X = (j) => 92 + j * 32.5, Y = (l) => 300 - l * (240 / v.L); let on = new Set([n - 1]), s = '', dots = '';
+      for (let l = v.L; l >= 0; l--) {
+        const next = new Set(), step = l ? (v.d ? 2 ** (l - 1) : 1) : 0;
+        if (l) on.forEach((i) => { for (let k = 0; k < v.w; k++) { const j = i - k * step; if (j >= 0) { next.add(j); s += seg(X(i), Y(l), X(j), Y(l - 1), C.main, 1.5, 'opacity=".5"'); } } });
+        for (let j = 0; j < n; j++) dots += dot(X(j), Y(l), 9, l === v.L && j === n - 1 ? C.gold : on.has(j) ? C.main : C.pale);
+        dots += text(2, Y(l) + 6, l ? `layer ${l}` : 'input', 'class="axis"'); if (l) on = next;
+      }
+      [1, 4, 8, 12, 16].forEach((q) => { dots += label(X(q - 1), 338, q, C.muted, 14); });
+      $('[data-main]').innerHTML = s + dots; const far = 1 + (v.w - 1) * (v.d ? 2 ** v.L - 1 : v.L);
+      $('[data-says]').textContent = (v.d ? `With dilation, layer l uses steps of 2 to the power l − 1. The reach is 1 + (w − 1)(2 to the power L − 1) = ${far} tokens.` : `The reach is 1 + L(w − 1) = 1 + ${v.L} × ${v.w - 1} = ${far} tokens.`) + (far >= n ? ' This covers all 16 tokens of the drawing.' : (n - far === 1 ? ' Token 1 cannot influence the last token.' : ` Tokens 1 to ${n - far} cannot influence the last token.`));
+    }
+    draw();
+  });
+</script>

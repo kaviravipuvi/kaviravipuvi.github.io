@@ -1,0 +1,35 @@
+---
+// The Weisfeiler-Leman colour test on two graphs, round by round, with the counts of every colour.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="colourtest" title="The Weisfeiler-Leman colour test" box="0 0 600 420" alt="Two graphs with coloured nodes, and the number of nodes of each colour below them">
+  <Fragment slot="controls">
+    <label>Graphs <select data-k="g"><option value="path">path and star</option><option value="tree">two trees</option><option value="ring">ring and two triangles</option></select></label>
+    <Slide k="r" label="Round" min={0} max={4} value={0} />
+    <label><input type="checkbox" data-k="t" /> Start with triangle counts</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, seg, label, dot, C } from '../../lib/fig.js';
+  figure('colourtest', (el, $) => {
+    const hex = [0, 1, 2, 3, 4, 5].map((i) => [150 + 95 * Math.cos((i * Math.PI) / 3), 150 + 95 * Math.sin((i * Math.PI) / 3)]), COL = [C.main, C.gold, C.blue, C.red, C.purple, C.ink, '#7d837f', '#7a5c2e', '#23808a', '#b0568a', '#5c7a1f', '#8a3b12'];
+    const G = {
+      path: [[[[40, 150], [113, 150], [187, 150], [260, 150]], [[0, 1], [1, 2], [2, 3]]], [[[150, 160], [150, 60], [60, 225], [240, 225]], [[0, 1], [0, 2], [0, 3]]]],
+      tree: [[[[90, 150], [35, 75], [35, 225], [150, 150], [210, 150], [270, 150]], [[0, 1], [0, 2], [0, 3], [3, 4], [4, 5]]], [[[90, 150], [30, 150], [160, 85], [160, 215], [240, 85], [240, 215]], [[0, 1], [0, 2], [0, 3], [2, 4], [3, 5]]]],
+      ring: [[hex, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]]], [[[75, 70], [30, 150], [120, 150], [225, 145], [180, 225], [270, 225]], [[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3]]]],
+    };
+    const [v, set] = controls(el, (k) => { if (k !== 'r') set('r', 0); draw(); });
+    function draw() {
+      const two = G[v.g], nb = two.map(([p, e]) => p.map((_, i) => e.filter((q) => q.includes(i)).map((q) => (q[0] === i ? q[1] : q[0]))));
+      const tri = nb.map((n) => n.map((l) => l.reduce((s, a) => s + l.filter((b) => b > a && n[a].includes(b)).length, 0))), name = (L) => { const all = [...new Set(L.flat())].sort(); return L.map((l) => l.map((q) => all.indexOf(q))); };
+      let c = name(v.t ? tri.map((l) => l.map(String)) : two.map(([p]) => p.map(() => '0'))), prev = c;
+      for (let r = 0; r < v.r; r++) { prev = c; c = name(nb.map((n, g) => n.map((l, i) => c[g][i] + '|' + l.map((j) => c[g][j]).sort().join()))); }
+      const N = Math.max(...c.flat()) + 1, cnt = c.map((l) => Array.from({ length: N }, (_, q) => l.filter((x) => x === q).length)), diff = cnt[0].join() !== cnt[1].join(), ch = (q) => String.fromCharCode(65 + q);
+      $('[data-main]').innerHTML = seg(300, 20, 300, 400, C.line, 2) + two.map(([p, e], g) => { const o = g * 300; return label(o + 150, 26, g ? 'graph 2' : 'graph 1', C.ink, 15) + e.map(([a, b]) => seg(p[a][0] + o, p[a][1], p[b][0] + o, p[b][1], C.grey, 3)).join('') + p.map(([x, y], i) => dot(x + o, y, 21, COL[c[g][i]], 'stroke="#fff" stroke-width="2"') + label(x + o, y + 7, ch(c[g][i]), '#fff', 18, 'font-weight="600"')).join('') + cnt[g].map((n, q) => [n, q]).filter(([n]) => n).map(([n, q], i, all) => { const x = o + 150 + (i - (all.length - 1) / 2) * 52, y = 318; return dot(x, y, 16, COL[q]) + label(x, y + 6, ch(q), '#fff', 16) + label(x, y + 44, `×${n}`, C.ink, 18, 'font-weight="600"'); }).join(''); }).join('') + label(300, 408, diff ? 'the counts differ' : 'the counts are equal', diff ? C.red : C.muted, 17, 'font-weight="600" style="paint-order:stroke" stroke="#fff" stroke-width="8"');
+      const same = v.r > 0 && new Set(prev.flat()).size === N;
+      $('[data-says]').textContent = diff ? `Round ${v.r}: the two graphs have different numbers of nodes per colour, so they are certainly different graphs.` : v.r === 0 ? 'Round 0: ' + (v.t ? 'the colour is the number of triangles at the node, and the counts are equal.' : 'all nodes have the same colour. Go to the next round.') : `Round ${v.r}: the counts are equal in both graphs. ` + (same ? 'No new colour appeared, so further rounds will not change anything. The test cannot tell the graphs apart.' : 'The test needs another round.');
+    }
+    draw();
+  });
+</script>

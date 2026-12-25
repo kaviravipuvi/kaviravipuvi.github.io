@@ -1,118 +1,319 @@
 ---
 title: "Attention"
-summary: "What does \"it\" mean? Change one word and the answer moves."
-date: 2026-12-23
+summary: "Each token collects information from other tokens, with weights that depend on how well they match."
+notes: true
+date: 2026-12-24
 remember:
-  - "Each word looks at the others and takes in more from the ones that matter."
-  - "Query: what I look for. Key: what I offer. Value: what I pass on."
-  - "Several heads look for different kinds of links at once."
-example: "\"The animal didn't cross the street because it was too tired\": it = animal. Change tired to wide: it = street."
-source: "The example sentence is well known from Google's 2017 article on the Transformer. The method is from Vaswani and others, Attention Is All You Need (2017)."
+  - "Attention is a weighted average: $\\text{softmax}(QK^T/\\sqrt{d_k})\\,V$."
+  - "The query says what a token looks for, the key says what a token offers, and the value is what it passes on."
+  - "Every row of the attention matrix adds up to 1."
+  - "The work grows with the square of the number of tokens."
+example: "In \"The animal didn't cross the street because it was too tired\", the word it refers to the animal. If tired is replaced by wide, it refers to the street."
 questions:
-  - q: What are query, key and value in attention?
-    a: Each token makes a query (what am I looking for), a key (what do I offer) and a value (what I pass on). Queries are compared with keys to get weights, and the output is the weighted sum of the values.
-  - q: Why is the attention score divided by the square root of the key size?
-    a: Dot products grow with the number of dimensions. Without scaling, softmax becomes almost one-hot and its gradients become tiny, which makes training hard.
-  - q: Why do transformers use several attention heads?
-    a: Each head can learn a different kind of relationship, such as grammar, reference or position. Their results are combined.
+  - q: "What are query, key and value in attention?"
+    a: "Three vectors that are calculated from each token. The query is compared with the keys of all tokens by dot products. Softmax turns the results into weights, and the output is the weighted sum of the values."
+  - q: "Why is the attention score divided by the square root of the key size?"
+    a: "The spread of a dot product grows with the square root of the number of dimensions. Without scaling, softmax gives nearly all weight to one token, and its gradients become very small."
+  - q: "What do the numbers in one row of the attention matrix mean?"
+    a: "They are the weights that one query gives to all keys. They are between 0 and 1 and add up to 1."
+  - q: "Why does the cost of attention grow with the square of the text length?"
+    a: "Each of the n queries is compared with each of the n keys, so there are n times n scores."
+  - q: "Does a high attention weight prove that a word caused the output?"
+    a: "No. The weight shows how much of a value was used in one layer. Later layers change the result, and different weights can lead to the same output."
 tough:
   - kind: Maths
-    q: "One word is relevant, all others are not. Its score is higher by $s$, the rest are equal. What weight does it get among $n$ words?\n\nHow large must $s$ be for 90%, with 1,000 words and with 100,000? What does that mean for long texts?"
+    q: "One token is relevant and all others are not. Its score is higher than the others by $s$, and the others are equal. Which weight does it get among $n$ tokens?\n\nHow large must $s$ be for a weight of 90%, with 1,000 tokens and with 100,000 tokens? What does this mean for long texts?"
     hints:
       - "$w = \\dfrac{e^s}{e^s + n - 1}$."
       - "Solve for $s$: $s = \\ln\\bigl(9(n - 1)\\bigr)$."
-      - "Compare the two values."
-    a: "$n = 1000$: $s = \\ln 8991 =$ **9.1**. $n = 100{,}000$: $s = \\ln 899{,}991 =$ **13.7**.\n\nIf the model was trained on 1,000 words with $s = 9.1$, then at 100,000 the relevant word gets only $8991/(8991 + 99{,}999) =$ **8%**. The other 92% is a mush of irrelevant words. Each is harmless, together they drown it.\n\nSo \"it fits into the context window\" does not mean \"it is found\".\n\n**What a strong candidate adds:** $s$ needs to grow only with $\\ln n$, so training on long texts does fix it. In practice, irrelevant words are not equal: a *similar but wrong* passage has a high score as well and hurts far more than 1,000 neutral ones. Hence for retrieval: five good passages beat fifty mediocre ones."
+      - "Use the value of $s$ for 1,000 tokens in a text with 100,000 tokens."
+    a: "For $n = 1000$: $s = \\ln 8991 =$ **9.1**. For $n = 100{,}000$: $s = \\ln 899{,}991 =$ **13.7**.\n\nSuppose a model learned $s = 9.1$ on texts with 1,000 tokens. With 100,000 tokens, the relevant token gets only $8991/(8991 + 99{,}999) =$ **8%** of the weight. The other 92% is spread over irrelevant tokens. Each of them has a tiny weight, but together they dominate the average.\n\nA text that fits into the context window is therefore not automatically used well.\n\n**Further points:** $s$ only needs to grow with $\\ln n$, so training on long texts can solve this problem. In practice, irrelevant tokens do not all have the same score. A passage that is *similar but wrong* gets a high score and does more harm than many neutral ones. For retrieval, a few good passages are often better than many weak ones."
 ---
 
-*The animal didn't cross the street because it was too **tired**.* What was tired? The animal. Now change one word: *…because it was too **wide**.* Suddenly "it" is the street. You did that without thinking. How does a model do it?
+## Definition
+
+<Definition>
+
+**Attention** calculates a new vector for each token as a weighted average of vectors from all tokens. The weights are calculated from the tokens themselves, so each token can take more information from the tokens that are relevant to it.
+
+</Definition>
+
+The meaning of a word depends on other words. In the sentence below, *it* refers to the animal or to the street, depending on the last word. The weights in the figure are invented to show the idea. Choose the last word and compare the lines.
 
 <Attention />
 
-## Try this
+An [embedding](/topics/embeddings/) from a table is the same in every sentence. Attention is the operation that brings the context into the vector.
 
-1. Switch between **tired** and **wide**.
-2. Watch the thick line jump from *animal* to *street*.
+## Query, key and value
 
-## What is going on
+Each token has a vector $\mathbf{x}$. Three learned matrices calculate three new vectors from it:
 
-Every word asks a question and every word offers an answer. "It" asks *what am I?* The words that match best get the most weight, and "it" takes in their meaning.
+| Vector | Calculation | Role |
+|---|---|---|
+| **Query** $\mathbf{q}$ | $\mathbf{x}W^Q$ | Describes what this token looks for |
+| **Key** $\mathbf{k}$ | $\mathbf{x}W^K$ | Describes what this token offers for comparison |
+| **Value** $\mathbf{v}$ | $\mathbf{x}W^V$ | The information that this token passes on |
 
-| Role | In plain words |
+Compare this with a dictionary in a program. A dictionary returns the value whose key equals the query exactly. Attention compares the query with *all* keys and returns a mixture of all values, with large weights for good matches. This mixture is differentiable, so the matrices can be learned by [gradient descent](/topics/gradients/).
+
+## The formula
+
+The queries, keys and values of all $n$ tokens are the rows of the matrices $Q$, $K$ and $V$.
+
+<Key>
+
+$$
+A = \text{softmax}\!\left(\frac{QK^T}{\sqrt{d_k}}\right)
+$$
+
+$$
+\text{Attention}(Q, K, V) = A\,V
+$$
+
+| Symbol | Meaning |
 |---|---|
-| **Query** | What am I looking for? |
-| **Key** | What do I offer? |
-| **Value** | What do I pass on? |
+| $QK^T$ | An $n \times n$ matrix of **scores**. Entry $(i, j)$ is the dot product of query $i$ and key $j$ |
+| $d_k$ | The number of entries of a query or key vector |
+| softmax | Applied to each row: it makes the entries positive and their sum 1 |
+| $A$ | The **attention matrix**. Entry $A_{ij}$ is the weight that token $i$ gives to token $j$ |
+| $AV$ | One output vector for each token: the weighted average of the values |
 
-The weights here are made up to show the idea.
+</Key>
 
-<Maths>
+The figure calculates the formula for three tokens in four steps. Select a row to follow one query.
+
+<AttentionMatrix />
+
+### Why divide by the square root of the key size?
+
+Suppose the entries of $\mathbf{q}$ and $\mathbf{k}$ are independent, with mean 0 and variance 1. Each product $q_i k_i$ then has mean 0 and variance 1. The dot product is a sum of $d_k$ such products, so its variance is $d_k$ and its standard deviation is $\sqrt{d_k}$. For large $d_k$, the scores would be far apart. Softmax would then give nearly all weight to one token, and its gradient would be close to 0. The division brings the standard deviation back to 1. The program below shows the effect.
+
+## Properties
+
+- **Any two tokens are one step apart.** The distance between them in the text does not matter.
+- **All rows can be calculated at the same time.** A [recurrent network](/topics/recurrent-networks/) must process the tokens one after the other.
+- **The cost is quadratic.** For $n$ tokens there are $n^2$ scores. Twice the length means four times the work.
+- **The order of the tokens is not used.** If you change the order of the input, the outputs change their order in the same way. [Positional encoding](/topics/positional-encoding/) adds the missing information.
+
+## Assumptions
+
+- **The dot product measures relevance.** The matrices $W^Q$ and $W^K$ are trained so that this becomes true.
+- **Every token needs at least one place to look.** The weights always add up to 1, so attention returns an average even if no token is relevant.
+- **All $n^2$ scores can be calculated and used.** For very long texts, this becomes the main limit. The lessons on [efficient](/topics/efficient-attention/) and [sparse attention](/topics/sparse-attention/) treat this problem.
+
+## Solved example
+
+**Problem.** Three tokens *cat*, *slept* and *it* have the matrices below, with $d_k = 4$. The numbers are invented. Calculate the output for the first token.
 
 $$
-\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V
+Q = \begin{pmatrix} 2 & 2 & 0 & 0 \\ 0 & 2 & 2 & 0 \\ 2 & 4 & 0 & 0 \end{pmatrix}
 $$
 
-1. $QK^\top$ compares every query with every key. A large number means a good match.
-2. Dividing by $\sqrt{d_k}$ keeps the numbers from growing with the size of the vectors.
-3. Softmax turns each row into weights that add up to 1.
-4. Multiplying by $V$ gives the weighted mix.
-
-</Maths>
-
-<Below>
-
-<Insight>
-
-A dictionary needs an exact word. Attention is a **soft dictionary**: you ask a question, every entry answers a little, and those that fit answer loudly. Because everything is soft, it can be learned with slopes.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
 $$
-\mathrm{Attention}(Q, K, V) = \mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d}}\right)V
+K = \begin{pmatrix} 1 & 1 & 0 & 0 \\ 0 & 1 & 1 & 0 \\ 0 & 0 & 1 & 1 \end{pmatrix}, \quad
+V = \begin{pmatrix} 1 & 0 \\ 0 & 1 \\ 1 & 1 \end{pmatrix}
 $$
 
-- **Query:** what am I looking for? **Key:** what do I offer? **Value:** what do I pass on?
-- Each row of weights adds to 1.
-- **Work:** $n^2$ in the length of the text. **Any two words** are one step apart.
-- **Without position** it does not know the order.
-- **Weights are not reasons:** a high weight does not prove that the word caused the answer.
+<Solve>
 
-</Tools>
+<Do title="Scores of the first query">
 
-<Terms>
+The first query is $(2, 2, 0, 0)$. Its dot products with the three keys are
 
-<Note term="Softmax">Turns scores into shares that add to 1.</Note>
-<Note term="Context vector">The mixture a word receives.</Note>
+$$
+\begin{aligned}
+2 \times 1 + 2 \times 1 &= 4 \\
+2 \times 0 + 2 \times 1 &= 2 \\
+2 \times 0 + 2 \times 0 &= 0
+\end{aligned}
+$$
 
-</Terms>
+</Do>
 
-</Below>
+<Do title="Scale">
 
-<Recipe steps={["For each word make a query, a key and a value", "Compare its query with all keys: dot products", "Divide by √d and take the softmax: weights that add to 1", "New word = weighted sum of the values", "Do this in parallel with several heads"]}>
+Divide by $\sqrt{4} = 2$. The scaled scores are $(2, 1, 0)$.
+
+</Do>
+
+<Do title="Softmax">
+
+The exponentials are 7.389, 2.718 and 1, with the sum 11.107:
+
+$$
+(0.665,\ 0.245,\ 0.090)
+$$
+
+The three weights add up to 1.
+
+</Do>
+
+<Do title="Weighted average of the values">
+
+$$
+\begin{aligned}
+&0.665\,(1, 0) + 0.245\,(0, 1) + 0.090\,(1, 1) \\
+&= (0.755,\ 0.335)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The output is closest to the value of *cat*, because its key matches the query best. The third query, for *it*, has the weights $(0.705, 0.259, 0.035)$. It also takes most of its information from *cat*.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Compare all queries with all keys">
+
+$$
+S = \frac{QK^T}{\sqrt{d_k}}
+$$
+
+```python
+scores = Q @ K.T / np.sqrt(d)
+```
+
+</Line>
+
+<Line title="Softmax for each row">
+
+Subtracting the maximum of a row does not change the result and prevents overflow.
+
+$$
+A_{ij} = \frac{e^{S_{ij}}}{\sum_m e^{S_{im}}}
+$$
+
+```python
+e = np.exp(a - a.max(axis=-1, keepdims=True))
+return e / e.sum(axis=-1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Weighted sum of the values">
+
+$$
+\text{output} = AV
+$$
+
+```python
+return weights @ V, weights
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part uses random queries and keys to show the effect of the scaling. The third part changes the order of the tokens.
 
 ```python
 import numpy as np
 
-words = ["animal", "street", "it"]
-#               alive, place, can be tired, can be wide
-K = np.array([[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 0, 0.0]])
-V = K                                                          # what each word passes on
+def softmax(a):
+    e = np.exp(a - a.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
 
-def attend(q, d=4):
-    s = K @ q / np.sqrt(d); w = np.exp(s - s.max()); w /= w.sum()
-    return w, w @ V
-for last, q in (("tired", [2, 0, 6, 0]), ("wide", [0, 2, 0, 6])):
-    w, new = attend(np.array(q, float))
-    print(f"...because it was too {last}: it looks at", dict(zip(words, w.round(2).tolist())), "| it is now", new.round(2))
+def attention(Q, K, V):
+    d = K.shape[1]
+    scores = Q @ K.T / np.sqrt(d)
+    weights = softmax(scores)
+    return weights @ V, weights
+
+# Part 1: the solved example, tokens cat, slept, it
+Q = np.array([[2, 2, 0, 0], [0, 2, 2, 0], [2, 4, 0, 0]], dtype=float)
+K = np.array([[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1]], dtype=float)
+V = np.array([[1, 0], [0, 1], [1, 1]], dtype=float)
+output, weights = attention(Q, K, V)
+print("scores:", (Q @ K.T).tolist())
+print("weights:\n", weights.round(3))
+print("row sums:", weights.sum(axis=1))
+print("output:\n", output.round(3))
+
+# Part 2: why the scores are divided by the square root of d
+rng = np.random.default_rng(0)
+for d in (4, 64, 1024):
+    q, k = rng.normal(size=(5000, d)), rng.normal(size=(5000, 8, d))
+    s = np.einsum("nd,nkd->nk", q, k)
+    print(f"d = {d:4}: spread of the scores {s.std():5.1f}, "
+          f"largest of 8 weights {softmax(s).max(axis=1).mean():.2f} unscaled, "
+          f"{softmax(s / np.sqrt(d)).max(axis=1).mean():.2f} scaled")
+
+# Part 3: attention does not know the order of the tokens
+order = [2, 0, 1]
+shuffled, _ = attention(Q[order], K[order], V[order])
+print("shuffled input gives shuffled output:", np.allclose(shuffled, output[order]))
 ```
 
 ```text
-...because it was too tired: it looks at {'animal': 0.96, 'street': 0.02, 'it': 0.02} | it is now [0.96 0.02 0.96 0.02]
-...because it was too wide: it looks at {'animal': 0.02, 'street': 0.96, 'it': 0.02} | it is now [0.02 0.96 0.02 0.96]
+scores: [[4.0, 2.0, 0.0], [2.0, 4.0, 2.0], [6.0, 4.0, 0.0]]
+weights:
+ [[0.665 0.245 0.09 ]
+ [0.212 0.576 0.212]
+ [0.705 0.259 0.035]]
+row sums: [1. 1. 1.]
+output:
+ [[0.755 0.335]
+ [0.424 0.788]
+ [0.741 0.295]]
+d =    4: spread of the scores   2.0, largest of 8 weights 0.53 unscaled, 0.35 scaled
+d =   64: spread of the scores   8.0, largest of 8 weights 0.87 unscaled, 0.36 scaled
+d = 1024: spread of the scores  32.0, largest of 8 weights 0.97 unscaled, 0.36 scaled
+shuffled input gives shuffled output: True
 ```
 
-</Recipe>
+Without scaling, a query with 1,024 entries gives on average 97% of its weight to a single one of 8 random keys. With scaling, the result does not depend on $d_k$.
+
+## Common mistakes
+
+- **Applying softmax to the columns.** The weights of one query are in a *row*, so each row must add up to 1.
+- **Forgetting the division by $\sqrt{d_k}$,** or dividing by $d_k$ instead.
+- **Reading attention weights as an explanation.** Jain and Wallace (2019) showed that very different weights can lead to the same prediction. Wiegreffe and Pinter later argued that the answer depends on the definition of an explanation.
+- **Mixing up the roles.** Queries and keys decide *where* a token looks. Values decide *what* it receives.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A query has the scaled scores 0, 0 and 0. What are the weights and the output?</summary>
+
+All weights are $1/3$, so the output is the ordinary average of the three values.
+
+</details>
+
+<details class="check">
+<summary>2. Check the second row of the solved example: calculate the weights for the query (0, 2, 2, 0).</summary>
+
+The scores are 2, 4 and 2, and the scaled scores are 1, 2 and 1. The exponentials are 2.718, 7.389 and 2.718, with the sum 12.825. The weights are $(0.212, 0.576, 0.212)$.
+
+</details>
+
+<details class="check">
+<summary>3. A text has 2,000 tokens. How many scores does one attention calculation need, and how many for 8,000 tokens?</summary>
+
+$2{,}000^2 = 4$ million, and $8{,}000^2 = 64$ million. Four times the length needs 16 times as many scores.
+
+</details>
+
+<details class="check">
+<summary>4. Q has the shape 5 × 64, K has 9 × 64 and V has 9 × 32. What are the shapes of the attention matrix and the output?</summary>
+
+The attention matrix is $5 \times 9$ and the output is $5 \times 32$. The number of queries may differ from the number of keys, but every key needs a value.
+
+</details>
+
+## Further reading
+
+- **Vaswani and others**, "Attention Is All You Need", 2017. The paper that introduced scaled dot-product attention and the transformer.
+- **Bahdanau, Cho and Bengio**, "Neural Machine Translation by Jointly Learning to Align and Translate", ICLR 2015. An earlier form of attention for translation.
+- **Jain and Wallace**, "Attention is not Explanation", NAACL 2019.
+
+Next lesson: [Types of attention](/topics/multi-head-attention/).

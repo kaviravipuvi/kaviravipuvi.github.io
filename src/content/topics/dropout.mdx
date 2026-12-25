@@ -1,136 +1,312 @@
 ---
-title: "Dropout and other regularisation"
-ask: "Can forgetting make a network smarter?"
-summary: "Switch off half of the neurons at random, so that none can rely on its neighbour."
-date: 2026-12-23
+title: "Dropout"
+summary: "Switch off random units in every training step, so that the network cannot depend on any single one."
+notes: true
+date: 2026-12-24
 remember:
-  - "Dropout silences random neurons in each training step."
-  - "It acts like averaging many networks."
-  - "Switch it off when you use the model."
-example: "With half switched off, only 7 of 16 hidden neurons work in this step. In the next step it will be others."
-source: "Srivastava, Hinton and others (2014)."
+  - "In training, each unit is set to 0 with probability $p$. The others are multiplied by $\\frac{1}{1-p}$."
+  - "The mean input of the next layer stays the same, but its variance grows."
+  - "When the model is used, dropout is switched off."
+  - "It works like averaging many networks that share their weights."
+example: "A network with 100 hidden units and 60 noisy examples has an error of 2.71 on new data. With dropout of 0.5, the error is 1.77."
 questions:
-  - q: "Why is the training loss higher than the validation loss with dropout?"
-    a: "Dropout is on in training and off in validation. The training loss is measured with a crippled network."
-  - q: "Why divide by 1 − p?"
-    a: "So the expected input to the next layer is the same in training and in use, when all neurons are present."
+  - q: "Why can the training loss be higher than the validation loss with dropout?"
+    a: "Dropout is on during training and off during validation. So the training loss is measured with a part of the units missing, and the validation loss with the whole network."
+  - q: "Why do we divide by 1 − p?"
+    a: "So that the expected input of the next layer is the same in training and in use, when all units are active."
+  - q: "Why does dropout reduce overfitting?"
+    a: "A unit cannot rely on particular other units, because they may be missing. It has to be useful in many combinations. The result is similar to an average over many smaller networks."
+  - q: "Which values of p are common?"
+    a: "About 0.5 for wide fully connected layers, about 0.1 in transformers, and little or none in convolutional layers. Choose it by validation."
+  - q: "What is Monte Carlo dropout?"
+    a: "Dropout is left on during prediction, and the prediction is repeated many times. The spread of the results is a cheap estimate of the uncertainty of the model."
 tough:
   - kind: Maths
-    q: "A neuron's input is the sum of $n$ signals, each with mean $\\mu$ and variance $\\sigma^2$. You use dropout with $p = 0.5$ and scaling by 2.\n\nShow that the mean is unchanged. What happens to the variance? Why can this clash with batch norm?"
+    q: "The input of a unit is the sum of $n$ signals, each with mean $\\mu$ and variance $\\sigma^2$. You use dropout with $p = 0.5$ and multiply the remaining signals by 2.\n\nShow that the mean does not change. What happens to the variance? Why can this cause a problem with batch norm?"
     hints:
-      - "The mask $m$ is 0 or 2, each with 50%."
-      - "$\\mathbb{E}[m] = 1$, $\\mathbb{E}[m^2] = 2$."
+      - "The mask $m$ is 0 or 2, each with probability 50%."
+      - "$\\mathbb{E}[m] = 1$ and $\\mathbb{E}[m^2] = 2$."
       - "$\\mathrm{Var}(mx) = \\mathbb{E}[m^2]\\mathbb{E}[x^2] - \\mu^2$."
-    a: "Mean: $\\mathbb{E}[mx] = 1 \\cdot \\mu$. Unchanged.\n\nVariance per signal: $2(\\sigma^2 + \\mu^2) - \\mu^2 = 2\\sigma^2 + \\mu^2$, instead of $\\sigma^2$. More than double.\n\n**The clash:** a batch norm *after* the dropout stores the large training variance. In use, dropout is off and the true variance is less than half. The layer divides by the wrong number, and all later layers get signals of the wrong size. This \"variance shift\" can cost accuracy.\n\n**What a strong candidate adds:** put dropout **after** the last batch norm, or drop whole channels or layers (stochastic depth) instead. In transformers the clash is absent, since layer norm computes its numbers fresh for each token."
+    a: "**Mean:** the mask is independent of the signal, so $\\mathbb{E}[mx] = 1 \\cdot \\mu$. It does not change.\n\n**Variance of each signal:** $2(\\sigma^2 + \\mu^2) - \\mu^2 = 2\\sigma^2 + \\mu^2$, instead of $\\sigma^2$. It is at least twice as large.\n\n**The problem:** a batch norm layer *after* the dropout stores this larger variance during training. When the model is used, dropout is off, and the true variance is at most half of the stored one. The layer divides by the wrong number, so all later layers receive signals of the wrong size. This effect is called *variance shift* and can cost accuracy (Li and others, 2019).\n\n**A further point:** put dropout **after** the last batch norm layer, or drop whole channels or layers instead. Transformers do not have this problem, because layer norm calculates its mean and variance for each token again and stores nothing."
 ---
 
-<Story fig="deep/drop">
+## Definition
 
-<Step do={{"p": 0, "seed": 1}}>
+<Definition>
 
-### All present
+**Dropout** is a method against [overfitting](/topics/overfitting/). In each training step, every unit of a layer is set to zero with probability $p$. A new random choice is made in every step. When the trained network is used, all units are active.
 
-Every neuron can lean on every other. Some become specialists that only work together, on exactly this data.
+</Definition>
 
-</Step>
+A large network can learn its training data by heart. Then some units only work together with certain other units, on exactly these examples. This is called **co-adaptation**. With dropout, no unit can rely on another one, because the other one may be missing in the next step.
 
-<Step do={{"p": 0.5, "seed": 1}}>
+## The network in a training step
 
-### Half of them out
+Go through some training steps in the figure and change $p$. Then switch to using the model.
 
-In this step, a random half is silent. The others must cope.
+<DropoutNet />
 
-</Step>
+A network with $n$ units that can be switched off has $2^n$ possible masks. So dropout trains a huge number of smaller networks, which all share the same weights. Using the full network at the end is similar to averaging their predictions. [Bagging](/topics/bagging/) also averages many models, but it has to train each of them separately.
 
-<Step do={{"p": 0.5, "seed": 7}}>
+## The formula
 
-### Next step, others
+<Key>
 
-A different half. So every neuron has to be **useful on its own**.
+$$
+\tilde{a}_i = \frac{m_i}{1 - p}\,a_i
+$$
 
-</Step>
+$$
+P(m_i = 1) = 1 - p, \qquad P(m_i = 0) = p
+$$
 
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Press through some steps. Too much dropout, and hardly a path is left.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-You are training a **huge crowd of networks at once**, all sharing weights: one for each pattern of silent neurons. At the end you use them all, which acts like averaging them. It is bagging, for the price of one model.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-- **Training:** keep each neuron with chance $1 - p$, multiply the survivors by $\frac{1}{1-p}$. **Use:** keep all.
-- Typical: 0.5 in wide dense layers, 0.1 in transformers, little or none in convolutions.
-
-**Other ways to prevent overfitting, roughly by value:**
-
-| Way | Idea |
+| Symbol | Meaning |
 |---|---|
-| More data | Always the best |
-| Augmentation | Flip, crop, recolour, mix two pictures |
-| Early stopping | Stop when validation gets worse |
-| Weight decay | Keep the weights small |
-| Label smoothing | Do not aim for 100% certainty |
-| Smaller model | Often forgotten |
+| $a_i$ | Output of unit $i$ |
+| $p$ | Probability that a unit is switched off |
+| $m_i$ | The random mask, drawn again for each unit, example and step |
+| $\tilde{a}_i$ | Output after dropout |
 
-- **MC dropout:** leave it on while predicting, repeat 30 times. The spread is a cheap estimate of doubt.
+</Key>
 
-</Tools>
+In some older texts, including the original paper, $p$ is the probability of **keeping** a unit. Libraries such as PyTorch use it as the probability of dropping one, as we do here.
 
-<Terms>
+### Why divide by 1 − p?
 
-<Note term="Inverted dropout">Scaling up during training, so nothing changes in use.</Note>
-<Note term="Co-adaptation">Neurons that only work as a team.</Note>
-<Note term="Label smoothing">0.9 instead of 1 for the right class.</Note>
+If units are missing, the sum in the next layer becomes smaller. The factor compensates for this on average:
 
-</Terms>
+$$
+E[\tilde{a}_i] = (1 - p) \cdot \frac{a_i}{1 - p} + p \cdot 0 = a_i
+$$
 
-</Below>
+So nothing has to be changed when the model is used. This version is called **inverted dropout**. The variance does change. For a sum $z = \sum_i w_i \tilde{a}_i$ with fixed activations,
 
-<Recipe steps={["Draw a random mask: 1 with chance 1 − p, otherwise 0", "Multiply the layer's output by the mask and by 1/(1 − p)", "Continue forward and backward as usual", "?Training finished? | No: draw a new mask for the next step", "In use: no mask"]}>
+$$
+\text{Var}(z) = \frac{p}{1 - p}\sum_i (w_i a_i)^2
+$$
+
+The figure shows this for four units with the products $w_ia_i = 2, -1, 6$ and $2$. Each bar is a possible value of the sum.
+
+<DropoutSum />
+
+The mean stays at 9 for every $p$. The spread grows with $p$. This noise makes it harder to learn the training data by heart.
+
+## Assumptions
+
+- **The network is large enough.** Dropout reduces the number of active units. A small network that already underfits becomes worse.
+- **The units carry related information**, so that the others can partly replace a missing one.
+- **There is time for more steps.** The gradients are noisier, so training usually takes longer.
+
+## Solved example
+
+**Problem.** Four units have the outputs $a = (2, 1, 3, 4)$, and the next unit has the weights $w = (1, -1, 2, 0.5)$. Dropout uses $p = 0.25$, and in this step the second unit is switched off. Find the sum in the next unit with and without dropout. Then find the mean and the standard deviation over all possible masks.
+
+<Solve>
+
+<Do title="Without dropout">
+
+$$
+z = 2 - 1 + 6 + 2 = 9
+$$
+
+</Do>
+
+<Do title="With the mask (1, 0, 1, 1)">
+
+The factor is $\frac{1}{1 - 0.25} = \frac{4}{3}$.
+
+$$
+z = \frac{4}{3}(2 + 6 + 2) = 13.33
+$$
+
+</Do>
+
+<Do title="Mean over all masks">
+
+Each $\tilde{a}_i$ has the mean $a_i$, so $E[z] = 9$.
+
+</Do>
+
+<Do title="Standard deviation over all masks">
+
+$$
+\begin{aligned}
+\text{Var}(z) &= \frac{0.25}{0.75}\left(2^2 + (-1)^2 + 6^2 + 2^2\right) \\[3pt]
+&= \frac{45}{3} = 15
+\end{aligned}
+$$
+
+The standard deviation is $\sqrt{15} = 3.87$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains a network with one hidden layer of ReLU units. The backward pass uses the **same mask** as the forward pass.
+
+<Algo>
+
+<Line title="Draw a mask and scale it">
+
+$$
+\frac{m}{1 - p}
+$$
+
+```python
+mask = (rng.random(H.shape) >= p) / (1 - p)
+```
+
+</Line>
+
+<Line title="Forward pass with the mask">
+
+$$
+\hat{y} = (H \odot \text{mask})\,\mathbf{b}
+$$
+
+```python
+error = (H * mask) @ b - y
+```
+
+</Line>
+
+<Line title="Backward pass with the same mask">
+
+A unit that was switched off gets no gradient in this step.
+
+```python
+grad_b = (H * mask).T @ error / 60
+grad_A = X.T @ ((error[:, None] * mask * b) * (H > 0)) / 60
+```
+
+</Line>
+
+<Line title="Predict without a mask">
+
+```python
+predict = lambda X: np.maximum(0, X @ A) @ b
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The data are simulated: 60 training examples with 20 inputs, of which only 3 matter, and noise with standard deviation 1.5. The errors are averages over 3 random starts.
 
 ```python
 import numpy as np
+from itertools import product
 
+def dropout(a, p, rng):
+    mask = rng.random(a.shape) >= p
+    return a * mask / (1 - p)
+
+# Part 1: the solved example, checked over all 16 possible masks
+a, w, p = np.array([2.0, 1.0, 3.0, 4.0]), np.array([1.0, -1.0, 2.0, 0.5]), 0.25
+print("without dropout:", w @ a, "| mask 1011:", round(w @ (a * [1, 0, 1, 1]) / (1 - p), 2))
+masks = np.array(list(product([0, 1], repeat=4)))
+chance = np.prod(np.where(masks == 1, 1 - p, p), axis=1)
+out = (masks * a) @ w / (1 - p)
+mean = chance @ out
+print(f"over all masks: mean {mean:.2f}, variance {chance @ (out - mean) ** 2:.2f}")
+
+# Part 2: a network with 100 hidden units, but only 60 noisy training examples
 rng = np.random.default_rng(0)
-n = 60
-X = rng.normal(size=(n, 20)); w = np.zeros(20); w[:3] = [2, -1, 1]
-y = X @ w + rng.normal(0, 1.5, n)
-Xt = rng.normal(size=(4000, 20)); yt = Xt @ w
+X = rng.normal(size=(60, 20))
+w_true = np.zeros(20)
+w_true[:3] = [2, -1, 1]
+y = X @ w_true + rng.normal(0, 1.5, 60)
+X_new = rng.normal(size=(4000, 20))
+y_new = X_new @ w_true
 
-def train(p, steps=4000, hidden=100):
-    r = np.random.default_rng(1)
-    A, B = r.normal(0, .3, (20, hidden)), r.normal(0, .1, hidden)
+def train(p, seed, steps=4000, rate=0.02):
+    rng = np.random.default_rng(seed)
+    A, b = rng.normal(0, 0.3, (20, 100)), rng.normal(0, 0.1, 100)
     for _ in range(steps):
-        H = np.maximum(X @ A, 0)
-        M = (r.random(H.shape) > p) / (1 - p)
-        e = (H * M) @ B - y
-        gB = (H * M).T @ e / n
-        gA = X.T @ ((e[:, None] * M * B) * (H > 0)) / n
-        A -= 0.02 * gA; B -= 0.02 * gB
-    f = lambda Z: np.maximum(Z @ A, 0) @ B
-    return ((f(X) - y) ** 2).mean(), ((f(Xt) - yt) ** 2).mean()
+        H = np.maximum(0, X @ A)
+        mask = (rng.random(H.shape) >= p) / (1 - p)
+        error = (H * mask) @ b - y
+        grad_b = (H * mask).T @ error / 60
+        grad_A = X.T @ ((error[:, None] * mask * b) * (H > 0)) / 60
+        b -= rate * grad_b
+        A -= rate * grad_A
+    predict = lambda X: np.maximum(0, X @ A) @ b
+    return np.mean((predict(X) - y) ** 2), np.mean((predict(X_new) - y_new) ** 2)
 
-for p in (0.0, 0.5):
-    a, b = train(p); print(f"dropout {p}: error on training data {a:.2f}, on new data {b:.2f}")
+for p in (0.0, 0.2, 0.5):
+    result = np.mean([train(p, seed) for seed in range(3)], axis=0)
+    print(f"p = {p}: error on training data {result[0]:.2f}, on new data {result[1]:.2f}")
 ```
 
 ```text
-dropout 0.0: error on training data 0.00, on new data 2.68
-dropout 0.5: error on training data 0.08, on new data 2.09
+without dropout: 9.0 | mask 1011: 13.33
+over all masks: mean 9.00, variance 15.00
+p = 0.0: error on training data 0.00, on new data 2.71
+p = 0.2: error on training data 0.02, on new data 2.10
+p = 0.5: error on training data 0.11, on new data 1.77
 ```
 
-</Recipe>
+Without dropout, the network fits the training data perfectly, including the noise. With $p = 0.5$, it no longer does, and the error on new data falls from 2.71 to 1.77. The error on new data is measured against the true values without noise.
+
+## Other ways to reduce overfitting
+
+| Method | Idea |
+|---|---|
+| More data | The most reliable way, if it is possible |
+| Data augmentation | Create variants of the examples, such as shifted or cropped pictures |
+| Early stopping | Stop when the validation error rises |
+| [Weight decay](/topics/regularisation/) | Keep the weights small |
+| Label smoothing | Use targets such as 0.9 instead of 1 for the correct class |
+| Smaller model | Fewer weights can store less noise |
+
+These methods can be combined. Choose their settings with [validation data](/topics/cross-validation/), and not with the test set.
+
+## Common mistakes
+
+- **Leaving dropout on when the model is used.** Predictions then change from call to call. In PyTorch, call `model.eval()`.
+- **Forgetting the factor $\frac{1}{1-p}$.** The inputs of the next layer are then too small in training compared with use.
+- **Applying dropout to the output layer.** This removes predictions at random.
+- **Using dropout before batch norm.** The stored variance is then too large. See the difficult question on this page.
+- **Comparing the training loss with dropout to the validation loss without it.** For a fair comparison, measure both in evaluation mode.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A layer has 200 units and p = 0.4. How many units are active on average, and what is the factor?</summary>
+
+On average, $200 \times 0.6 = 120$ units are active. The factor is $\frac{1}{0.6} = 1.67$.
+
+</details>
+
+<details class="check">
+<summary>2. Repeat the solved example with p = 0.5. What are the mean and the standard deviation of the sum?</summary>
+
+The mean is still 9. The variance is $\frac{0.5}{0.5} \times 45 = 45$, so the standard deviation is $6.71$.
+
+</details>
+
+<details class="check">
+<summary>3. With dropout, the training error is 12% and the validation error is 11%. Is this a sign of an error in the code?</summary>
+
+No. The training error was measured with units missing. Measure it again in evaluation mode. It will usually be lower than the validation error.
+
+</details>
+
+<details class="check">
+<summary>4. A network has a high error on the training data and a similar error on the validation data. Should you add dropout?</summary>
+
+No. The network underfits. Use a larger network, train longer, or remove existing regularisation.
+
+</details>
+
+## Further reading
+
+- **Srivastava, Hinton, Krizhevsky, Sutskever and Salakhutdinov**, "Dropout: A Simple Way to Prevent Neural Networks from Overfitting", *Journal of Machine Learning Research*, 2014.
+- **Gal and Ghahramani**, "Dropout as a Bayesian Approximation", 2016. Uncertainty from dropout.
+- **Li, Chen, Hu and Yang**, "Understanding the Disharmony between Dropout and Batch Normalization by Variance Shift", 2019.
+
+Next lesson: [Convolution](/topics/convolution/).

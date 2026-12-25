@@ -1,0 +1,32 @@
+---
+// Three linked tables as a graph. Rows after the chosen day do not exist yet.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="databasegraph" title="Rows become nodes, foreign keys become edges" box="0 0 600 430" alt="Customers, orders and products in three columns, joined by edges. Orders after the chosen day are hidden">
+  <Fragment slot="controls">
+    <label>Predict for <select data-k="c"><option value="asha">Asha</option><option value="ravi">Ravi</option></select></label>
+    <Slide k="t" label="on day t" min={1} max={30} value={20} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, rect, label, C } from '../../lib/fig.js';
+  figure('databasegraph', (el, $) => {
+    const O = [['asha', 'tent', 3], ['asha', 'rope', 8], ['ravi', 'rope', 12], ['ravi', 'lamp', 19], ['asha', 'lamp', 25]], cy = { asha: 140, ravi: 310 }, py = { tent: 95, rope: 225, lamp: 355 }, pr = { tent: 120, rope: 30, lamp: 20 }, oy = (i) => 75 + i * 75;
+    legend(el, [['Row with information for the prediction', C.main, 'box'], ['Row without influence', C.grey, 'box'], ['Future: must stay hidden', C.red, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const past = O.map((o) => o[2] < v.t), ord = new Set(), prod = new Set(), cus = new Set([v.c]); let grew = 1;
+      O.forEach((o, i) => { if (past[i] && o[0] === v.c) { ord.add(i); prod.add(o[1]); } });
+      const two = [ord.size, prod.size]; while (grew) { grew = 0; O.forEach((o, i) => { if (past[i] && !ord.has(i) && (prod.has(o[1]) || cus.has(o[0]))) { ord.add(i); cus.add(o[0]); prod.add(o[1]); grew = 1; } }); }
+      const node = (x, y, w, a, b, on, me) => rect(x - w / 2, y - 26, w, 52, on ? C.main : C.grey, `rx="8" ${me ? `stroke="${C.ink}" stroke-width="4"` : ''}`) + label(x, y - 3, a, '#fff', 16, 'font-weight="600"') + label(x, y + 18, b, '#fff', 14);
+      let s = label(75, 24, 'customers', C.ink, 16, 'font-weight="600"') + label(300, 24, 'orders', C.ink, 16, 'font-weight="600"') + label(525, 24, 'products', C.ink, 16, 'font-weight="600"');
+      O.forEach((o, i) => { if (past[i]) { const c = ord.has(i) ? C.main : C.pale; s += seg(135, cy[o[0]], 235, oy(i), c, 3) + seg(365, oy(i), 465, py[o[1]], c, 3); } });
+      O.forEach((o, i) => { s += past[i] ? node(300, oy(i), 130, `order ${i + 1}`, `day ${o[2]}`, ord.has(i)) : rect(235, oy(i) - 26, 130, 52, '#fff', `rx="8" stroke="${C.red}" stroke-width="2" stroke-dasharray="6 5"`) + label(300, oy(i) + 6, `day ${o[2]}`, C.red, 15); });
+      Object.keys(cy).forEach((k) => { s += node(75, cy[k], 120, k === 'asha' ? 'Asha' : 'Ravi', 'customer', cus.has(k), k === v.c); }); Object.keys(py).forEach((k) => { s += node(525, py[k], 120, k, `price ${pr[k]}`, prod.has(k)); });
+      $('[data-main]').innerHTML = s; const hid = past.filter((q) => !q).length;
+      $('[data-says]').textContent = `Before day ${v.t}, ${v.c === 'asha' ? 'Asha' : 'Ravi'} has ${two[0]} order${two[0] === 1 ? '' : 's'}. ${hid ? `${hid} order${hid === 1 ? ' lies' : 's lie'} on day ${v.t} or later and must not be used.` : 'All orders lie in the past.'}` + (ord.size > two[0] ? ' Through shared products, the orders of the other customer can have an influence too.' : '');
+    }
+    draw();
+  });
+</script>

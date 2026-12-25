@@ -1,0 +1,27 @@
+---
+// Temperature, top-k and top-p on eight possible next words. Scores are invented.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="nucleussampling" title="Which words can be drawn" box="0 0 600 400" alt="Probabilities of eight words with the cumulative sum, the words that are kept and their new probabilities">
+  <Fragment slot="controls">
+    <Slide k="t" label="Temperature T" min={0.2} max={2.5} step={0.1} value={1} dp={1} />
+    <Slide k="p" label="Top-p" min={0.1} max={1} step={0.05} value={0.9} dp={2} />
+    <Slide k="k" label="Top-k" min={1} max={8} value={8} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, label, text, C } from '../../lib/fig.js';
+  figure('nucleussampling', (el, $) => {
+    legend(el, [['Probability of a kept word', C.main, 'box'], ['Removed', C.pale, 'box'], ['Sum so far', C.gold, 'line']]);
+    const W = ['mat', 'sofa', 'floor', 'bed', 'roof', 'keyboard', 'idea', 'moon'], Z = [3.2, 2.5, 2.2, 1.6, 0.9, 0.4, -0.8, -1.2], [v] = controls(el, () => draw()), pc = (q) => (q < 0.005 ? '<1%'.replace('<', '&lt;') : `${Math.round(100 * q)}%`);
+    function draw() {
+      const e = Z.map((z) => Math.exp((z - 3.2) / v.t)), S = e.reduce((a, b) => a + b), q = e.map((a) => a / S); let cum = 0; const sum = q.map((a) => (cum += a)), keep = q.map((a, i) => i < v.k && sum[i] - a < v.p - 1e-9), K = q.reduce((s, a, i) => s + (keep[i] ? a : 0), 0), n = keep.filter(Boolean).length;
+      let s = label(200, 22, 'probability', C.ink, 15) + label(395, 22, 'sum so far', C.ink, 15) + label(530, 22, 'new', C.ink, 15); const y = (i) => 36 + i * 44;
+      W.forEach((w, i) => { s += text(4, y(i) + 26, w, keep[i] ? 'class="axis"' : '') + rect(112, y(i) + 4, Math.max(2, q[i] * 170), 30, keep[i] ? C.main : C.pale, 'rx="3"') + text(120 + q[i] * 170, y(i) + 26, pc(q[i]), 'class="axis"') + rect(345, y(i) + 30, 100 * sum[i], 5, keep[i] ? C.gold : C.pale) + label(395, y(i) + 24, `${(100 * sum[i]).toFixed(0)}%`, keep[i] ? C.ink : C.muted, 15) + label(530, y(i) + 26, keep[i] ? pc(q[i] / K) : '0', keep[i] ? C.ink : C.muted, 17, keep[i] ? 'font-weight="600"' : ''); });
+      $('[data-main]').innerHTML = s + seg(4, y(n), 596, y(n), C.red, 2.5, 'stroke-dasharray="7 5"');
+      $('[data-says]').textContent = `${n} of 8 words can be drawn. They hold ${(100 * K).toFixed(0)}% of the probability, and their probabilities are divided by this sum. ` + (n === 1 ? 'Only one word remains, so the result is always the same.' : v.p >= 0.999 && v.k === 8 ? 'Nothing is removed, so unlikely words can occur.' : 'The words below the dashed line are removed.') + ' The scores are invented.';
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,25 @@
+---
+// Gradient estimates from single samples for a normal policy, with an adjustable baseline. The mean stays, the spread changes.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="baselinenoise" title="A baseline removes noise, not information" box="0 0 600 390" alt="Gradient estimates of single actions, their mean and their spread, for an adjustable baseline">
+  <Fragment slot="controls">
+    <Slide k="b" label="Baseline b" min={0} max={14} step={0.5} value={0} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, C } from '../../lib/fig.js';
+  import { normPdf, zOf } from '../../lib/dist.js';
+  figure('baselinenoise', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), R = (a) => 10 - (a - 7) ** 2 / 2.5, m = 5, c = chart({ h: 390, x: [2, 8], y: [-25, 25], xl: 'Sampled action a', yl: 'Gradient estimate (R(a) − b)(a − μ)/σ²', xt: [2, 3, 4, 5, 6, 7, 8], yt: [-20, -10, 0, 10, 20], fy: mi }), Z = Array.from({ length: 60 }, (_, i) => zOf((i + 0.5) / 60));
+    legend(el, [['Estimate from one action', C.main], ['Mean of all estimates', C.ink, 'line'], ['Mean ± one standard deviation', 'rgb(201 143 18 / 0.35)', 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const g = (z) => (R(m + z) - v.b) * z; let u = 0, w = 0; for (let z = -7; z <= 7; z += 0.01) { const p = normPdf(z) * 0.01; u += g(z) * p; w += g(z) ** 2 * p; } const sd = Math.sqrt(w - u * u);
+      $('[data-main]').innerHTML = rect(c.X(2), c.Y(u + sd), c.X(8) - c.X(2), c.Y(u - sd) - c.Y(u + sd), C.gold, 'opacity=".2"') + c.base + seg(c.X(2), c.Y(u), c.X(8), c.Y(u), C.ink, 2.5) + Z.map((z) => dot(c.X(m + z), c.Y(Math.max(-25, Math.min(25, g(z)))), 5, C.main, 'opacity=".75"')).join('');
+      $('[data-says]').textContent = `Baseline ${v.b.toFixed(1)}: the mean of the estimates is ${u.toFixed(2)} and the standard deviation is ${sd.toFixed(1)}. ` + (v.b === 0 ? 'Without a baseline, single estimates are far from the mean.' : v.b >= 6.5 && v.b <= 9.5 ? 'The baseline is close to the expected reward of 8, and the noise is small.' : 'The mean is the same for every baseline.');
+    }
+    draw();
+  });
+</script>

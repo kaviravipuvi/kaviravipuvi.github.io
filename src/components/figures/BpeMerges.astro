@@ -1,0 +1,29 @@
+---
+// Byte-pair encoding: the pieces of four words and the pair counts after k merges.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bpemerges" title="Learning the merges" box="0 0 600 330" alt="Four words cut into pieces, and the most frequent neighbouring pairs with their counts">
+  <Fragment slot="controls">
+    <Slide k="k" label="Merges done" min={0} max={10} value={0} />
+    <button class="btn" type="button" data-next>Merge the most frequent pair</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, C } from '../../lib/fig.js';
+  figure('bpemerges', (el, $) => {
+    legend(el, [['Piece (token)', C.main, 'box'], ['Newest piece', C.gold, 'box'], ['Count of a pair', C.blue, 'box']]);
+    const F = { low: 5, lower: 2, newest: 6, widest: 3 }, [v, set] = controls(el, () => draw());
+    const count = (S) => { const m = new Map(); for (const w in F) for (let i = 0; i + 1 < S[w].length; i++) { const k = S[w][i] + ' + ' + S[w][i + 1]; m.set(k, (m.get(k) || 0) + F[w]); } return [...m].sort((a, b) => b[1] - a[1]); };
+    const states = [{ S: Object.fromEntries(Object.keys(F).map((w) => [w, [...w]])), piece: '' }];
+    for (let q = 0; q < 10; q++) { const { S } = states[q], c = count(S); if (!c.length) break; const [a, b] = c[0][0].split(' + '), T = {}; for (const w in S) { T[w] = []; for (let i = 0; i < S[w].length; i++) if (S[w][i] === a && S[w][i + 1] === b) { T[w].push(a + b); i++; } else T[w].push(S[w][i]); } states.push({ S: T, piece: a + b, from: c[0] }); }
+    function draw() {
+      const st = states[Math.min(v.k, states.length - 1)], c = count(st.S), n = Object.keys(F).reduce((s, w) => s + F[w] * st.S[w].length, 0); let s = label(150, 24, 'words with their counts', C.ink, 15) + label(465, 24, 'most frequent pairs', C.ink, 15);
+      Object.keys(F).forEach((w, r) => { let x = 62; const y = 48 + r * 66; s += text(8, y + 31, `${F[w]} ×`, 'class="axis"'); st.S[w].forEach((p) => { const wd = p.length * 35; s += rect(x + 1.5, y, wd - 3, 46, p === st.piece ? C.gold : C.main, 'rx="7"') + label(x + wd / 2, y + 30, p, '#fff', 18); x += wd; }); });
+      c.slice(0, 5).forEach(([k, q], i) => { const y = 48 + i * 52; s += `<text x="425" y="${y + 25}" font-size="16" fill="${C.ink}" text-anchor="end">${k}</text>` + rect(437, y + 4, q * 12, 30, i ? C.blue : C.gold, i ? 'opacity=".55"' : '') + text(445 + q * 12, y + 25, q, 'class="axis"'); });
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = (st.from ? `Merge ${Math.min(v.k, 10)}: the pair ${st.from[0]} occurred ${st.from[1]} times and became the piece "${st.piece}". ` : 'At the start, every letter is a token. ') + `The 16 words now need ${n} tokens.` + (c.length ? ` The next pair is ${c[0][0]} with ${c[0][1]}.` + (c[1] && c[1][1] === c[0][1] ? ' Equal counts are decided by the order of appearance.' : '') : '');
+    }
+    $('[data-next]').addEventListener('click', () => { set('k', (v.k + 1) % 11); draw(); }); draw();
+  });
+</script>

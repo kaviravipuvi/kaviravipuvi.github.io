@@ -1,135 +1,346 @@
 ---
 title: "Volatility models"
-ask: "Why do wild days come together?"
-summary: "Nobody can predict the direction of tomorrow. Its size is a different matter."
-date: 2026-12-23
+summary: "The size of tomorrow's price change can be forecast much better than its direction. EWMA and GARCH models do this."
+notes: true
+date: 2026-12-24
 remember:
-  - "Large moves follow large moves, whatever their direction."
-  - "GARCH: tomorrow's variance is a mix of a base level, yesterday's shock and yesterday's variance."
-  - "Clustering alone produces fat tails."
-example: "With reaction 0.18 and memory 0.80, a shock fades slowly, by only 2% a day."
-source: "Robert Engle (ARCH, 1982) and Tim Bollerslev (GARCH, 1986)."
+  - "Volatility clusters: large price changes are often followed by large changes, in either direction."
+  - "GARCH(1,1): $\\sigma_t^2 = \\omega + \\alpha\\,r_{t-1}^2 + \\beta\\,\\sigma_{t-1}^2$."
+  - "Forecasts return to the long-run variance $\\frac{\\omega}{1 - \\alpha - \\beta}$ at the rate $\\alpha + \\beta$ per day."
+example: "With α + β = 0.98, half of the extra variance after a shock is gone after 34 trading days."
 questions:
-  - q: "Why do we model variance and not the return itself?"
-    a: "Returns have almost no autocorrelation, since any clear pattern would be traded away. Squared returns have strong, slow-fading autocorrelation, so variance can be forecast."
+  - q: "What is volatility?"
+    a: "The standard deviation of returns over a stated period, such as one day or one year. It measures the typical size of price changes and says nothing about their direction."
+  - q: "Why do we model the variance and not the return itself?"
+    a: "Daily returns have almost no autocorrelation, because a clear pattern would be used by traders and disappear. Squared returns have a clear autocorrelation that fades slowly, so the variance can be forecast."
   - q: "What does α + β close to 1 mean?"
-    a: "Shocks to volatility die out very slowly. At exactly 1 (IGARCH, or EWMA) they never do, and there is no long-run level."
+    a: "Shocks to the variance fade very slowly. At exactly 1, as in the EWMA model, they never fade in the forecasts, and there is no long-run level."
+  - q: "How can a model with normal shocks produce heavy tails?"
+    a: "The returns are a mixture of normal distributions with different variances. Calm days make the centre of the distribution higher, and volatile days make the tails heavier."
+  - q: "What is the leverage effect?"
+    a: "The volatility of shares usually rises more after a fall than after a rise of the same size. Models such as GJR-GARCH and EGARCH include this asymmetry. Plain GARCH does not."
 tough:
   - kind: Maths
-    q: "A GARCH model has $\\alpha = 0.10$, $\\beta = 0.85$ and a long-run volatility of **1% a day**. Today the market **fell 5%**, while yesterday's forecast was 1%.\n\nWhat is the volatility forecast for tomorrow? And for 20 trading days from now?"
+    q: "A GARCH model has $\\alpha = 0.10$, $\\beta = 0.85$ and a long-run volatility of **1% per day**. Today the market **fell by 5%**. The forecast for today had been 1%.\n\nWhat is the volatility forecast for tomorrow? What is it for the 20th trading day from now?"
     hints:
       - "Find $\\omega$ from the long-run variance."
-      - "$\\omega = 1 \\times (1 - 0.95) = 0.05$, in units of (percent)²."
-      - "The distance to the long-run variance shrinks by $\\alpha + \\beta$ each day."
-    a: "$\\omega = 0.05$. Tomorrow: $0.05 + 0.10 \\times 25 + 0.85 \\times 1 = 3.4$, so $\\sqrt{3.4} =$ **1.84%**.\n\nAfter that the gap to 1 shrinks by 0.95 a day. Day 20 is 19 steps later: $1 + 2.4 \\times 0.95^{19} = 1.906$, so **1.38%**.\n\n**What a strong candidate adds:** for an option with 20 days to go you need the **average** variance over these days, not the last one: $1 + 2.4 \\times \\frac{1 - 0.95^{20}}{20 \\times 0.05} = 2.54$, so 1.59% a day. That is why short-dated options jump far more after a crash than long-dated ones: the shock fades before they end."
+      - "$\\omega = 1 \\times (1 - 0.95) = 0.05$, in units of percent squared."
+      - "The distance to the long-run variance is multiplied by $\\alpha + \\beta$ each day."
+    a: "$\\omega = 0.05$. Tomorrow's variance is $0.05 + 0.10 \\times 25 + 0.85 \\times 1 = 3.4$, so the volatility is $\\sqrt{3.4} =$ **1.84%**.\n\nAfter that, the distance to 1 is multiplied by 0.95 each day. Day 20 is 19 steps later: $1 + 2.4 \\times 0.95^{19} = 1.906$, so the volatility is **1.38%**.\n\n**A further point:** an option that ends in 20 days depends on the **average** variance over these days, not on the last one: $1 + 2.4 \\times \\frac{1 - 0.95^{20}}{20 \\times 0.05} = 2.54$, which is 1.59% per day. This is why the implied volatility of short options usually rises much more after a crash than that of long options."
 ---
 
-<Story fig="finance/calm">
+## Definition
 
-<Step do={{"a": 0, "b": 0, "seed": 5}}>
+<Definition>
 
-### Every day alike
+**Volatility** is the standard deviation of the returns of an asset over a stated period. A **volatility model** describes how this standard deviation changes over time and forecasts its next value.
 
-If volatility were constant, returns would look like this: an even grass lawn. **Real markets never do.**
+</Definition>
 
-</Step>
+The return of day $t$ is the relative price change, $r_t = \frac{P_t}{P_{t-1}} - 1$. For short periods, the direction of the return is very difficult to forecast. Its size is not. After a day with a large change, the next days often have large changes too, up or down. After a calm week, the next day is usually calm. This is called **volatility clustering**.
 
-<Step do={{"a": 0.18, "b": 0.8, "seed": 5}}>
+Forecasts of volatility are used to measure risk, to price [options](/topics/options/) and to choose the size of a position. They do not say whether a price will rise or fall. This lesson explains the method and gives no investment advice.
 
-### Shocks echo
+## The GARCH model
 
-Now a big day makes the next days bigger too. Quiet months, then storms. This is **volatility clustering**.
+The name stands for *generalised autoregressive conditional heteroskedasticity*. **Heteroskedasticity** means that the variance is not constant, and **conditional** means that it depends on the past.
 
-</Step>
-
-<Step do={{"a": 0.28, "b": 0.4, "seed": 5}}>
-
-### Strong reaction, short memory
-
-It jumps after each shock and forgets quickly.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Watch the kurtosis. Clustering alone creates fat tails, although every single day is drawn from a bell curve.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Returns are nearly unpredictable. **Their squares are not.** That is the most reliable forecast in all of finance. It does not tell you what to buy, but it tells you **how much**: halve your position when the expected shaking doubles.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**GARCH(1,1):**
+<Key>
 
 $$
-r_t = \sigma_t z_t, \qquad \sigma_t^2 = \omega + \alpha\,r_{t-1}^2 + \beta\,\sigma_{t-1}^2
+r_t = \sigma_t\,z_t
 $$
 
-- Long-run variance: $\dfrac{\omega}{1 - \alpha - \beta}$. It needs $\alpha + \beta < 1$.
-- Half-life of a shock: $\dfrac{\ln 0.5}{\ln(\alpha + \beta)}$. For daily share returns $\alpha + \beta$ is often about 0.98, so roughly 34 days.
-- **EWMA** (RiskMetrics): $\sigma_t^2 = 0.94\,\sigma_{t-1}^2 + 0.06\,r_{t-1}^2$. No long-run level.
-- **GJR, EGARCH:** falls raise volatility more than rises do.
-- Better measurement: use the day's high and low, or 5-minute returns (realised volatility).
+$$
+\sigma_t^2 = \omega + \alpha\,r_{t-1}^2 + \beta\,\sigma_{t-1}^2
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $r_t$ | Return of day $t$, after subtracting its mean |
+| $\sigma_t^2$ | Variance of day $t$, known the evening before |
+| $z_t$ | Independent random number with mean 0 and variance 1, often normal |
+| $\omega$ | Constant part, with $\omega > 0$. Read "omega" |
+| $\alpha$ | **Reaction** to the last squared return |
+| $\beta$ | **Memory** of the last variance |
 
-<Terms>
+</Key>
 
-<Note term="Kurtosis">How heavy the tails are. A bell curve has 3.</Note>
-<Note term="Persistence">α + β. Close to 1 means shocks last long.</Note>
-<Note term="Leverage effect">Volatility rises more after a fall than after a rise.</Note>
+In words: tomorrow's variance is a mixture of a constant, today's squared return and today's variance.
 
-</Terms>
+Change $\alpha$ and $\beta$. Set both to 0 to see returns with constant volatility.
 
-</Below>
+<GarchPaths />
 
-<Recipe steps={["Take daily returns and subtract their mean", "Start with the overall variance", "Each day: new variance = ω + α·(yesterday's return)² + β·(yesterday's variance)", "Score: how likely were the returns under these variances?", "?Can other values of ω, α, β score higher? | Yes: change them, go back to step 2", "Forecast tomorrow, then further days fading to the long-run level"]}>
+With clustering, the returns have heavier tails than the [normal distribution](/topics/normal-distribution/), although every $z_t$ is normal. **Kurtosis** measures this: $\frac{E[r^4]}{E[r^2]^2}$ is 3 for a normal distribution and larger for heavy tails.
+
+## Long-run level and forecasts
+
+If $\alpha + \beta < 1$, the variance varies around a fixed level. Set $\sigma_t^2$, $\sigma_{t-1}^2$ and the average of $r_{t-1}^2$ all equal to $V$ and solve:
+
+<Key>
+
+$$
+V = \frac{\omega}{1 - \alpha - \beta}
+$$
+
+$$
+E[\sigma_{t+h}^2] = V + (\alpha + \beta)^{h-1}\left(\sigma_{t+1}^2 - V\right)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $V$ | **Long-run variance** |
+| $h$ | Number of days ahead |
+| $\alpha + \beta$ | **Persistence**: the share of the extra variance that is left after one more day |
+
+</Key>
+
+The **half-life** of a shock is $\frac{\ln 0.5}{\ln(\alpha + \beta)}$ days. For daily returns of shares, the persistence is often close to 1, so shocks last for weeks.
+
+<ShockDecay />
+
+## Other models
+
+- **ARCH:** uses only past squared returns, without $\beta\sigma_{t-1}^2$. It needs many terms to describe a long memory.
+- **EWMA** (exponentially weighted moving average): $\sigma_t^2 = \lambda\,\sigma_{t-1}^2 + (1-\lambda)\,r_{t-1}^2$. The RiskMetrics method uses $\lambda = 0.94$ for daily data. It is a GARCH model with $\omega = 0$ and $\alpha + \beta = 1$, so it has no long-run level.
+- **GJR-GARCH and EGARCH:** a fall raises the volatility more than a rise of the same size. This is called the **leverage effect**.
+- **Realised volatility:** if prices are known every few minutes, the sum of the squared short returns measures the variance of the day directly.
+
+To convert daily to annual volatility, multiply by $\sqrt{252}$, because a year has about 252 trading days and the variances of independent returns add up.
+
+## Assumptions
+
+- **The mean return is small or was subtracted.** For daily data, the mean is much smaller than the standard deviation.
+- **$\omega > 0$, $\alpha \ge 0$, $\beta \ge 0$ and $\alpha + \beta < 1$.** Otherwise the variance can become negative or has no long-run level.
+- **The parameters are constant.** After a structural change in a market, they must be estimated again.
+- **Positive and negative returns have the same effect.** This does not hold well for shares.
+- **The $z_t$ are independent with constant variance.** Often a $t$ distribution fits them better than the normal distribution.
+
+## Solved example
+
+**Problem.** A GARCH model has $\omega = 0.04$, $\alpha = 0.08$ and $\beta = 0.90$, with returns in percent. The variance is at its long-run level. Then the returns of two days are −4% and +0.5%. Find the volatility after each day.
+
+<Solve>
+
+<Do title="Find the long-run variance">
+
+$$
+V = \frac{0.04}{1 - 0.98} = 2
+$$
+
+The long-run volatility is $\sqrt{2} = 1.414\%$ per day.
+
+</Do>
+
+<Do title="Update after the first day">
+
+$$
+\begin{aligned}
+\sigma^2 &= 0.04 + 0.08 \times (-4)^2 + 0.90 \times 2 \\
+&= 0.04 + 1.28 + 1.80 = 3.12
+\end{aligned}
+$$
+
+The volatility rises to $\sqrt{3.12} = 1.766\%$.
+
+</Do>
+
+<Do title="Update after the second day">
+
+$$
+\begin{aligned}
+\sigma^2 &= 0.04 + 0.08 \times 0.5^2 + 0.90 \times 3.12 \\
+&= 0.04 + 0.02 + 2.808 = 2.868
+\end{aligned}
+$$
+
+The volatility is $\sqrt{2.868} = 1.694\%$. One calm day lowers it only a little.
+
+</Do>
+
+<Do title="Find the half-life">
+
+$$
+\frac{\ln 0.5}{\ln 0.98} = 34.3 \text{ days}
+$$
+
+</Do>
+
+</Solve>
+
+## Estimating the parameters
+
+Given parameters produce one variance for each day. The [likelihood](/topics/maximum-likelihood/) says how well these variances fit the returns. With normal $z_t$, the negative logarithm of the likelihood is
+
+$$
+\frac{1}{2}\sum_t \left(\ln(2\pi\sigma_t^2) + \frac{r_t^2}{\sigma_t^2}\right)
+$$
+
+The first term punishes a variance that is too large, and the second punishes one that is too small. A numerical optimiser searches for the $\omega$, $\alpha$ and $\beta$ with the smallest sum.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Start with the overall variance">
+
+```python
+variance, total = r.var(), 0.0
+```
+
+</Line>
+
+<Line title="Score each return">
+
+$$
+\frac{1}{2}\left(\ln(2\pi\sigma_t^2) + \frac{r_t^2}{\sigma_t^2}\right)
+$$
+
+```python
+total += 0.5 * (np.log(2 * np.pi * variance) + x**2 / variance)
+```
+
+</Line>
+
+<Line title="Update the variance">
+
+$$
+\sigma_{t+1}^2 = \omega + \alpha r_t^2 + \beta\sigma_t^2
+$$
+
+```python
+variance = omega + alpha * x**2 + beta * variance
+```
+
+</Line>
+
+<Line title="Search for the best parameters">
+
+```python
+fit = minimize(negative_log_likelihood, [0.05, 0.05, 0.90], method="Nelder-Mead")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The returns are simulated from a model with known parameters, so the estimates can be checked.
 
 ```python
 import numpy as np
 from scipy.optimize import minimize
 
+# Solved example: two updates by hand, in units of percent squared
+omega, alpha, beta = 0.04, 0.08, 0.90
+long_run = omega / (1 - alpha - beta)
+variance = long_run
+for r in (-4.0, 0.5):
+    variance = omega + alpha * r**2 + beta * variance
+    print(f"after a return of {r:+.1f}%: variance {variance:.4f}, volatility {np.sqrt(variance):.3f}%")
+print(f"long-run volatility {np.sqrt(long_run):.3f}%, half-life {np.log(0.5) / np.log(alpha + beta):.1f} days")
+
+# Simulated returns from a known GARCH(1,1) model (not market data)
 rng = np.random.default_rng(4)
-def simulate(w, a, b, n=5000):
-    r, v = np.empty(n), w / (1 - a - b)
-    for t in range(n):
-        r[t] = np.sqrt(v) * rng.normal()
-        v = w + a * r[t]**2 + b * v
+
+def simulate(omega, alpha, beta, days):
+    r, variance = np.empty(days), omega / (1 - alpha - beta)
+    for t in range(days):
+        r[t] = np.sqrt(variance) * rng.normal()
+        variance = omega + alpha * r[t]**2 + beta * variance
     return r
 
-r = simulate(0.02, 0.10, 0.88)
-corr = lambda x: np.corrcoef(x[1:], x[:-1])[0, 1].round(2)
-print("today and tomorrow: returns", corr(r), "| squared returns", corr(r**2))
+r = simulate(0.02, 0.10, 0.88, 5000)
 
-def loss(p):
-    w, a, b = p
-    if w <= 0 or a < 0 or b < 0 or a + b >= 1: return 1e9
-    v, s = r.var(), 0.0
+def autocorrelation(x, lag=1):
+    x = x - x.mean()
+    return (x[lag:] @ x[:-lag]) / (x @ x)
+
+print(f"autocorrelation at lag 1: returns {autocorrelation(r):+.3f}, squared returns {autocorrelation(r**2):+.3f}")
+print(f"kurtosis {np.mean(r**4) / np.mean(r**2)**2:.2f} (normal distribution: 3)")
+
+# Fit by maximum likelihood
+def negative_log_likelihood(p):
+    omega, alpha, beta = p
+    if omega <= 0 or alpha < 0 or beta < 0 or alpha + beta >= 1:
+        return 1e9
+    variance, total = r.var(), 0.0
     for x in r:
-        s += np.log(v) + x * x / v
-        v = w + a * x * x + b * v
-    return s
+        total += 0.5 * (np.log(2 * np.pi * variance) + x**2 / variance)
+        variance = omega + alpha * x**2 + beta * variance
+    return total
 
-w, a, b = minimize(loss, [0.05, 0.05, 0.9], method="Nelder-Mead").x
-print(f"found: alpha {a:.2f}, beta {b:.2f}, half-life {np.log(.5) / np.log(a + b):.0f} days")
+fit = minimize(negative_log_likelihood, [0.05, 0.05, 0.90], method="Nelder-Mead")
+w, a, b = fit.x
+print(f"true values:  omega 0.020, alpha 0.100, beta 0.880")
+print(f"fitted values: omega {w:.3f}, alpha {a:.3f}, beta {b:.3f}")
+
+# Does the model explain the clustering? The scaled returns should look independent
+variance, z = r.var(), []
+for x in r:
+    z.append(x / np.sqrt(variance))
+    variance = w + a * x**2 + b * variance
+z = np.array(z)
+print(f"after scaling: autocorrelation of squares {autocorrelation(z**2):+.3f}, kurtosis {np.mean(z**4) / np.mean(z**2)**2:.2f}")
 ```
 
 ```text
-today and tomorrow: returns -0.02 | squared returns 0.21
-found: alpha 0.10, beta 0.87, half-life 25 days
+after a return of -4.0%: variance 3.1200, volatility 1.766%
+after a return of +0.5%: variance 2.8680, volatility 1.694%
+long-run volatility 1.414%, half-life 34.3 days
+autocorrelation at lag 1: returns -0.018, squared returns +0.206
+kurtosis 3.99 (normal distribution: 3)
+true values:  omega 0.020, alpha 0.100, beta 0.880
+fitted values: omega 0.025, alpha 0.104, beta 0.868
+after scaling: autocorrelation of squares +0.008, kurtosis 3.03
 ```
 
-</Recipe>
+The returns themselves are not autocorrelated, but their squares are. After each return is divided by its fitted volatility, the autocorrelation of the squares is close to zero, and the kurtosis is close to 3. The model has explained the clustering.
+
+## Common mistakes
+
+- **Reading a high volatility as a sign of falling prices.** It says that large changes are likely, in both directions.
+- **Mixing units.** With returns in percent, $\omega$ is 10,000 times as large as with decimal returns.
+- **Using today's return for today's variance.** $\sigma_t^2$ may use only information up to day $t-1$. Otherwise the test of the forecast is too good.
+- **Fitting GARCH to a short series.** With a few hundred returns, the estimates of $\alpha$ and $\beta$ are very uncertain.
+- **Multiplying the daily volatility by 252.** The factor is $\sqrt{252}$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model has ω = 0.05, α = 0.05 and β = 0.90 (percent squared). Find the long-run volatility per day and per year.</summary>
+
+$V = \frac{0.05}{0.05} = 1$, so the daily volatility is 1%. Per year it is $1\% \times \sqrt{252} = 15.9\%$.
+
+</details>
+
+<details class="check">
+<summary>2. The EWMA variance is 1.5 and today's return is 3%. Update it with λ = 0.94.</summary>
+
+$0.94 \times 1.5 + 0.06 \times 9 = 1.41 + 0.54 = 1.95$. The volatility is $\sqrt{1.95} = 1.40\%$.
+
+</details>
+
+<details class="check">
+<summary>3. Tomorrow's variance is 4 and the long-run variance is 1, with α + β = 0.9. What is the forecast for the fifth day ahead?</summary>
+
+$1 + 0.9^4 \times (4 - 1) = 1 + 0.6561 \times 3 = 2.97$. The volatility is 1.72%.
+
+</details>
+
+<details class="check">
+<summary>4. How can you test whether a fitted GARCH model has captured the clustering?</summary>
+
+Divide each return by its fitted volatility and square the results. If the model is adequate, these squares have no [autocorrelation](/topics/time-series/). If some is left, the model is missing a part of the structure.
+
+</details>
+
+## Further reading
+
+- **Engle**, "Autoregressive Conditional Heteroskedasticity with Estimates of the Variance of United Kingdom Inflation", *Econometrica* 50, 1982. The original ARCH model.
+- **Bollerslev**, "Generalized Autoregressive Conditional Heteroskedasticity", *Journal of Econometrics* 31, 1986.
+- **Hull**, *Options, Futures, and Other Derivatives*, chapter on estimating volatilities and correlations.
+
+Next lesson: [Value at risk](/topics/value-at-risk/), which turns a volatility into a possible loss.

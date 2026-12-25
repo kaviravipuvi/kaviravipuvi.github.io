@@ -1,0 +1,28 @@
+---
+// Simulated monthly returns of a share against the market, with the fitted line: slope beta, intercept alpha.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="betascatter" title="Beta is the slope, alpha is the intercept" box="0 0 600 420" alt="Scatter plot of simulated monthly returns with a regression line">
+  <Fragment slot="controls">
+    <Slide k="b" label="True beta" min={0} max={2} step={0.1} value={1.3} dp={1} />
+    <Slide k="a" label="True alpha" min={0} max={2} step={0.1} value={0} dp={1} unit="%" />
+    <Slide k="e" label="Specific risk" min={0.5} max={8} step={0.5} value={3} dp={1} unit="%" />
+    <button class="btn plain" type="button" data-new>New 60 months</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, C } from '../../lib/fig.js';
+  figure('betascatter', (el, $) => {
+    const m = (q) => String(q).replace('-', '−'), c = chart({ h: 420, x: [-12, 12], y: [-20, 20], xl: 'Market return above the risk-free rate (%)', yl: 'Share return above the risk-free rate (%)', xt: [-12, -6, 0, 6, 12], yt: [-20, -10, 0, 10, 20], fx: m, fy: m }); let seed = 4, M = [], E = [];
+    const roll = () => { let a = seed; const u = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, z = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()); M = Array.from({ length: 60 }, () => 0.6 + 4.2 * z()); E = M.map(z); };
+    legend(el, [['One month (simulated)', C.main], ['Fitted line', C.gold, 'line'], ['Intercept: estimated alpha', C.red]]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const y = M.map((x, i) => v.a + v.b * x + v.e * E[i]), n = 60, mx = M.reduce((s, q) => s + q, 0) / n, my = y.reduce((s, q) => s + q, 0) / n, sx = M.reduce((s, q) => s + (q - mx) ** 2, 0), b = M.reduce((s, q, i) => s + (q - mx) * (y[i] - my), 0) / sx, a = my - b * mx, sse = y.reduce((s, q, i) => s + (q - a - b * M[i]) ** 2, 0), sst = y.reduce((s, q) => s + (q - my) ** 2, 0), t = a / Math.sqrt((sse / (n - 2)) * (1 / n + (mx * mx) / sx)), L = Math.min(12, b ? 20 / Math.abs(b) - 1 : 12);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(-20), c.X(0), c.Y(20), C.grey, 1.2) + seg(c.X(-12), c.Y(0), c.X(12), c.Y(0), C.grey, 1.2) + M.map((x, i) => (Math.abs(y[i]) < 20 && Math.abs(x) < 12 ? dot(c.X(x), c.Y(y[i]), 5, C.main, 'opacity=".75"') : '')).join('') + seg(c.X(-L), c.Y(a - b * L), c.X(L), c.Y(a + b * L), C.gold, 3.5) + dot(c.X(0), c.Y(a), 7, C.red, 'stroke="#fff" stroke-width="1.5"');
+      $('[data-says]').textContent = `Estimated beta ${b.toFixed(2)}, estimated alpha ${m(a.toFixed(2))}% per month with a t-value of ${m(t.toFixed(1))}. The market explains ${(100 * (1 - sse / sst)).toFixed(0)}% of the variance (R²). ${Math.abs(t) < 2 ? 'This alpha cannot be distinguished from zero.' : v.a > 0 ? 'The alpha is large enough to be visible in 60 months.' : 'The true alpha is 0, so this large t-value arose by chance.'}`;
+    }
+    $('[data-new]').addEventListener('click', () => { seed += 3; roll(); draw(); }); roll(); draw();
+  });
+</script>

@@ -1,0 +1,34 @@
+---
+// One frequency at a time: a sine wave goes in, and gain and phase describe the sine wave that comes out.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bodepoint" title="Gain and phase at one frequency">
+  <Fragment slot="controls">
+    <Slide k="f" label="Frequency" min={0.2} max={4} step={0.1} value={0.6} dp={1} unit=" Hz" />
+    <Slide k="z" label="Damping ratio ζ" min={0.1} max={1} step={0.05} value={0.2} dp={2} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Input and output sine waves over time"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Gain for every frequency, with the chosen frequency marked"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, C } from '../../lib/fig.js';
+  figure('bodepoint', (el, $) => {
+    const f0 = 1.2, gain = (f, z) => { const q = f / f0; return 1 / Math.hypot(1 - q * q, 2 * z * q); }, lag = (f, z) => { const q = f / f0; return Math.atan2(2 * z * q, 1 - q * q); };
+    legend(el, [['Input: height of the road', C.gold, 'line'], ['Output: height of the car body', C.main, 'line'], ['Gain curve |G|', C.ink, 'line'], ['Delay between the peaks', C.blue, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const g = gain(v.f, v.z), p = lag(v.f, v.z), top = Math.max(1.5, g * 1.25), st = top > 3.5 ? 2 : 1, mi = (q) => String(q).replace('-', '−'), T = 2 / v.f;
+      const yt = []; for (let q = -Math.floor(top / st) * st; q <= top; q += st) yt.push(q);
+      const a = chart({ w: 400, h: 330, x: [0, 2], y: [-top, top], xl: 'Time (periods of the input)', yl: 'Height', xt: [0, 0.5, 1, 1.5, 2], yt, l: 36, fy: mi }), w = 2 * Math.PI, t0 = 0.25, t1 = 0.25 + p / w;
+      $('[data-a]').innerHTML = a.base + plot(a, (t) => Math.sin(w * t), 0, 2, C.gold, 3) + plot(a, (t) => g * Math.sin(w * t - p), 0, 2, C.main, 3.5) + seg(a.X(t0), a.Y(1), a.X(t0), a.Y(-top), C.blue, 1.3, 'stroke-dasharray="4 4"') + seg(a.X(t1), a.Y(g), a.X(t1), a.Y(-top), C.blue, 1.3, 'stroke-dasharray="4 4"') + seg(a.X(t0), a.Y(-top) - 8, a.X(t1), a.Y(-top) - 8, C.blue, 4);
+      const hi = v.z < 0.15 ? 6 : 3, b = chart({ w: 400, h: 330, x: [0, 4], y: [0, hi], xl: 'Frequency (Hz)', yl: 'Gain |G|', xt: [0, 1, 2, 3, 4], yt: hi > 3 ? [0, 2, 4, 6] : [0, 1, 2, 3], l: 30 });
+      $('[data-b]').innerHTML = b.base + plot(b, (f) => gain(f, v.z), 0, 4, C.ink, 3) + seg(b.X(v.f), b.Y(0), b.X(v.f), b.Y(g), C.main, 2.5) + dot(b.X(v.f), b.Y(g), 8, C.main, 'stroke="#fff" stroke-width="2"');
+      const deg = (p * 180) / Math.PI;
+      $('[data-says]').textContent = `At ${v.f.toFixed(1)} Hz the gain is ${g.toFixed(2)}: the body moves ${g.toFixed(2)} times as much as the road. The phase is −${deg.toFixed(0)}°, so the output is ${((deg / 360) * (1000 / v.f)).toFixed(0)} ms late.` + (Math.abs(v.f - f0) < 0.15 && v.z < 0.5 ? ' This is close to resonance.' : v.f > 1.8 ? ' The body hardly follows such fast changes.' : '');
+    }
+    draw();
+  });
+</script>

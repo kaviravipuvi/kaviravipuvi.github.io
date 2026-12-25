@@ -1,158 +1,397 @@
 ---
 title: "The Kalman filter"
-ask: "GPS says one thing, your speedometer another. Where are you?"
-summary: "In between, closer to whichever you trust more. And you know exactly how much closer."
-date: 2026-12-23
+summary: "Combine a model and noisy measurements into one estimate, weighted by their uncertainties."
+notes: true
+date: 2026-12-24
 remember:
-  - "Predict with a model, correct with a measurement."
-  - "The weight comes from the two uncertainties."
-  - "Without measurements the doubt grows."
-example: "GPS errs by 16 metres. The filter errs by 9, with the same GPS."
-source: "Kálmán (1960). It steered Apollo to the Moon."
+  - "Predict the state with the model, then correct it with the measurement."
+  - "In one dimension the gain is $K = P^-/(P^- + R)$: the uncertainty of the prediction divided by the total uncertainty."
+  - "Uncertainty grows with every prediction and shrinks with every measurement."
+  - "Check that the prediction errors look like noise of the expected size."
+example: "In a simulation, GPS readings are wrong by about 15 m. The filter uses the same readings and is wrong by about 6 m."
 questions:
-  - q: "What do Q and R do?"
-    a: "R is the noise of the measurement, Q the uncertainty of the model. A larger R trusts the sensor less, a larger Q trusts the model less. Only their ratio matters for the weight."
+  - q: "What does a Kalman filter do?"
+    a: "It estimates the state of a system from a model and noisy measurements. At each step it predicts the state and its uncertainty, and then corrects both with the new measurement."
+  - q: "What do Q and R mean?"
+    a: "R is the variance of the measurement noise and Q is the uncertainty of the model. A larger R trusts the sensor less, and a larger Q trusts the model less. In steady state only their ratio affects the gain."
   - q: "How is it related to a moving average?"
-    a: "Both smooth. The Kalman filter uses a model of the motion, so it lags less, adapts its weight to its uncertainty, and says how sure it is."
+    a: "Both smooth the data. The Kalman filter uses a model of the motion, so it lags less, adapts its weight to its uncertainty, and reports how certain it is."
+  - q: "What happens when measurements are missing?"
+    a: "The filter only predicts. The estimate continues with the model and its reported uncertainty grows until the next measurement arrives."
+  - q: "What can you use for nonlinear systems?"
+    a: "The extended Kalman filter linearises the model at each step, the unscented Kalman filter follows a few chosen points, and a particle filter follows many random samples."
 tough:
   - kind: Case
-    q: "You track a delivery robot with wheel sensors and GPS. In the city the filter reports \"±2 m\", but the robot is **40 m** off, next to a tall glass building. And it hardly reacts to new GPS readings any more.\n\nWhat went wrong? How do you detect it, and how do you fix it?"
+    q: "You track a delivery robot with wheel sensors and GPS. In the city the filter reports \"±2 m\", but the robot is **40 m** away from the estimate, next to a tall glass building. The filter also hardly reacts to new GPS readings.\n\nWhat went wrong? How do you detect it, and how do you correct it?"
     hints:
-      - "GPS near glass: is the error random from second to second, or does it stay?"
+      - "Is the GPS error near glass random from second to second, or does it stay similar?"
       - "What does the filter conclude from 20 readings that agree with each other?"
-      - "Which quantity would have shown the contradiction?"
-    a: "GPS signals bounce off the glass. The error is then **40 m in the same direction, for minutes**. The filter assumes independent noise. Twenty readings that agree look to it like overwhelming evidence, so $P$ shrinks and it becomes sure and wrong. Later readings then get almost no weight. This is **overconfidence**, called divergence.\n\n**Detect:** the surprise divided by its expected size. If it is above 3 again and again, or always has the same sign, an assumption is broken.\n\n**Fix:**\n- **Gate:** skip a reading that is more than about 4 expected sizes away. But count them: if ten in a row are skipped, *you* are the one who is wrong. Raise $P$.\n- **Model the bias:** add the slow GPS error as an extra state that drifts.\n- **Raise R** where the GPS itself reports poor quality, or where the map shows tall buildings.\n- Give $Q$ a lower limit, so that $P$ never gets absurdly small.\n- Another sensor with *other* weaknesses: camera, lidar.\n\n**What a strong candidate adds:** the reported ±2 m is dangerous because others rely on it, for example the braking system. A filter that says \"I do not know\" is safer than one that is right on average."
+      - "Which quantity compares each measurement with the prediction?"
+    a: "GPS signals are reflected by the glass. The error is then about **40 m in the same direction for minutes**. The filter assumes that the errors are independent. Twenty readings that agree look like strong evidence, so $P$ shrinks, and the filter becomes certain and wrong. New readings then have almost no weight. This is **overconfidence**, also called divergence.\n\n**Detection:** divide each innovation (measurement minus prediction) by its expected standard deviation. If the result is often above 3 in size, or keeps the same sign, an assumption is wrong.\n\n**Correction:**\n\n- **Gate:** ignore a reading that is more than about 4 standard deviations away, but count these cases. If ten in a row are ignored, the estimate itself is probably wrong, so raise $P$.\n- **Model the bias:** add the slowly changing GPS error as an extra state.\n- Raise $R$ where the GPS reports a poor quality or where the map shows tall buildings.\n- Do not make $Q$ too small, so that $P$ stays realistic.\n- Add a sensor with other weaknesses, such as a camera or a lidar.\n\n**A further point:** the wrong \"±2 m\" is dangerous because other systems use it, for example the brakes. A filter that reports a large uncertainty is safer than one that is certain and wrong."
 ---
 
-<Story fig="control/kalman">
+## Definition
 
-<Step do={{"k": 3, "r": 15, "g": "no"}}>
+<Definition>
 
-### Start: no idea
+The **Kalman filter** estimates the state of a linear system from noisy measurements. It repeats two steps: it **predicts** the state with a model, and it **corrects** the prediction with the next measurement.
 
-The range is wide, so the first readings count a lot.
+</Definition>
 
-</Step>
+A car has a GPS receiver with errors of several metres, and its approximate speed is known. The speed gives a prediction of the next position, and the GPS gives a measurement of it. Neither is exact. The filter takes a weighted mean of both, and the weights follow from their uncertainties.
 
-<Step do={{"k": 60, "r": 15, "g": "no", "ms": 3500}}>
+The filter keeps two things in memory: the estimate, and the uncertainty of the estimate. NASA's Ames Research Center studied it in the early 1960s for the navigation of the Apollo missions.
 
-### Drive on
-
-Each second: **predict** with the speed, then **correct** with GPS. The green line is much calmer than the gold points.
-
-</Step>
-
-<Step do={{"k": 31, "r": 15, "g": "yes", "ms": 1500}}>
-
-### Into a tunnel
-
-No GPS. It drives on by prediction, and it honestly says: "I am less and less sure."
-
-</Step>
-
-<Step do={{"k": 45, "r": 15, "g": "yes", "ms": 1500}}>
-
-### Out again
-
-The first reading counts a lot, because it was so unsure. A few seconds later all is well.
-
-</Step>
-
-<Step do={{"k": 60, "r": 1, "g": "no"}}>
-
-### Trust GPS blindly
-
-Then it runs after every error.
-
-</Step>
-
-<Step do={{"k": 60, "r": 80, "g": "no"}}>
-
-### Distrust it
-
-Then it is smooth, and slow to notice that the car has braked.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find the noise setting that fits best.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The trick is not the average. It is that the filter carries its **own doubt** along. Doubt grows with each prediction and shrinks with each measurement. The weight of a new reading follows from these two doubts by itself. No one has to tune it by hand, as long as the two noises are stated honestly.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Predict:** $\;\hat x^- = A\hat x, \quad P^- = APA^\top + Q$
-
-**Correct:**
+## The model
 
 $$
-K = P^-C^\top(CP^-C^\top + R)^{-1}, \qquad \hat x = \hat x^- + K(z - C\hat x^-), \qquad P = (I - KC)P^-
+x_k = A\,x_{k-1} + w_k
 $$
 
-- **One number:** $K = \dfrac{\text{doubt in the prediction}}{\text{doubt in the prediction} + \text{noise of the sensor}}$
-- **R:** from the data sheet, or measure while standing still. **Q:** how wrong the model may be. Usually this one is tuned.
-- **Best possible** for linear systems with normal noise. It is Bayes' rule, repeated.
-- **Check:** the surprises $z - C\hat x^-$ must look like pure noise, with the size the filter expects.
-- **Nonlinear:** extended (EKF), unscented (UKF), particle filter.
+$$
+z_k = C\,x_k + v_k
+$$
 
-</Tools>
+The first equation is a [state-space model](/topics/state-space/) in discrete time. The **process noise** $w_k$ describes what the model does not know, such as wind or braking. The **measurement noise** $v_k$ is the error of the sensor. Both have mean 0, and their covariance matrices are $Q$ and $R$. A known input adds a term $Bu_k$ to the first equation.
 
-<Terms>
+## The formula
 
-<Note term="Innovation">What the measurement said beyond the prediction.</Note>
-<Note term="Covariance P">How unsure the estimate is.</Note>
-<Note term="Sensor fusion">One estimate from several sensors.</Note>
+<Key>
 
-</Terms>
+**Predict**
 
-</Below>
+$$
+\hat{x}^- = A\hat{x}, \qquad P^- = APA^T + Q
+$$
 
-<Recipe steps={["Start with a guess and a large doubt", "Predict: move the state with the model, let the doubt grow by Q", "?Is there a new measurement? | No: go back to step 2", "?Is it absurdly far from the prediction? | Yes: skip it as an outlier", "Weight = doubt / (doubt + sensor noise)", "Move the estimate by weight × surprise, shrink the doubt", "Next moment: go back to step 2"]}>
+**Correct**
+
+$$
+K = P^-C^T\left(CP^-C^T + R\right)^{-1}
+$$
+
+$$
+\hat{x} = \hat{x}^- + K\left(z - C\hat{x}^-\right)
+$$
+
+$$
+P = (I - KC)\,P^-
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\hat{x}^-,\ \hat{x}$ | Estimated state before and after the measurement |
+| $P^-,\ P$ | Covariance matrix of the estimation error, before and after the measurement |
+| $z$ | Measurement |
+| $C$ | Matrix that selects what the sensor measures |
+| $K$ | Kalman gain: the weight of the measurement |
+| $z - C\hat{x}^-$ | **Innovation**: the measurement minus its prediction |
+| $Q,\ R$ | Covariance of the process noise and of the measurement noise |
+| $I$ | Identity matrix |
+
+</Key>
+
+### One dimension
+
+If the state is one number that is measured directly, then $C = 1$ and the gain is a simple fraction:
+
+<Key>
+
+$$
+K = \frac{P^-}{P^- + R}
+$$
+
+$$
+\hat{x} = (1 - K)\,\hat{x}^- + K z
+$$
+
+</Key>
+
+$K$ is between 0 and 1. If the prediction is very uncertain, $K$ is near 1 and the filter follows the sensor. If the sensor is very noisy, $K$ is near 0 and the filter keeps its prediction.
+
+Press the button four times to go through one cycle. Then change the two noise values. The corrected curve is always narrower than the prediction and the measurement.
+
+<KalmanUpdate />
+
+The correction is [Bayes' rule](/topics/bayesian-inference/) for normal distributions. The prediction is the prior, the measurement gives the likelihood, and the corrected estimate is the posterior.
+
+## Tracking over time
+
+This figure simulates a car for 60 seconds. The state is the position and the velocity, but the GPS measures only the position. The real GPS noise has a standard deviation of 15 m. The figure shows the errors, so zero is the true position. Change the noise that the filter assumes, and add a tunnel.
+
+<KalmanTrack />
+
+## Choosing Q and R
+
+- **R** comes from the data sheet of the sensor, or from the variance of the readings while the object stands still.
+- **Q** is harder. It describes the errors of the model and is usually tuned.
+- **Test the innovations.** If the model is right, they have mean 0, no correlation in time, and the covariance $S = CP^-C^T + R$. Divide each innovation by its expected standard deviation. The result must have a standard deviation of about 1. A larger value means that the filter is too confident.
+
+## Assumptions
+
+- **Linear model** for the motion and the measurement. The extended and the unscented Kalman filter are versions for nonlinear models.
+- **Independent noise** with mean 0. A sensor with a constant error breaks this assumption, and the filter cannot notice it by itself.
+- **Known covariances** $Q$ and $R$.
+- **Normal noise** makes the filter the best of all estimators in mean squared error. For other noise with the same covariances, it is still the best *linear* estimator.
+- **The state is observable** from the measurements. See [state space](/topics/state-space/).
+
+## Solved example 1: a temperature
+
+**Problem.** The estimated temperature is 20 °C with variance 3. The temperature changes slowly, with $A = 1$ and $Q = 1$. A sensor with variance $R = 12$ reads 24 °C. Find the new estimate.
+
+<Solve>
+
+<Do title="Predict">
+
+$\hat{x}^- = 20$ and $P^- = 3 + 1 = 4$.
+
+</Do>
+
+<Do title="Calculate the gain">
+
+$$
+K = \frac{4}{4 + 12} = 0.25
+$$
+
+</Do>
+
+<Do title="Correct the estimate">
+
+$$
+\hat{x} = 20 + 0.25 \times (24 - 20) = 21
+$$
+
+</Do>
+
+<Do title="Correct the variance">
+
+$$
+P = (1 - 0.25) \times 4 = 3
+$$
+
+The variance is 3 again. The filter is in its steady state: each prediction adds as much uncertainty as each measurement removes. From now on the gain stays at 0.25.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: position and velocity
+
+**Problem.** A car is estimated at position 0 m with velocity 10 m/s. The variances are 100 and 25, without covariance. After one second, a GPS with variance 125 reads 14 m. Neglect the process noise.
+
+<Solve>
+
+<Do title="Predict the state">
+
+$$
+A = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix}, \quad \hat{x}^- = A\begin{pmatrix} 0 \\ 10 \end{pmatrix} = \begin{pmatrix} 10 \\ 10 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Predict the covariance">
+
+$$
+P^- = A\begin{pmatrix} 100 & 0 \\ 0 & 25 \end{pmatrix}A^T = \begin{pmatrix} 125 & 25 \\ 25 & 25 \end{pmatrix}
+$$
+
+Position and velocity are now correlated: a car that is faster than expected is also further ahead.
+
+</Do>
+
+<Do title="Calculate the gain">
+
+With $C = (1, 0)$, $CP^-C^T + R = 125 + 125 = 250$ and
+
+$$
+K = \frac{1}{250}\begin{pmatrix} 125 \\ 25 \end{pmatrix} = \begin{pmatrix} 0.5 \\ 0.1 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Correct">
+
+The innovation is $14 - 10 = 4$ m:
+
+$$
+\hat{x} = \begin{pmatrix} 10 \\ 10 \end{pmatrix} + \begin{pmatrix} 0.5 \\ 0.1 \end{pmatrix} \times 4 = \begin{pmatrix} 12 \\ 10.4 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The estimate of the velocity also changed, although no sensor measures the velocity. The covariance between position and velocity makes this possible.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Predict">
+
+$$
+\hat{x}^- = A\hat{x}, \quad P^- = APA^T + Q
+$$
+
+```python
+x = A @ x
+P = A @ P @ A.T + Q
+```
+
+</Line>
+
+<Line title="Kalman gain">
+
+$$
+S = CP^-C^T + R, \quad K = P^-C^T S^{-1}
+$$
+
+```python
+S = C @ P @ C.T + R
+K = P @ C.T @ np.linalg.inv(S)
+```
+
+</Line>
+
+<Line title="Correct the estimate">
+
+$$
+\hat{x} = \hat{x}^- + K(z - C\hat{x}^-)
+$$
+
+```python
+e = z - C @ x
+x = x + K @ e
+```
+
+</Line>
+
+<Line title="Correct the covariance">
+
+$$
+P = (I - KC)P^-
+$$
+
+```python
+P = (np.eye(len(x)) - K @ C) @ P
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(1)
-A, C = np.array([[1, 1], [0, 1.0]]), np.array([[1, 0.0]])
-Q, R = 0.05 * np.array([[1/3, 1/2], [1/2, 1]]), np.array([[15.0**2]])
+def predict(x, P, A, Q):
+    x = A @ x
+    P = A @ P @ A.T + Q
+    return x, P
 
-x, m, P = np.array([0, 12.0]), np.array([0, 10.0]), np.diag([100, 25.0])
-err, gps, surprise = [], [], []
-for k in range(2000):
-    x = A @ x + rng.multivariate_normal([0, 0], Q)
-    z = C @ x + rng.normal(0, 15)
-    m, P = A @ m, A @ P @ A.T + Q                            # predict
+def correct(x, P, z, C, R):
     S = C @ P @ C.T + R
     K = P @ C.T @ np.linalg.inv(S)
-    e = z - C @ m
-    m, P = m + K @ e, (np.eye(2) - K @ C) @ P                # correct
-    err.append(m[0] - x[0]); gps.append(z[0] - x[0]); surprise.append(e[0] / np.sqrt(S[0, 0]))
+    e = z - C @ x
+    x = x + K @ e
+    P = (np.eye(len(x)) - K @ C) @ P
+    return x, P, K, e, S
 
-rms = lambda v: np.sqrt(np.mean(np.square(v[50:])))
-print(f"GPS alone {rms(gps):.1f} m, filter {rms(err):.1f} m, filter believes {np.sqrt(P[0, 0]):.1f} m")
-print(f"weight of a new reading: {K[0, 0]:.2f}")
-print(f"surprises have size {np.std(surprise):.2f} (should be 1)")
+# Solved example 1: a temperature. Estimate 20 with variance 3, process noise 1, sensor reads 24 with variance 12
+one = np.eye(1)
+x, P = predict(np.array([20.0]), 3 * one, one, 1 * one)
+x, P, K, e, S = correct(x, P, np.array([24.0]), one, 12 * one)
+print(f"temperature: K = {K[0, 0]:.2f}, estimate {x[0]:.1f}, variance {P[0, 0]:.1f}")
+
+# Solved example 2: position and velocity, only the position is measured
+A = np.array([[1.0, 1.0], [0.0, 1.0]])
+C = np.array([[1.0, 0.0]])
+x, P = predict(np.array([0.0, 10.0]), np.diag([100.0, 25.0]), A, np.zeros((2, 2)))
+print("predicted:", x, P.tolist())
+x, P, K, e, S = correct(x, P, np.array([14.0]), C, np.array([[125.0]]))
+print("K =", K.ravel(), "| corrected:", x, P.tolist())
+
+# Simulated car: 2,000 seconds, GPS noise 15 m
+Q = 0.05 * np.array([[1 / 3, 1 / 2], [1 / 2, 1]])
+R = np.array([[15.0**2]])
+
+def run(R_assumed):
+    rng = np.random.default_rng(1)
+    truth, x, P = np.array([0.0, 12.0]), np.array([0.0, 10.0]), np.diag([100.0, 25.0])
+    gps, err, innovations = [], [], []
+    for _ in range(2000):
+        truth = A @ truth + rng.multivariate_normal([0, 0], Q)
+        z = C @ truth + rng.normal(0, 15)
+        x, P = predict(x, P, A, Q)
+        x, P, K, e, S = correct(x, P, z, C, R_assumed)
+        gps.append(z[0] - truth[0])
+        err.append(x[0] - truth[0])
+        innovations.append(e[0] / np.sqrt(S[0, 0]))
+    rms = lambda v: np.sqrt(np.mean(np.square(v[50:])))
+    return rms(gps), rms(err), np.sqrt(P[0, 0]), K[0, 0], np.std(innovations[50:])
+
+for name, R_assumed in (("correct R", R), ("R too small", R / 100), ("R too large", R * 100)):
+    gps, err, own, gain, s = run(R_assumed)
+    print(f"{name:11}: GPS error {gps:.1f} m, filter error {err:.1f} m, filter's own estimate {own:.1f} m, K = {gain:.2f}, normalised innovation {s:.2f}")
 ```
 
 ```text
-GPS alone 15.3 m, filter 6.0 m, filter believes 6.0 m
-weight of a new reading: 0.16
-surprises have size 1.01 (should be 1)
+temperature: K = 0.25, estimate 21.0, variance 3.0
+predicted: [10. 10.] [[125.0, 25.0], [25.0, 25.0]]
+K = [0.5 0.1] | corrected: [12.  10.4] [[62.5, 12.5], [12.5, 22.5]]
+correct R  : GPS error 15.3 m, filter error 6.0 m, filter's own estimate 6.0 m, K = 0.16, normalised innovation 1.01
+R too small: GPS error 15.3 m, filter error 9.0 m, filter's own estimate 1.0 m, K = 0.42, normalised innovation 9.44
+R too large: GPS error 15.3 m, filter error 16.7 m, filter's own estimate 34.6 m, K = 0.05, normalised innovation 0.15
 ```
 
-</Recipe>
+With the correct $R$, the filter's own estimate of its error agrees with the real error. With a wrong $R$, the error is larger, and the filter reports a wrong uncertainty. The normalised innovations show this without knowledge of the true position: they should have the size 1.
+
+## Common mistakes
+
+- **Starting with a small $P$ and a wrong estimate.** The filter then trusts its wrong start for a long time. Use a large initial $P$ if little is known.
+- **Setting $Q$ to zero.** $P$ and the gain shrink with time, and the filter stops reacting to new data.
+- **Tuning only until the curve looks smooth.** A smooth curve can lag behind the truth. Test the innovations.
+- **Accepting every measurement.** One gross error can move the estimate far away. Reject readings that are many standard deviations from the prediction.
+- **Ignoring the timing of the measurements.** If a reading arrives late, it belongs to an earlier state.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A prediction of 50 has variance 9. A sensor with variance 1 reads 52. Find the new estimate and its variance.</summary>
+
+$K = 9/10 = 0.9$. The estimate is $50 + 0.9 \times 2 = 51.8$ and the variance is $0.1 \times 9 = 0.9$.
+
+</details>
+
+<details class="check">
+<summary>2. Two sensors measure the same length: 10.0 with variance 4 and 11.0 with variance 1. What is the best combination?</summary>
+
+Use the first as the prediction: $K = 4/5 = 0.8$. The estimate is $10 + 0.8 \times 1 = 10.8$ with variance $0.2 \times 4 = 0.8$.
+
+</details>
+
+<details class="check">
+<summary>3. A state with A = 1 and Q = 2 has the variance 5. No measurement arrives for 10 steps. What is the variance?</summary>
+
+Each prediction adds 2, so $P = 5 + 10 \times 2 = 25$.
+
+</details>
+
+<details class="check">
+<summary>4. The normalised innovations of a filter have a standard deviation of 3. What does this mean?</summary>
+
+The measurements differ from the predictions three times as much as the filter expects. It is too confident. Raise $Q$ or $R$, or look for an error in the model.
+
+</details>
+
+## Further reading
+
+- **Kalman**, "A New Approach to Linear Filtering and Prediction Problems", *Journal of Basic Engineering*, 1960. The original paper.
+- **Åström and Murray**, *Feedback Systems*, second edition, chapter on output feedback.
+
+Next lesson: [Linear quadratic regulator](/topics/lqr/), which calculates the best feedback for a given cost.

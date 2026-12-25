@@ -1,140 +1,351 @@
 ---
 title: "Generating graphs"
-ask: "Can a network draw a new molecule?"
-summary: "Yes, one atom at a time. For each new node it only answers: linked to this one, or not?"
-date: 2026-12-23
+summary: "Create new graphs with simple random rules, or learn from examples how to add nodes and edges one after the other."
+notes: true
+date: 2026-12-24
 remember:
-  - "Generating a graph is a sequence of yes-or-no choices."
-  - "Breadth-first order keeps those choices local."
-  - "Goals, such as useful molecules, need reinforcement learning or guidance."
-example: "A ladder of 10 nodes. In breadth-first order a link never looks back more than 3 nodes. In random order, up to 9."
-source: "GraphRNN (You and others, 2018) and GCPN (You and others, 2018). Section follows Stanford CS224W, lecture 18."
+  - "In the random graph $G(n, p)$, every pair of nodes is linked with the same probability $p$."
+  - "Preferential attachment links new nodes to nodes that already have many links. This creates hubs."
+  - "An autoregressive model writes a graph as a sequence: $p(G) = \\prod_t p(a_t \\mid a_1, \\dots, a_{t-1})$."
+  - "In breadth-first order, a new node is only linked to recent nodes, so the model needs less memory."
+example: "A small model that learned from nine ladder graphs creates only correct ladders, and a third of them have a size that was not in the examples."
 questions:
   - q: "Why does GraphRNN use breadth-first order?"
-    a: "It reduces the number of possible orders, and a new node can only link to recent ones, so the model needs less memory and fewer decisions."
+    a: "It reduces the number of possible orders of the nodes. In addition, a new node can only be linked to recent nodes, so fewer decisions and less memory are needed."
   - q: "How do you evaluate generated graphs?"
-    a: "Compare distributions of statistics such as degree, clustering and orbit counts with real graphs. For molecules, check validity, uniqueness, novelty and the target property."
+    a: "Compare the distributions of statistics such as degree, clustering coefficient and small patterns with those of real graphs. For molecules, check whether they are valid, unique, new and have the wanted property."
+  - q: "What is the difference between the Erdős–Rényi and the Barabási–Albert model?"
+    a: "In the first, all pairs are linked with the same probability, so the degrees are close to the mean. In the second, new nodes prefer nodes with many links, so a few nodes get a very high degree."
+  - q: "What is teacher forcing?"
+    a: "During training, the model receives the true previous steps and not its own earlier outputs. Training is then faster and more stable."
 tough:
   - kind: Maths
-    q: "How many different graphs are there on **10 labelled nodes**? How many yes-or-no decisions does GraphRNN need for a graph with $n$ nodes, with and without breadth-first order, if links never look back more than $M$ nodes?\n\nWhat does that mean for a graph with 10,000 nodes and $M = 100$?"
+    q: "How many different graphs with **10 labelled nodes** exist? How many yes-or-no decisions does GraphRNN need for a graph with $n$ nodes, with and without breadth-first order, if a link never reaches back more than $M$ nodes?\n\nWhat does this mean for a graph with 10,000 nodes and $M = 100$?"
     hints:
-      - "How many pairs of nodes are there? Each is linked or not."
-      - "Without the trick, node $i$ asks $i - 1$ questions."
-      - "With it, each node asks at most $M$."
-    a: "There are $\\binom{10}{2} = 45$ pairs, so $2^{45} \\approx 3.5 \\times 10^{13}$ graphs, for only ten nodes.\n\n- Without breadth-first order: $\\frac{n(n-1)}{2}$ decisions.\n- With it: at most $nM$.\n\nFor $n = 10{,}000$: about **50 million** against **1 million**, so 50 times fewer.\n\n**What a strong candidate adds:** the real problem is not time but **memory of the model**. Without the trick, a link may depend on a decision made millions of steps ago, and no RNN remembers that. But $M$ depends on the graph: a node with 5,000 neighbours, as in a social network, forces a huge $M$. The method suits molecules, roads and grids, not hubs."
+      - "How many pairs of nodes are there? Each pair is linked or not."
+      - "Without a limit, node $i$ needs $i - 1$ decisions."
+      - "With the limit, each node needs at most $M$."
+    a: "There are $\\binom{10}{2} = 45$ pairs, so there are $2^{45} \\approx 3.5 \\times 10^{13}$ graphs with only ten nodes.\n\n- Without a limit: $\\frac{n(n-1)}{2}$ decisions.\n- With breadth-first order: at most $nM$.\n\nFor $n = 10{,}000$ this is about **50 million** against **1 million**, a factor of 50.\n\n**A further point:** the greater problem is the **memory of the model**. Without the limit, a link can depend on a decision that was made millions of steps earlier, which a recurrent network cannot remember. However, $M$ depends on the graph. A node with 5,000 neighbours, as in a social network, makes $M$ very large. The method is suitable for molecules, roads and grids, but not for graphs with large hubs."
 ---
 
-<Story fig="graphs/build">
+## Definition
 
-<Step do={{"order": "breadth-first", "k": 2}}>
+<Definition>
 
-### Start with one node
+A **graph generator** is a rule or a trained model that creates new graphs. A **random graph model** uses a simple rule with a few parameters. A **deep generative model** learns the rule from example graphs.
 
-Add a second. One question: is it linked to the first? **Yes.**
+</Definition>
 
-</Step>
+Generated graphs are used in three ways: to **explain** how the structure of real networks can arise, to **test** algorithms on graphs of any size, and to **design** something new, such as a molecule with a wanted property.
 
-<Step do={{"order": "breadth-first", "k": 6, "ms": 1500}}>
+## Two classical models
 
-### One row per node
+In the **Erdős–Rényi model** $G(n, p)$, each pair of nodes is linked with the same probability $p$, independently of the others.
 
-Node 6 answers five yes-or-no questions, one for each earlier node. The graph became a **sentence** of yes and no.
-
-</Step>
-
-<Step do={{"order": "breadth-first", "k": 10, "ms": 1500}}>
-
-### The whole graph
-
-Look at the green squares: all close to the diagonal. A new node only links to **recent** ones.
-
-</Step>
-
-<Step do={{"order": "random", "k": 10}}>
-
-### Bad order
-
-The same graph, nodes in random order. Links look back over almost everything. This is much harder to learn.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Build it both ways. Same graph, very different sentence.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A graph with $n$ nodes can be written down in $n!$ orders, and the model would have to learn that they all mean the same thing. Breadth-first order cuts this down hugely, **and** makes the memory short. Often the trick is not a better model but a **better order of telling the story**.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-p(G) = \prod_t p(a_t \mid a_1, \dots, a_{t-1})
+P(G) = p^m(1 - p)^{\binom{n}{2} - m}, \qquad E[d] = p(n - 1)
 $$
 
-- **GraphRNN:** one RNN keeps the state of the graph and adds nodes. A second, small one writes the links of each new node.
-- **Training:** always continue from the **true** past (teacher forcing), with a cross-entropy loss for each yes or no.
-- **GCPN** uses a GNN to look at the graph so far, and reinforcement learning to reach a goal such as "dissolves well". It checks the rules of chemistry at every step.
-- **Diffusion** models start from noise on all links at once and clean it up.
-- **Is it good?** Compare statistics: degrees, clustering, small patterns. For molecules: valid, new, varied.
+| Symbol | Meaning |
+|---|---|
+| $n$, $m$ | Number of nodes, and number of edges of the graph $G$ |
+| $\binom{n}{2}$ | Number of pairs: $n(n-1)/2$ |
+| $E[d]$ | Expected degree of a node |
 
-</Tools>
+</Key>
 
-<Terms>
+The version with independent links was described by Gilbert, and a version with a fixed number of edges by Erdős and Rényi, both in 1959.
 
-<Note term="Autoregressive">Each part depends on the parts before it.</Note>
-<Note term="Teacher forcing">Training on the true past instead of the model's own output.</Note>
-<Note term="Breadth-first">Visit all neighbours before going further.</Note>
+In real networks, a few nodes often have very many links. The **Barabási–Albert model** (1999) explains this by growth. Nodes arrive one after the other, and each new node chooses its neighbours with **preferential attachment**:
 
-</Terms>
+<Key>
 
-</Below>
+$$
+P(\text{new node is linked to } i) = \frac{d_i}{\sum_j d_j}
+$$
 
-<Recipe steps={["Put the nodes of each training graph in breadth-first order", "Write each node as yes or no to the recent earlier nodes", "Train a model to predict the next yes or no", "To create: start with one node", "Add a node, draw its links from the predicted chances", "?Did the model say stop? | No: add another node", "Check the rules, keep the valid graphs"]}>
+Nodes with a high degree $d_i$ get further links more often. In large graphs, the share of nodes with degree $k$ falls approximately as $k^{-3}$, which is called a **power law**.
+
+</Key>
+
+Both graphs in the figure have a mean degree of 4. Compare the largest degrees.
+
+<DegreeModels />
+
+These models have only one or two parameters. They cannot imitate the structure of molecules or road networks.
+
+## A graph as a sequence
+
+A learned model can build a graph step by step, as a language model builds a sentence. Each step adds a node and decides for every earlier node: linked or not?
+
+<Key>
+
+$$
+p(G) = \prod_{t} p\left(a_t \mid a_1, \dots, a_{t-1}\right)
+$$
+
+$a_t$ is the $t$-th decision: a link, no link, or the end of the graph. Such a model is called **autoregressive**, because each decision depends on the earlier ones.
+
+</Key>
+
+The same graph can be written in up to $n!$ orders. **GraphRNN** (You and others, 2018) puts the nodes in **breadth-first order**: first all neighbours of the start, then their neighbours. Compare the two orders in the figure.
+
+<GraphAsSequence />
+
+In breadth-first order, the links lie close to the diagonal of the table. The model only has to look at the last few nodes. GraphRNN uses two recurrent networks. One remembers the state of the graph and adds nodes. The other writes the links of each new node.
+
+## Other approaches
+
+- **Reinforcement learning.** The goal is often not "similar to the examples" but "with a certain property". **GCPN** (You and others, 2018) builds molecules with a [graph neural network](/topics/graph-neural-networks/) as the [policy](/topics/policy-gradients/). It is rewarded for the wanted property, and the rules of chemistry are checked during the construction.
+- **[Diffusion](/topics/diffusion-models/).** **DiGress** (Vignac and others, 2023) changes the edges and the types of the nodes at random until nothing of the graph is left. A graph transformer learns to reverse this process. All edges are created together, so no order is needed.
+
+## How good are the generated graphs?
+
+There is no single correct answer, so distributions are compared.
+
+| Question | Measure |
+|---|---|
+| Do they look like the real graphs? | Distributions of degree, clustering coefficient and small patterns |
+| Are they allowed? | **Validity**: share that follows the rules, for example of chemistry |
+| Are they different from each other? | **Uniqueness**: share without duplicates |
+| Are they more than copies? | **Novelty**: share that is not in the training data |
+
+## Assumptions
+
+- **Erdős–Rényi:** links are independent and equally likely. In real networks, friends of friends are linked more often.
+- **Barabási–Albert:** the network grows, and new nodes know the degrees of all others.
+- **Autoregressive models:** the examples are similar to the graphs you want, and the recent nodes contain the relevant information.
+- **Counts of small patterns are a sufficient comparison.** Two sets of graphs can agree in all chosen statistics and still differ in others.
+
+## Solved example
+
+**Problem.** A graph has 4 nodes and the edges 1–2, 1–3, 2–3 and 3–4. (a) What is the probability of exactly this graph in $G(4, 0.5)$? (b) A new node arrives and chooses one neighbour by preferential attachment. Which node does it choose with which probability? (c) Write the graph as a sequence of decisions in the order 1, 2, 3, 4 and in the order 4, 1, 2, 3.
+
+<Solve>
+
+<Do title="Probability of the graph">
+
+There are $4 \times 3/2 = 6$ pairs, 4 of them linked:
+
+$$
+P(G) = 0.5^4 \times 0.5^2 = \frac{1}{64} = 0.0156
+$$
+
+With $p = 0.5$, all 64 graphs with 4 labelled nodes are equally likely.
+
+</Do>
+
+<Do title="Preferential attachment">
+
+The degrees are 2, 2, 3 and 1, with the sum 8. The probabilities are $2/8$, $2/8$, $3/8$ and $1/8$. Node 3 is chosen most often.
+
+</Do>
+
+<Do title="Sequence in the order 1, 2, 3, 4">
+
+- Node 2: linked to 1? yes.
+- Node 3: linked to 1? yes. To 2? yes.
+- Node 4: linked to 1? no. To 2? no. To 3? yes.
+
+No link reaches back more than two positions.
+
+</Do>
+
+<Do title="Sequence in the order 4, 1, 2, 3">
+
+- Node 1: linked to 4? no.
+- Node 2: linked to 4? no. To 1? yes.
+- Node 3: linked to 4? yes. To 1? yes. To 2? yes.
+
+Now one link reaches back three positions. The graph is the same, but the sequence is different. A model must learn both, unless the order is fixed.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write a graph as a sequence">
+
+Each node lists how far back its links reach.
 
 ```python
-import numpy as np, networkx as nx
+place = {v: i for i, v in enumerate(order)}
+return [tuple(sorted(place[v] - place[u] for u in G[v] if place[u] < place[v])) for v in order]
+```
 
-rng = np.random.default_rng(2)
+</Line>
 
-def rows(G, start=0, window=3):
-    order = [start] + [v for _, v in nx.bfs_edges(G, start)]
-    return [[int(k < i and G.has_edge(order[i], order[i - 1 - k])) for k in range(window)]
-            for i in range(len(order))]
+<Line title="Use breadth-first order">
 
-# Learn: how often does each pattern of links follow the pattern before it?
-counts = {}
-for length in range(4, 12):
-    r = [tuple(x) for x in rows(nx.ladder_graph(length))]
-    for a, b in zip(r[1:], r[2:]):
-        counts.setdefault(a, []).append(b)
+```python
+bfs = [0] + [v for _, v in nx.bfs_edges(ladder, 0)]
+```
 
-# Create a new graph, one node at a time
-G, last = nx.Graph([(0, 1)]), (1, 0, 0)
-for i in range(2, 16):
-    if last not in counts: break                 # the model says stop
-    last = counts[last][rng.integers(len(counts[last]))]
-    G.add_node(i)
-    G.add_edges_from((i, i - 1 - k) for k, yes in enumerate(last) if yes)
+</Line>
 
-degrees = sorted(dict(G.degree()).values())
-print("new graph:", len(G), "nodes,", G.number_of_edges(), "links, degrees", degrees)
+<Line title="Learn what can follow">
+
+Count which row follows after each pair of rows.
+
+$$
+p(a_t \mid a_{t-2}, a_{t-1})
+$$
+
+```python
+for a, b, c in zip(rows, rows[1:], rows[2:]):
+    following[a, b].append(c)
+```
+
+</Line>
+
+<Line title="Create a new graph">
+
+Draw the next row until the model says stop.
+
+```python
+options = following[a, b]
+a, b = b, options[rng.integers(len(options))]
+if b == "stop":
+    break
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The model at the end learns from nine ladder graphs with 8 to 24 nodes. It remembers only the two previous rows. GraphRNN replaces this table of counts by a neural network, which can also handle sequences that it has never seen.
+
+```python
+from collections import Counter, defaultdict
+import networkx as nx
+import numpy as np
+
+# Solved example: a triangle with one more node attached
+G = nx.Graph([(1, 2), (1, 3), (2, 3), (3, 4)])
+p = 0.5
+m, pairs = G.number_of_edges(), 4 * 3 // 2
+print("probability of this graph in G(4, 0.5):", p ** m * (1 - p) ** (pairs - m))
+degree = dict(G.degree())
+print("next node joins with probability", {v: round(d / (2 * m), 3) for v, d in degree.items()})
+
+# Two classical models with 2,000 nodes and mean degree 4
+n = 2000
+er = nx.gnp_random_graph(n, 4 / (n - 1), seed=1)
+ba = nx.barabasi_albert_graph(n, 2, seed=1)
+for name, g in [("Erdos-Renyi", er), ("Barabasi-Albert", ba)]:
+    d = np.array([k for _, k in g.degree()])
+    print(f"{name}: mean degree {d.mean():.2f}, sd {d.std():.2f}, largest {d.max()}, nodes with degree 20 or more: {(d >= 20).sum()}")
+
+# A graph as a sequence: every node lists its links to the nodes just before it
+def sequence(G, order):
+    place = {v: i for i, v in enumerate(order)}
+    return [tuple(sorted(place[v] - place[u] for u in G[v] if place[u] < place[v])) for v in order]
+
+ladder = nx.ladder_graph(5)
+bfs = [0] + [v for _, v in nx.bfs_edges(ladder, 0)]
+rng = np.random.default_rng(0)
+print("links in breadth-first order:", sequence(ladder, bfs))
+back = lambda order: max(max(row, default=0) for row in sequence(ladder, order))
+print("longest link back:", back(bfs), "| in random orders, on average:", np.mean([back(rng.permutation(10)) for _ in range(500)]).round(1))
+
+# Learn the next row from the two rows before it, from ladders with 4 to 12 steps
+following = defaultdict(list)
+for steps in range(4, 13):
+    g = nx.ladder_graph(steps)
+    rows = ["start", "start"] + sequence(g, [0] + [v for _, v in nx.bfs_edges(g, 0)]) + ["stop"]
+    for a, b, c in zip(rows, rows[1:], rows[2:]):
+        following[a, b].append(c)
+
+def generate():
+    a, b, rows = "start", "start", []
+    while True:
+        options = following[a, b]
+        a, b = b, options[rng.integers(len(options))]
+        if b == "stop":
+            break
+        rows.append(b)
+    g = nx.Graph()
+    g.add_nodes_from(range(len(rows)))
+    g.add_edges_from((i, i - k) for i, row in enumerate(rows) for k in row)
+    return g
+
+def is_ladder(g):
+    return len(g) % 2 == 0 and nx.is_isomorphic(g, nx.ladder_graph(len(g) // 2))
+
+new = [generate() for _ in range(500)]
+print(f"generated graphs that are ladders: {np.mean([is_ladder(g) for g in new]):.0%}, sizes {min(map(len, new))} to {max(map(len, new))} nodes")
+random = [nx.gnp_random_graph(len(g), 2 * g.number_of_edges() / (len(g) * (len(g) - 1)), seed=i) for i, g in enumerate(new)]
+print(f"random graphs with the same density: {np.mean([is_ladder(g) for g in random]):.0%}")
+print("share of new sizes, not in training:", np.mean([len(g) // 2 not in range(4, 13) for g in new]).round(2))
 ```
 
 ```text
-new graph: 5 nodes, 6 links, degrees [2, 2, 2, 3, 3]
+probability of this graph in G(4, 0.5): 0.015625
+next node joins with probability {1: 0.25, 2: 0.25, 3: 0.375, 4: 0.125}
+Erdos-Renyi: mean degree 4.00, sd 2.03, largest 12, nodes with degree 20 or more: 0
+Barabasi-Albert: mean degree 4.00, sd 5.60, largest 116, nodes with degree 20 or more: 32
+links in breadth-first order: [(), (1,), (2,), (2,), (2, 3), (2,), (2, 3), (2,), (2, 3), (1, 2)]
+longest link back: 3 | in random orders, on average: 7.8
+generated graphs that are ladders: 100%, sizes 6 to 90 nodes
+random graphs with the same density: 0%
+share of new sizes, not in training: 0.34
 ```
 
-</Recipe>
+- Both classical graphs have the same mean degree, but the largest degree is 12 in one and 116 in the other.
+- In breadth-first order, no link of the ladder reaches back more than 3 nodes. In the figure it is 2, because the neighbours of a node were visited in another order. In a random order, it is 7.8 on average for the longest link.
+- All 500 generated graphs are ladders, although no rule about ladders was programmed. Random graphs with the same number of nodes and the same expected number of edges are never ladders. The ladder is an easy case, because two rows contain all the necessary information.
+
+## Common mistakes
+
+- **Judging generated graphs only by their appearance.** Compare statistics.
+- **Calculating a high validity but ignoring novelty.** A model that copies its training data is always valid.
+- **Using a random order of the nodes for an autoregressive model.**
+- **Calling every graph with hubs a power law.** This needs a careful statistical test. Other distributions with long tails look similar.
+- **Confusing training and use.** With teacher forcing, the model sees only correct histories. When it generates, its own errors can add up.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A graph G(n, p) has 101 nodes and p = 0.05. What are the expected degree and the expected number of edges?</summary>
+
+The expected degree is $0.05 \times 100 = 5$. There are $101 \times 100/2 = 5{,}050$ pairs, so $252.5$ edges are expected.
+
+</details>
+
+<details class="check">
+<summary>2. What is the probability that a G(n, p) with 3 nodes is a triangle? For p = 0.5, what is the probability of exactly two edges?</summary>
+
+A triangle needs all three edges: $p^3$. Exactly two edges: $3p^2(1 - p) = 3 \times 0.125 = 0.375$ for $p = 0.5$.
+
+</details>
+
+<details class="check">
+<summary>3. A star has one centre and 9 outer nodes. How far back do links reach in breadth-first order from the centre?</summary>
+
+The centre is the first node and every other node is linked to it. The last node reaches back 9 positions. Hubs make even the breadth-first order long.
+
+</details>
+
+<details class="check">
+<summary>4. A model creates 1,000 molecules. 900 are valid. Among the valid ones there are 600 different molecules, and 450 of these are not in the training data. Calculate validity, uniqueness and novelty.</summary>
+
+Validity is $900/1{,}000 = 90\%$. Uniqueness is $600/900 = 66.7\%$. Novelty is $450/600 = 75\%$. Only 450 of the 1,000 results are new and usable.
+
+</details>
+
+## Further reading
+
+- **Gilbert**, "Random Graphs", *Annals of Mathematical Statistics*, 1959, and **Erdős and Rényi**, "On Random Graphs I", *Publicationes Mathematicae*, 1959.
+- **Barabási and Albert**, "Emergence of Scaling in Random Networks", *Science*, 1999.
+- **You and others**, "GraphRNN: Generating Realistic Graphs with Deep Auto-regressive Models", ICML 2018.
+- **You and others**, "Graph Convolutional Policy Network for Goal-Directed Molecular Graph Generation", NeurIPS 2018.
+- **Vignac and others**, "DiGress: Discrete Denoising Diffusion for Graph Generation", ICLR 2023.
+
+Next lesson: [How an LLM picks words](/topics/next-word/), the start of the section on large language models.

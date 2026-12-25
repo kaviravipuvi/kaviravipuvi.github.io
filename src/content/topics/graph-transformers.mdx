@@ -1,131 +1,353 @@
 ---
 title: "Graph transformers"
-ask: "Why only listen to your neighbours?"
-summary: "Let everybody listen to everybody. But tell them how far away each one is."
-date: 2026-12-23
+summary: "Let every node attend to every other node in one layer, and tell the model how the nodes are connected."
+notes: true
+date: 2026-12-24
 remember:
-  - "A transformer is message passing on a fully connected graph."
-  - "Without positional information it cannot see the graph at all."
-  - "It avoids over-squashing but costs n squared."
-example: "With no preference, 6% of attention goes to direct friends. With a strong preference, 86%."
-source: "Graphormer (Ying and others, 2021). Section follows Stanford CS224W, lecture 8."
+  - "A graph transformer uses attention between all pairs of nodes, not only along the edges."
+  - "Without positional information or a bias, attention does not know the edges at all."
+  - "A distance bias is added to the score before the softmax: $\\alpha_{ij} = \\text{softmax}_j\\big(\\mathbf{q}_i^T\\mathbf{k}_j/\\sqrt{d} + b_{\\text{dist}(i,j)}\\big)$."
+  - "Every node reaches every other in one step, but the cost grows with $n^2$."
+example: "With a penalty of 1 per step and equal content scores, people in the karate club give 49% of the attention to themselves and their direct friends."
 questions:
-  - q: "When would you choose a graph transformer over a GNN?"
-    a: "For small to medium graphs where distant nodes matter, such as molecules. On very large graphs, or where the answer is local, a GNN with sampling is cheaper and often as good."
+  - q: "When would you choose a graph transformer instead of a message passing GNN?"
+    a: "For small and medium graphs in which distant nodes influence each other, such as molecules. For very large graphs, or if the answer is local, a GNN with neighbour sampling is cheaper and often as good."
   - q: "How does a graph transformer know the graph?"
-    a: "Through the positional and structural encodings added to the nodes, and through biases for distance or edge type in the attention scores."
+    a: "From positional and structural encodings that are added to the node features, and from biases for the distance or the type of edge in the attention scores."
+  - q: "How is a transformer related to message passing?"
+    a: "It is message passing on a graph in which every node is linked to every other node, with weights calculated by attention."
+  - q: "Why does a graph transformer suffer less from over-squashing?"
+    a: "Distant nodes exchange information directly in one layer. The information does not have to pass through a chain of vectors of fixed size."
 tough:
   - kind: Case
-    q: "You must flag suspicious accounts in a graph with **50 million accounts and 2 billion transfers**. A colleague wants a graph transformer, because \"attention beats GNNs on every benchmark\".\n\nWhat do you answer? What would you build?"
+    q: "You must find suspicious accounts in a graph with **50 million accounts and 2 billion transfers**. A colleague suggests a graph transformer, because \"attention beats GNNs on every benchmark\".\n\nWhat do you answer, and what would you build?"
     hints:
-      - "How many pairs is $50\\text{ million}^2$?"
-      - "Which benchmarks? How large are the graphs there?"
-      - "How far away is the evidence of fraud, usually? Can you give one account a small context of its own?"
-    a: "Full attention needs $(5\\times10^7)^2 = 2.5\\times 10^{15}$ pairs per layer. **Impossible.** The benchmarks he means are mostly molecules with 20 to 50 atoms.\n\nAnd it is not needed. Evidence of fraud usually sits **2 to 3 steps away**: shared devices, a chain of quick transfers.\n\n**Build:**\n1. A strong baseline first: gradient boosting on hand-made features, such as counts, amounts, and age of the counterparties.\n2. A GNN with **neighbour sampling** and edge features (amount, time), using only past transfers.\n3. If attention still appeals: sample a small neighbourhood, say 300 nodes, for each account, and run a transformer **inside it**. The cost then grows with the number of accounts, not its square.\n\n**What a strong candidate adds:** decide by precision at the number of alerts the team can handle, not by AUC. And plan for time: a transfer must be scored in milliseconds, so precompute the neighbourhoods."
+      - "How many pairs are there for 50 million accounts?"
+      - "Which benchmarks does the colleague mean? How large are the graphs in them?"
+      - "How far away is the evidence of fraud, usually? Can you give each account a small context of its own?"
+    a: "Full attention needs $(5\\times10^7)^2 = 2.5\\times 10^{15}$ pairs per layer. This is **not possible**. Graph transformers are often compared on molecules, which have only tens of atoms, so these results do not transfer to this graph.\n\nFull attention is probably not needed either. Evidence of fraud is often only **a few steps away**, such as a shared device or a chain of quick transfers. Check this in the data.\n\n**Build:**\n1. First a strong baseline: gradient boosting on features such as counts, amounts and the age of the counterparties.\n2. Then a GNN with **neighbour sampling** and edge features (amount, time), which uses only past transfers.\n3. If attention still seems useful, sample a small neighbourhood of, for example, 300 nodes for each account, and run a transformer **inside it**. The cost then grows with the number of accounts, not with its square.\n\n**A further point:** choose the model by the precision among the alerts that the team can check, not by the AUC. Also plan the response time. If a transfer must be scored within milliseconds, the neighbourhoods must be prepared in advance."
 ---
 
-<Story fig="graphs/bias">
+## Definition
 
-<Step do={{"b": 0}}>
+<Definition>
 
-### Everyone at once
+A **graph transformer** is a transformer whose tokens are the nodes of a graph. Every node can attend to every other node, and the structure of the graph enters through encodings or through a bias in the attention scores.
 
-In a transformer every node hears every other node **in one layer**. But the friendships are ignored. It sees a bag of 34 people.
+</Definition>
 
-</Step>
+In a [message passing network](/topics/graph-neural-networks/), information moves by one edge per layer. For distant nodes this needs many layers, which causes the problems of [over-smoothing and over-squashing](/topics/gnn-design/). A transformer has no such limit, because all nodes exchange information directly. Its difficulty is the opposite one: it must first be told where the edges are.
 
-<Step do={{"b": 1}}>
+## Attention with a graph bias
 
-### Prefer the close ones
+<Key>
 
-Subtract something for each step of distance. Now the graph is back, but distant people can still get through.
+$$
+\alpha_{ij} = \text{softmax}_j\left(\frac{\mathbf{q}_i^T\mathbf{k}_j}{\sqrt{d}} + b_{\text{dist}(i,j)}\right)
+$$
 
-</Step>
+$$
+\mathbf{h}_i' = \sum_{j=1}^{n}\alpha_{ij}\mathbf{v}_j
+$$
 
-<Step do={{"b": 2.5}}>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{q}_i, \mathbf{k}_j, \mathbf{v}_j$ | Query, key and value: learned linear functions of the node vectors, as in ordinary [attention](/topics/attention/) |
+| $d$ | Length of the query and key vectors |
+| $\text{dist}(i,j)$ | Number of edges on the shortest path from $i$ to $j$ |
+| $b_0, b_1, b_2, \dots$ | One learned number for each distance: the **attention bias** |
+| $\alpha_{ij}$ | Attention weight. For each $i$, the weights of all $n$ nodes add up to 1 |
 
-### Close to a GNN
+</Key>
 
-With a strong preference, it is nearly an ordinary graph network. So one model covers both extremes, and **training** picks the point between them.
+The first part of the score depends on the content of the nodes, the second on the graph. This form is used by **Graphormer**. For simplicity, the figures use a fixed rule, $b_{\text{dist}} = -b \times \text{dist}$, with a penalty $b$ for every step. In a real model, the numbers are learned.
 
-</Step>
+<BiasedAttention />
 
-<Step do={{"free": 1}}>
+With $b = 0$, the edges have no influence. You could rewire the graph and would get the same weights. With a larger $b$, the near nodes become more important.
 
-### Your turn
+## Between a set and a GNN
 
-Where would you set it for a road map? And for a molecule where far-apart atoms interact?
+The bias controls how local the attention is. The next figure uses equal content scores, so that only the graph matters. Compare the two kinds of bias for a large $b$.
 
-</Step>
+<AttentionReach />
 
-</Story>
+- **No bias:** all nodes get the same weight. The layer sees a set of nodes without edges.
+- **A penalty for every step:** near nodes count more. If the penalty is very large, each node attends only to itself.
+- **A penalty beyond the direct neighbours:** for a large penalty, only the node and its neighbours remain. This is the same as a GNN layer with attention along the edges.
 
-<Below>
+So a graph transformer contains both extremes, and training chooses a point between them.
 
-<Insight>
+## The three design choices
 
-A transformer **is** a graph network, on a graph where everyone is linked to everyone. Words in a sentence, patches of a photo, atoms in a molecule: the only thing that changes is how you tell it the structure. That is why graph ideas and language ideas keep merging.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-Three choices define a graph transformer:
-
-| Part | In text | In a graph |
+| Part | In a text | In a graph |
 |---|---|---|
-| Tokens | Words | Nodes, sometimes edges or whole patches |
-| Position | 1st, 2nd, 3rd | Laplacian eigenvectors, random walks, degree |
-| Attention | Plain | Add a bias for distance and edge type |
+| Tokens | Pieces of words | Nodes, sometimes edges or small subgraphs |
+| Position | 1st, 2nd, 3rd | [Laplacian eigenvectors, random walk probabilities](/topics/graph-positions/), degree |
+| Attention | Content only, with a mask in language models | A bias for the distance and the type of edge |
+
+**GraphGPS** is a general recipe that combines several parts: positional and structural encodings, a message passing layer for the edges, and a global attention layer. The last two work side by side in each block, and their results are added.
+
+## Cost
+
+Full attention calculates a weight for each of the $n^2$ pairs. A message passing layer only needs a calculation for each of the $m$ edges.
+
+| Nodes | Pairs | Memory for one attention matrix |
+|---|---|---|
+| 50 | 2,500 | 10 kB |
+| 5,000 | 25 million | 0.1 GB |
+| 1 million | $10^{12}$ | 4,000 GB |
+
+The table assumes 4 bytes per number. For large graphs, common alternatives are attention inside a sampled neighbourhood, [linear attention](/topics/linear-attention/), which avoids the full matrix, or a single **virtual node** that is linked to all others.
+
+## Assumptions
+
+- **Distant nodes matter.** If the answer is local, global attention adds cost and possible overfitting without a benefit.
+- **The graph is small enough** for $n^2$ pairs, or the attention is approximated.
+- **The encodings contain the relevant structure.** The model cannot use an edge that neither the encodings nor the bias describe.
+- **Enough data.** A transformer has fewer built-in assumptions than a GNN, so it usually needs more examples or pretraining.
+
+## Solved example
+
+**Problem.** A graph has the edges 1–2, 1–3, 2–3, 3–4 and 4–5. The content scores of node 1 with the nodes 1 to 5 are 0, 1, 0, 2 and 1, and the values are 1, 2, 3, 4 and 5 (invented numbers). Calculate the output of node 1 (a) without a bias and (b) with a penalty of 1 per step.
+
+<Solve>
+
+<Do title="Weights without a bias">
+
+The exponentials of the scores are 1, 2.718, 1, 7.389 and 2.718. Their sum is 14.826:
 
 $$
-\alpha_{ij} = \mathrm{softmax}_j\!\left(\frac{q_i^\top k_j}{\sqrt d} + b_{\text{dist}(i,j)}\right)
+\alpha = (0.067,\; 0.183,\; 0.067,\; 0.498,\; 0.183)
 $$
 
-- **Cost:** $n^2$. Fine for molecules, hopeless for a million users.
-- **GraphGPS:** a GNN layer and an attention layer side by side.
-- **PEARL:** gives nodes random IDs, runs a GNN several times and averages, so it needs no eigenvectors.
+Node 4 gets half of the attention, although it is not a neighbour of node 1.
 
-</Tools>
+</Do>
 
-<Terms>
+<Do title="Output without a bias">
 
-<Note term="Attention bias">A number added to the score before the softmax.</Note>
-<Note term="Long-range dependency">The answer depends on nodes that are far apart.</Note>
-<Note term="Virtual node">A cheap version: one extra node, linked to all.</Note>
+$$
+\begin{aligned}
+&0.067 \times 1 + 0.183 \times 2 + 0.067 \times 3 \\
+&+ 0.498 \times 4 + 0.183 \times 5 = 3.547
+\end{aligned}
+$$
 
-</Terms>
+The weights in the program are not rounded.
 
-</Below>
+</Do>
 
-<Recipe steps={["Turn every node into a token", "Add its position: Laplacian vectors, random walks or degree", "Work out scores between all pairs of tokens", "Add a learned bias for the distance between the two", "Softmax, take the weighted average, then a small network", "?Done all layers? | No: go back to step 3", "Predict"]}>
+<Do title="Distances from node 1">
+
+They are 0, 1, 1, 2 and 3. Subtract them from the scores:
+
+$$
+\begin{aligned}
+&(0, 1, 0, 2, 1) - (0, 1, 1, 2, 3) \\
+&= (0, 0, -1, 0, -2)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Weights with the bias">
+
+The exponentials are 1, 1, 0.368, 1 and 0.135, with the sum 3.503:
+
+$$
+\alpha = (0.285,\; 0.285,\; 0.105,\; 0.285,\; 0.039)
+$$
+
+</Do>
+
+<Do title="Compare">
+
+The output is now 2.506. The nodes 1 to 3 have 68% of the attention instead of 32%. Node 4 still counts, because its high content score balances its distance.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Distances between all nodes">
+
+One breadth-first search from every node.
 
 ```python
-import numpy as np, networkx as nx
-
-G = nx.karate_club_graph()
 steps = dict(nx.all_pairs_shortest_path_length(G))
-D = np.array([[steps[i][j] for j in range(34)] for i in range(34)])
-rng = np.random.default_rng(0)
-X = rng.normal(size=(34, 16))
-Q, K = rng.normal(size=(16, 16)) / 4, rng.normal(size=(16, 16)) / 4
+return np.array([[steps[i][j] for j in G] for i in G])
+```
 
-def attention(bias):
-    scores = (X @ Q) @ (X @ K).T / 4 - bias * D   # farther means lower
-    e = np.exp(scores - scores.max(1, keepdims=True))
-    return e / e.sum(1, keepdims=True)
+</Line>
 
-for bias in (0, 1, 2.5):
-    a = attention(bias)
-    print("bias", bias, "| attention on self and friends:", f"{a[D <= 1].sum() / 34:.0%}")
+<Line title="Content scores plus bias">
+
+$$
+\frac{QK^T}{\sqrt{d}} + B
+$$
+
+```python
+scores = (X @ Q) @ (X @ K).T / np.sqrt(d) + bias
+```
+
+</Line>
+
+<Line title="Softmax over all nodes">
+
+Subtracting the maximum avoids an overflow and does not change the result.
+
+```python
+e = np.exp(scores - scores.max(axis=-1, keepdims=True))
+return e / e.sum(axis=-1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Weighted average of the values">
+
+$$
+H' = \alpha V
+$$
+
+```python
+return softmax(scores) @ (X @ V)
+```
+
+</Line>
+
+<Line title="Limit: attention along the edges only">
+
+$$
+b_0 = b_1 = 0, \quad b_{\ge 2} \to -\infty
+$$
+
+```python
+local = softmax(np.where(D <= 1, 0.0, -1e9))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import networkx as nx
+import numpy as np
+
+def distances(G):
+    steps = dict(nx.all_pairs_shortest_path_length(G))
+    return np.array([[steps[i][j] for j in G] for i in G])
+
+def softmax(scores):
+    e = np.exp(scores - scores.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+# Solved example: attention of node 1 in a graph with five nodes
+G = nx.Graph([(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)])
+D = distances(G)
+content = np.array([0.0, 1, 0, 2, 1])               # invented scores q.k / sqrt(d)
+value = np.array([1.0, 2, 3, 4, 5])                 # invented values
+print("distances from node 1:", D[0].tolist())
+for b in (0, 1):
+    alpha = softmax(content - b * D[0])
+    print(f"b = {b}: weights {alpha.round(3)}, output {alpha @ value:.3f}")
+
+# One full layer: features in, new features out
+def attention_layer(X, bias, seed=0):
+    rng = np.random.default_rng(seed)
+    d = X.shape[1]
+    Q, K, V = (rng.normal(size=(d, d)) for _ in range(3))
+    scores = (X @ Q) @ (X @ K).T / np.sqrt(d) + bias
+    return softmax(scores) @ (X @ V)
+
+X = np.random.default_rng(1).normal(size=(5, 4))
+other = nx.path_graph(5)                            # same nodes, different edges
+plain = [attention_layer(X, 0 * distances(g)) for g in (G, other)]
+aware = [attention_layer(X, -1.0 * distances(g)) for g in (G, other)]
+print("without a bias, the edges matter:", not np.allclose(*plain))
+print("with a bias, the edges matter:   ", not np.allclose(*aware))
+
+# Karate club with equal content scores: how far does the attention go?
+K = nx.karate_club_graph()
+D = distances(K)
+for b in (0, 1, 2):
+    alpha = softmax(-b * D.astype(float))
+    share = [alpha[D == k].sum() / 34 for k in range(4)]
+    print(f"b = {b}: share at distance 0, 1, 2, 3:", np.round(share, 2))
+
+# Only neighbours allowed: the attention matrix is that of an averaging GNN
+A = nx.to_numpy_array(K, weight=None) + np.eye(34)
+local = softmax(np.where(D <= 1, 0.0, -1e9))
+print("same as averaging over neighbours:", np.allclose(local, A / A.sum(axis=1, keepdims=True)))
+
+for n in (50, 5_000, 1_000_000):
+    print(f"{n:>9,} nodes: {n * n:>19,} pairs, {n * n * 4 / 1e9:,.4g} GB for one attention matrix")
 ```
 
 ```text
-bias 0 | attention on self and friends: 15%
-bias 1 | attention on self and friends: 43%
-bias 2.5 | attention on self and friends: 88%
+distances from node 1: [0, 1, 1, 2, 3]
+b = 0: weights [0.067 0.183 0.067 0.498 0.183], output 3.547
+b = 1: weights [0.285 0.285 0.105 0.285 0.039], output 2.506
+without a bias, the edges matter: False
+with a bias, the edges matter:    True
+b = 0: share at distance 0, 1, 2, 3: [0.03 0.13 0.46 0.24]
+b = 1: share at distance 0, 1, 2, 3: [0.2  0.29 0.41 0.08]
+b = 2: share at distance 0, 1, 2, 3: [0.55 0.29 0.15 0.01]
+same as averaging over neighbours: True
+       50 nodes:               2,500 pairs, 1e-05 GB for one attention matrix
+    5,000 nodes:          25,000,000 pairs, 0.1 GB for one attention matrix
+1,000,000 nodes:   1,000,000,000,000 pairs, 4,000 GB for one attention matrix
 ```
 
-</Recipe>
+The second block changes the edges and keeps the node features. Without a bias, the output is exactly the same, which shows that plain attention ignores the graph. For $b = 1$, distance 0 and 1 together have a share of 49%.
+
+## Common mistakes
+
+- **Leaving out the encodings and the bias.** The model then sees only a set of nodes.
+- **Using full attention on a large graph.** Calculate $n^2$ first.
+- **Expecting a transformer to be better in every case.** Compare it with a tuned GNN and with a model that ignores the edges.
+- **Forgetting pairs without a path.** Their distance is infinite. Give them a separate learned bias.
+- **Reading the attention weights as causes.** They describe the calculation in one layer, not the influence on the final prediction.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, use the penalty b = 2. What are the sums of content score and penalty, and which node gets the largest weight?</summary>
+
+The sums are $0$, $1 - 2 = -1$, $0 - 2 = -2$, $2 - 4 = -2$ and $1 - 6 = -5$. Node 1 itself has the largest sum, so it gets the largest weight.
+
+</details>
+
+<details class="check">
+<summary>2. How many layers does message passing need to send information across a path with 100 nodes? How many does a graph transformer need?</summary>
+
+The distance between the ends is 99 edges, so message passing needs 99 layers. A graph transformer needs one.
+
+</details>
+
+<details class="check">
+<summary>3. A batch has 32 molecules with 30 atoms each. How many attention weights does one head calculate per layer?</summary>
+
+Attention stays inside each molecule: $32 \times 30^2 = 28{,}800$ weights. This is small, so full attention is no problem for molecules.
+
+</details>
+
+<details class="check">
+<summary>4. A virtual node is linked to all nodes of a graph. What is the largest distance between two nodes now, and how many edges were added?</summary>
+
+The largest distance is 2, through the virtual node. For $n$ nodes, $n$ edges were added. This is much cheaper than $n^2$ pairs, but all global information must pass through one vector.
+
+</details>
+
+## Further reading
+
+- **Ying and others**, "Do Transformers Really Perform Bad for Graph Representation?", NeurIPS 2021. The Graphormer paper.
+- **Dwivedi and Bresson**, "A Generalization of Transformer Networks to Graphs", 2020. It uses Laplacian eigenvectors as positions.
+- **Rampášek and others**, "Recipe for a General, Powerful, Scalable Graph Transformer", NeurIPS 2022. The GraphGPS paper.
+
+Next lesson: [Heterogeneous graphs](/topics/heterogeneous-graphs/).

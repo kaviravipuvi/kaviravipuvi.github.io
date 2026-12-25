@@ -1,129 +1,391 @@
 ---
 title: "Evaluating language models"
-ask: "Model B solves 86%, model A 82%. Switch?"
-summary: "With 200 questions this can be pure luck. And are they your questions?"
-date: 2026-12-23
+summary: "Compare models on suitable questions, and check whether the difference is larger than chance."
+notes: true
+date: 2026-12-24
 remember:
-  - "Build your own test set from real cases."
-  - "Small differences need thousands of questions, or paired tests."
-  - "Check a judging model against people before you trust it."
-example: "82% against 86% on 200 questions is not significant. You need about 1,300 questions for each."
+  - "Test a model on questions from your own task. A public benchmark answers a different question."
+  - "The score on $n$ questions has the standard error $\\sqrt{p(1 - p)/n}$."
+  - "If both models answer the same questions, use a paired test. Only the questions with different results count."
+  - "Ratings from comparisons, such as Elo, also need a confidence interval."
+example: "Scores of 82% and 86% on 200 separate questions each can differ by chance (p = 0.27). About 1,300 questions per model are needed to find such a difference reliably."
 questions:
+  - q: "Why is a paired comparison better than two separate scores?"
+    a: "Both models answer the same questions, so the difficulty of the questions cancels. Only the questions on which the results differ carry information, and a smaller difference can be detected."
   - q: "How do you use a language model as a judge responsibly?"
-    a: "Give a clear rubric, swap the order of the two answers, ask for reasons before the score, measure its agreement with experts on a sample, and do not let a model judge its own family unchecked."
+    a: "Give it a clear list of criteria, show the two answers in both orders, compare its decisions with those of experts on a sample, and be careful if it judges answers of its own model family."
   - q: "What is benchmark contamination?"
-    a: "Test questions, or close copies, were in the training data, so the score measures memory. Use fresh, private or changed questions to check."
+    a: "Test questions or close copies of them were in the training data. The score then measures memory and not ability. New, private or changed questions help to detect this."
+  - q: "What does an Elo rating of a language model mean?"
+    a: "Only differences between ratings have a meaning. They describe how often one model is preferred to another. A difference of 100 points corresponds to about 64% wins."
+  - q: "Why can a model with a higher rating still be worse for your task?"
+    a: "The rating reflects the questions and the preferences of the people who voted. Your task, language and quality criteria can be different."
 tough:
   - kind: Why
-    q: "You let model X judge the answers of X and of Y. X wins 64%. You swap the order in which the answers are shown, and X wins only 52%. You shorten X's answers to the length of Y's, and X wins **45%**.\n\nWhat have you learned? How should the comparison have been set up?"
+    q: "Model X judges the answers of model X and model Y. X wins 64% of the comparisons. If the order of the two answers is exchanged, X wins only 52%. If the answers of X are also shortened to the length of those of Y, X wins **45%**.\n\nWhat do these results show? How should the comparison have been designed?"
     hints:
-      - "Name the biases one by one, with their size."
-      - "Which of them would a human judge share?"
-      - "What tells you whether the judge is any good at all?"
-    a: "- **Position:** 64% with X first, 52% after the swap. So being first was worth about 12 points. Averaged over both orders X has 58%.\n- **Length:** at equal length X falls to 45%. So most of the rest was *longer looks better*.\n- **Own style:** may still be in the 45%, since X judges its own family.\n\nYou have learned more about the **judge** than about the models.\n\n**Set up properly:**\n1. Both orders for every pair. Count a win only if it wins in both, otherwise a tie.\n2. A rubric with facts to tick off, not \"which is better?\". Report length separately.\n3. A third model as judge, or several.\n4. Let people judge 100 pairs. If the judge agrees with them no more often than they agree with each other, fine. If much less, stop.\n\n**What a strong candidate adds:** shorter is not automatically worse for *users*. Ask what the length is for. And do not optimise a prompt against such a judge for weeks: you would train your product to please the judge's quirks."
+      - "Name each bias and estimate its size."
+      - "Would a human judge have some of the same biases?"
+      - "How can you find out whether the judge is reliable at all?"
+    a: "- **Position:** X wins 64% when it is shown first and 52% after the exchange, a difference of 12 points. The average over both orders is 58%.\n- **Length:** with equal length, X falls to 45%. Much of the remaining advantage came from *longer answers*.\n- **Own style:** this bias may still be present in the 45%, because X judges answers of its own.\n\nThe experiment says more about the **judge** than about the two models.\n\n**A better design:**\n1. Show every pair in both orders. Count a win only if the same answer wins twice, and a tie otherwise.\n2. Use a list of criteria that can be checked, instead of the question \"which answer is better?\". Report the length separately.\n3. Use a third model as the judge, or several judges.\n4. Let people judge about 100 pairs. Compare how often the judge agrees with them and how often they agree with each other. If the judge agrees much less often, do not use it.\n\n**Further point:** a longer answer is not automatically worse for users. Find out which length they need. Do not optimise a product for a long time against such a judge, because it would learn the preferences of the judge."
 ---
 
-<Story fig="llm/judge">
+## Definition
 
-<Step do={{"a": 82, "b": 86, "n": 200}}>
+<Definition>
 
-### Two scores
+The **evaluation** of a language model measures how well it performs a task. It needs a set of test questions, a rule for scoring the answers, and a statistical check of whether a difference between two models could be the result of chance.
 
-The grey bars show how far each score can swing by chance. They overlap widely.
+</Definition>
 
-</Step>
+A model that is better on a public test is not always better for a particular application. The test must contain the kind of questions that the application receives. A set of a few hundred real cases with checked answers is often more useful than a general ranking.
 
-<Step do={{"a": 82, "b": 86, "n": 1400, "ms": 1500}}>
+## Ways to score answers
 
-### More questions
-
-Now the gap is real. Most quarrels about "which model is better" are fought with far too few questions.
-
-</Step>
-
-<Step do={{"a": 70, "b": 90, "n": 100}}>
-
-### A big gap
-
-Large differences show up quickly.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-How many questions do you need to notice one percentage point?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Public leaderboards answer someone else's question, and the answers may have been in the training text. The most valuable thing a team can own is **200 of its own real cases with checked answers**. It takes a week to build. It outlives every model you will ever use.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Kinds of tests**
-
-| Way | Good | Bad |
+| Method | Advantage | Limitation |
 |---|---|---|
-| Exact match, unit tests | Objective | Only for checkable tasks |
-| Rubric by experts | Trustworthy | Slow, expensive |
-| Model as judge | Cheap, fast | Likes long answers, the first one, and its own style |
-| Pairs and Elo | Simple for people | Popular is not the same as correct |
-| Live A/B test | The truth | Needs traffic |
+| Exact comparison or program tests | Objective and cheap | Only for tasks with a checkable result |
+| Experts with criteria | Reliable for difficult tasks | Slow and expensive |
+| A language model as judge | Cheap and fast | Has its own biases |
+| Votes on pairs of answers | Simple for the voters | Measures preference, not correctness |
+| Test with real users | Measures the real effect | Needs many users and care |
 
-- **For RAG:** was the right text found? Is the answer *supported* by it? Does it answer the question?
-- **For agents:** goal reached, steps, cost, damage done.
-- **Paired comparison:** same questions for both. Only count where they differ (McNemar): $\;z = \dfrac{b - c}{\sqrt{b + c}}$
-- **Known tests:** MMLU, GPQA (knowledge), SWE-bench (code), HumanEval, MMMU (pictures). They wear out: near the top they stop separating models.
+Known public tests are MMLU for knowledge in many subjects, GPQA for difficult science questions, and SWE-bench for errors in real software projects.
 
-</Tools>
+## How certain is a score?
 
-<Terms>
+<Key>
 
-<Note term="Contamination">Test questions in the training text.</Note>
-<Note term="Hallucination">Fluent and unsupported.</Note>
-<Note term="Judge bias">Preferences of a judging model that have nothing to do with quality.</Note>
+$$
+SE(\hat{p}) = \sqrt{\frac{\hat{p}\,(1 - \hat{p})}{n}}
+$$
 
-</Terms>
+$$
+z = \frac{\hat{p}_B - \hat{p}_A}{\sqrt{SE_A^2 + SE_B^2}}
+$$
 
-</Below>
+| Symbol | Meaning |
+|---|---|
+| $\hat{p}$ | The share of correct answers |
+| $n$ | The number of questions |
+| $SE$ | The [standard error](/topics/confidence-intervals/): the typical random deviation of the score |
+| $z$ | The difference in units of its standard error. Values beyond 1.96 are significant at the 5% level |
 
-<Recipe steps={["Collect 200 real cases, including the awkward ones", "Write down what a good answer must contain", "Run both models on the same cases", "Score: by code where possible, by a checked judge otherwise", "?Do judge and experts agree in 90% of a sample? | No: improve the rubric", "Compare in pairs: only the cases where they differ count", "?Is the gap larger than luck? | No: choose by price and speed", "Add every failure from production to the set"]}>
+</Key>
+
+A 95% interval is approximately $\hat{p} \pm 1.96\,SE$. Change the number of questions in the figure and observe the interval of the difference.
+
+<ScoreIntervals />
+
+The number of questions that is needed to find a true difference $\Delta$ in 80% of cases is about
+
+$$
+n \approx \frac{(1.96 + 0.84)^2\,\left[p_A(1 - p_A) + p_B(1 - p_B)\right]}{\Delta^2}
+$$
+
+for each model. Half the difference needs four times as many questions.
+
+## Paired comparison
+
+Usually, both models answer the *same* questions. Then the formula above wastes information, because some questions are easy and others difficult for both. Count only the questions with different results:
+
+<Key>
+
+$$
+z = \frac{b - c}{\sqrt{b + c}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $b$ | The number of questions that only model B solved |
+| $c$ | The number of questions that only model A solved |
+
+</Key>
+
+This is **McNemar's test**. If both models are equally good, $b$ and $c$ differ only by chance. For small numbers, use the exact binomial test with probability 1/2.
+
+## Ratings from comparisons
+
+For open questions, people can compare two anonymous answers and choose the better one. The [Bradley-Terry model](/topics/alignment/) gives each model a rating so that the differences explain the votes. On the **Elo** scale:
+
+<Key>
+
+$$
+P(A \text{ beats } B) = \frac{1}{1 + 10^{-(R_A - R_B)/400}}
+$$
+
+$$
+R_A - R_B = 400\,\log_{10}\frac{p}{1 - p}
+$$
+
+Here $R_A$ and $R_B$ are the ratings, and $p$ is the share of votes for $A$.
+
+</Key>
+
+<EloCurve />
+
+Only differences have a meaning. A constant can be added to all ratings without changing any probability.
+
+## A language model as judge
+
+A model can compare thousands of answers at low cost. Zheng and others (2023) found that strong models agreed with people in more than 80% of cases, which is about as often as people agreed with each other. They also described three biases:
+
+- **Position:** the judge prefers an answer because of its place in the prompt.
+- **Length:** the judge prefers longer answers.
+- **Own style:** the judge prefers answers that it wrote itself.
+
+Show each pair in both orders and check a sample against human decisions.
+
+## Assumptions
+
+- **The questions are independent** and represent the later use. Ten variants of one question count as less than ten.
+- **The questions were not in the training data.** Otherwise, the score is too high.
+- **The scoring rule is correct.** Read a sample of the scored answers yourself.
+- **The difficulty is suitable.** If all models solve nearly everything, the test cannot distinguish them.
+
+## Solved example 1: two models on 200 questions
+
+**Problem.** Model A solves 164 of 200 questions and model B solves 172. Is the difference significant? First treat the results as two separate groups. Then use the fact that the questions were the same: 1 question was solved only by A and 9 only by B. The numbers are invented.
+
+<Solve>
+
+<Do title="Scores">
+
+$\hat{p}_A = 0.82$ and $\hat{p}_B = 0.86$. The difference is 0.04.
+
+</Do>
+
+<Do title="Separate groups">
+
+$$
+SE = \sqrt{\frac{0.82 \times 0.18 + 0.86 \times 0.14}{200}} = 0.0366
+$$
+
+$z = 0.04/0.0366 = 1.09$, with a p-value of 0.27. The difference is not significant.
+
+</Do>
+
+<Do title="Paired">
+
+$$
+z = \frac{9 - 1}{\sqrt{9 + 1}} = 2.53
+$$
+
+Only 10 questions have different results, so use the exact test. The probability of a result at least as extreme as 9 to 1 is
+
+$$
+2 \times \frac{1 + 10}{2^{10}} = 0.021
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The paired test finds a significant difference with the same data. For 190 questions, both models had the same result, and these questions say nothing about the difference.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: from votes to a rating
+
+**Problem.** Model A wins 60 of 100 comparisons with model B. Calculate the rating difference and a 95% interval.
+
+<Solve>
+
+<Do title="Rating difference">
+
+$$
+400\,\log_{10}\frac{0.6}{0.4} = 400 \times 0.176 = 70
+$$
+
+</Do>
+
+<Do title="Interval of the share">
+
+$$
+0.6 \pm 1.96\sqrt{\frac{0.6 \times 0.4}{100}} = 0.6 \pm 0.096
+$$
+
+This is the interval from 0.504 to 0.696.
+
+</Do>
+
+<Do title="Convert the limits">
+
+The rating difference is between 3 and 144 points. The order is just significant, but the size of the difference is very uncertain.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Test for separate groups">
+
+$$
+SE = \sqrt{\frac{p_A(1 - p_A) + p_B(1 - p_B)}{n}}
+$$
+
+```python
+se = np.sqrt((pa * (1 - pa) + pb * (1 - pb)) / n)
+z = (pb - pa) / se
+```
+
+</Line>
+
+<Line title="Paired test">
+
+$$
+z = \frac{b - c}{\sqrt{b + c}}
+$$
+
+```python
+z = (only_b - only_a) / np.sqrt(only_a + only_b)
+exact = binomtest(only_b, only_a + only_b, 0.5).pvalue
+```
+
+</Line>
+
+<Line title="Loss of the Bradley-Terry model">
+
+For each vote, $d$ is the rating of the winner minus the rating of the loser.
+
+$$
+L = \sum \ln\left(1 + e^{-d}\right)
+$$
+
+```python
+d = (r[i] - r[j]) * np.where(y, 1, -1)
+return np.log1p(np.exp(-d)).sum() + 0.01 * (r ** 2).sum()
+```
+
+</Line>
+
+<Line title="Intervals from repeated samples of the votes">
+
+This is the [bootstrap](/topics/bootstrap/).
+
+```python
+s = rng.integers(1200, size=1200)
+boot.append(fit(i[s], j[s], i_wins[s]))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part simulates 1,200 votes for four models with known ratings and estimates the ratings from the votes. The small extra term in the loss keeps the ratings finite if one model wins every vote.
 
 ```python
 import numpy as np
-from math import erfc, sqrt
+from scipy.optimize import minimize
+from scipy.stats import binomtest, norm
 
+# Part 1: the solved examples. 200 questions, A solves 164 and B solves 172
+n, a, b = 200, 164, 172
+pa, pb = a / n, b / n
+se = np.sqrt((pa * (1 - pa) + pb * (1 - pb)) / n)
+z = (pb - pa) / se
+print(f"two separate groups: difference {pb - pa:.2f}, se {se:.4f}, z = {z:.2f}, p = {2 * norm.sf(z):.2f}")
+only_a, only_b = 1, 9
+z = (only_b - only_a) / np.sqrt(only_a + only_b)
+exact = binomtest(only_b, only_a + only_b, 0.5).pvalue
+print(f"same questions, paired: z = {z:.2f}, exact p = {exact:.3f}")
+needed = (1.96 + 0.84) ** 2 * (pa * (1 - pa) + pb * (1 - pb)) / (pb - pa) ** 2
+print(f"questions needed for each model: {needed:.0f}")
+
+def elo(p):
+    return 400 * np.log10(p / (1 - p))
+
+half = 1.96 * np.sqrt(0.6 * 0.4 / 100)
+print(f"60 wins of 100: {elo(0.6):.0f} points, interval {elo(0.6 - half):.0f} to {elo(0.6 + half):.0f}")
+
+# Part 2: ratings of four models from 1,200 simulated votes (Bradley-Terry)
 rng = np.random.default_rng(0)
-p_value = lambda z: erfc(abs(z) / sqrt(2))
+true = np.array([80.0, 40.0, 0.0, -120.0])
+i, j = np.triu_indices(4, 1)
+k = rng.integers(len(i), size=1200)
+i, j = i[k], j[k]
+i_wins = rng.random(1200) < 1 / (1 + 10 ** (-(true[i] - true[j]) / 400))
 
-n = 400
-hard = rng.random(n)                                   # some questions are hard for everybody
-a = rng.random(n) < np.clip(1.38 - 1.1 * hard, 0.02, 0.99)
-b = np.where(a, rng.random(n) < 0.96, rng.random(n) < 0.35)     # B fixes some, breaks few
+def fit(i, j, y):
+    def loss(r):
+        d = (r[i] - r[j]) * np.where(y, 1, -1)
+        return np.log1p(np.exp(-d)).sum() + 0.01 * (r ** 2).sum()
+    r = minimize(loss, np.zeros(4)).x
+    return (r - r.mean()) * 400 / np.log(10)
 
-pa, pb = a.mean(), b.mean()
-z = (pb - pa) / sqrt((pa * (1 - pa) + pb * (1 - pb)) / n)
-fixed, broken = (b & ~a).sum(), (a & ~b).sum()
-print(f"A {pa:.1%}, B {pb:.1%}")
-print(f"as two separate groups: p = {p_value(z):.3f}")
-print(f"as pairs ({fixed} fixed, {broken} broken): p = {p_value((fixed - broken) / sqrt(fixed + broken)):.0e}")
+ratings = fit(i, j, i_wins)
+boot = []
+for _ in range(200):
+    s = rng.integers(1200, size=1200)
+    boot.append(fit(i[s], j[s], i_wins[s]))
+low, high = np.percentile(boot, [2.5, 97.5], axis=0)
+for m in range(4):
+    print(f"model {'ABCD'[m]}: rating {ratings[m]:5.0f}, 95% interval {low[m]:5.0f} to {high[m]:5.0f}, true {true[m]:5.0f}")
 ```
 
 ```text
-A 74.8%, B 83.2%
-as two separate groups: p = 0.003
-as pairs (39 fixed, 5 broken): p = 3e-07
+two separate groups: difference 0.04, se 0.0366, z = 1.09, p = 0.27
+same questions, paired: z = 2.53, exact p = 0.021
+questions needed for each model: 1313
+60 wins of 100: 70 points, interval 3 to 144
+model A: rating    62, 95% interval    40 to    89, true    80
+model B: rating    40, 95% interval    21 to    62, true    40
+model C: rating    17, 95% interval    -4 to    35, true     0
+model D: rating  -120, 95% interval  -142 to   -93, true  -120
 ```
 
-</Recipe>
+Even with 1,200 votes, each rating is uncertain by about 20 to 25 points in both directions. The intervals of neighbouring models overlap, so a ranking should not be read as an exact order. To compare two models, calculate the interval of their *difference*.
+
+## Common mistakes
+
+- **Reporting a score without the number of questions** or an interval.
+- **Comparing many models and reporting only the best.** Some difference will look significant by chance.
+- **Improving a prompt on the test questions.** Keep a second set for the final test.
+- **Using only easy questions.** Add difficult and unusual cases, and add each error that occurs in real use.
+- **Using an average only.** Check important groups separately, such as languages or types of request.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model solves 90 of 100 questions. Calculate an approximate 95% interval for its true score.</summary>
+
+$SE = \sqrt{0.9 \times 0.1/100} = 0.03$. The interval is $0.9 \pm 0.059$, or 84% to 96%.
+
+</details>
+
+<details class="check">
+<summary>2. Two models answer the same 500 questions. Only A solves 30 of them, and only B solves 20. Is the difference significant at the 5% level?</summary>
+
+$z = (30 - 20)/\sqrt{50} = 1.41$, which is below 1.96. It is not significant.
+
+</details>
+
+<details class="check">
+<summary>3. The rating of A is 200 points higher than that of B. How often does A win?</summary>
+
+$1/(1 + 10^{-0.5}) = 0.760$, so in 76% of comparisons.
+
+</details>
+
+<details class="check">
+<summary>4. A test has 400 questions. How many are needed to halve the standard error?</summary>
+
+The standard error falls with $\sqrt{n}$, so four times as many are needed: 1,600.
+
+</details>
+
+## Further reading
+
+- **Zheng and others**, "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena", 2023.
+- **Chiang and others**, "Chatbot Arena: An Open Platform for Evaluating LLMs by Human Preference", 2024.
+- **Bradley and Terry**, "Rank Analysis of Incomplete Block Designs: I. The Method of Paired Comparisons", *Biometrika*, 1952.
+- **Hendrycks and others**, "Measuring Massive Multitask Language Understanding", 2020. The MMLU test.
+
+Next lesson: [Designing a machine learning system](/topics/ml-system-design/).

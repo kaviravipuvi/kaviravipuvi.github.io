@@ -1,0 +1,27 @@
+---
+// Each payment of a bond, its value today, and the balance point of these values: the duration.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bondpresentvalues" title="What each payment is worth today" box="0 0 600 390" alt="Yearly payments of a bond as outlines, their present values as filled bars, and the balance point">
+  <Fragment slot="controls">
+    <Slide k="y" label="Market yield" min={1} max={15} step={0.5} value={7} dp={1} unit="%" />
+    <Slide k="n" label="Years left" min={2} max={15} value={10} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, rect, seg, label, C } from '../../lib/fig.js';
+  figure('bondpresentvalues', (el, $) => {
+    const halo = 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:6px"', rs = (q) => '₹' + Math.round(q).toLocaleString('en-IN');
+    legend(el, [['Payment', C.grey, 'ring'], ['Value of the payment today', C.main, 'box'], ['Balance point: average waiting time', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), c = chart({ h: 390, x: [0, 15.6], y: [0, 1150], xl: 'Years from today', yl: 'Rupees', xt: [1, 3, 5, 7, 9, 11, 13, 15], yt: [0, 250, 500, 750, 1000], fy: (q) => q.toLocaleString('en-IN'), l: 66 });
+    function draw() {
+      const y = v.y / 100, F = Array.from({ length: v.n }, (_, i) => { const t = i + 1, pay = 70 + (t === v.n ? 1000 : 0); return [t, pay, pay / (1 + y) ** t]; }), P = F.reduce((s, f) => s + f[2], 0), D = F.reduce((s, f) => s + f[0] * f[2], 0) / P;
+      let s = c.base; for (const [t, pay, pv] of F) s += rect(c.X(t) - 12, c.Y(pay), 24, c.Y(0) - c.Y(pay), 'none', `stroke="${C.grey}" stroke-width="1.5"`) + rect(c.X(t) - 12, c.Y(pv), 24, c.Y(0) - c.Y(pv), C.main);
+      s += seg(c.X(D), c.Y(0), c.X(D), c.Y(480), C.gold, 3, 'stroke-dasharray="7 4"') + `<polygon points="${c.X(D)},${c.Y(0)} ${c.X(D) - 8},${c.Y(0) + 10} ${c.X(D) + 8},${c.Y(0) + 10}" fill="${C.gold}"/>` + label(Math.max(150, c.X(D) - 40), c.Y(520), `duration ${D.toFixed(2)} years`, '#8f6308', 16, halo);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `The filled bars add up to the price, ${rs(P)}. Macaulay duration: ${D.toFixed(2)} years. Modified duration: ${D.toFixed(2)} / ${(1 + y).toFixed(3)} = ${(D / (1 + y)).toFixed(2)}, so the price falls by about ${(D / (1 + y)).toFixed(1)}% if the yield rises by one percentage point.`;
+    }
+    draw();
+  });
+</script>

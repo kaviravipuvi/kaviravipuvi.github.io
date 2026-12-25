@@ -1,0 +1,25 @@
+---
+// Value at risk and expected shortfall on a normal and on a heavy-tailed distribution with the same volatility.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="vartail" title="Value at risk is a quantile, expected shortfall is a mean" alt="Distribution of daily returns with the tail beyond the value at risk shaded">
+  <Fragment slot="controls">
+    <label>Distribution <select data-k="d"><option value="n">Normal</option><option value="t">Heavy tails (t, 3 degrees)</option></select></label>
+    <Slide k="c" label="Confidence level" min={90} max={99.5} step={0.5} value={95} dp={1} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, label, C } from '../../lib/fig.js';
+  import { normPdf, tPdf, zOf, tOf, area } from '../../lib/dist.js';
+  figure('vartail', (el, $) => {
+    const m = (q) => String(q).replace('-', '−'), S = 1.5, k = S / Math.sqrt(3), c = chart({ x: [-9, 6], y: [0, 0.42], xl: 'Daily return (%)', yl: 'Density', xt: [-9, -6, -3, 0, 3, 6], fx: m, l: 20 }), [v] = controls(el, () => draw());
+    legend(el, [['Distribution of the returns', C.main, 'line'], ['Worst returns', C.red, 'box'], ['VaR', C.ink, 'line'], ['Expected shortfall', C.gold, 'line']]);
+    function draw() {
+      const t = v.d === 't', p = 1 - v.c / 100, f = t ? (x) => tPdf(x / k, 3) / k : (x) => normPdf(x, 0, S), z = t ? tOf(p, 3) : zOf(p), q = z * (t ? k : S), es = t ? ((k * tPdf(z, 3)) / p) * ((3 + z * z) / 2) : (S * normPdf(z)) / p;
+      $('[data-main]').innerHTML = c.base + area(c, f, -9, q, C.red, 0.6) + plot(c, f, -9, 6, C.main, 3.5) + seg(c.X(q), c.Y(0), c.X(q), c.Y(0.2), C.ink, 3) + label(c.X(q), c.Y(0.21), 'VaR', C.ink, 15, 'font-weight="600"') + (es < 9 ? seg(c.X(-es), c.Y(0), c.X(-es), c.Y(0.11), C.gold, 3.5) + label(c.X(-es), c.Y(0.12), 'ES', '#8f6308', 15, 'font-weight="600"') : '');
+      $('[data-says]').textContent = `With ${v.c.toFixed(1)}% confidence, the loss of one day is at most VaR = ${(-q).toFixed(2)}%. On the worst ${(100 * p).toFixed(1)}% of days, the average loss is ES = ${es.toFixed(2)}%. Both distributions have a volatility of 1.5%.`;
+    }
+    draw();
+  });
+</script>

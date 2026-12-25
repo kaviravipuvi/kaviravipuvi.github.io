@@ -1,0 +1,25 @@
+---
+// On logarithmic axes, the loss above its limit is nearly a straight line, so small runs predict a large one.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="lossforecast" title="Small runs predict a large run" box="0 0 600 380" alt="Loss of small training runs against their budget, with a fitted line that is extended to large budgets">
+  <Fragment slot="controls">
+    <label><input type="checkbox" data-k="log" checked /> Logarithmic vertical axis</label>
+    <Slide k="c" label="Planned budget, log₁₀ C" min={22} max={26} step={0.5} value={25} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, seg, C } from '../../lib/fig.js';
+  figure('lossforecast', (el, $) => {
+    legend(el, [['Small run (calculated from the formula)', C.main], ['Forecast from the small runs', C.gold, 'line'], ['Planned run', C.red]]);
+    const E = 1.8172, L = (c) => { const n = Math.sqrt(10 ** c / 120), d = 20 * n; return 482.01 / n ** 0.3478 + 2085.43 / d ** 0.3658; }, X = [18, 18.5, 19, 19.5, 20, 20.5, 21], Y = X.map((x) => Math.log10(L(x)));
+    const mx = 19.5, my = Y.reduce((a, b) => a + b) / 7, k = X.reduce((s, x, i) => s + (x - mx) * (Y[i] - my), 0) / X.reduce((s, x) => s + (x - mx) ** 2, 0), fit = (x) => my + k * (x - mx), up = '⁰¹²³⁴⁵⁶⁷⁸⁹', pw = (q) => '10' + String(q).replace(/\d/g, (d) => up[d]), [v] = controls(el, () => draw());
+    function draw() {
+      const g = v.log ? (q) => q : (q) => E + 10 ** q, c = chart({ w: 600, h: 380, x: [18, 26], y: v.log ? [-1.4, 0.6] : [1.5, 5], xl: 'budget C (logarithmic)', yl: v.log ? 'loss above the limit E' : 'loss', xt: [18, 20, 22, 24, 26], yt: v.log ? [-1, Math.log10(0.3), 0, Math.log10(3)] : [2, 3, 4, 5], fx: pw, fy: (q) => (v.log ? String(+(10 ** q).toPrecision(1)) : q) });
+      $('[data-main]').innerHTML = c.base + plot(c, (x) => g(fit(x)), 18, 26, C.gold, 3.5) + X.map((x, i) => dot(c.X(x), c.Y(g(Y[i])), 7, C.main)).join('') + seg(c.X(v.c), c.Y(v.log ? -1.4 : 1.5), c.X(v.c), c.Y(g(fit(v.c))), C.red, 2, 'stroke-dasharray="4 4"') + dot(c.X(v.c), c.Y(g(fit(v.c))), 8, C.red);
+      $('[data-says]').textContent = `The seven small runs give the forecast ${(E + 10 ** fit(v.c)).toFixed(3)} for the planned budget. The formula gives ${(E + L(v.c)).toFixed(3)}. ` + (v.log ? 'On this axis, the points lie almost exactly on a straight line.' : 'On an ordinary axis, the curve becomes flat, and each further improvement needs a much larger budget.');
+    }
+    draw();
+  });
+</script>

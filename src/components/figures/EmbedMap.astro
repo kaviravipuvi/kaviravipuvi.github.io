@@ -1,0 +1,31 @@
+---
+// The karate club as a graph and as points: a two-dimensional embedding from random walk scores.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="embedmap" title="From the graph to a map of points" box="0 0 600 340" alt="The karate club graph on the left and its embedding with two numbers per person on the right">
+  <Fragment slot="controls">
+    <Slide k="i" label="Person" min={1} max={34} value={17} />
+    <label>Window T <select data-k="w"><option value="1">1</option><option value="2">2</option><option value="4" selected>4</option><option value="8">8</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, label, C } from '../../lib/fig.js';
+  import K from '../../data/karate.json';
+  import M from '../../data/karate_embed.json';
+  figure('embedmap', (el, $) => {
+    const P = K.pos.map(([x, y]) => [14 + 270 * x, 44 + 280 * y]);
+    legend(el, [['Group of person 1', C.main], ['Group of person 34', C.gold], ['Chosen person', C.ink], ['The three nearest points', C.red, 'ring']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const Z = M[v.w], i = v.i - 1, xs = Z.map((q) => q[0]), ys = Z.map((q) => q[1]), a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
+      const Q = Z.map(([x, y]) => [345 + (235 * (x - a)) / (b - a), 285 - (225 * (y - c)) / (d - c)]);
+      const near = Z.map((q, j) => [Math.hypot(q[0] - Z[i][0], q[1] - Z[i][1]), j]).filter((q) => q[1] !== i).sort((x, y) => x[0] - y[0]).slice(0, 3).map((q) => q[1]);
+      const pts = (R, r) => R.map(([x, y], j) => dot(x, y, r, K.club[j] ? C.gold : C.main, 'stroke="#fff"')).join('') + near.map((j) => `<circle cx="${R[j][0]}" cy="${R[j][1]}" r="${r + 4}" fill="none" stroke="${C.red}" stroke-width="2.5"/>`).join('') + dot(R[i][0], R[i][1], r + 2, C.ink, 'stroke="#fff" stroke-width="1.5"');
+      $('[data-main]').innerHTML = K.edges.map(([x, y]) => seg(...P[x], ...P[y], x === i || y === i ? C.ink : C.pale, x === i || y === i ? 2 : 1)).join('') + pts(P, 7) + seg(322, 310, 595, 310, C.grey, 1.5) + seg(322, 45, 322, 310, C.grey, 1.5) + label(145, 20, 'graph', C.ink, 15) + label(460, 20, 'embedding', C.ink, 15) + label(460, 332, 'first number', C.muted, 14) + pts(Q, 7);
+      const same = near.filter((j) => K.club[j] === K.club[i]).length;
+      $('[data-says]').textContent = `Person ${v.i} is described by the two numbers (${Z[i].map((q) => q.toFixed(2).replace('-', '−')).join(', ')}). The nearest points are the persons ${near.map((j) => j + 1).sort((x, y) => x - y).join(', ')}. ${same === 3 ? 'All three' : same === 0 ? 'None of them' : `${same} of the three`} belong${same === 1 ? 's' : ''} to the same group. The method did not use the groups.`;
+    }
+    draw();
+  });
+</script>

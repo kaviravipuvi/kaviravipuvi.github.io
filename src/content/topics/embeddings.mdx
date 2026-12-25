@@ -1,139 +1,360 @@
 ---
 title: "Embeddings"
-ask: "How can a computer know that a queen is a kind of king?"
-summary: "Words that keep the same company end up in the same place."
-date: 2026-12-23
+summary: "Represent each word as a list of numbers, so that words with similar use have similar vectors."
+notes: true
+date: 2026-12-24
 remember:
-  - "Words used in similar contexts get similar vectors."
-  - "Directions can carry meaning."
-  - "Modern embeddings depend on the whole sentence."
-example: "Take king, subtract man, add woman, and the nearest word is queen."
-source: "word2vec: Mikolov and others (2013). GloVe: Pennington and others (2014)."
+  - "An embedding is a vector that represents a token, a sentence or another object."
+  - "Words that occur in similar contexts get similar vectors."
+  - "Compare two embeddings with the cosine similarity $\\frac{a \\cdot b}{\\|a\\|\\,\\|b\\|}$."
+  - "Static embeddings have one vector per word. Contextual embeddings also depend on the rest of the text."
+example: "With the invented vectors king (5, 2), man (3, 1) and woman (1, 3), king − man + woman = (3, 4), which is the vector of queen."
 questions:
+  - q: "What is an embedding?"
+    a: "A vector of numbers that represents an object such as a word, a sentence or a product. The vectors are learned so that similar objects have similar vectors."
   - q: "What is the difference between static and contextual embeddings?"
-    a: "Static ones give each word a single vector. Contextual ones compute it from the sentence, so different meanings get different vectors."
+    a: "A static embedding gives each word one vector. A contextual embedding is calculated from the whole text, so a word with two meanings gets different vectors in different sentences."
+  - q: "How does skip-gram with negative sampling learn word vectors?"
+    a: "It takes pairs of words that occur close together and increases their dot product. For each real pair it draws a few random words and decreases the dot product with them."
   - q: "How are embeddings for search trained?"
-    a: "With pairs of question and matching text as positives and other texts as negatives, so that matching pairs end up closer than all others."
+    a: "With pairs of a question and a matching text as positive examples and other texts as negative examples, so that matching pairs end up closer together than all others."
+  - q: "Why can you not compare embeddings from two different models?"
+    a: "Each model learns its own coordinate system. The same direction has a different meaning in each, so the dot product between them says nothing."
 tough:
   - kind: Case
-    q: "Your document search uses embeddings. The query \"contracts that do **not** allow subletting\" returns contracts that **do** allow it. \"Error E-4017\" returns pages about E-4071.\n\nWhy are embeddings bad at exactly this? What do you build around them?"
+    q: "A document search uses embeddings. The query \"contracts that do **not** allow subletting\" returns contracts that **do** allow it. The query \"Error E-4017\" returns pages about E-4071.\n\nExplain why embeddings have difficulty with both queries. Which additions would you build?"
     hints:
-      - "What are these two sentences *about*?"
-      - "How many tokens differ between the two error codes?"
-      - "Which old technique is good at exact words?"
-    a: "An embedding stores the **topic** in one point. \"Allows subletting\" and \"does not allow subletting\" are about the same thing and appear in the same places, so they lie side by side. A code such as E-4017 is a string of odd tokens with hardly any meaning, so similar-looking codes are neighbours.\n\n**Build around it:**\n1. **Hybrid search:** keyword search (BM25) for codes, names and numbers, plus embeddings for meaning. Merge the two lists (reciprocal rank fusion).\n2. **Re-rank** the best 50 with a cross-encoder that reads question and text *together*. It can see \"not\".\n3. **Extract facts** beforehand: a field `subletting: yes/no` per contract. Then it is a filter, not a search.\n\n**What a strong candidate adds:** collect 100 real queries with their right answers before changing anything, and sort them by type. Codes, negation, dates and \"latest version\" usually fail for *different* reasons, and one better embedding model fixes none of them."
+      - "What is the topic of the two kinds of contract?"
+      - "How different are the two error codes as sequences of tokens?"
+      - "Which older search method compares exact words?"
+    a: "An embedding stores mainly the **topic** of a text in one vector. \"Allows subletting\" and \"does not allow subletting\" have the same topic and occur in similar texts, so their vectors are close. A code such as E-4017 consists of several tokens with little meaning, so codes that look similar also have similar vectors.\n\n**Additions:**\n1. **Hybrid search:** use a keyword search such as BM25 for codes, names and numbers, and embeddings for meaning. Merge the two result lists, for example with reciprocal rank fusion.\n2. **Re-ranking:** let a cross-encoder read the query *together* with each of the best 50 results. It can take the word \"not\" into account.\n3. **Structured data:** extract a field such as `subletting: yes/no` for each contract beforehand. The question then becomes a filter.\n\n**Further point:** collect about 100 real queries with their correct answers before you change anything, and sort them by type. Codes, negation, dates and requests for the latest version fail for *different* reasons, so a better embedding model alone does not solve all of them."
 ---
 
-<Story fig="llm/meaning">
+## Definition
 
-<Step do={{"k": 0, "q": "king"}}>
+<Definition>
 
-### A map of words
+An **embedding** is a vector that represents an object, such as a token, a sentence or a product. The numbers are learned from data, so that objects with similar use or meaning get similar vectors.
 
-Each word is a point. Fruit sits with fruit, vehicles with vehicles. Nobody sorted them. They were placed by the **sentences they appear in**.
+</Definition>
 
-</Step>
+A [tokeniser](/topics/tokenisation/) gives each token a number, but these numbers are only names. Token 501 is not similar to token 502. An embedding replaces the name by a point in space, where distances and directions can be calculated.
 
-<Step do={{"k": 1, "q": "king"}}>
-
-### A direction
-
-From "man" to "woman" is an arrow.
-
-</Step>
-
-<Step do={{"k": 2, "q": "king"}}>
-
-### Move the arrow
-
-Put the same arrow at "king".
-
-</Step>
-
-<Step do={{"k": 3, "q": "king"}}>
-
-### Look around
-
-The nearest word is **queen**. A direction carries meaning.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Try prince and boy. The same arrow works.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-"You shall know a word by the company it keeps", said the linguist J. R. Firth in 1957. That one idea turns meaning into **geometry**. Now anything can be compared: documents, songs, products, customers. This picture is a drawing in two dimensions. Real ones have hundreds, and the famous sums work less neatly than the stories say.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Skip-gram with negative sampling:** pull real neighbours together, push random words apart:
+In a language model, the embeddings are the rows of a matrix $E$ with one row per token. Looking up token $i$ means reading row $i$:
 
 $$
-\max\; \ln\sigma(u_c^\top v_w) + \sum_{k} \ln\sigma(-u_{n_k}^\top v_w)
+\mathbf{e}_i = E[i], \qquad E \in \mathbb{R}^{V \times d}
 $$
 
-- **Static** (word2vec): one point per word. "Bank" is the river and the money.
-- **Contextual** (BERT, GPT): the point depends on the sentence.
-- **Sentence embeddings:** train with pairs that belong together (contrastive loss): $\;-\ln\dfrac{e^{\text{sim}(a, p)/\tau}}{\sum_n e^{\text{sim}(a, n)/\tau}}$
-- **Compare** with cosine similarity. **Search** millions with HNSW or IVF.
-- Never compare vectors from two different models.
+Here $V$ is the size of the vocabulary and $d$ is the length of each vector, often several hundred or several thousand.
 
-</Tools>
+## Comparing two embeddings
 
-<Terms>
+<Key>
 
-<Note term="Embedding">A thing as a point in space.</Note>
-<Note term="Contrastive learning">Pull pairs together, push others apart.</Note>
-<Note term="Hard negative">Something similar that is still wrong.</Note>
+$$
+\cos(a, b) = \frac{a \cdot b}{\|a\|\,\|b\|} = \frac{\sum_i a_i b_i}{\sqrt{\sum_i a_i^2}\,\sqrt{\sum_i b_i^2}}
+$$
 
-</Terms>
+| Symbol | Meaning |
+|---|---|
+| $a \cdot b$ | The [dot product](/topics/vectors/) of the two vectors |
+| $\|a\|$ | The length of $a$ |
+| $\cos(a, b)$ | The **cosine similarity**: 1 for the same direction, 0 for perpendicular vectors, −1 for opposite directions |
 
-</Below>
+</Key>
 
-<Recipe steps={["Collect text", "Slide a window over it: each word with its neighbours is a pair", "Draw a few random words as wrong pairs", "Move real pairs closer, wrong pairs apart", "?Any text left? | Yes: go back to step 2", "Use: compare two things by the angle between their vectors"]}>
+The figure uses five invented vectors with two numbers each. Choose two words and compare the angle with the cosine similarity.
+
+<EmbeddingAngle />
+
+The button shows that a *direction* can also carry meaning. The step from man to woman is the same as the step from king to queen. In real embeddings, such relationships hold only approximately, and not for every group of words.
+
+## Learning from context
+
+The linguist J. R. Firth wrote in 1957 that you know a word by the company it keeps. Embeddings use this idea: words that occur in similar contexts should get similar vectors. The **skip-gram** method takes each word of a text as the centre and forms a training pair with every word in a window around it.
+
+<ContextWindow />
+
+For each real pair $(w, c)$, the method also draws $K$ random words $n_1, \dots, n_K$, called **negative samples**. The loss of one pair is
+
+<Key>
+
+$$
+L = -\ln \sigma(\mathbf{u}_c \cdot \mathbf{v}_w) - \sum_{k=1}^{K} \ln \sigma(-\mathbf{u}_{n_k} \cdot \mathbf{v}_w)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{v}_w$ | The vector of the centre word $w$. This is the embedding that is used later |
+| $\mathbf{u}_c$ | A second vector for each word, used when the word is in the context |
+| $\sigma$ | The sigmoid function $\sigma(z) = 1/(1 + e^{-z})$ |
+| $K$ | The number of negative samples for each real pair |
+
+</Key>
+
+The first term is small if the dot product of the real pair is large. The other terms are small if the dot products with the random words are strongly negative. This is [logistic regression](/topics/logistic-regression/) with the question "is this a real pair?", where the inputs are learned too.
+
+Levy and Goldberg (2014) showed that this method implicitly factorises a matrix of word co-occurrences. The **GloVe** method works with the co-occurrence counts directly.
+
+## Static, contextual and sentence embeddings
+
+- **Static embeddings**, such as word2vec and GloVe, give each word one vector. The word *bank* has the same vector for a river and for money.
+- **Contextual embeddings** are the outputs of a [transformer](/topics/transformers/). The vector of *bank* then depends on the sentence.
+- **Sentence embeddings** represent a whole text by one vector. They are trained with pairs of texts that belong together. For a text $a$, its partner $p$ and a set of candidates $n$ that includes $p$, a common **contrastive loss** is
+
+$$
+L = -\ln \frac{e^{\cos(a, p)/\tau}}{\sum_n e^{\cos(a, n)/\tau}}
+$$
+
+The number $\tau$ is a temperature, as in the [softmax function](/topics/next-word/). Sentence embeddings are the basis of [retrieval-augmented generation](/topics/rag/).
+
+## Assumptions
+
+- **Similar context means similar meaning.** This is only partly true. *Hot* and *cold* occur in similar contexts, so their vectors are often close, although their meanings are opposite.
+- **There is enough text.** A word that occurs only a few times gets an unreliable vector.
+- **The training text is suitable.** The vectors also learn prejudices and errors that the text contains.
+- **All vectors come from the same model.** Each model has its own coordinate system.
+
+## Solved example 1: similarity and arithmetic
+
+**Problem.** Use the invented vectors king $(5, 2)$, queen $(3, 4)$, man $(3, 1)$, woman $(1, 3)$ and apple $(-3, 1)$. Compare king with queen and with apple. Then calculate king − man + woman.
+
+<Solve>
+
+<Do title="King and queen">
+
+$$
+\cos = \frac{5 \times 3 + 2 \times 4}{\sqrt{29} \times \sqrt{25}} = \frac{23}{26.93} = 0.854
+$$
+
+</Do>
+
+<Do title="King and apple">
+
+$$
+\cos = \frac{5 \times (-3) + 2 \times 1}{\sqrt{29} \times \sqrt{10}} = \frac{-13}{17.03} = -0.763
+$$
+
+King is much more similar to queen than to apple.
+
+</Do>
+
+<Do title="Vector arithmetic">
+
+$$
+\begin{pmatrix} 5 \\ 2 \end{pmatrix} - \begin{pmatrix} 3 \\ 1 \end{pmatrix} + \begin{pmatrix} 1 \\ 3 \end{pmatrix} = \begin{pmatrix} 3 \\ 4 \end{pmatrix}
+$$
+
+This is exactly the vector of queen, because the numbers were chosen this way.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: one training step
+
+**Problem.** A centre word has $\mathbf{v} = (1, 0)$. The real context word has $\mathbf{u}_c = (1, 1)$ and one negative sample has $\mathbf{u}_n = (1, -1)$. Update $\mathbf{v}$ with one step of gradient descent and the learning rate 0.5.
+
+<Solve>
+
+<Do title="Dot products and loss">
+
+Both dot products are 1. With $\sigma(1) = 0.731$ and $\sigma(-1) = 0.269$:
+
+$$
+L = -\ln 0.731 - \ln 0.269 = 1.627
+$$
+
+</Do>
+
+<Do title="Gradient">
+
+The error of a pair is $\sigma(\mathbf{u} \cdot \mathbf{v})$ minus the target, which is 1 for the real pair and 0 for the negative sample:
+
+$$
+\begin{aligned}
+\frac{\partial L}{\partial \mathbf{v}} &= (0.731 - 1)\begin{pmatrix} 1 \\ 1 \end{pmatrix} + 0.731\begin{pmatrix} 1 \\ -1 \end{pmatrix} \\
+&= \begin{pmatrix} 0.462 \\ -1 \end{pmatrix}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Update">
+
+$$
+\mathbf{v} = \begin{pmatrix} 1 \\ 0 \end{pmatrix} - 0.5\begin{pmatrix} 0.462 \\ -1 \end{pmatrix} = \begin{pmatrix} 0.769 \\ 0.5 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Check">
+
+The dot product with the real context word is now 1.269, and the one with the negative sample is 0.269. The loss falls from 1.627 to 1.084.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Form the pairs">
+
+In the invented text, every sentence is one window.
+
+```python
+pairs = np.array([(number[a], number[b]) for s in sentences for a in s for b in s if a != b])
+```
+
+</Line>
+
+<Line title="Add three random words to each pair">
+
+```python
+context = np.append(c, rng.integers(len(vocab), size=3))
+target = np.array([1, 0, 0, 0])
+```
+
+</Line>
+
+<Line title="Error of each pair">
+
+$$
+\text{error} = \sigma(\mathbf{u} \cdot \mathbf{v}_w) - \text{target}
+$$
+
+```python
+error = sigmoid(U[context] @ V[w]) - target
+```
+
+</Line>
+
+<Line title="Move the vectors">
+
+$$
+\mathbf{v}_w \leftarrow \mathbf{v}_w - \eta \sum_k \text{error}_k\,\mathbf{u}_k
+$$
+
+```python
+step = error @ U[context]
+U[context] -= 0.05 * np.outer(error, V[w])
+V[w] -= 0.05 * step
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part trains vectors with 8 numbers on 1,500 invented sentences such as *king he rules wears crown*. The program never receives the information that a king and a queen are related.
 
 ```python
 import numpy as np
 
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+def cosine(a, b):
+    return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+
+# Part 1: the solved examples
+king, queen, man, woman, apple = np.array([[5, 2], [3, 4], [3, 1], [1, 3], [-3, 1]], dtype=float)
+print(f"cosine king-queen {cosine(king, queen):.3f}, king-apple {cosine(king, apple):.3f}")
+print("king - man + woman =", king - man + woman)
+v, u_pos, u_neg = np.array([1.0, 0.0]), np.array([1.0, 1.0]), np.array([1.0, -1.0])
+print(f"loss before the step: {-np.log(sigmoid(u_pos @ v)) - np.log(sigmoid(-u_neg @ v)):.4f}")
+grad = (sigmoid(u_pos @ v) - 1) * u_pos + sigmoid(u_neg @ v) * u_neg
+v = v - 0.5 * grad
+print("gradient:", grad.round(3), "| new v:", v.round(3))
+print(f"loss after the step: {-np.log(sigmoid(u_pos @ v)) - np.log(sigmoid(-u_neg @ v)):.4f}")
+
+# Part 2: skip-gram with negative sampling on an invented text of short sentences
 rng = np.random.default_rng(0)
-text = []
-for _ in range(3000):                                          # a tiny made-up language
-    who = rng.integers(2)
-    text += [["king", "man", "prince"][rng.integers(3)] if who else ["queen", "woman", "princess"][rng.integers(3)],
-             "he" if who else "she"]
-    w = text[-2]
-    text += ["wears", "crown"] if w in ("king", "queen") else ["walks", "home"] if w in ("man", "woman") else ["rides", "pony"]
+people = {"king": "he rules wears crown", "queen": "she rules wears crown", "man": "he works walks home",
+          "woman": "she works walks home", "prince": "he learns rides pony", "princess": "she learns rides pony"}
+sentences = [[w] + people[w].split() for w in rng.choice(list(people), 1500)]
+vocab = sorted({w for s in sentences for w in s})
+number = {w: i for i, w in enumerate(vocab)}
+pairs = np.array([(number[a], number[b]) for s in sentences for a in s for b in s if a != b])
 
-vocab = sorted(set(text)); ID = {w: i for i, w in enumerate(vocab)}
-C = np.zeros((len(vocab),) * 2)
-for i, w in enumerate(text):
-    for j in range(max(0, i - i % 4), min(len(text), i - i % 4 + 4)):
-        if i != j: C[ID[w], ID[text[j]]] += 1
+V = rng.normal(0, 0.1, (len(vocab), 8))
+U = rng.normal(0, 0.1, (len(vocab), 8))
+for epoch in range(3):
+    for w, c in rng.permutation(pairs):
+        context = np.append(c, rng.integers(len(vocab), size=3))
+        target = np.array([1, 0, 0, 0])
+        error = sigmoid(U[context] @ V[w]) - target
+        step = error @ U[context]
+        U[context] -= 0.05 * np.outer(error, V[w])
+        V[w] -= 0.05 * step
 
-P = C / C.sum(); pmi = np.maximum(np.log((P + 1e-12) / (P.sum(1, keepdims=True) * P.sum(0))), 0)
-U, s, _ = np.linalg.svd(pmi); E = U[:, :5] * np.sqrt(s[:5])      # word2vec factorises nearly this
+def nearest(x, leave_out):
+    score = {w: cosine(V[number[w]], x) for w in people if w not in leave_out}
+    return max(score, key=score.get)
 
-v = E[ID["king"]] - E[ID["man"]] + E[ID["woman"]]
-cos = E @ v / (np.linalg.norm(E, axis=1) * np.linalg.norm(v) + 1e-9)
-print("king − man + woman =", [w for w in sorted(vocab, key=lambda w: -cos[ID[w]]) if w not in ("king", "man", "woman")][0])
+print("words:", len(vocab), "| training pairs:", len(pairs))
+print("king - man + woman ->", nearest(V[number["king"]] - V[number["man"]] + V[number["woman"]], ("king", "man", "woman")))
+print("prince - man + woman ->", nearest(V[number["prince"]] - V[number["man"]] + V[number["woman"]], ("prince", "man", "woman")))
 ```
 
 ```text
-king − man + woman = queen
+cosine king-queen 0.854, king-apple -0.763
+king - man + woman = [3. 4.]
+loss before the step: 1.6265
+gradient: [ 0.462 -1.   ] | new v: [0.769 0.5  ]
+loss after the step: 1.0844
+words: 17 | training pairs: 30000
+king - man + woman -> queen
+prince - man + woman -> princess
 ```
 
-</Recipe>
+The search uses only the six words for people and leaves out the three words of the question, which is the usual way to test such analogies. The text is very regular, so the test is easy.
+
+## Common mistakes
+
+- **Comparing vectors of two different models.** The result has no meaning.
+- **Using the Euclidean distance without thinking about the length.** The length of a word vector often depends on how frequent the word is. The cosine similarity ignores it.
+- **Expecting embeddings to distinguish opposites.** A text and its negation have the same topic and often lie close together.
+- **Reading a two-dimensional map as the truth.** Real embeddings have hundreds of dimensions. Methods such as [t-SNE and UMAP](/topics/tsne-and-umap/) distort distances.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Calculate the cosine similarity of (1, 2, 2) and (2, 0, 0).</summary>
+
+The dot product is 2, and the lengths are 3 and 2. The similarity is $2/6 = 0.333$.
+
+</details>
+
+<details class="check">
+<summary>2. Two vectors have length 1. How is their squared distance related to the cosine similarity?</summary>
+
+$\|a - b\|^2 = 1 + 1 - 2\,a \cdot b = 2 - 2\cos(a, b)$. For vectors of length 1, a search by distance and a search by cosine similarity therefore give the same order.
+
+</details>
+
+<details class="check">
+<summary>3. A sentence has 6 words. How many positive pairs does skip-gram form with a window of c = 2?</summary>
+
+The two words at the ends have 2 neighbours each, the next two have 3 each, and the two in the middle have 4 each. The total is $4 + 6 + 8 = 18$.
+
+</details>
+
+<details class="check">
+<summary>4. In solved example 2, the dot product with the negative sample is still positive after the step. Is this an error?</summary>
+
+No. It fell from 1 to 0.269. One step moves the vector only a little, and further steps with other pairs continue the change.
+
+</details>
+
+## Further reading
+
+- **Mikolov, Chen, Corrado and Dean**, "Efficient Estimation of Word Representations in Vector Space", 2013, and **Mikolov and others**, "Distributed Representations of Words and Phrases and their Compositionality", 2013. The two word2vec papers.
+- **Pennington, Socher and Manning**, "GloVe: Global Vectors for Word Representation", EMNLP 2014.
+- **Levy and Goldberg**, "Neural Word Embedding as Implicit Matrix Factorization", NIPS 2014.
+
+Next lesson: [Attention](/topics/attention/).

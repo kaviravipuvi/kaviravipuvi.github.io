@@ -1,141 +1,380 @@
 ---
 title: "Recommender systems with GNNs"
-ask: "How does it know what you want to watch next?"
-summary: "You share a film with someone. They loved another one. Three steps through a graph."
-date: 2026-12-23
+summary: "Treat users and items as the nodes of a graph, and suggest items that are connected to a user through people with similar taste."
+notes: true
+date: 2026-12-24
 remember:
-  - "Recommendation is link prediction between users and items."
-  - "LightGCN is averaging over the graph, with no extra weights."
-  - "Good negatives matter more than a clever architecture."
-example: "Asha saw Alien and Dune. Ravi saw Dune and Arrival. So Arrival is three steps from Asha."
-source: "Neural graph collaborative filtering (Wang and others, 2019), LightGCN (He and others, 2020), PinSage (Ying and others, 2018). Section follows Stanford CS224W, lecture 11."
+  - "Recommendation is link prediction in a graph with two kinds of nodes: users and items."
+  - "LightGCN only averages over the edges: $\\mathbf{z}_u^{(k+1)} = \\sum_{i \\in N(u)} \\mathbf{z}_i^{(k)} / \\sqrt{|N(u)||N(i)|}$."
+  - "The BPR loss $-\\ln\\sigma(\\hat{y}_{ui} - \\hat{y}_{uj})$ asks that a liked item $i$ scores higher than an unseen item $j$."
+  - "Recall@K is the share of a user's hidden likes that appear among the first $K$ suggestions."
+example: "On simulated likes, matrix factorisation finds 58% of the hidden likes in its first 20 suggestions, and LightGCN finds 64%."
 questions:
-  - q: "Why does LightGCN drop the nonlinearity?"
-    a: "The users and items only have learned ID vectors, no rich features. There is nothing to transform, so the matrices only made training harder. The gain comes from spreading over the graph."
+  - q: "Why does LightGCN leave out the weight matrices and the activation function?"
+    a: "The users and items have only learned identity vectors and no features. The authors found that transforming these vectors adds little and makes training harder. The useful part is the averaging over the graph."
   - q: "Why use a pairwise loss like BPR?"
-    a: "What counts is the order for each user, not the exact score. BPR compares a liked item with one that was not seen, which is close to what Recall@K measures."
+    a: "The order of the items for each user is what counts, not the exact score. BPR compares a liked item with an unseen one, which is close to what ranking measures such as Recall@K evaluate."
+  - q: "What is the cold start problem?"
+    a: "A new user or item has no edges, so nothing can be learned from the graph. Features such as text, category or age are needed until some interactions exist."
+  - q: "How does a GNN extend matrix factorisation?"
+    a: "Matrix factorisation gives a user a vector from their own likes only. A GNN also passes information over longer walks, so users with overlapping taste influence each other directly."
 tough:
   - kind: Case
-    q: "Your new GNN recommender raises Recall@20 by **8% offline**. In the live test, watch time goes up 1% but the **variety** of what people watch falls by 15%.\n\nDo you ship it? What is going on?"
+    q: "Your new GNN recommender improves Recall@20 by **8% offline**. In the live test, the watch time rises by 1%, but the **variety** of what people watch falls by 15%.\n\nWhat is the likely explanation? Do you launch the model?"
     hints:
-      - "Which items sit in the middle of a user-item graph?"
-      - "Averaging over neighbours pulls everything towards well-connected items. What does that do to the data you train on next month?"
+      - "Which items are in the centre of a graph of users and items?"
+      - "Averaging over neighbours pulls vectors towards well-connected items. What does this do to the data you collect next month?"
       - "What would you measure for longer than two weeks?"
-    a: "**What is going on:** spreading over the graph favours items with many links. Popular films get shown more, so they get more links, so they are shown more. It is a **feedback loop**. The offline test rewards this, because its data came from the old system, which already favoured popular items.\n\n**Do not ship it as it is.** Short-term watch time is up slightly, but less variety usually costs you later: bored users, and small creators who leave.\n\n**Do:**\n- Correct for popularity in the negatives and the loss.\n- Add a step after ranking that spreads the list over topics.\n- Reserve a few places for exploration, and log the chance with which each was shown.\n\n**What a strong candidate adds:** agree on guardrails *before* the test, such as variety and the share of small creators. Keep a small group of users on the old system for months, because loops do not show up in two weeks."
+    a: "**Explanation:** passing information over the graph can favour items with many edges. Popular films are shown more often, get more edges, and are then shown even more often. This is a **feedback loop**. The offline test can reward this behaviour, because its data comes from the old system, which already preferred popular items.\n\n**Do not launch it unchanged.** The short-term gain is small, and less variety may cost more later, for example through bored users and creators who leave.\n\n**Next steps:**\n- Correct for popularity in the choice of negative examples or in the loss.\n- Add a step after the ranking that spreads the list over different topics.\n- Reserve a few places for exploration, and record the probability with which each item was shown.\n\n**A further point:** agree on limits *before* the test, such as a minimum variety and a minimum share for small creators. Keep a small group of users on the old system for several months, because feedback loops are not visible in two weeks."
 ---
 
-<Story fig="graphs/taste">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### Two kinds of nodes
+A **recommender system** ranks items for a user, such as films, songs or products. A **graph-based** recommender stores the known likes as edges between users and items, and predicts which edges are missing.
 
-People on the left, films on the right. A line means "watched and liked".
+</Definition>
 
-</Step>
+The graph has two kinds of nodes, and every edge joins a user to an item. Such a graph is called **bipartite**. An edge can mean "liked", "bought" or "watched to the end". These signals are called **implicit feedback**, because nobody gave a rating. A missing edge can mean "not interested" or "never seen".
 
-<Step do={{"k": 1}}>
+Using the behaviour of similar people is called **collaborative filtering**. It needs no information about the content of the items.
 
-### One step
+## Suggestions as walks
 
-Asha's own films. We already know these.
+One step from a user leads to the items the user already likes. Two steps lead to other people who like the same items. Three steps lead to what these people like in addition. These are the first candidates for a suggestion. The figure uses invented likes.
 
-</Step>
+<TasteWalk />
 
-<Step do={{"k": 2}}>
+The score of a film adds up all walks from the user to the film. Each edge between a user $u$ and an item $i$ counts $1/\sqrt{|N(u)||N(i)|}$, so walks through very popular films or very active users count less.
 
-### Two steps: people like her
+## LightGCN
 
-Ravi also watched Dune. Two steps away means **similar taste**.
+Instead of counting walks, **LightGCN** gives each user and each item a learned vector and averages these vectors over the edges.
 
-</Step>
-
-<Step do={{"k": 3}}>
-
-### Three steps: a suggestion
-
-Ravi liked Arrival. Asha has not seen it. **That is the recommendation**, and it is just a walk of length 3.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Go to five steps. The idea still works, but gets weaker with each round trip.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Classic matrix factorisation only looks at **one step**: it pulls a person towards films they watched. It never says "people two steps away should be close". A GNN adds that directly. This is why it helps most for people with **few ratings**.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-- **Score:** $\hat y_{ui} = z_u^\top z_i$
-- **BPR loss:** a liked film should score above one not seen: $-\log\sigma(\hat y_{ui} - \hat y_{uj})$
-- **LightGCN** removes the matrices and the nonlinearities. What stays is averaging:
+<Key>
 
 $$
-z_u^{(k+1)} = \sum_{i \in N(u)} \frac{z_i^{(k)}}{\sqrt{|N(u)|\,|N(i)|}}, \qquad z_u = \frac{1}{K+1}\sum_{k=0}^{K} z_u^{(k)}
+\mathbf{z}_u^{(k+1)} = \sum_{i \in N(u)}\frac{\mathbf{z}_i^{(k)}}{\sqrt{|N(u)|\,|N(i)|}}
 $$
 
-- **PinSage** (Pinterest, billions of pins): random walks to choose neighbours, shared negatives in a batch, and **hard negatives** that get harder with time.
-- **Measure:** Recall@K, the share of what you really liked that made it into the top K.
+$$
+\mathbf{z}_u = \frac{1}{K+1}\sum_{k=0}^{K}\mathbf{z}_u^{(k)}, \qquad \hat{y}_{ui} = \mathbf{z}_u^T\mathbf{z}_i
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{z}_u^{(0)}$ | Learned starting vector of user $u$. These vectors are the only parameters |
+| $N(u)$, $N(i)$ | Items liked by $u$, and users who like $i$ |
+| $K$ | Number of layers, for example 2 or 3 |
+| $\mathbf{z}_u$ | Final vector: the mean of all layers |
+| $\hat{y}_{ui}$ | Score of item $i$ for user $u$ |
 
-<Terms>
+</Key>
 
-<Note term="Collaborative filtering">Use what similar people liked.</Note>
-<Note term="Hard negative">An item that is nearly right but was not chosen.</Note>
-<Note term="Cold start">A new user or item with no links yet.</Note>
+The items use the same formula with the roles exchanged. Compared with a [GCN layer](/topics/graph-neural-networks/), there is no weight matrix, no activation function and no self-loop. The mean over the layers keeps each node's own vector.
 
-</Terms>
+With $K = 0$, only the starting vectors remain. The model is then ordinary **matrix factorisation**.
 
-</Below>
+## The loss
 
-<Recipe steps={["Build the graph: users, items, and a link for each like", "Give each user and item a random vector", "Spread the vectors over the links K times and average the layers", "For each like, draw an item the user has not seen", "Raise the liked one above the other (BPR) and repeat from step 3", "?Is Recall@K on validation still rising? | Yes: keep training", "Find the nearest items for each user with a vector index"]}>
+Only the order of the items matters. **Bayesian personalised ranking (BPR)** takes a user $u$, a liked item $i$ and a random unseen item $j$:
+
+<Key>
+
+$$
+L = -\sum_{(u,i,j)}\ln\sigma\left(\hat{y}_{ui} - \hat{y}_{uj}\right) + \lambda\lVert Z^{(0)}\rVert^2
+$$
+
+$\sigma(x) = 1/(1 + e^{-x})$ is the sigmoid function, and $\lambda$ controls the [regularisation](/topics/regularisation/) of the starting vectors.
+
+</Key>
+
+<BprLoss />
+
+The choice of the negative item matters. A random item is usually easy to reject. A **hard negative** is an item that looks suitable but was not chosen. **PinSage**, a system developed at Pinterest, uses harder and harder negatives during the training. It was trained on a graph with 3 billion nodes and uses random walks to choose the neighbours.
+
+## Measuring the result
+
+<Key>
+
+$$
+\text{Recall@}K = \frac{\text{hidden likes among the first } K \text{ suggestions}}{\text{all hidden likes of the user}}
+$$
+
+Take the mean over all users with at least one hidden like.
+
+</Key>
+
+## Assumptions
+
+- **People with similar past likes will have similar future likes.**
+- **A like has the same meaning for everyone.** A purchase as a gift, for example, violates this.
+- **The hidden likes are a fair test.** They were collected under an earlier system, which decided what people saw. An item that was never shown cannot be liked.
+- **Enough edges per node.** For new users and items, use features.
+
+## Solved example
+
+**Problem.** Asha likes Alien and Dune. Ravi likes Dune and Arrival. The starting vectors are Asha $(1, 0)$, Ravi $(0, 1)$, Alien $(1, 0)$, Dune $(1, 1)$ and Arrival $(0, 1)$. Use LightGCN with $K = 1$. (a) Find the score of Arrival for Asha. (b) Calculate the BPR loss for Asha with the liked item Dune and the unseen item Arrival.
+
+<Solve>
+
+<Do title="Degrees and edge weights">
+
+Asha, Ravi and Dune have degree 2. Alien and Arrival have degree 1. An edge to Dune has the weight $1/\sqrt{2 \times 2} = 0.5$. The edges to Alien and Arrival have the weight $1/\sqrt{2 \times 1} = 0.707$.
+
+</Do>
+
+<Do title="One layer">
+
+$$
+\begin{aligned}
+\text{Asha: } & 0.707(1, 0) + 0.5(1, 1) = (1.207, 0.5) \\
+\text{Dune: } & 0.5(1, 0) + 0.5(0, 1) = (0.5, 0.5) \\
+\text{Arrival: } & 0.707(0, 1) = (0, 0.707)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Mean of layer 0 and layer 1">
+
+$$
+\begin{aligned}
+\text{Asha: } & (1.104, 0.25) \\
+\text{Dune: } & (0.75, 0.75) \\
+\text{Arrival: } & (0, 0.854)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Scores">
+
+For Arrival: $0.25 \times 0.854 = 0.213$. Before the layer, the score was $(1, 0)\cdot(0, 1) = 0$. The connection through Dune and Ravi made it positive.
+
+For Dune: $1.104 \times 0.75 + 0.25 \times 0.75 = 1.015$.
+
+</Do>
+
+<Do title="BPR loss">
+
+$$
+\begin{aligned}
+x &= 1.015 - 0.213 = 0.802 \\
+L &= \ln(1 + e^{-0.802}) = 0.371
+\end{aligned}
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Weights of the edges">
+
+$$
+N_{ui} = \frac{R_{ui}}{\sqrt{|N(u)|\,|N(i)|}}
+$$
+
+```python
+users, items = np.maximum(R.sum(axis=1), 1), np.maximum(R.sum(axis=0), 1)
+return R / np.sqrt(np.outer(users, items))
+```
+
+</Line>
+
+<Line title="Propagation as one matrix">
+
+The model is linear, so all layers together are one matrix $M$.
+
+$$
+M = \frac{1}{K+1}\sum_{k=0}^{K}A^k, \quad Z = MZ^{(0)}
+$$
+
+```python
+for _ in range(layers):
+    power = A @ power
+    M += power
+return M / (layers + 1)                          # mean of layers 0 to K
+```
+
+</Line>
+
+<Line title="Compare a liked and a random item">
+
+$$
+x = \mathbf{z}_u^T(\mathbf{z}_i - \mathbf{z}_j)
+$$
+
+```python
+j = rng.integers(0, I, len(u))               # a random film as negative
+x = (a * (b - c)).sum(axis=1)
+```
+
+</Line>
+
+<Line title="Gradient of the loss">
+
+$$
+\frac{\partial}{\partial x}\left(-\ln\sigma(x)\right) = -\frac{1}{1 + e^x}
+$$
+
+```python
+g = -1.0 * ok / (1 + np.exp(x)) / len(u)     # derivative of -log sigmoid(x)
+```
+
+</Line>
+
+<Line title="Back through the propagation">
+
+$$
+\frac{\partial L}{\partial Z^{(0)}} = M^T\frac{\partial L}{\partial Z}
+$$
+
+```python
+G = M.T @ G + decay * E / len(u)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part uses simulated likes. There are five groups of taste, and a user mostly likes films of their own group. 30% of the likes are hidden for the test. The optimiser is [Adam](/topics/optimisers/), and the strength of the regularisation suits both models.
 
 ```python
 import numpy as np
 
+def normalise(R):
+    users, items = np.maximum(R.sum(axis=1), 1), np.maximum(R.sum(axis=0), 1)
+    return R / np.sqrt(np.outer(users, items))
+
+def propagation(R, layers):
+    U, I = R.shape
+    A = np.zeros((U + I, U + I))
+    A[:U, U:] = normalise(R)
+    A[U:, :U] = A[:U, U:].T
+    M, power = np.eye(U + I), np.eye(U + I)
+    for _ in range(layers):
+        power = A @ power
+        M += power
+    return M / (layers + 1)                          # mean of layers 0 to K
+
+# Solved example: users Asha, Ravi; films Alien, Dune, Arrival
+R = np.array([[1.0, 1, 0], [0, 1, 1]])
+Z0 = np.array([[1.0, 0], [0, 1], [1, 0], [1, 1], [0, 1]])
+Z = propagation(R, layers=1) @ Z0
+score = Z[:2] @ Z[2:].T
+print("Asha before:", (Z0[:2] @ Z0[2:].T)[0], "| after:", score[0].round(3))
+x = score[0, 1] - score[0, 2]
+print(f"BPR loss for Dune before Arrival: {np.log(1 + np.exp(-x)):.3f}")
+N = normalise(R)
+print("three steps from Asha:", (N @ N.T @ N)[0].round(3))
+
+# Simulated likes: 200 users and 150 films in 5 groups of taste
 rng = np.random.default_rng(0)
-U, I, groups = 200, 150, 5                      # users and films in 5 tastes
-gu, gi = rng.integers(0, groups, U), rng.integers(0, groups, I)
-like = rng.random((U, I)) < np.where(gu[:, None] == gi, 0.20, 0.01)
-test = like & (rng.random((U, I)) < 0.3)        # hide 30% of the likes
+U, I = 200, 150
+user_group, film_group = rng.integers(0, 5, U), rng.integers(0, 5, I)
+like = rng.random((U, I)) < np.where(user_group[:, None] == film_group, 0.20, 0.01)
+test = like & (rng.random((U, I)) < 0.3)             # hide 30% of the likes
 R = (like & ~test).astype(float)
 
-# LightGCN's step: average over links, scaled by both degrees
-N = R / np.sqrt(np.maximum(R.sum(1), 1)[:, None] * np.maximum(R.sum(0), 1))
-
 def recall(score, k=20):
-    s = np.where(R > 0, -9, score)              # never suggest what was seen
-    top = np.argsort(-s, 1)[:, :k]
-    hit = np.take_along_axis(test, top, 1).sum(1)
-    ok = test.sum(1) > 0
-    return round((hit[ok] / test.sum(1)[ok]).mean(), 2)
+    score = np.where(R > 0, -np.inf, score)          # do not suggest known films
+    top = np.argsort(-score, axis=1)[:, :k]
+    hits = np.take_along_axis(test, top, axis=1).sum(axis=1)
+    has_test = test.sum(axis=1) > 0
+    return (hits[has_test] / test.sum(axis=1)[has_test]).mean()
 
-print("random list:        ", recall(rng.random((U, I))))
-print("most popular films: ", recall(np.tile(R.sum(0), (U, 1))))
-print("3 steps on the graph:", recall(N @ N.T @ N))
-print("5 steps on the graph:", recall(N @ N.T @ N @ N.T @ N))
+def train_bpr(layers, dim=16, steps=100, rate=0.05, decay=1.0):
+    rng = np.random.default_rng(1)
+    M = propagation(R, layers)
+    E = rng.normal(0, 0.1, (U + I, dim))
+    u, i = np.nonzero(R)
+    first, second = np.zeros_like(E), np.zeros_like(E)
+    for t in range(1, steps + 1):
+        j = rng.integers(0, I, len(u))               # a random film as negative
+        ok = R[u, j] == 0
+        Z = M @ E
+        a, b, c = Z[u], Z[U + i], Z[U + j]
+        x = (a * (b - c)).sum(axis=1)
+        g = -1.0 * ok / (1 + np.exp(x)) / len(u)     # derivative of -log sigmoid(x)
+        G = np.zeros_like(Z)
+        np.add.at(G, u, g[:, None] * (b - c))
+        np.add.at(G, U + i, g[:, None] * a)
+        np.add.at(G, U + j, -g[:, None] * a)
+        G = M.T @ G + decay * E / len(u)
+        first, second = 0.9 * first + 0.1 * G, 0.999 * second + 0.001 * G ** 2
+        E -= rate * (first / (1 - 0.9 ** t)) / (np.sqrt(second / (1 - 0.999 ** t)) + 1e-8)
+    Z = M @ E
+    return Z[:U] @ Z[U:].T
+
+chance = np.mean([recall(rng.random((U, I))) for _ in range(20)])
+print(f"random order:                  {chance:.2f}")
+print(f"most popular films:            {recall(np.tile(R.sum(axis=0), (U, 1))):.2f}")
+print(f"matrix factorisation with BPR: {recall(train_bpr(layers=0)):.2f}")
+print(f"LightGCN with 2 layers:        {recall(train_bpr(layers=2)):.2f}")
 ```
 
 ```text
-random list:         0.16
-most popular films:  0.13
-3 steps on the graph: 0.51
-5 steps on the graph: 0.59
+Asha before: [1. 1. 0.] | after: [0.942 1.015 0.213]
+BPR loss for Dune before Arrival: 0.371
+three steps from Asha: [0.53  0.5   0.177]
+random order:                  0.13
+most popular films:            0.13
+matrix factorisation with BPR: 0.58
+LightGCN with 2 layers:        0.64
 ```
 
-</Recipe>
+Passing information over the graph improves the recall from 0.58 to 0.64. The popular films do no better than a random order here, because the simulated tastes differ strongly between the groups. In real data, popularity is a strong baseline.
+
+## Common mistakes
+
+- **Leaving out simple baselines.** Always compare with the most popular items and with matrix factorisation.
+- **Tuning only the new model.** In this example, matrix factorisation has a recall of only 0.35 with weak regularisation. A comparison with that number would be unfair.
+- **Suggesting items the user already knows.** Remove them before the ranking.
+- **Splitting at random when time matters.** Train on earlier likes and test on later ones.
+- **Using many layers.** The vectors of all users become alike. See [over-smoothing](/topics/gnn-design/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. A user has 4 hidden likes. Two of them are among the first 10 suggestions. What is Recall@10?</summary>
+
+$2/4 = 0.5$.
+
+</details>
+
+<details class="check">
+<summary>2. What is the BPR loss if the liked item and the unseen item have the same score?</summary>
+
+$-\ln\sigma(0) = -\ln 0.5 = 0.693$.
+
+</details>
+
+<details class="check">
+<summary>3. In the solved example, what is the score of Alien for Ravi with K = 1?</summary>
+
+By symmetry it is 0.213. Ravi: $(0.25, 1.104)$ after averaging, and Alien: $(0.854, 0)$. The product is $0.25 \times 0.854 = 0.213$.
+
+</details>
+
+<details class="check">
+<summary>4. A system has 10 million users, 1 million items and vectors with 64 numbers. How many parameters does LightGCN have? Does it depend on the number of layers?</summary>
+
+$11{,}000{,}000 \times 64 = 704$ million. It does not depend on the number of layers, because the layers have no weights.
+
+</details>
+
+## Further reading
+
+- **He and others**, "LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation", SIGIR 2020.
+- **Ying and others**, "Graph Convolutional Neural Networks for Web-Scale Recommender Systems", KDD 2018. The PinSage paper.
+- **Rendle and others**, "BPR: Bayesian Personalized Ranking from Implicit Feedback", UAI 2009.
+
+Next lesson: [Relational deep learning](/topics/relational-deep-learning/).

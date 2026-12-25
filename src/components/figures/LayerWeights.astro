@@ -1,0 +1,30 @@
+---
+// How much each neighbour counts in a GCN, a GraphSAGE and a GAT layer, for the same node.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="layerweights" title="How much does each neighbour count?" box="0 0 600 350" alt="Node 3 with its neighbours 1, 2 and 4. The width of each line shows the weight of the message">
+  <Fragment slot="controls">
+    <label>Layer <select data-k="m"><option value="gcn">GCN</option><option value="sage">GraphSAGE (mean)</option><option value="gat" selected>GAT</option></select></label>
+    <Slide k="a" label="Attention parameter a₂" min={-2} max={2} step={0.25} value={1} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, arrow, seg, label, C } from '../../lib/fig.js';
+  figure('layerweights', (el, $) => {
+    const at = [[90, 80], [90, 265], [330, 172], [530, 172]], h = [1, 2, 0, -1], f = (q, d = 2) => q.toFixed(d).replace('-', '−');
+    legend(el, [['Node 3', C.main], ['Neighbour, with its value h', C.gold, 'ring'], ['Weight of the message', C.red, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      let w; if (v.m === 'gcn') w = [1 / Math.sqrt(12), 1 / Math.sqrt(12), 0.25, 1 / Math.sqrt(12)]; else if (v.m === 'sage') w = [1 / 3, 1 / 3, 0, 1 / 3]; else { const e = h.map((q) => { const z = v.a * q; return Math.exp(z > 0 ? z : 0.2 * z); }), T = e.reduce((a, b) => a + b); w = e.map((q) => q / T); }
+      const out = w.reduce((s, q, i) => s + q * h[i], 0); el.querySelector('[data-k="a"]').disabled = v.m !== 'gat';
+      let s = seg(...at[0], ...at[1], C.pale, 3) + [0, 1, 3].map((j) => { const [x1, y1] = at[j], [x2, y2] = at[2], L = Math.hypot(x2 - x1, y2 - y1), u = [(x2 - x1) / L, (y2 - y1) / L]; return arrow(x1 + u[0] * 34, y1 + u[1] * 34, x2 - u[0] * 38, y2 - u[1] * 38, C.red, 1 + 14 * w[j]); }).join('');
+      s += label(222, 88, f(w[0]), C.red, 20, 'font-weight="600"') + label(222, 268, f(w[1]), C.red, 20, 'font-weight="600"') + label(434, 146, f(w[3]), C.red, 20, 'font-weight="600"');
+      at.forEach(([x, y], i) => { s += `<circle cx="${x}" cy="${y}" r="31" fill="${i === 2 ? C.main : '#fff'}" stroke="${i === 2 ? C.main : C.gold}" stroke-width="4"/>` + label(x, y + 7, f(h[i], 0), i === 2 ? '#fff' : C.ink, 20, 'font-weight="600"') + label(x + (i === 2 ? 12 : 0), i === 1 ? y + 54 : y - 42, `node ${i + 1}`, C.muted, 14); });
+      s += label(360, 236, v.m === 'sage' ? 'own value kept separately' : `own weight ${f(w[2])}`, C.ink, 16) + label(420, 312, `result: ${v.m === 'sage' ? `(0, ${f(out)})` : f(out)}`, C.ink, 19, 'font-weight="600"');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = { gcn: 'GCN: the weights come from the degrees only and are not learned. All three neighbours have degree 2, so they count the same.', sage: 'GraphSAGE with the mean: all neighbours count the same. The own value is not mixed in. It is placed next to the average.', gat: v.a === 0 ? 'GAT with a₂ = 0: the features of the neighbours have no influence, so all weights are equal to 1/4.' : v.a > 0 ? 'GAT: the weights depend on the features. With a positive a₂, neighbours with a large value count more.' : 'GAT: with a negative a₂, neighbours with a small value count more. Training finds the parameters.' }[v.m];
+    }
+    draw();
+  });
+</script>

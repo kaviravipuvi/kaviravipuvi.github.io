@@ -1,0 +1,27 @@
+---
+// Predicted loss for a fixed training budget C = 6ND against the model size N. Constants: Besiroglu and others (2024).
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="scalingbudget" title="Model size or data, for a fixed budget" box="0 0 600 380" alt="Predicted loss against the number of parameters for a fixed number of operations, with the lowest point marked">
+  <Fragment slot="controls">
+    <Slide k="c" label="Budget, log₁₀ C" min={21} max={26} step={0.5} value={23} dp={1} />
+    <Slide k="n" label="Parameters, log₁₀ N" min={8} max={13} step={0.1} value={11} dp={1} />
+    <button class="btn plain" type="button" data-best>Go to the lowest loss</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, C } from '../../lib/fig.js';
+  figure('scalingbudget', (el, $) => {
+    legend(el, [['Predicted loss', C.main, 'line'], ['Your choice', C.gold], ['Lowest loss', C.red, 'ring'], ['Limit E = 1.82', C.grey, 'dash']]);
+    const E = 1.8172, L = (n, d) => E + 482.01 / n ** 0.3478 + 2085.43 / d ** 0.3658, [v, set] = controls(el, () => draw()), up = '⁰¹²³⁴⁵⁶⁷⁸⁹', pw = (q) => '10' + String(q).replace(/\d/g, (k) => up[k]);
+    const at = (x) => L(10 ** x, 10 ** (v.c - x) / 6), best = () => { let b = 8; for (let x = 7; x <= 14; x += 0.002) if (at(x) < at(b)) b = x; return b; }, big = (q) => (q >= 1e12 ? `${(q / 1e12).toPrecision(3)} trillion` : q >= 1e9 ? `${(q / 1e9).toPrecision(3)} billion` : q >= 1e6 ? `${(q / 1e6).toPrecision(3)} million` : Math.round(q).toLocaleString('en-US'));
+    function draw() {
+      const c = chart({ w: 600, h: 380, x: [8, 13], y: [1.8, 3.4], xl: 'parameters N (logarithmic)', yl: 'predicted loss', xt: [8, 9, 10, 11, 12, 13], yt: [2, 2.5, 3], fx: pw, fy: (q) => q.toFixed(1) }), b = best(), y = at(v.n), top = 3.4; let a = 8, z = 13; while (at(a) > top) a += 0.01; while (at(z) > top) z -= 0.01;
+      $('[data-main]').innerHTML = c.base + seg(c.X(8), c.Y(E), c.X(13), c.Y(E), C.grey, 2, 'stroke-dasharray="7 5"') + plot(c, at, a, z, C.main, 4) + seg(c.X(v.n), c.Y(1.8), c.X(v.n), c.Y(Math.min(top, y)), C.gold, 2, 'stroke-dasharray="4 4"') + dot(c.X(b), c.Y(at(b)), 9, 'none', `stroke="${C.red}" stroke-width="3.5"`) + dot(c.X(v.n), c.Y(Math.min(top, y)), 7, C.gold);
+      const N = 10 ** v.n, D = 10 ** (v.c - v.n) / 6, r = D / N;
+      $('[data-says]').textContent = `N = ${big(N)} parameters leaves D = ${big(D)} tokens, or ${r >= 10 ? Math.round(r).toLocaleString('en-US') : r.toPrecision(2)} tokens per parameter. The predicted loss is ${y.toFixed(2)}. ` + (Math.abs(v.n - b) < 0.12 ? 'This is close to the lowest loss for the budget.' : v.n > b ? 'The model is too large for this amount of text.' : 'The model is too small and would have more text than it can use well.');
+    }
+    $('[data-best]').addEventListener('click', () => { set('n', best()); draw(); }); draw();
+  });
+</script>

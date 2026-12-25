@@ -1,138 +1,364 @@
 ---
 title: "Diffusion models"
-ask: "How does pure noise become a picture?"
-summary: "Destroying a picture is easy. Learn to undo one tiny step of that, and repeat."
-date: 2026-12-23
+summary: "Learn to remove a little noise from data. Then start with pure noise and repeat this step until new data appear."
+notes: true
+date: 2026-12-24
 remember:
-  - "Add noise step by step, and learn to reverse one step."
-  - "The loss is a simple squared error on the noise."
-  - "Stable and varied, but needs many steps to draw a sample."
-example: "200 random points settle onto a spiral in 60 steps. Nobody told them where to go, only what a little less noise looks like."
-source: "Sohl-Dickstein and others (2015), Ho, Jain and Abbeel (DDPM, 2020), Rombach and others (latent diffusion, 2022)."
+  - "Adding noise has a closed formula: $x_t = \\sqrt{\\bar\\alpha_t}\\,x_0 + \\sqrt{1 - \\bar\\alpha_t}\\,\\epsilon$."
+  - "The network learns to predict the noise. The loss is the squared error $\\lVert \\epsilon - \\epsilon_\\theta(x_t, t) \\rVert^2$."
+  - "To create data, start with pure noise and remove the predicted noise in many small steps."
+  - "One single large step gives something close to the average of all data."
+example: "A small network learns numbers that form two groups. With 10 steps, 30% of its samples lie in the left group, exactly as in the data."
 questions:
   - q: "Why are diffusion models easier to train than GANs?"
-    a: "They minimise one plain regression loss. There is no opponent, so no balance to keep and no mode collapse of the usual kind."
+    a: "They minimise one ordinary regression loss. There is no opponent, so there is no balance to keep and no mode collapse of the kind known from GANs."
   - q: "What does classifier-free guidance do?"
-    a: "It computes the noise estimate with and without the prompt and moves further in the direction of the difference. Higher guidance follows the text more but reduces variety."
+    a: "It calculates the predicted noise with and without the text and moves further in the direction of the difference. More guidance follows the text more closely but reduces the variety."
+  - q: "Why does the network also get the step t as input?"
+    a: "The amount of noise depends on t. The same picture needs a different answer at a low noise level than at a high one."
+  - q: "What is the difference between DDPM and DDIM sampling?"
+    a: "DDPM adds a little fresh random noise in each step. DDIM can work without it, so the result depends only on the starting noise, and fewer steps are enough. Both use the same trained network."
+  - q: "What is latent diffusion?"
+    a: "The diffusion model works on the short codes of an autoencoder instead of on the pixels. This needs much less calculation."
 tough:
   - kind: Why
-    q: "Someone suggests: \"Let us skip the 50 steps. The network can estimate the clean picture $x_0$ from pure noise in **one** step.\"\n\nWhat picture would come out? How do modern models still get down to 1 to 4 steps?"
+    q: "Someone suggests: \"Let us leave out the 50 steps. The network can estimate the clean picture $x_0$ from pure noise in **one** step.\"\n\nWhat picture would result? How do newer models still manage with 1 to 4 steps?"
     hints:
       - "What minimises the squared error if many pictures are possible?"
-      - "From pure noise, which pictures are possible?"
-      - "How curved is the road from noise to picture?"
-    a: "From pure noise **every** training picture is possible. The best guess in squared error is their average: a **grey-brown blur**. After a little cleaning, fewer pictures remain possible, the average gets sharper, and so on. The steps are needed because each decision narrows the choice.\n\n**How to need fewer:**\n- **Straighter roads** (flow matching, rectified flow): then one large step hardly leaves the road.\n- **Distillation:** a student learns to do in one step what the teacher does in two, then again.\n- **Consistency models:** every point on a road must lead to the same end.\n- Add a **detective** as in GANs, so that a blur is punished.\n\n**What a strong candidate adds:** there is a price: usually less variety, and less obedience to unusual prompts. Better *solvers* (DPM-Solver, Heun) bring 50 steps down to 10 or 20 with no new training, so try these first."
+      - "Which pictures are possible if the input is pure noise?"
+      - "How curved is the path from noise to picture?"
+    a: "For pure noise, **every** training picture is possible. The best estimate in terms of squared error is their average, which is a **blurred picture without content**. After a little noise has been removed, fewer pictures are possible, so the average becomes sharper, and so on. The steps are needed because each one narrows the choice.\n\n**How to need fewer steps:**\n\n- **Straighter paths** (flow matching, rectified flow): a large step then stays close to the path.\n- **Distillation:** a second network learns to do in one step what the first does in two. This can be repeated.\n- **Consistency models:** all points on one path must lead to the same result.\n- An additional **discriminator**, as in a GAN, punishes blurred results.\n\n**A further point:** this usually costs some variety, and unusual descriptions are followed less well. Better *numerical solvers* reduce 50 steps to about 10 or 20 without any new training, so try these first."
 ---
 
-<Story fig="deep/denoise">
+## Definition
 
-<Step do={{"t": 0}}>
+<Definition>
 
-### Noise
+A **diffusion model** creates data by removing noise step by step. In training, known amounts of noise are added to real data, and a neural network learns to predict this noise. To create something new, the model starts with pure noise and removes the predicted noise in many steps.
 
-200 random points. The grey spiral is what the training data looked like.
+</Definition>
 
-</Step>
+The idea was introduced by Sohl-Dickstein and others in 2015. The simple version that made it popular is the **denoising diffusion probabilistic model** (DDPM) by Ho, Jain and Abbeel (2020). Many systems that create pictures, sound and video use this method.
 
-<Step do={{"t": 25, "ms": 2000}}>
+## The forward process: add noise
 
-### A bit cleaner
-
-At each step the network asks: "**which part of this is noise?**" and removes some of it. First the rough shape appears.
-
-</Step>
-
-<Step do={{"t": 48, "ms": 1800}}>
-
-### Finer
-
-The details come last.
-
-</Step>
-
-<Step do={{"t": 60, "ms": 1500}}>
-
-### Done
-
-New points that fit the pattern. None is a copy.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Slide back and forth. Backwards is easy: just add noise.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The training task is as simple as it gets: take a picture, add **known** noise, let the network guess the noise, compare. No forger, no detective, no game. All the magic lies in repeating a modest skill many times. And guessing the noise is the same as knowing the slope of the probability: "which way is more like a real picture?"
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Forward:** $\;x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1 - \bar\alpha_t}\,\epsilon$, straight to any step.
+The forward process has $T$ steps, for example $T = 1000$. Step $t$ shrinks the data a little and adds a little noise with variance $\beta_t$:
 
 $$
-L = \mathbb{E}\,\bigl\lVert \epsilon - \epsilon_\theta(x_t, t) \bigr\rVert^2
+x_t = \sqrt{1 - \beta_t}\,x_{t-1} + \sqrt{\beta_t}\,\epsilon_t
 $$
 
-- **Backward:** estimate $x_0$, go one step, add a little fresh noise (DDPM) or none (DDIM, 20 to 50 steps).
-- **Score:** $\nabla\ln p(x_t) = -\epsilon_\theta/\sqrt{1 - \bar\alpha_t}$
-- **Text guidance:** $\;\hat\epsilon = \epsilon_\varnothing + s\,(\epsilon_{\text{text}} - \epsilon_\varnothing)$. Larger $s$ follows the text more closely, with less variety.
-- **Latent diffusion:** work on the small code of an autoencoder, not on pixels.
-- **Network:** U-Net, or a transformer (DiT). **Flow matching:** learn a straight road from noise to data, so fewer steps.
+Sums of independent normal random numbers are normal again. So many small steps can be combined into one, and we can jump directly to any step $t$.
 
-</Tools>
+<Key>
 
-<Terms>
+$$
+x_t = \sqrt{\bar\alpha_t}\;x_0 + \sqrt{1 - \bar\alpha_t}\;\epsilon
+$$
 
-<Note term="Noise schedule">How much noise there is at each step.</Note>
-<Note term="Classifier-free guidance">Exaggerating the effect of the text.</Note>
-<Note term="Denoiser">The network that guesses the noise.</Note>
+$$
+\bar\alpha_t = (1 - \beta_1)(1 - \beta_2)\cdots(1 - \beta_t)
+$$
 
-</Terms>
+| Symbol | Meaning |
+|---|---|
+| $x_0$ | The clean data, for example a picture |
+| $x_t$ | The data after $t$ steps of noise |
+| $\epsilon$ | Noise: independent numbers from $N(0, 1)$, one for each pixel |
+| $\beta_t$ | Variance of the noise added in step $t$, called the **noise schedule** |
+| $\bar\alpha_t$ | Share of the original variance that is left. It falls from 1 to almost 0 |
 
-</Below>
+</Key>
 
-<Recipe steps={["Training: take a picture and a random step t", "Add the matching amount of known noise", "Let the network guess the noise, and compare", "Creating: start with pure noise", "Guess the noise, remove a part of it, go to the next step", "?Is t zero? | No: go back to step 5", "Decode the result into pixels"]}>
+The figure uses a real handwritten digit and the schedule of the DDPM paper, in which $\beta_t$ rises evenly from 0.0001 to 0.02.
+
+<NoisingDigit />
+
+The squares of the two factors add up to 1. So if the data have variance 1, the noisy data also have variance 1 at every step.
+
+## The training: predict the noise
+
+Take a real example, choose a random step $t$, add known noise with the formula, and let the network predict this noise.
+
+<Key>
+
+$$
+L = E\left[\lVert \epsilon - \epsilon_\theta(x_t, t) \rVert^2\right]
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\epsilon$ | The noise that was really added |
+| $\epsilon_\theta(x_t, t)$ | The noise that the network predicts |
+| $\theta$ | The weights of the network |
+| $E$ | Average over the data, the steps and the noise |
+
+</Key>
+
+This is an ordinary [regression](/topics/linear-regression/) problem. There is no second network as in a [GAN](/topics/generative-adversarial-networks/).
+
+Predicting the noise is the same as predicting the clean data. Solve the forward formula for $x_0$:
+
+$$
+\hat{x}_0 = \frac{x_t - \sqrt{1 - \bar\alpha_t}\;\epsilon_\theta(x_t, t)}{\sqrt{\bar\alpha_t}}
+$$
+
+## The reverse process: create data
+
+Start with pure noise at $t = T$. In each step, estimate the clean data $\hat{x}_0$, and then add back a smaller amount of the same noise:
+
+$$
+x_{\text{next}} = \sqrt{\bar\alpha_{\text{next}}}\;\hat{x}_0 + \sqrt{1 - \bar\alpha_{\text{next}}}\;\epsilon_\theta(x_t, t)
+$$
+
+This version without new random noise is called **DDIM** (Song, Meng and Ermon). The original DDPM method adds a little fresh noise in each step.
+
+In the figure, the data are numbers from two groups. Each line is one number on its way from noise to a result. The denoiser is exact for this simple case. Compare the numbers of steps.
+
+<DenoiseSteps />
+
+With one step, many results lie between the groups, where there are almost no data. The reason is the squared error. When the input is almost pure noise, every data point is possible, and the best single estimate is close to the average of all of them. After a small step, some data points become more likely than others, and the next estimate is better. So the steps gradually decide which group a number belongs to.
+
+## Assumptions
+
+- **At the last step, almost nothing of the data is left.** $\bar\alpha_T$ must be near 0. Otherwise the start with pure noise does not fit the training.
+- **The steps are small enough.** The predicted noise is only correct near the current point.
+- **The network is trained at all noise levels.** So $t$ is drawn at random in training and is given to the network.
+- **The data are scaled**, for example to the range from −1 to 1.
+
+## Solved example
+
+**Problem.** A picture has two pixels, $x_0 = (1, -0.5)$. The noise is $\epsilon = (0.5, -1)$, and $\bar\alpha_t = 0.64$. The network predicts the noise $(0.4, -0.8)$. Find the noisy picture, the loss, the estimate of the clean picture, and the next picture for $\bar\alpha_{\text{next}} = 0.81$.
+
+<Solve>
+
+<Do title="Add noise">
+
+The factors are $\sqrt{0.64} = 0.8$ and $\sqrt{0.36} = 0.6$.
+
+$$
+x_t = \begin{pmatrix} 0.8 \times 1 + 0.6 \times 0.5 \\ 0.8 \times (-0.5) + 0.6 \times (-1) \end{pmatrix} = \begin{pmatrix} 1.1 \\ -1.0 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Loss">
+
+The errors are $0.1$ and $-0.2$. The mean of their squares is
+
+$$
+\frac{0.01 + 0.04}{2} = 0.025
+$$
+
+</Do>
+
+<Do title="Estimate the clean picture">
+
+$$
+\hat{x}_0 = \frac{1}{0.8}\begin{pmatrix} 1.1 - 0.6 \times 0.4 \\ -1.0 + 0.6 \times 0.8 \end{pmatrix} = \begin{pmatrix} 1.075 \\ -0.65 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Go to the next step">
+
+The new factors are $\sqrt{0.81} = 0.9$ and $\sqrt{0.19} = 0.436$.
+
+$$
+x_{\text{next}} = 0.9\begin{pmatrix} 1.075 \\ -0.65 \end{pmatrix} + 0.436\begin{pmatrix} 0.4 \\ -0.8 \end{pmatrix} = \begin{pmatrix} 1.142 \\ -0.934 \end{pmatrix}
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The names `xt`, `eps` and `abar` stand for $x_t$, $\epsilon$ and $\bar\alpha$.
+
+<Algo>
+
+<Line title="Training: random steps and known noise">
 
 ```python
+t = rng.integers(1, T + 1, 60000)
+x0, eps = data(60000), rng.normal(size=60000)
+```
+
+</Line>
+
+<Line title="Training: noisy data in one step">
+
+$$
+x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1 - \bar\alpha_t}\,\epsilon
+$$
+
+```python
+xt = np.sqrt(abar[t]) * x0 + np.sqrt(1 - abar[t]) * eps
+```
+
+</Line>
+
+<Line title="Training: learn to predict the noise">
+
+```python
+net.fit(np.stack([xt, t / T], axis=1), eps)
+```
+
+</Line>
+
+<Line title="Sampling: predict the noise">
+
+```python
+guess = net.predict(np.stack([x, np.full(n, now / T)], axis=1))
+```
+
+</Line>
+
+<Line title="Sampling: estimate the clean data, then add less noise">
+
+$$
+x \leftarrow \sqrt{\bar\alpha_{\text{next}}}\,\hat{x}_0 + \sqrt{1 - \bar\alpha_{\text{next}}}\,\hat\epsilon
+$$
+
+```python
+clean = (x - np.sqrt(1 - abar[now]) * guess) / np.sqrt(abar[now])
+x = np.sqrt(abar[after]) * clean + np.sqrt(1 - abar[after]) * guess
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The third part trains a small network with two hidden layers. The data are simulated numbers: 30% come from a group around −2 and 70% from a group around 1.5.
+
+```python
+import warnings
 import numpy as np
+from sklearn.neural_network import MLPRegressor
 
+warnings.filterwarnings("ignore")             # scikit-learn warns that training stops early
+
+# Part 1: the solved example with a picture of two pixels
+x0, eps, abar = np.array([1.0, -0.5]), np.array([0.5, -1.0]), 0.64
+xt = np.sqrt(abar) * x0 + np.sqrt(1 - abar) * eps
+guess = np.array([0.4, -0.8])
+clean = (xt - np.sqrt(1 - abar) * guess) / np.sqrt(abar)
+before = np.sqrt(0.81) * clean + np.sqrt(0.19) * guess
+print("x_t", xt, "| loss", np.mean((eps - guess) ** 2).round(3), "| clean estimate", clean, "| next", before.round(3))
+
+# Part 2: the shortcut formula gives the same result as 1000 small steps
 rng = np.random.default_rng(0)
-T = 100
-abar = np.cos(np.linspace(0, 0.98, T + 1) * np.pi / 2) ** 2
-data = np.r_[rng.normal(-2, 0.2, 600), rng.normal(1.5, 0.4, 1400)]     # two humps
+beta = np.linspace(1e-4, 0.02, 1000)
+alpha_bar = np.cumprod(1 - beta)
+x = np.full(100000, 3.0)
+for t in range(500):
+    x = np.sqrt(1 - beta[t]) * x + np.sqrt(beta[t]) * rng.normal(size=x.size)
+print(f"500 small steps: mean {x.mean():.3f}, standard deviation {x.std():.3f}")
+print(f"one formula:     mean {np.sqrt(alpha_bar[499]) * 3:.3f}, standard deviation {np.sqrt(1 - alpha_bar[499]):.3f}")
+print(f"alpha bar at step 1000: {alpha_bar[-1]:.6f}")
 
-def guess_noise(x, t):                       # the best possible denoiser for this data
-    a = abar[t]
-    w = -((x[:, None] - np.sqrt(a) * data) ** 2) / (2 * (1 - a))
-    w = np.exp(w - w.max(1, keepdims=True)); w /= w.sum(1, keepdims=True)
-    return (x - np.sqrt(a) * (w @ data)) / np.sqrt(1 - a)
+# Part 3: train a small network to guess the noise. The data are numbers with two groups.
+def data(n):
+    left = rng.random(n) < 0.3
+    return np.where(left, rng.normal(-2, 0.2, n), rng.normal(1.5, 0.4, n))
 
-x = rng.normal(size=3000)                    # pure noise
-for t in range(T, 0, -1):
-    e = guess_noise(x, t)
-    clean = (x - np.sqrt(1 - abar[t]) * e) / np.sqrt(abar[t])
-    x = np.sqrt(abar[t - 1]) * clean + np.sqrt(1 - abar[t - 1]) * e
+T = 50
+abar = np.cos(np.linspace(0, 0.95, T + 1) * np.pi / 2) ** 2
+t = rng.integers(1, T + 1, 60000)
+x0, eps = data(60000), rng.normal(size=60000)
+xt = np.sqrt(abar[t]) * x0 + np.sqrt(1 - abar[t]) * eps
+net = MLPRegressor(hidden_layer_sizes=(64, 64), max_iter=25, learning_rate_init=0.003, batch_size=500,
+                   random_state=0, tol=0, n_iter_no_change=25)
+net.fit(np.stack([xt, t / T], axis=1), eps)
 
-for name, v in (("data", data), ("samples", x)):
-    print(f"{name:8}: {np.mean(v < 0):.0%} in the left hump, around {v[v < 0].mean():.2f}, right around {v[v > 0].mean():.2f}")
+def sample(n, steps):
+    times = np.linspace(T, 0, steps + 1).round().astype(int)
+    x = rng.normal(size=n)
+    for now, after in zip(times[:-1], times[1:]):
+        guess = net.predict(np.stack([x, np.full(n, now / T)], axis=1))
+        clean = (x - np.sqrt(1 - abar[now]) * guess) / np.sqrt(abar[now])
+        x = np.sqrt(abar[after]) * clean + np.sqrt(1 - abar[after]) * guess
+    return x
+
+def describe(name, v):
+    gap = np.mean((v > -1) & (v < 0.3))
+    print(f"{name}: {np.mean(v < 0):.0%} left of 0, {gap:.0%} in the empty gap from -1 to 0.3")
+
+describe("real data", data(5000))
+for steps in (50, 10, 2, 1):
+    describe(f"sampling steps: {steps}", sample(5000, steps))
 ```
 
 ```text
-data    : 30% in the left hump, around -2.00, right around 1.49
-samples : 30% in the left hump, around -1.99, right around 1.47
+x_t [ 1.1 -1. ] | loss 0.025 | clean estimate [ 1.075 -0.65 ] | next [ 1.142 -0.934]
+500 small steps: mean 0.844, standard deviation 0.964
+one formula:     mean 0.841, standard deviation 0.960
+alpha bar at step 1000: 0.000040
+real data: 30% left of 0, 0% in the empty gap from -1 to 0.3
+sampling steps: 50: 30% left of 0, 0% in the empty gap from -1 to 0.3
+sampling steps: 10: 30% left of 0, 0% in the empty gap from -1 to 0.3
+sampling steps: 2: 14% left of 0, 5% in the empty gap from -1 to 0.3
+sampling steps: 1: 9% left of 0, 11% in the empty gap from -1 to 0.3
 ```
 
-</Recipe>
+The second part confirms the closed formula: 500 small steps and one direct step give the same mean and standard deviation, apart from random differences.
+
+In the third part, 10 steps are enough to reproduce the shares of the two groups. With 2 steps or 1 step, a part of the samples falls into the gap where no data exist, and the left group is too small.
+
+## Text and large pictures
+
+- **Conditioning:** the network gets a description as an additional input, usually through [attention](/topics/attention/).
+- **Classifier-free guidance** (Ho and Salimans, 2022) strengthens the effect of the description. With $\epsilon_c$ predicted with the text and $\epsilon_0$ without it, use $\hat\epsilon = \epsilon_0 + s\,(\epsilon_c - \epsilon_0)$. A larger $s$ follows the text more closely but gives less variety.
+- **Latent diffusion** (Rombach and others, 2022) works on the codes of an [autoencoder](/topics/autoencoders/) instead of on pixels. This saves most of the calculation.
+- **Network:** pictures need a network with an output of the same size as the input. Common choices are the U-Net, a convolutional network with shortcuts, and the [transformer](/topics/transformers/).
+- **Flow matching** learns a velocity along paths from noise to data. Straight paths need fewer steps.
+
+## Common mistakes
+
+- **Not giving the step $t$ to the network.** It then does not know how much noise to expect.
+- **Confusing $\beta_t$, $\alpha_t = 1 - \beta_t$ and $\bar\alpha_t$.** The bar means the product of all steps up to $t$.
+- **Simulating every small step in training.** The closed formula jumps directly to $x_t$.
+- **Forgetting to scale the data.** The schedule assumes values of about size 1.
+- **Judging the samples by the training loss.** A small difference in the loss can mean a large difference in the pictures. Look at samples, and measure for example the FID.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For ᾱ = 0.25, x₀ = 2 and ε = −1, calculate the noisy value.</summary>
+
+$x_t = 0.5 \times 2 + \sqrt{0.75} \times (-1) = 1 - 0.866 = 0.134$.
+
+</details>
+
+<details class="check">
+<summary>2. A schedule has β = 0.1, 0.2 and 0.5 in its three steps. What is ᾱ after each step?</summary>
+
+$0.9$, then $0.9 \times 0.8 = 0.72$, then $0.72 \times 0.5 = 0.36$.
+
+</details>
+
+<details class="check">
+<summary>3. The network predicts ε = 1 with the text and ε = 0.6 without it. What is the guided value for s = 3?</summary>
+
+$0.6 + 3 \times (1 - 0.6) = 1.8$. The result lies beyond both predictions, so the effect of the text is exaggerated.
+
+</details>
+
+<details class="check">
+<summary>4. Creating a picture needs 30 steps with 50 milliseconds for each pass. How long does it take, with and without classifier-free guidance?</summary>
+
+Without guidance, $30 \times 50 = 1{,}500$ ms. With guidance, each step needs two predictions, so about 3 seconds if they are calculated one after the other.
+
+</details>
+
+## Further reading
+
+- **Ho, Jain and Abbeel**, "Denoising Diffusion Probabilistic Models", 2020.
+- **Song, Meng and Ermon**, "Denoising Diffusion Implicit Models", preprint 2020.
+- **Rombach, Blattmann, Lorenz, Esser and Ommer**, "High-Resolution Image Synthesis with Latent Diffusion Models", 2022.
+- **Ho and Salimans**, "Classifier-Free Diffusion Guidance", 2022.
+
+Next lesson: [Physics-informed neural networks](/topics/physics-informed-networks/).

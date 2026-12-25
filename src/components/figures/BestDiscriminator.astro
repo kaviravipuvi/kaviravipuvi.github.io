@@ -1,0 +1,27 @@
+---
+// Real and fake densities, and the best discriminator p / (p + q).
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bestdiscriminator" title="The best discriminator for given fakes" box="0 0 600 390" alt="The densities of real and fake data and the output of the best discriminator">
+  <Fragment slot="controls">
+    <Slide k="m" label="Mean of the fakes" min={-1} max={9} step={0.1} value={1} dp={1} />
+    <Slide k="s" label="Their spread σ" min={0.5} max={2.5} step={0.05} value={1.25} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, C } from '../../lib/fig.js';
+  import { normPdf, area } from '../../lib/dist.js';
+  figure('bestdiscriminator', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Real data p(x)', C.gold, 'box'], ['Fakes q(x)', C.main, 'box'], ['Best discriminator D*(x)', C.red, 'line']]);
+    function draw() {
+      const c = chart({ h: 390, x: [-4, 12], y: [0, 1], xl: 'x', yl: 'D*(x), and densities', xt: [-4, 0, 4, 8, 12], yt: [0, 0.5, 1], fx: (q) => String(q).replace('-', '−'), fy: (q) => String(q) });
+      const p = (x) => normPdf(x, 4, 1.25), q = (x) => normPdf(x, v.m, v.s), D = (x) => p(x) / (p(x) + q(x)); let V = 0; const h = 0.01;
+      for (let x = -12; x < 20; x += h) { const a = p(x), b = q(x), d = a / (a + b); if (a > 1e-200) V += a * Math.log(d) * h; if (b > 1e-200) V += b * Math.log(1 - d || 1e-300) * h; }
+      $('[data-main]').innerHTML = c.base + seg(c.X(-4), c.Y(0.5), c.X(12), c.Y(0.5), C.grey, 1.5, 'stroke-dasharray="5 4"') + area(c, p, -4, 12, C.gold, 0.45) + area(c, q, -4, 12, C.main, 0.35) + plot(c, D, -4, 12, C.red, 3.5);
+      const same = Math.abs(v.m - 4) < 0.05 && Math.abs(v.s - 1.25) < 0.03;
+      $('[data-says]').textContent = `Value of the game: ${V.toFixed(3).replace('-', '−')}. The smallest possible value is −2 ln 2 = −1.386.` + (same ? ' The fakes have the same distribution as the real data, so the best discriminator says one half everywhere.' : ' Where the red curve is above one half, real data are more likely than fakes.');
+    }
+    draw();
+  });
+</script>

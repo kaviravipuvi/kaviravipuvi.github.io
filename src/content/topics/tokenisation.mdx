@@ -1,138 +1,312 @@
 ---
 title: "Tokenisation"
-ask: "Why can a language model not count the r's in strawberry?"
-summary: "It never sees letters. It sees pieces, learned from what often appears together."
-date: 2026-12-23
+summary: "Text is cut into frequent pieces, and each piece gets a number that a model can process."
+notes: true
+date: 2026-12-24
 remember:
-  - "Text is cut into frequent pieces, not into words or letters."
-  - "BPE joins the most frequent pair again and again."
-  - "Rare words and scripts cost more tokens."
-example: "16 short words need 79 letters. After ten learned joins they need only 20 tokens."
-source: "Byte-pair encoding for language: Sennrich, Haddow and Birch (2016)."
+  - "A tokeniser cuts text into tokens and replaces each token by its number in the vocabulary."
+  - "Byte-pair encoding starts with single characters or bytes and merges the most frequent neighbouring pair again and again."
+  - "New text is encoded by applying the learned merge rules in the same order."
+  - "Cost, speed and context length are all counted in tokens, and some languages need many more tokens than others."
+example: "The 16 words low (5), lower (2), newest (6) and widest (3) have 79 letters. After ten merges, they need 20 tokens."
 questions:
-  - q: "Why not use whole words?"
-    a: "The vocabulary would be endless, new and misspelt words would be unknown, and \"walk\" and \"walked\" would have nothing in common."
-  - q: "Why are models bad at arithmetic with long numbers?"
-    a: "Numbers are cut into pieces of uneven length, so digits of the same place do not line up. Some models therefore give every digit its own token."
+  - q: "Why does a language model not use whole words as tokens?"
+    a: "The vocabulary would be extremely large, new and misspelt words would be unknown, and related words such as walk and walked would have nothing in common."
+  - q: "Why does a language model not use single letters?"
+    a: "The sequences would be several times longer, which makes attention expensive, and a single letter carries little meaning."
+  - q: "How does byte-pair encoding choose its tokens?"
+    a: "It counts all neighbouring pairs in a training text, merges the most frequent pair into a new token, and repeats this until the vocabulary has the chosen size."
+  - q: "Why can models make mistakes when they count letters or calculate with long numbers?"
+    a: "They receive token numbers, not letters. Long numbers can be cut into pieces of different lengths, so digits with the same place value do not line up."
 tough:
   - kind: Case
-    q: "Your support bot serves customers in **English and Tamil**. Tamil conversations cost four times as much, are slower, and the bot forgets the beginning of long chats.\n\nAll three have one cause. What is it, and what can you do without training a new model?"
+    q: "A support bot serves customers in **English and Tamil**. Tamil conversations cost four times as much, are slower, and the bot loses the beginning of long chats.\n\nName the single cause of all three problems. What can you do without training a new model?"
     hints:
-      - "How many tokens does the same sentence need in Tamil?"
-      - "What are cost, speed and memory measured in?"
-      - "What could you shorten, and what could you translate?"
-    a: "The tokeniser saw little Tamil, so it cuts Tamil words into tiny pieces, sometimes single bytes. The same sentence may take 3 to 5 times more tokens. **Price, time and memory are all counted in tokens.**\n\n**Without new training:**\n- Measure it: tokens per sentence for the models you may use. Newer ones with vocabularies above 100,000 tokens are often far better for Indian languages.\n- Keep the long system instructions in English. Only answer in Tamil.\n- Summarise older parts of the chat.\n- For the search over your documents, store English text with multilingual embeddings.\n- Translating in, thinking in English and translating out can be cheaper, but tone and names suffer. Test it.\n\n**What a strong candidate adds:** check quality separately too. More pieces per word also mean the model has learned *less* about each word. Have a native speaker rate 200 real chats. A cheap model that is subtly rude in Tamil is no saving."
+      - "How many tokens does the same sentence need in each language?"
+      - "In which unit are cost, speed and context length measured?"
+      - "Which parts of the input could be shortened or written in another language?"
+    a: "The tokeniser saw little Tamil during its training, so it cuts Tamil words into very short pieces, sometimes single bytes. The same sentence then needs several times more tokens. **Price, time and context length are all counted in tokens.**\n\n**Measures without new training:**\n- Count the tokens per sentence for each model that you could use. The differences between tokenisers can be large.\n- Keep the long system instructions in English and request answers in Tamil.\n- Summarise the older parts of a chat.\n- For document search, store the text in the language with fewer tokens and use multilingual embeddings.\n- Consider translating the input and the output. This can cost less, but tone and names may suffer, so test it.\n\n**Further point:** check the quality separately. A model that saw little Tamil may also answer worse in Tamil. Ask a native speaker to rate a sample of real chats, for example 200, before you decide."
 ---
 
-<Story fig="llm/pieces">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### Start with letters
+**Tokenisation** cuts a text into units called **tokens** and replaces each token by a whole number. The list of all tokens with their numbers is the **vocabulary**.
 
-Every letter is a token. Too many tokens, and each says little.
+</Definition>
 
-</Step>
+A neural network calculates with numbers, so text must be converted first. The number of a token selects a row in a table of vectors, which is the topic of the [next lesson](/topics/embeddings/).
 
-<Step do={{"k": 2}}>
+There are three obvious choices for the units:
 
-### Join the most frequent pair
+| Unit | Advantage | Problem |
+|---|---|---|
+| Words | Short sequences | Very large vocabulary, and new words are unknown |
+| Letters or bytes | Small vocabulary, nothing is unknown | Long sequences, and each unit says little |
+| **Subwords** | Frequent words are one token, rare words are built from parts | The units must be learned from data |
 
-"e" and "s" stand together 9 times. So they become **one piece**. Then "es" and "t".
+Current language models mostly use subwords. The most common method to find them is **byte-pair encoding** (BPE).
 
-</Step>
+## Byte-pair encoding
 
-<Step do={{"k": 6, "ms": 1500}}>
+BPE was published as a method for data compression by Philip Gage in 1994. Sennrich, Haddow and Birch applied it to words in 2016. The rule for each step is:
 
-### Again and again
+<Key>
 
-Common endings and whole words appear by themselves. Nobody gave it a dictionary.
+$$
+(a^*, b^*) = \underset{(a, b)}{\arg\max}\ \operatorname{count}(a, b)
+$$
 
-</Step>
+$$
+\operatorname{count}(a, b) = \sum_{w} n_w \cdot c_w(a, b)
+$$
 
-<Step do={{"k": 10, "ms": 1200}}>
+| Symbol | Meaning |
+|---|---|
+| $(a, b)$ | Two neighbouring pieces |
+| $n_w$ | How often the word $w$ occurs in the training text |
+| $c_w(a, b)$ | How often the pair occurs inside the word $w$ |
+| $(a^*, b^*)$ | The most frequent pair. It becomes one new piece, written $ab$ |
 
-### Ten joins
+</Key>
 
-Frequent words are now a single token. Rare words are still made of parts, so **no word is ever unknown**.
+Every merge adds one token to the vocabulary. Training stops when the vocabulary has the chosen size. The figure shows the merges for four words.
 
-</Step>
+<BpeMerges />
 
-<Step do={{"free": 1}}>
+Nobody gave the method a dictionary. Common endings such as "est" and whole words such as "low" appear because they are frequent.
 
-### Your turn
+## Encoding new text
 
-Which joins would come first in a text in Tamil, or in Python?
+A tokeniser stores its merge rules in the order in which they were learned. To encode a new word, cut it into letters and apply the rules in this order. The figure uses the first six rules from above.
 
-</Step>
+<BpeEncode />
 
-</Story>
+If a word contains no known pair, it stays a sequence of single characters. A tokeniser that starts from the 256 possible **bytes** instead of letters can represent any text, including emoji and every script.
 
-<Below>
+## Other methods and special tokens
 
-<Insight>
+- **WordPiece**, used in BERT, also merges pairs. It chooses the pair with the largest gain in likelihood instead of the largest count.
+- **Unigram** starts with a large vocabulary and removes the tokens that contribute least.
+- **SentencePiece** is a software library that offers BPE and Unigram and treats the space as an ordinary symbol.
+- **Special tokens** do not come from the text. They mark the start and the end, fill short sequences, or separate the roles in a chat.
 
-The model gets "straw" and "berry" as two **numbers**. That there are three r's in them is not visible, only learned from hearsay. Many odd failures come from here: spelling, digits in long numbers, rhymes, and the higher price of languages that were rare in the tokeniser's training text.
+The vocabulary size $V$ also determines the size of the first and last layer of a model. With vectors of length $d$, each of these tables has $V \times d$ numbers.
 
-</Insight>
+## Assumptions
 
-<Tools>
+- **The training text of the tokeniser resembles later text.** Languages and scripts that were rare in it need more tokens. Petrov and others (2023) found differences of up to 15 times between translations of the same text.
+- **The merge rules stay fixed.** A model works only with the tokeniser it was trained with.
+- **Frequent pieces are useful pieces.** BPE uses counts only. It does not know grammar or meaning, so a piece may cut a word at an unnatural position.
 
-## The tools you need
+## Solved example: the first merges
 
-- **BPE:** join the most frequent pair, repeat until the vocabulary is full (30,000 to 200,000).
-- **WordPiece** (BERT): join where the likelihood gains most. **Unigram** (SentencePiece): start large and remove.
-- **Byte level:** start from 256 bytes. Any text, emoji or language works.
-- English: one token is about 4 letters or 0.75 words. Other scripts may need several times more.
-- **Special tokens:** start, end, padding, and the roles in a chat.
-- The vocabulary size sets the size of the first and last layer: vocabulary × width.
+<Source>
 
-</Tools>
+The four words and their counts are the example from R. Sennrich, B. Haddow and A. Birch, "Neural Machine Translation of Rare Words with Subword Units", 2016. This version leaves out their end-of-word symbol.
 
-<Terms>
+</Source>
 
-<Note term="Token">One piece of text with its own number.</Note>
-<Note term="Vocabulary">The list of all tokens.</Note>
-<Note term="Merge rule">Which two pieces become one.</Note>
+**Problem.** A text contains *low* 5 times, *lower* 2 times, *newest* 6 times and *widest* 3 times. Find the first three merges and encode the new word *lowest*.
 
-</Terms>
+<Solve>
 
-</Below>
+<Do title="Count the pairs">
 
-<Recipe steps={["Cut the text into bytes or letters", "Count all neighbouring pairs", "Join the most frequent pair everywhere, and note the rule", "?Is the vocabulary full? | No: go back to step 2", "New text: apply the rules in the same order", "Replace each piece by its number"]}>
+| Pair | Words | Count |
+|---|---|---|
+| e s | newest, widest | $6 + 3 = 9$ |
+| s t | newest, widest | $6 + 3 = 9$ |
+| w e | lower, newest | $2 + 6 = 8$ |
+| l o | low, lower | $5 + 2 = 7$ |
+| o w | low, lower | $5 + 2 = 7$ |
+
+All other pairs are less frequent.
+
+</Do>
+
+<Do title="First merge">
+
+The pairs "e s" and "s t" have the same count. This program takes the pair that it meets first, so "e s" becomes "es".
+
+</Do>
+
+<Do title="Count again">
+
+After the merge, "es t" has the count 9. The pair "w e" no longer occurs in *newest*, because the e is now part of "es". Its count falls to 2. The second merge gives "est".
+
+</Do>
+
+<Do title="Third merge">
+
+The largest count is now 7, for "l o" and "o w". The first one is chosen, so "l o" becomes "lo". The fourth merge then gives "low".
+
+</Do>
+
+<Do title="Encode lowest">
+
+Apply the rules in order to l, o, w, e, s, t. Rule 1 gives "es", rule 2 gives "est", rule 3 gives "lo" and rule 4 gives "low". The result is two tokens: **low** and **est**.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Count all neighbouring pairs">
+
+$$
+\operatorname{count}(a, b) = \sum_{w} n_w \cdot c_w(a, b)
+$$
+
+```python
+for w, n in words.items():
+    for pair in zip(split[w], split[w][1:]):
+        pairs[pair] += n
+```
+
+</Line>
+
+<Line title="Choose the most frequent pair">
+
+```python
+a, b = max(pairs, key=pairs.get)
+```
+
+</Line>
+
+<Line title="Merge it in every word">
+
+```python
+split = {w: merge(s, a, b) for w, s in split.items()}
+```
+
+</Line>
+
+<Line title="Encode: apply the rules in order">
+
+```python
+for a, b, _ in rules:
+    pieces = merge(pieces, a, b)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part shows why a byte-level tokeniser starts with a disadvantage for some scripts. In the UTF-8 encoding, an English letter takes one byte and a Tamil character takes three.
 
 ```python
 from collections import Counter
 
-words = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
-split = {w: list(w) for w in words}
-rules = []
-for _ in range(6):
-    pairs = Counter()
-    for w, n in words.items():
-        for pair in zip(split[w], split[w][1:]): pairs[pair] += n
-    best = max(pairs, key=pairs.get); rules.append(best)
-    for w, s in split.items():
-        i = 0
-        while i < len(s) - 1:
-            if (s[i], s[i + 1]) == best: s[i:i + 2] = ["".join(best)]
+def merge(pieces, a, b):
+    out, i = [], 0
+    while i < len(pieces):
+        if pieces[i:i + 2] == [a, b]:
+            out.append(a + b)
+            i += 2
+        else:
+            out.append(pieces[i])
             i += 1
-print("rules:", ["+".join(r) for r in rules])
+    return out
 
-def encode(word):
-    s = list(word)
-    for a, b in rules:
-        i = 0
-        while i < len(s) - 1:
-            if (s[i], s[i + 1]) == (a, b): s[i:i + 2] = [a + b]
-            i += 1
-    return s
-print("a new word:", encode("lowest"))
+def learn(words, steps):
+    split = {w: list(w) for w in words}
+    rules = []
+    for _ in range(steps):
+        pairs = Counter()
+        for w, n in words.items():
+            for pair in zip(split[w], split[w][1:]):
+                pairs[pair] += n
+        if not pairs:
+            break
+        a, b = max(pairs, key=pairs.get)
+        rules.append((a, b, pairs[a, b]))
+        split = {w: merge(s, a, b) for w, s in split.items()}
+    return rules, split
+
+def encode(word, rules):
+    pieces = list(word)
+    for a, b, _ in rules:
+        pieces = merge(pieces, a, b)
+    return pieces
+
+# Part 1: the solved example
+words = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
+for steps in (0, 6, 10):
+    rules, split = learn(words, steps)
+    tokens = sum(n * len(split[w]) for w, n in words.items())
+    print(f"after {steps} merges: {tokens} tokens for {sum(words.values())} words")
+rules, split = learn(words, 6)
+print("rules:", [f"{a}+{b} ({n})" for a, b, n in rules])
+for word in ("lowest", "newer", "slow"):
+    print(f"{word}: {encode(word, rules)}")
+
+# Part 2: the same text in two scripts, before any merge
+for name, sample in (("English", "good morning"), ("Tamil", "காலை வணக்கம்")):
+    print(f"{name}: {len(sample)} characters, {len(sample.encode('utf8'))} bytes")
 ```
 
 ```text
-rules: ['e+s', 'es+t', 'l+o', 'lo+w', 'n+e', 'ne+w']
-a new word: ['low', 'est']
+after 0 merges: 79 tokens for 16 words
+after 6 merges: 35 tokens for 16 words
+after 10 merges: 20 tokens for 16 words
+rules: ['e+s (9)', 'es+t (9)', 'l+o (7)', 'lo+w (7)', 'n+e (6)', 'ne+w (6)']
+lowest: ['low', 'est']
+newer: ['new', 'e', 'r']
+slow: ['s', 'low']
+English: 12 characters, 12 bytes
+Tamil: 12 characters, 34 bytes
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Equating tokens with words.** For English, a common estimate is about 0.75 words per token. The ratio is different for other languages and for program code.
+- **Expecting the model to see letters.** It receives the numbers of the tokens. The number of letters r in *strawberry* is not directly visible in its input.
+- **Using the tokeniser of another model.** The same number then stands for a different token.
+- **Applying the rules in another order.** Later rules use pieces that earlier rules create.
+- **Comparing prices per token between models without counting the tokens.** Two tokenisers can need different numbers of tokens for the same text.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A text consists of the word "aab" 4 times and "ab" 3 times. What is the first merge, and how many tokens remain?</summary>
+
+The pair "a a" has the count 4 and "a b" has $4 + 3 = 7$. The first merge is "ab". Then "aab" has 2 tokens and "ab" has 1 token, which gives $4 \times 2 + 3 \times 1 = 11$ tokens instead of 18.
+
+</details>
+
+<details class="check">
+<summary>2. A byte-level tokeniser has a vocabulary of 50,000 ordinary tokens. How many merges were learned?</summary>
+
+It starts with 256 bytes, and every merge adds one token. So $50{,}000 - 256 = 49{,}744$ merges were learned.
+
+</details>
+
+<details class="check">
+<summary>3. A model has a vocabulary of 100,000 tokens and vectors of length 4,096. How many numbers does its embedding table contain?</summary>
+
+$100{,}000 \times 4{,}096 = 409.6$ million.
+
+</details>
+
+<details class="check">
+<summary>4. With the six rules of the program, encode "west".</summary>
+
+Rule 1 merges e and s, and rule 2 merges "es" and t. The result is **w** and **est**. The rule "ne + w" does not apply, because there is no n.
+
+</details>
+
+## Further reading
+
+- **Sennrich, Haddow and Birch**, "Neural Machine Translation of Rare Words with Subword Units", ACL 2016.
+- **Kudo and Richardson**, "SentencePiece: A Simple and Language Independent Subword Tokenizer and Detokenizer for Neural Text Processing", 2018.
+- **Petrov, La Malfa, Torr and Bibi**, "Language Model Tokenizers Introduce Unfairness Between Languages", NeurIPS 2023.
+- **Gage**, "A New Algorithm for Data Compression", *C Users Journal*, 1994.
+
+Next lesson: [Embeddings](/topics/embeddings/).

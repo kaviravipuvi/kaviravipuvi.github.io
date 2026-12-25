@@ -1,151 +1,360 @@
 ---
 title: "Day-ahead and intraday trading"
-ask: "How can electricity cost less than nothing at noon and a fortune at seven?"
-summary: "It can hardly be stored. So every hour is its own product, with its own price."
-date: 2026-12-23
+summary: "How electricity is sold for each part of the next day, and how forecast errors are corrected until shortly before delivery."
+notes: true
+date: 2026-12-24
 remember:
-  - "Every hour is its own product with its own price."
-  - "Day-ahead sets the plan, intraday corrects the forecast errors."
-  - "Solar lowers the price of its own hours."
-example: "With 45 GW of solar, noon costs €14 and 19:00 costs €170. A 2-hour battery earns €223 a day per megawatt."
-source: "Kirschen and Strbac, Fundamentals of Power System Economics. Demand and costs are made up for this page, in a realistic size."
+  - "Each quarter-hour of the next day is a separate product with its own price."
+  - "The day-ahead auction sets the plan. Intraday trading corrects it when forecasts change."
+  - "Solar power lowers the price in its own hours, so its capture price is below the average price."
+example: "On the invented day of this lesson, the average price is €63 per MWh, but solar power earns only €35."
 questions:
-  - q: "Why do most traders bid at marginal cost in a pay-as-cleared auction?"
-    a: "The bid decides only whether they run, not the price they get. Bidding higher risks missing profitable hours, bidding lower risks running at a loss."
-  - q: "Which features predict day-ahead prices best?"
-    a: "Residual load above all, then gas and carbon prices, prices of the same hour yesterday and a week ago, and calendar effects."
+  - q: "What is the difference between the day-ahead and the intraday market?"
+    a: "The day-ahead market is an auction around noon for all periods of the next day. The intraday market opens afterwards and allows trades until shortly before delivery, so that new forecasts and plant failures can be taken into account."
+  - q: "Why is it sensible for a small producer to offer the marginal cost in the auction?"
+    a: "All accepted offers receive the same price. The offer only decides whether the plant runs. A higher offer risks missing profitable hours, and a lower one risks running at a loss."
+  - q: "What is the capture price?"
+    a: "The average price that a plant really receives, weighted with its production in each period. For solar power it is usually below the average market price, because all solar plants produce at the same time."
+  - q: "Which inputs are most useful for forecasting day-ahead prices?"
+    a: "The forecast of residual demand, which is demand minus wind and solar power. Fuel and carbon prices, prices of the same hour on earlier days and the calendar are also important."
+  - q: "How does a battery earn money in these markets?"
+    a: "It buys electricity in cheap hours and sells it in expensive ones. The price difference must be large enough to cover the losses of charging and discharging and the wear of the battery."
 tough:
   - kind: Case
-    q: "Your price model has a mean error of **€8** in the back-test, against €12 for \"same hour as last week\". The trader uses it for a battery and earns **less** than with the simple rule.\n\nHow can a better forecast earn less? What should you measure instead?"
+    q: "Your price model has a mean absolute error of **€8** in the backtest. The simple rule \"same hour as last week\" has €12. A trader uses your model for a battery and earns **less** than with the simple rule.\n\nHow can a better forecast earn less? What should you measure instead?"
     hints:
-      - "Which hours does the battery trade?"
-      - "Does it need the price level, or the order of the hours?"
-      - "What does minimising the average error do to peaks?"
-    a: "The battery needs to know **which hours are cheapest and dearest**. It does not care whether noon costs €30 or €38.\n\nA model trained on average error is careful: it predicts peaks **too flat** and sometimes one hour off. At 20 quiet hours it is excellent, and that is where the €8 come from. At the two hours that matter it is worse than last week's pattern, which at least has a sharp peak at the right time.\n\n**Measure:** the money earned by a battery that trades on the forecast, as a share of what perfect knowledge would have earned (for example 85%). Also: how often are the two dearest hours right?\n\n**Improve:** train on differences between hours or on rank, predict quantiles, or train end to end on the profit.\n\n**What a strong candidate adds:** check for leakage first: did the back-test use the *final* wind values instead of the forecast known at noon? Then compare over at least a year, since a few wild days make most of the annual profit. And large batteries move the price themselves, so a back-test with fixed prices is too rosy."
+      - "In which hours does the battery trade?"
+      - "Does it need the level of the price or the order of the hours?"
+      - "What happens to peaks when a model minimises the average error?"
+    a: "The battery needs to know **which hours are the cheapest and the most expensive**. It does not matter for its plan whether noon costs €30 or €38.\n\nA model that minimises the average error is cautious. It predicts peaks **too flat** and sometimes one hour too early or late. It is very good in 20 quiet hours, and these dominate the average of €8. In the few hours that matter for the battery, it is worse than the pattern of last week, which has a sharp peak at the right time.\n\n**Measure:** the money that the battery earns with the forecast, as a share of what it would earn with perfect knowledge, for example 85%. Also count how often the most expensive hours are predicted correctly.\n\n**Improve:** predict the differences between hours or their rank, predict quantiles, or train directly on the profit.\n\n**A further point:** first check for leakage. Did the backtest use the *final* wind values instead of the forecast that was available before the auction? Compare over at least a year, because a few extreme days produce a large part of the profit. Large batteries also change the price themselves, so a backtest with fixed prices is too optimistic."
 ---
 
-<Story fig="control/auction">
+## Definition
 
-<Step do={{"S": 10, "w": 0, "b": 0}}>
+<Definition>
 
-### Tomorrow, set today
+The **day-ahead market** is an auction in which electricity is bought and sold for each period of the next day. The **intraday market** follows it and allows trading until shortly before delivery.
 
-Around noon today everyone sends in bids for each hour of tomorrow. One auction, 24 prices. The evening is dear because everybody comes home.
+</Definition>
 
-</Step>
+Electricity cannot be stored cheaply in large amounts. One megawatt-hour at 13:00 is therefore a different product from one at 19:00, and each has its own price. The [merit order](/topics/merit-order/) determines this price separately for each period.
 
-<Step do={{"S": 45, "w": 0, "b": 0, "ms": 2000}}>
+Trading before delivery is necessary because power plants, factories and grids must plan. The prices in the figures and examples are invented. The lesson explains the method and gives no trading advice.
 
-### Build solar
+## The sequence of markets in Europe
 
-Noon collapses. The evening does not move at all: at 19:00 **the sun is gone**.
-
-</Step>
-
-<Step do={{"S": 60, "w": 0, "b": 0, "ms": 1200}}>
-
-### Even more
-
-Below zero. Some plants would rather pay than stop and start again.
-
-</Step>
-
-<Step do={{"S": 45, "w": 4, "b": 0, "ms": 1200}}>
-
-### The day arrives
-
-4 GW more wind than forecast. Yesterday's price stands, but on the **intraday market** the 19:00 hour falls from €170 to €114.
-
-</Step>
-
-<Step do={{"S": 45, "w": 0, "b": 2}}>
-
-### Buy low, sell high
-
-A battery buys at noon and sells in the evening.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Does the fourth hour of storage earn as much as the first?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Solar **eats its own price**. All panels produce at the same hour, so the more there are, the less that hour is worth. A solar park does not earn the average price but the price *while the sun shines* (capture price). The same force that ruins solar feeds batteries. And when there are many batteries, they eat their own profit too.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-| Market | When | What for |
+| Market | Time | Purpose |
 |---|---|---|
-| Forwards | Years to weeks before | Fixing a budget |
-| Day-ahead | The day before, one auction | The main plan |
-| Intraday | Until minutes before | Correcting forecasts |
-| Balancing | Real time | What is still wrong |
+| Forward market | Years to days before | Fix prices for long periods |
+| Day-ahead auction | 12:00 on the day before | Main plan for each quarter-hour |
+| Intraday auctions | 15:00 and 22:00 on the day before, 10:00 on the same day | Corrections, together with the use of cross-border lines |
+| Continuous intraday trading | Until shortly before delivery | Last corrections |
+| [Balancing](/topics/balancing-the-grid/) | Real time | Operated by the grid operator |
 
-- **One price for all:** the last accepted bid. So bidding your true running cost is best for a small seller.
-- **Residual load** = demand − wind − solar. It explains most of the price.
-- **Capture rate** $= \dfrac{\sum p_t g_t / \sum g_t}{\bar p}$
-- **Battery:** buy at $p_1$, sell at $p_2$ if $\eta\,p_2 > p_1$, with $\eta \approx 0.85$ to 0.9 for the round trip.
-- **Forecasting:** lagged prices, forecasts of load, wind and solar, gas and carbon price, calendar. Score with MAE and pinball loss. MAPE fails at prices near zero.
-- **Never use** what was not known at the auction's closing time.
+The times are in Central European Time. Three recent changes are important when you work with data:
 
-</Tools>
+- **Quarter-hours.** The coupled European day-ahead auction uses periods of 15 minutes since the auction of 30 September 2025, for delivery from 1 October 2025. A normal day has 96 prices instead of 24. Ireland kept periods of 30 minutes at that date.
+- **Intraday auctions.** The three European intraday auctions exist since 13 June 2024. The one at 10:00 covers the hours from 12:00 to 24:00 of the same day.
+- **Closing time.** Trading across borders closed 60 minutes before delivery. A first group of borders changed to 30 minutes on 14 January 2026, and others follow.
 
-<Terms>
+## Residual demand and price
 
-<Note term="Residual load">What wind and sun leave over.</Note>
-<Note term="Capture price">The average price at the hours you really produce.</Note>
-<Note term="Spread">The gap between dear and cheap hours.</Note>
+<Key>
 
-</Terms>
+$$
+R_t = D_t - W_t - S_t
+$$
 
-</Below>
+| Symbol | Meaning |
+|---|---|
+| $R_t$ | **Residual demand** in period $t$, which other plants must cover |
+| $D_t$ | Demand |
+| $W_t,\; S_t$ | Wind and solar power |
 
-<Recipe steps={["Forecast demand, wind and solar for each hour of tomorrow", "Residual load = demand − wind − solar", "Forecast the 24 prices, with a range", "Send bids before the auction closes", "After the auction: you owe exactly what was accepted", "?Does a new forecast differ from the plan? | Yes: buy or sell the difference intraday", "What still differs in real time is settled at the balancing price"]}>
+</Key>
+
+The higher the residual demand, the more expensive the marginal plant. Increase the solar power in the figure. To keep the picture simple, it uses 24 hours instead of 96 quarter-hours.
+
+<DayPrices />
+
+The price at noon falls and can become negative. The evening price does not change, because the sun has set. The difference between the two grows.
+
+## Capture price
+
+A solar park sells only when the sun shines. Its average income per MWh is the **capture price**:
+
+<Key>
+
+$$
+p_{\text{capture}} = \frac{\sum_t p_t\,g_t}{\sum_t g_t}
+$$
+
+$$
+\text{capture rate} = \frac{p_{\text{capture}}}{\bar p}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $p_t$ | Price in period $t$ |
+| $g_t$ | Production of the park in period $t$ |
+| $\bar p$ | Average price over all periods |
+
+</Key>
+
+The more solar parks there are, the lower the price in the sunny hours, and the lower the capture price of each one.
+
+## Batteries
+
+A battery uses the difference between cheap and expensive hours. Part of the energy is lost. With the round-trip efficiency $\eta$, one MWh that is bought gives only $\eta$ MWh to sell. A trade is profitable if
+
+$$
+\eta\,p_{\text{sell}} > p_{\text{buy}}
+$$
+
+<BatteryDay />
+
+Each additional hour of storage must use a less favourable pair of prices, so it earns less. Many batteries together also reduce the price difference that they live from.
+
+## Assumptions
+
+- **You are a small participant.** Your offers do not change the price.
+- **The invented day is typical.** Real prices differ strongly between days and seasons. Never judge an investment by a single day.
+- **The battery knows the prices in advance.** This gives the best possible result. In practice, a forecast is needed.
+- **Wear is not included.** Each cycle reduces the life of a battery, so very small price differences are not worth using.
+
+## Solved example 1: capture price
+
+**Problem.** Four periods have the prices €60, €20, €10 and €90 per MWh. A solar park produces 0, 3, 4 and 0 MWh. Find the capture price and the capture rate.
+
+<Solve>
+
+<Do title="Income">
+
+$3 \times 20 + 4 \times 10 = 100$ euros.
+
+</Do>
+
+<Do title="Divide by the production">
+
+$$
+p_{\text{capture}} = \frac{100}{7} = 14.3
+$$
+
+</Do>
+
+<Do title="Compare with the average price">
+
+The average is $\frac{60 + 20 + 10 + 90}{4} = 45$. The capture rate is $\frac{14.3}{45} = 32\%$.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: a battery
+
+**Problem.** A battery with 1 MW and 1 MWh buys at €14 and sells at €170 per MWh. The efficiency is 88%. What does it earn? Above which selling price is a purchase at €60 worthwhile?
+
+<Solve>
+
+<Do title="Income minus cost">
+
+$$
+0.88 \times 170 - 14 = 149.6 - 14 = 135.6
+$$
+
+The battery earns about €136.
+
+</Do>
+
+<Do title="Minimum selling price">
+
+$0.88\,p > 60$ gives $p > 68.2$. The selling price must be above €68.20.
+
+</Do>
+
+</Solve>
+
+## Solved example 3: a changed wind forecast
+
+**Problem.** A wind farm sells 100 MWh for 18:00 at €50 in the day-ahead auction. In the afternoon, the forecast falls to 80 MWh. The intraday price is now €70. What is the income after the correction?
+
+<Solve>
+
+<Do title="Income from the auction">
+
+$100 \times 50 = 5{,}000$ euros. This contract stays valid.
+
+</Do>
+
+<Do title="Buy the missing energy">
+
+$20 \times 70 = 1{,}400$ euros.
+
+</Do>
+
+<Do title="Result">
+
+$5{,}000 - 1{,}400 = 3{,}600$ euros. The intraday price is often high exactly when the wind is weaker than expected, because many wind farms must buy at the same time.
+
+</Do>
+
+</Solve>
+
+If the wind farm does not correct its position, it must pay the **imbalance price** for the missing energy. This price is uncertain and can be much higher.
+
+## Forecasting prices
+
+- **Inputs:** forecasts of demand, wind and solar power, fuel and carbon prices, prices of the previous day and week, and the calendar.
+- **Baseline:** the price of the same period one day or one week earlier. A model must be better than this.
+- **Errors:** use the mean absolute error. Percentage errors do not work, because prices can be zero or negative. See [regression metrics](/topics/regression-metrics/).
+- **Test:** in the order of time, with only the information that was available before the auction closed. See [backtests](/topics/backtesting/).
+
+## Algorithm and code
+
+The best plan of the battery is a linear program.
+
+<Algo>
+
+<Line title="Variables and cost">
+
+Charging $c_t$ costs $p_t$. Discharging $d_t$ earns $\eta\,p_t$.
+
+```python
+cost = np.concatenate([price, -efficiency * price])          # variables: charge, discharge
+```
+
+</Line>
+
+<Line title="The stored energy stays within its limits">
+
+$$
+0 \le \sum_{s \le t}(c_s - d_s) \le \text{size}
+$$
+
+```python
+L = np.tril(np.ones((n, n)))
+level = np.hstack([L, -L])                                   # stored energy after each hour
+```
+
+</Line>
+
+<Line title="Solve">
+
+```python
+x = linprog(cost, A_ub=A, b_ub=b, bounds=(0, 1)).x
+```
+
+</Line>
+
+<Line title="Evaluate the plan with the real prices">
+
+```python
+return price @ (efficiency * discharge - charge)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from scipy.optimize import linprog
 
-price = np.array([62, 60, 59, 59, 60, 65, 69, 67, 60, 49, 22, 17, 14, 15, 19, 45, 56, 76, 116, 170, 114, 93, 75, 66.])
-
-def battery(hours, eff=0.88, cycles=1):
-    n = 24                                           # variables: charge, discharge (MWh per hour)
-    c = np.r_[price, -price * eff]
-    L = np.tril(np.ones((n, n)))
-    level = np.hstack([L, -L])                       # energy in the battery after each hour
-    A = np.vstack([level, -level, np.r_[np.zeros(n), np.ones(n)]])
-    b = np.r_[np.full(n, hours), np.zeros(n), hours * cycles]
-    return -linprog(c, A, b, bounds=(0, 1)).fun
-
-last = 0
-for h in (1, 2, 3, 4, 6):
-    e = battery(h); print(f"{h} hours of storage: €{e:.0f} a day, the last hour adds €{(e - last) / (1 if h < 6 else 2):.0f}"); last = e
-
+# Invented hourly prices of one day, in euros per MWh
+price = np.array([62, 60, 59, 59, 60, 65, 69, 67, 60, 49, 22, 17,
+                  14, 15, 19, 45, 56, 76, 116, 170, 114, 93, 75, 66], dtype=float)
 solar = np.clip(np.sin((np.arange(24) - 5.5) / 13 * np.pi), 0, None)
-print(f"average price €{price.mean():.0f}, solar earns €{(price * solar).sum() / solar.sum():.0f}")
+
+capture = (price * solar).sum() / solar.sum()
+print(f"average price €{price.mean():.1f}, capture price of solar €{capture:.1f}, capture rate {capture / price.mean():.0%}")
+
+def schedule(price, hours, efficiency=0.88):
+    """Best charging (MWh per hour) and discharging of a 1 MW battery, at most one full cycle."""
+    n = len(price)
+    cost = np.concatenate([price, -efficiency * price])          # variables: charge, discharge
+    L = np.tril(np.ones((n, n)))
+    level = np.hstack([L, -L])                                   # stored energy after each hour
+    one_cycle = np.concatenate([np.zeros(n), np.ones(n)])
+    A = np.vstack([level, -level, one_cycle])
+    b = np.concatenate([np.full(n, hours), np.zeros(n), [hours]])
+    x = linprog(cost, A_ub=A, b_ub=b, bounds=(0, 1)).x
+    return x[:n], x[n:]
+
+def profit(plan, price, efficiency=0.88):
+    charge, discharge = plan
+    return price @ (efficiency * discharge - charge)
+
+previous = 0.0
+for hours in (1, 2, 3, 4):
+    earned = profit(schedule(price, hours), price)
+    print(f"{hours} h of storage: €{earned:.0f} per day, the last hour adds €{earned - previous:.0f}")
+    previous = earned
+
+# Which forecast is better for a battery? Plan with the forecast, get paid the real price
+best = profit(schedule(price, 2), price)
+too_high = price + 25                                            # wrong level, correct order of the hours
+flat = 0.5 * price.mean() + 0.5 * np.roll(price, 2)              # flattened, and two hours late
+for name, forecast in (("level too high by €25", too_high), ("flattened and late", flat)):
+    error = np.abs(forecast - price).mean()
+    earned = profit(schedule(forecast, 2), price)
+    print(f"{name}: mean absolute error €{error:.1f}, battery earns {earned / best:.0%} of the best result")
 ```
 
 ```text
-1 hours of storage: €136 a day, the last hour adds €136
-2 hours of storage: €223 a day, the last hour adds €87
-3 hours of storage: €306 a day, the last hour adds €83
-4 hours of storage: €369 a day, the last hour adds €63
-6 hours of storage: €435 a day, the last hour adds €33
-average price €63, solar earns €35
+average price €62.8, capture price of solar €35.0, capture rate 56%
+1 h of storage: €136 per day, the last hour adds €136
+2 h of storage: €223 per day, the last hour adds €87
+3 h of storage: €306 per day, the last hour adds €83
+4 h of storage: €369 per day, the last hour adds €63
+level too high by €25: mean absolute error €25.0, battery earns 100% of the best result
+flattened and late: mean absolute error €20.0, battery earns 53% of the best result
 ```
 
-</Recipe>
+The first forecast has the larger error, but it puts the hours in the right order, and the battery loses nothing. The second forecast has the smaller error and earns about half.
+
+## Common mistakes
+
+- **Using final values of wind and demand in a model for the auction.** At noon on the day before, only forecasts are known.
+- **Multiplying the average price by the production of a solar park.** Use the capture price.
+- **Mixing data with 24 and with 96 periods per day.** Check from which date the data has quarter-hours.
+- **Forgetting the change of the clock.** In March, one day has 23 hours, and in October, one has 25.
+- **Ignoring the efficiency of a battery.** A price difference alone is not a profit.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Demand is 55 GW, wind 18 GW and solar power 22 GW. Find the residual demand.</summary>
+
+$55 - 18 - 22 = 15$ GW.
+
+</details>
+
+<details class="check">
+<summary>2. A battery has an efficiency of 85%. It buys at −€20 and sells at €40 per MWh. What does it earn per MWh bought?</summary>
+
+$0.85 \times 40 - (-20) = 34 + 20 = 54$ euros. The battery is paid for charging as well.
+
+</details>
+
+<details class="check">
+<summary>3. A wind farm sold 50 MWh at €80. The new forecast is 60 MWh, and the intraday price is €65. What does it do?</summary>
+
+It sells the additional 10 MWh intraday for €650. The total income is $4{,}000 + 650 = 4{,}650$ euros.
+
+</details>
+
+<details class="check">
+<summary>4. Why does a solar park with panels facing west often have a higher capture price than one facing south?</summary>
+
+It produces more in the late afternoon, when there is less other solar power and the price is higher. The total production is usually a little lower.
+
+</details>
+
+## Further reading
+
+- **Kirschen and Strbac**, *Fundamentals of Power System Economics*, chapters on electricity markets.
+- **ENTSO-E and the NEMO Committee** publish the rules and dates of the coupled European markets online. Check them for the current state.
+
+Next lesson: [Balancing the grid](/topics/balancing-the-grid/), about the last minutes and seconds.

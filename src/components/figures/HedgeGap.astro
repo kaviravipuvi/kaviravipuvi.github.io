@@ -1,0 +1,26 @@
+---
+// A delta hedge follows the tangent, and the option follows the curve. The gap is the loss of the seller.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="hedgegap" title="The hedge is a straight line, the option is a curve" box="0 0 600 400" alt="The value of a sold call and of its hedge after a sudden move of the share">
+  <Fragment slot="controls">
+    <Slide k="S" label="Share price after the move" min={80} max={120} value={117} />
+    <Slide k="T" label="Years left" min={0.05} max={1} step={0.05} value={0.25} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, C } from '../../lib/fig.js';
+  import { normCdf } from '../../lib/dist.js';
+  figure('hedgegap', (el, $) => {
+const bs = (S, s, T, K = 100, r = 0.05) => { if (s * Math.sqrt(T) < 1e-6) return [Math.max(S - K * Math.exp(-r * T), 0), S > K ? 1 : 0]; const d = (Math.log(S / K) + (r + (s * s) / 2) * T) / (s * Math.sqrt(T)); return [S * normCdf(d) - K * Math.exp(-r * T) * normCdf(d - s * Math.sqrt(T)), normCdf(d)]; }
+    legend(el, [['Value of the option you sold', C.main, 'line'], ['Value of the hedge', C.gold, 'line'], ['Loss from the gap', C.ink, 'line']]);
+    const [v] = controls(el, () => draw()), c = chart({ h: 400, x: [80, 120], y: [-12, 26], xl: 'Share price after a sudden move from 100', yl: 'Value', xt: [80, 90, 100, 110, 120], yt: [-10, 0, 10, 20], fy: (q) => String(q).replace('-', '−') });
+    function draw() {
+      const [P, D] = bs(100, 0.2, v.T), h = (x) => P + D * (x - 100), q = bs(v.S, 0.2, v.T)[0], G = (bs(100.5, 0.2, v.T)[1] - bs(99.5, 0.2, v.T)[1]), d = v.S - 100;
+      $('[data-main]').innerHTML = c.base + seg(c.X(80), c.Y(0), c.X(120), c.Y(0), C.grey, 1.5) + plot(c, h, 80, 120, C.gold, 3.5) + plot(c, (x) => bs(x, 0.2, v.T)[0], 80, 120, C.main, 4) + seg(c.X(v.S), c.Y(h(v.S)), c.X(v.S), c.Y(q), C.ink, 5) + dot(c.X(v.S), c.Y(q), 5, C.main) + dot(c.X(v.S), c.Y(h(v.S)), 5, C.gold) + dot(c.X(100), c.Y(P), 6, C.ink);
+      $('[data-says]').textContent = `Delta was ${D.toFixed(2)} and gamma ${G.toFixed(3)} at a price of 100. After a move of ${String(d).replace('-', '−')}, the hedge gained ${(D * d).toFixed(2).replace('-', '−')} and the option ${(q - P).toFixed(2).replace('-', '−')}. The seller loses the gap of ${Math.max(0, q - h(v.S)).toFixed(2)}. The rule ½ × gamma × move² gives ${(0.5 * G * d * d).toFixed(2)}.`;
+    }
+    draw();
+  });
+</script>

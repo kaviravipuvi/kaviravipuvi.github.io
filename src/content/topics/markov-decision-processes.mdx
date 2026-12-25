@@ -1,151 +1,345 @@
 ---
 title: "Markov decision processes"
-ask: "How good is it to be here?"
-summary: "As good as the best place you can go next, minus a little for waiting."
-date: 2026-12-23
+summary: "Describe a sequence of decisions with states, actions and rewards, and calculate the best plan."
+notes: true
+date: 2026-12-24
 remember:
-  - "The value of a state is the best next reward plus the discounted value after it."
-  - "Repeating the Bellman update always converges for γ below 1."
-  - "γ sets how far ahead the agent looks."
-example: "With patience 0.9, a field one step from the goal is worth 1.00, and two steps away 0.90."
-source: "Richard Bellman (1957)."
+  - "An MDP consists of states, actions, transition probabilities, rewards and a discount factor $\\gamma$."
+  - "The value of a state is the best expected reward plus $\\gamma$ times the value of the next state."
+  - "Value iteration repeats the Bellman update. It converges for every $\\gamma < 1$."
+  - "$\\gamma$ sets how far the agent looks ahead: about $1/(1 - \\gamma)$ steps."
+example: "In a grid world with γ = 0.9, a field one step from the goal has the value 1.00, and a field two steps away has 0.90."
 questions:
-  - q: "Why do we need the discount factor?"
-    a: "It keeps endless sums finite, makes value iteration converge, and expresses that later rewards are worth less or are less certain."
+  - q: "What does a Markov decision process consist of?"
+    a: "A set of states, a set of actions, the probabilities of the next state for each state and action, the rewards, and a discount factor."
   - q: "What does the Markov property require?"
-    a: "That the present state contains all that matters for the future. If not, add history to the state."
+    a: "The present state contains everything that matters for the future. If it does not, add information about the past to the state."
+  - q: "Why do we need the discount factor?"
+    a: "It keeps infinite sums finite, makes value iteration converge, and expresses that later rewards are worth less or are less certain."
+  - q: "What is the difference between value iteration and policy iteration?"
+    a: "Value iteration repeats the Bellman update for the best values. Policy iteration alternates between calculating the value of the present policy and improving this policy. It needs fewer rounds, but each round costs more."
 tough:
   - kind: Maths
-    q: "A machine earns **₹100 a day**. Each day it breaks with a chance of **2%** and is then worth nothing. A repair service for **₹10 a day** cuts that to 1%. Use a discount of $\\gamma = 0.99$ a day.\n\nIs the service worth it? What if you only care about the next week?"
+    q: "A machine earns **₹100 a day**. Each day it breaks with probability **2%** and is then worth nothing. A maintenance service for **₹10 a day** lowers this to 1%. Use a discount factor of $\\gamma = 0.99$ per day.\n\nIs the service worth its price? What if only the next week counts?"
     hints:
-      - "$V = r + \\gamma(1 - p)V$."
-      - "Solve for $V$ in both cases."
-      - "$V = \\frac{r}{1 - \\gamma(1 - p)}$."
-    a: "**Without:** $V = \\frac{100}{1 - 0.99 \\times 0.98} = \\frac{100}{0.0298} =$ **₹3,356**.\n\n**With:** $V = \\frac{90}{1 - 0.99 \\times 0.99} = \\frac{90}{0.0199} =$ **₹4,523**.\n\nWorth it: 35% more.\n\n**Only one week:** it costs ₹10 a day and saves on average 1% a day of what is left of the week. Over 7 days without: about $100 \\times 7 \\times 0.94$, with: about $90 \\times 7 \\times 0.97$. So **not** worth it.\n\n**What a strong candidate adds:** the answer flipped because of the *horizon*, not because of the machine. A manager who is judged by the quarter acts as if $\\gamma$ were small. In reinforcement learning, a discount that is too low gives you an agent that never does maintenance, and people then blame the algorithm."
+      - "The value follows $V = r + \\gamma(1 - p)V$."
+      - "Solve for $V$: $V = \\frac{r}{1 - \\gamma(1 - p)}$."
+      - "For one week, add up the expected daily earnings $r(1 - p)^t$ for $t = 0, \\dots, 6$."
+    a: "**Without the service:** $V = \\frac{100}{1 - 0.99 \\times 0.98} = \\frac{100}{0.0298} =$ **₹3,356**.\n\n**With the service:** $V = \\frac{90}{1 - 0.99 \\times 0.99} = \\frac{90}{0.0199} =$ **₹4,523**.\n\nThe service is worth it: the value is 35% higher.\n\n**One week only** (without discount): without the service, $100 \\times \\frac{1 - 0.98^7}{0.02} \\approx$ ₹659. With it, $90 \\times \\frac{1 - 0.99^7}{0.01} \\approx$ ₹611. The service is then **not** worth it.\n\n**A further point:** the machine is the same in both cases. Only the horizon changed the answer. A manager who is judged by quarterly results acts as if $\\gamma$ were small. In reinforcement learning, a discount factor that is too low gives an agent that never does maintenance."
 ---
 
-<Story fig="ml/maze">
+## Definition
 
-<Step do={{"k": 0, "g": 0.9, "slip": 0}}>
+<Definition>
 
-### Nobody knows anything
+A **Markov decision process** (MDP) is a model for a sequence of decisions. In each step an agent observes a **state** and chooses an **action**. It receives a **reward**, and the state changes at random, with probabilities that depend only on the present state and action.
 
-A goal worth +1, a pit worth −1, and walls. All fields say 0.
+</Definition>
 
-</Step>
+A [Markov chain](/topics/markov-chains/) moves by itself. In an MDP the agent influences the movement. Examples are the maintenance of a machine, the stock of a shop, or a robot on its way through a building.
 
-<Step do={{"k": 3, "g": 0.9, "slip": 0}}>
+The rule that gives an action for each state is the **policy**, written $\pi$ (pi). The goal is the policy with the largest expected sum of discounted rewards.
 
-### News of the goal spreads
+## The formula
 
-Next to the goal is worth 1. One further is worth 0.9 of that. Each round the news travels **one step**.
-
-</Step>
-
-<Step do={{"k": 30, "g": 0.9, "slip": 0, "ms": 2500}}>
-
-### Everybody knows
-
-Every field knows its worth, and the arrows simply point uphill. That is the best plan.
-
-</Step>
-
-<Step do={{"k": 30, "g": 0.9, "slip": 0.3}}>
-
-### A slippery floor
-
-Sometimes you slide sideways. Look at the field next to the pit: the arrows now **keep away** from it, even if that is longer.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-With little patience, far fields are worth almost nothing.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Bellman's idea: do not plan the whole journey. If you know how good each *next* place is, one step of thinking is enough. This turns an endless problem into a small equation that you **repeat until nothing changes**. Q-learning is the same equation without a map.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**MDP:** states $S$, actions $A$, chances $P(s' \mid s, a)$, reward $R$, discount $\gamma$.
+<Key>
 
 $$
-V^*(s) = \max_a \sum_{s'} P(s' \mid s, a)\,\bigl[R(s, a, s') + \gamma V^*(s')\bigr]
+\begin{aligned}
+V^*(s) = \max_a \Big[ & R(s, a) \\
+& + \gamma \sum_{s'} P(s' \mid s, a)\,V^*(s') \Big]
+\end{aligned}
 $$
 
-- **Value iteration:** apply this again and again. The error shrinks by $\gamma$ each round.
-- **Policy iteration:** judge the plan, improve the plan, repeat. Fewer rounds, each more expensive.
-- $V(s)$: how good is this place. $Q(s, a)$: how good is this action here.
-- **Horizon:** $\gamma$ looks about $1/(1 - \gamma)$ steps ahead.
-- **POMDP:** you cannot see the state fully. Use the history or a belief.
+| Symbol | Meaning |
+|---|---|
+| $s,\ s'$ | Present state and next state |
+| $a$ | Action |
+| $R(s, a)$ | Expected reward for action $a$ in state $s$ |
+| $P(s' \mid s, a)$ | Probability of the next state $s'$ |
+| $\gamma$ | Discount factor (gamma), between 0 and 1 |
+| $V^*(s)$ | Value of the state: the expected sum of discounted rewards under the best policy |
 
-</Tools>
+</Key>
 
-<Terms>
+This is the **Bellman equation**. It says that the value of a state is the reward of the best action plus the discounted value of the state that follows. The equation reduces a long plan to one step: if the values of all next states are known, the best action is easy to find.
 
-<Note term="State">Everything you need to decide.</Note>
-<Note term="Policy">A rule that says what to do in each state.</Note>
-<Note term="Discount factor">How much a reward loses by coming one step later.</Note>
+The part in brackets is the **action value** $Q^*(s, a)$. It is the value of taking action $a$ now and acting in the best way afterwards. The best policy is
 
-</Terms>
+$$
+\pi^*(s) = \arg\max_a\, Q^*(s, a)
+$$
 
-</Below>
+### The discount factor
 
-<Recipe steps={["Give every state the value 0", "For every state and action: reward + γ · average value of what comes next", "New value = the best of the actions", "?Did any value change by more than a tiny amount? | Yes: go back to step 2", "Plan: in each state take the action with the best value"]}>
+A reward that arrives $k$ steps later counts $\gamma^k$ times its amount. With $\gamma = 0.9$, a reward of 1 after 10 steps is worth $0.9^{10} = 0.35$ now. As a rule of thumb, the agent looks about $1/(1 - \gamma)$ steps ahead.
+
+## Value iteration
+
+The Bellman equation contains $V^*$ on both sides. **Value iteration** starts with $V = 0$ and uses the right side as an update:
+
+$$
+V_{k+1}(s) = \max_a \Big[R(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\,V_k(s')\Big]
+$$
+
+The largest error shrinks at least by the factor $\gamma$ in every round, so the values converge for every $\gamma < 1$.
+
+In the figure, the goal gives +1 and ends the game. The pit gives −1 and also ends it. Press **One round** several times. The values spread from the goal by one field per round. Select a field to see the values of its four actions.
+
+<GridValues />
+
+Now set the chance to slip to 0.30 and run it until it stops. A slip moves the agent to the side of the intended direction. Select the field to the left of the pit, in row 2 and column 5. Its best action changes from *up* to *left*. When the agent moves up, a slip to the right ends in the pit. When it moves left, a slip leads only up or down, so the pit cannot be reached.
+
+**Policy iteration** is another method. It calculates the values of the present policy, improves the policy with these values, and repeats both steps until the policy does not change. It is described in Howard's book from 1960.
+
+## Assumptions
+
+- **Markov property:** the present state is sufficient. The position of a ball is not a state for predicting its flight. Position and velocity are.
+- **The model is known:** $P$ and $R$ must be given. If they are unknown, use [Q-learning](/topics/q-learning/).
+- **The state is observed.** If it is only partly visible, the problem is a partially observable MDP (POMDP), which is much harder.
+- **The number of states is small enough** for a table. Ten variables with ten values each already give $10^{10}$ states.
+- **Constant rules:** $P$ and $R$ do not change with time.
+
+## Solved example: run or repair a machine
+
+**Problem.** A machine is *good* or *worn*. Running a good machine earns 10 and makes it worn with probability 0.3. Running a worn machine earns 4, and it stays worn. A repair costs 5 and gives a good machine in the next step. Find the best policy for $\gamma = 0.9$. The numbers are invented.
+
+<Solve>
+
+<Do title="Write the Bellman equations">
+
+A good machine should obviously run. For a worn machine there are two actions:
+
+$$
+\begin{aligned}
+V_g &= 10 + 0.9\,(0.7V_g + 0.3V_w) \\
+V_w &= \max(4 + 0.9V_w,\; -5 + 0.9V_g)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Start value iteration">
+
+| Round | $V_g$ | Run when worn | Repair | $V_w$ |
+|---|---|---|---|---|
+| 1 | 10.00 | 4.00 | −5.00 | 4.00 |
+| 2 | 17.38 | 7.60 | 4.00 | 7.60 |
+| 3 | 23.00 | 10.84 | 10.64 | 10.84 |
+| 4 | 27.42 | 13.76 | 15.70 | 15.70 |
+
+Until round 3, running the worn machine looks better. From round 4 on, repair is better, because the benefit of a repair comes later.
+
+</Do>
+
+<Do title="Solve for the final values">
+
+With the policy "repair when worn", put $V_w = -5 + 0.9V_g$ into the first equation:
+
+$$
+\begin{aligned}
+V_g &= 10 + 0.63V_g + 0.27(-5 + 0.9V_g) \\
+0.127\,V_g &= 8.65
+\end{aligned}
+$$
+
+This gives $V_g = 68.1$ and $V_w = 56.3$.
+
+</Do>
+
+<Do title="Check the other action">
+
+Running the worn machine once and then repairing it gives $4 + 0.9 \times 56.3 = 54.7$, which is less than 56.3. The policy is optimal.
+
+</Do>
+
+<Do title="Interpret">
+
+With $\gamma = 0.5$ the best action for a worn machine is to run it. An agent that hardly values the future does not pay for repairs.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Start with the value 0 for each state">
+
+```python
+V = np.zeros(P.shape[1])
+```
+
+</Line>
+
+<Line title="Calculate all action values">
+
+$$
+Q(s, a) = R(s, a) + \gamma\sum_{s'} P(s' \mid s, a)V(s')
+$$
+
+```python
+Q = R + gamma * P @ V                      # one row per action, one column per state
+```
+
+</Line>
+
+<Line title="Take the best action in each state">
+
+$$
+V(s) \leftarrow \max_a Q(s, a)
+$$
+
+```python
+new = Q.max(axis=0)
+```
+
+</Line>
+
+<Line title="Stop when the values hardly change, and read the policy">
+
+$$
+\pi(s) = \arg\max_a Q(s, a)
+$$
+
+```python
+if np.abs(new - V).max() < tol:
+    return new, Q.argmax(axis=0), history
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-H, W, goal, pit, walls = 4, 6, (0, 5), (1, 5), {(1, 2), (2, 2), (2, 3)}
-moves = {"→": (0, 1), "↓": (1, 0), "←": (0, -1), "↑": (-1, 0)}
-order = list(moves)
+def value_iteration(P, R, gamma, tol=1e-8):
+    V = np.zeros(P.shape[1])
+    history = [V]
+    while True:
+        Q = R + gamma * P @ V                      # one row per action, one column per state
+        new = Q.max(axis=0)
+        history.append(new)
+        if np.abs(new - V).max() < tol:
+            return new, Q.argmax(axis=0), history
+        V = new
 
-def solve(gamma=0.9, slip=0.0):
-    V = np.zeros((H, W))
-    def after(r, c, m):
-        a, b = r + moves[m][0], c + moves[m][1]
-        if not (0 <= a < H and 0 <= b < W) or (a, b) in walls: a, b = r, c
-        return 1.0 if (a, b) == goal else -1.0 if (a, b) == pit else gamma * V[a, b]
-    def q(r, c, i):
-        return (1 - slip) * after(r, c, order[i]) + slip / 2 * (after(r, c, order[(i + 1) % 4]) + after(r, c, order[i - 1]))
-    for rounds in range(1, 1000):
-        new = np.array([[0 if (r, c) in walls | {goal, pit} else max(q(r, c, i) for i in range(4))
-                         for c in range(W)] for r in range(H)])
-        done = abs(new - V).max() < 1e-6; V = new
-        if done: break
-    plan = [["#" if (r, c) in walls else "G" if (r, c) == goal else "x" if (r, c) == pit
-             else order[int(np.argmax([q(r, c, i) for i in range(4)]))] for c in range(W)] for r in range(H)]
-    return rounds, plan
+# Solved example: a machine. States: good, worn. Actions: run, repair.
+P = np.array([[[0.7, 0.3], [0.0, 1.0]],            # run
+              [[1.0, 0.0], [1.0, 0.0]]])           # repair
+R = np.array([[10.0, 4.0], [-5.0, -5.0]])
+V, policy, history = value_iteration(P, R, 0.9)
+for k in range(5):
+    print(f"round {k}: V(good) = {history[k][0]:.2f}, V(worn) = {history[k][1]:.2f}")
+print("after", len(history) - 1, "rounds:", V.round(2), "| good:", ["run", "repair"][policy[0]], "| worn:", ["run", "repair"][policy[1]])
 
-for slip in (0, 0.3):
-    rounds, plan = solve(slip=slip)
-    print(f"slip {slip}: {rounds} rounds"); print("\n".join(" ".join(row) for row in plan))
+# Check: solve the linear equations for the policy (run when good, repair when worn)
+P_pi, R_pi = np.array([P[0, 0], P[1, 1]]), np.array([R[0, 0], R[1, 1]])
+print("policy evaluation:", np.linalg.solve(np.eye(2) - 0.9 * P_pi, R_pi).round(2))
+for gamma in (0.5, 0.9):
+    print(f"gamma = {gamma}: best action when worn is", ["run", "repair"][value_iteration(P, R, gamma)[1][1]])
+
+# A grid world with a goal (+1), a pit (-1) and walls
+rows, cols, goal, pit, walls = 4, 6, (0, 5), (1, 5), {(1, 2), (2, 2), (2, 3)}
+moves, arrows = [(0, 1), (1, 0), (0, -1), (-1, 0)], "→↓←↑"
+
+def grid_model(slip):
+    n = rows * cols
+    P, R = np.zeros((4, n + 1, n + 1)), np.zeros((4, n + 1))
+    P[:, n, n] = 1                                 # the extra state n is the end of the game
+    for s in range(n):
+        r, c = divmod(s, cols)
+        for a in range(4):
+            if (r, c) in walls | {goal, pit}:
+                P[a, s, n] = 1
+                continue
+            for move, p in ((a, 1 - slip), ((a + 1) % 4, slip / 2), ((a - 1) % 4, slip / 2)):
+                r2, c2 = r + moves[move][0], c + moves[move][1]
+                if not (0 <= r2 < rows and 0 <= c2 < cols) or (r2, c2) in walls:
+                    r2, c2 = r, c
+                reward = {goal: 1.0, pit: -1.0}.get((r2, c2), 0.0)
+                R[a, s] += p * reward
+                P[a, s, n if reward else r2 * cols + c2] += p
+    return P, R
+
+for slip in (0.0, 0.3):
+    P, R = grid_model(slip)
+    V, policy, history = value_iteration(P, R, 0.9)
+    print(f"slip {slip}: value of the lower left field {V[(rows - 1) * cols]:.3f}")
+    for r in range(rows):
+        print(" ".join("#" if (r, c) in walls else "G" if (r, c) == goal else "x" if (r, c) == pit
+                       else arrows[policy[r * cols + c]] for c in range(cols)))
 ```
 
 ```text
-slip 0: 9 rounds
+round 0: V(good) = 0.00, V(worn) = 0.00
+round 1: V(good) = 10.00, V(worn) = 4.00
+round 2: V(good) = 17.38, V(worn) = 7.60
+round 3: V(good) = 23.00, V(worn) = 10.84
+round 4: V(good) = 27.42, V(worn) = 15.70
+after 194 rounds: [68.11 56.3 ] | good: run | worn: repair
+policy evaluation: [68.11 56.3 ]
+gamma = 0.5: best action when worn is run
+gamma = 0.9: best action when worn is repair
+slip 0.0: value of the lower left field 0.478
 → → → → → G
 → ↑ # → ↑ x
 → ↑ # # ↑ ←
 → → → → ↑ ←
-slip 0.3: 47 rounds
+slip 0.3: value of the lower left field 0.314
 → → → → → G
 ↑ ↑ # ↑ ← x
 ↑ ↑ # # ↑ ↓
 ↑ ↑ → → ↑ ←
 ```
 
-</Recipe>
+The lower left field is 8 steps from the goal. Without slipping its value is $0.9^7 = 0.478$, because the first step is not discounted. With slipping it falls to 0.314.
+
+## Common mistakes
+
+- **Leaving important information out of the state.** If the price of electricity depends on the hour, the hour must be part of the state.
+- **Discounting the end of the game twice.** A final state has the value 0, because no rewards follow. Its reward belongs to the step that leads into it.
+- **Choosing $\gamma$ without thought.** It changes the best policy, not only the speed of the calculation.
+- **Stopping value iteration too early.** After three rounds of the solved example, the policy was still wrong.
+- **Rewarding a substitute for the goal.** The best policy follows the reward exactly, including its gaps.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A state gives the reward 2 in every step for ever, and γ = 0.95. What is its value?</summary>
+
+$V = 2 + 0.95V$, so $V = 2/0.05 = 40$.
+
+</details>
+
+<details class="check">
+<summary>2. An action gives the reward 1 and leads with probability 0.5 to a state of value 10 and otherwise to a state of value 0. Find its action value for γ = 0.9.</summary>
+
+$Q = 1 + 0.9\,(0.5 \times 10 + 0.5 \times 0) = 5.5$.
+
+</details>
+
+<details class="check">
+<summary>3. How many rounds does value iteration need until the error is 1% of the first error, for γ = 0.9 and for γ = 0.99?</summary>
+
+$\gamma^k = 0.01$ gives $k = \ln 0.01/\ln\gamma$: about 44 rounds for $\gamma = 0.9$ and about 458 for $\gamma = 0.99$.
+
+</details>
+
+<details class="check">
+<summary>4. All rewards of an MDP are multiplied by 10. Does the best policy change?</summary>
+
+No. All values are also multiplied by 10, so the order of the actions stays the same.
+
+</details>
+
+## Further reading
+
+- **Bellman**, *Dynamic Programming*, 1957, and **Howard**, *Dynamic Programming and Markov Processes*, 1960.
+- **Sutton and Barto**, *Reinforcement Learning: An Introduction*, second edition, chapters on finite Markov decision processes and dynamic programming.
+
+Next lesson: [Q-learning](/topics/q-learning/), which finds the best policy without knowing the model.

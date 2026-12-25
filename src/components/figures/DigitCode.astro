@@ -1,0 +1,28 @@
+---
+// A linear autoencoder (the same as PCA) copies a handwritten digit from k numbers.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="digitcode" title="Copy a picture of 64 pixels from a few numbers" box="0 0 600 300" alt="A handwritten digit, its code as bars, and the copy made from the code">
+  <Fragment slot="controls">
+    <label>Digit <select data-k="d"><option value="0">0</option><option value="1" selected>3</option><option value="2">4</option><option value="3">7</option><option value="4">8</option></select></label>
+    <Slide k="k" label="Numbers in the code" min={0} max={32} value={8} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, label, C } from '../../lib/fig.js';
+  import data from '../../data/digit_codes.json';
+  figure('digitcode', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Numbers of the code', C.main, 'box'], ['Not used', C.pale, 'box']]);
+    const pic = (x0, p) => p.map((q, i) => { const g = Math.round(255 * (1 - Math.max(0, Math.min(1, q)))); return rect(x0 + (i % 8) * 22, 50 + Math.floor(i / 8) * 22, 22.4, 22.4, `rgb(${g},${g},${g})`); }).join('') + rect(x0, 50, 176, 176, 'none', `stroke="${C.grey}"`);
+    function draw() {
+      const x = data.digits[+v.d].x.map((q) => q / 16), z = data.V.map((r) => r.reduce((s, q, i) => s + q * (x[i] - data.mean[i]), 0)), y = data.mean.map((m, i) => m + z.slice(0, v.k).reduce((s, q, j) => s + q * data.V[j][i], 0));
+      const err = x.reduce((s, q, i) => s + (q - y[i]) ** 2, 0), base = x.reduce((s, q, i) => s + (q - data.mean[i]) ** 2, 0);
+      let s = pic(10, x) + pic(414, y) + label(98, 32, 'Picture x', C.ink, 17) + label(300, 32, 'Code z', C.ink, 17) + label(502, 32, 'Copy x̂', C.ink, 17) + seg(300, 50, 300, 226, C.grey, 1.5);
+      s += z.map((q, j) => rect(q < 0 ? 300 + q * 28 : 300, 50 + j * 5.5, Math.abs(q) * 28, 4.5, j < v.k ? C.main : C.pale)).join('') + label(300, 268, `${v.k} numbers instead of 64`, C.ink, 17);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = v.k === 0 ? 'Without any code, the decoder can only draw the average of all digits.' : `The copy error of this digit is ${err.toFixed(2)}, which is ${(100 * err / base).toFixed(0)}% of the error with no code. Over all 1,797 digits, ${v.k} ${v.k === 1 ? 'number loses' : 'numbers lose'} ${(100 * data.lost[v.k]).toFixed(1)}% of the variance.`;
+    }
+    draw();
+  });
+</script>

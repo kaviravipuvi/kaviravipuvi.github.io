@@ -1,0 +1,29 @@
+---
+// Taylor polynomials around 0: raise the degree and watch where the copy is good.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="taylordegrees" title="A polynomial that copies a function near 0" alt="A function and its Taylor polynomial, with the range in which they agree">
+  <Fragment slot="controls">
+    <label>Function <select data-k="f"><option value="sin">sin x</option><option value="cos">cos x</option><option value="exp">e to the x</option><option value="ln">ln(1 + x)</option></select></label>
+    <Slide k="n" label="Degree" min={0} max={13} value={3} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, trace, rect, dot, C } from '../../lib/fig.js';
+  figure('taylordegrees', (el, $) => {
+    const fac = (k) => (k < 2 ? 1 : k * fac(k - 1)), S = [0, 1, 0, -1], m = (q) => String(q).replace('-', '−');
+    const F = { sin: [Math.sin, (k) => S[k % 4] / fac(k), -7, 7], cos: [Math.cos, (k) => S[(k + 1) % 4] / fac(k), -7, 7], exp: [Math.exp, (k) => 1 / fac(k), -4, 4], ln: [(x) => Math.log(1 + x), (k) => (k ? (k % 2 ? 1 : -1) / k : 0), -0.999, 3] };
+    legend(el, [['Function', C.ink, 'line'], ['Taylor polynomial', C.main, 'line'], ['Error below 0.1', C.gold, 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const [f, a, lo, hi] = F[v.f], x0 = v.f === 'ln' ? -1 : lo, top = v.f === 'exp' ? 8 : 3, bot = v.f === 'exp' ? -2 : -3, xt = v.f === 'ln' ? [-1, 0, 1, 2, 3] : v.f === 'exp' ? [-4, -2, 0, 2, 4] : [-6, -4, -2, 0, 2, 4, 6], c = chart({ x: [x0, hi], y: [bot, top], xl: 'x', yl: 'y', xt, yt: v.f === 'exp' ? [-2, 0, 2, 4, 6, 8] : [-3, -2, -1, 0, 1, 2, 3], fx: m, fy: m });
+      const co = Array.from({ length: v.n + 1 }, (_, k) => a(k)), p = (x) => co.reduceRight((s, q) => s * x + q, 0), ok = (x) => Math.abs(p(x) - f(x)) < 0.1; let L = 0, R = 0; while (L - 0.005 > lo && ok(L - 0.005)) L -= 0.005; while (R + 0.005 < hi && ok(R + 0.005)) R += 0.005;
+      const cut = (g) => { const out = [[]]; for (let i = 0; i <= 400; i++) { const x = lo + ((hi - lo) * i) / 400, y = g(x); if (y >= bot && y <= top) out.at(-1).push([c.X(x), c.Y(y)]); else if (out.at(-1).length) out.push([]); } return out.filter((q) => q.length > 1); };
+      $('[data-main]').innerHTML = rect(c.X(L), c.Y(top), c.X(R) - c.X(L), c.Y(bot) - c.Y(top), C.gold, 'fill-opacity=".2"') + c.base + cut(f).map((q) => trace(q, C.ink, 3)).join('') + cut(p).map((q) => trace(q, C.main, 3.5)).join('') + dot(c.X(0), c.Y(f(0)), 6, C.ink);
+      const T = v.n > 0 && !co[v.n] ? ` The term of degree ${v.n} is zero here, so nothing changed from degree ${v.n - 1}.` : '';
+      $('[data-says]').textContent = `The error is below 0.1 for x from ${m(L.toFixed(2))} to ${m(R.toFixed(2))}${L - 0.01 < lo || R + 0.01 > hi ? ' (within the part shown)' : ''}.${T}${v.f === 'ln' ? ' For ln(1 + x), a higher degree never helps beyond x = 1.' : ''}`;
+    }
+    draw();
+  });
+</script>

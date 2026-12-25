@@ -1,0 +1,28 @@
+---
+// Sampling with the exact denoiser for a mixture of two normal distributions, with a chosen number of steps.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="denoisesteps" title="From noise to data, with few or many steps" box="0 0 600 400" alt="Paths of random numbers from noise to one of two groups">
+  <Fragment slot="controls"><label>Number of steps <select data-k="n"><option value="1">1</option><option value="2">2</option><option value="5">5</option><option value="10">10</option><option value="50" selected>50</option></select></label></Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, trace, dot, seg, label, C } from '../../lib/fig.js';
+  import { normPdf, zOf } from '../../lib/dist.js';
+  figure('denoisesteps', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Start: noise', C.grey], ['Path of a number', C.main, 'line'], ['Real data', C.gold, 'box']]);
+    const G = [[0.3, -2, 0.2], [0.7, 1.5, 0.4]], T = 50, abar = (t) => Math.cos(0.95 * (t / T) * Math.PI / 2) ** 2;
+    // Mean of the clean value, given the noisy value: exact for this mixture
+    const clean = (x, a) => { let w = 0, m = 0; for (const [p, mu, s] of G) { const V = a * s * s + 1 - a, q = p * normPdf(x, Math.sqrt(a) * mu, Math.sqrt(V)), e = mu + ((Math.sqrt(a) * s * s) / V) * (x - Math.sqrt(a) * mu); w += q; m += q * e; } return m / w; };
+    const Y = (x) => 190 - x * 52, X = (t) => 460 - ((t / T) * 400), start = Array.from({ length: 24 }, (_, i) => zOf((i + 0.5) / 24));
+    function draw() {
+      const n = +v.n, times = Array.from({ length: n + 1 }, (_, i) => T * (1 - i / n)); let s = seg(X(T), 370, X(0), 370, C.grey, 1.5) + label(X(T) + 20, 394, 'Noise', C.ink, 16) + label(X(0) - 5, 394, 'Result', C.ink, 16) + label(545, 394, 'Data', C.ink, 16);
+      let d = `M490 ${Y(-3.2)}`; for (let x = -3.2; x <= 3.2; x += 0.04) d += `L${(490 + 100 * G.reduce((q, [p, m, sd]) => q + p * normPdf(x, m, sd), 0)).toFixed(1)} ${Y(x).toFixed(1)}`;
+      s += `<path d="${d}L490 ${Y(3.2)}Z" fill="${C.gold}" opacity=".75"/>` + [-2, 0, 2].map((q) => label(28, Y(q) + 5, String(q).replace('-', '−'), C.muted, 15)).join(''); const end = [];
+      for (const x0 of start) { let x = x0; const P = [[X(T), Y(x)]]; for (let i = 0; i < n; i++) { const a = abar(times[i]), b = abar(times[i + 1]), c = clean(x, a), e = (x - Math.sqrt(a) * c) / Math.sqrt(1 - a); x = Math.sqrt(b) * c + Math.sqrt(1 - b) * e; P.push([X(times[i + 1]), Y(x)]); } end.push(x); s += trace(P, C.main, 1.6, 'opacity=".65"') + dot(X(T), Y(x0), 4, C.grey) + dot(X(0), Y(x), 5, C.main); }
+      $('[data-main]').innerHTML = s; const gap = end.filter((x) => x > -1.3 && x < 0.4).length;
+      $('[data-says]').textContent = `${n} ${n === 1 ? 'step' : 'steps'}: ${gap} of 24 results lie in the gap between the two groups, where there are no real data.` + (n === 1 ? ' From almost pure noise, the best guess is close to the average of all data.' : n > 9 ? ' The results follow the two groups.' : '');
+    }
+    draw();
+  });
+</script>

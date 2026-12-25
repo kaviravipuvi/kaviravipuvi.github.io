@@ -1,136 +1,330 @@
 ---
 title: "Mixture of experts"
-ask: "How can a model be huge and cheap at once?"
-summary: "Hire many specialists, and wake only two for each word."
-date: 2026-12-23
+summary: "A layer has many feed-forward networks, and a router selects only a few of them for each token."
+notes: true
+date: 2026-12-24
 remember:
-  - "Only a few experts compute for each word."
-  - "Total size sets knowledge and memory, active size sets speed."
-  - "The router needs a balancing term."
-example: "With two of eight experts awake, a word uses 25% of the numbers. All eight must sit in memory."
-source: "Shazeer and others (2017), Switch Transformer (2021), Mixtral (2024)."
+  - "A router scores all experts, and only the best $k$ of them are calculated for each token."
+  - "The output is a weighted sum: $y = \\sum_{i \\in \\text{top-}k} p_i\\,E_i(x)$."
+  - "The total number of parameters sets the memory. The number of active parameters sets the work per token."
+  - "The load of the experts must be balanced during training."
+example: "Mixtral 8x7B has 47 billion parameters and uses 13 billion of them for each token, because two of eight experts are active in each layer."
 questions:
-  - q: "Which part of the transformer does MoE replace?"
-    a: "The feed-forward network in each block. Attention is shared by all words."
+  - q: "Which part of the transformer does a mixture of experts replace?"
+    a: "Usually the feed-forward network in each block. All tokens still use the same attention layer."
+  - q: "What is the difference between total and active parameters?"
+    a: "Total parameters are all numbers of the model, and they must be stored in memory. Active parameters are those used for one token, and they set the amount of calculation."
+  - q: "Why must the load be balanced?"
+    a: "Otherwise the router can prefer a few experts. The others get little training, and the busy experts slow down every step."
   - q: "When is a mixture of experts a poor choice?"
-    a: "On one small GPU, since all experts must fit in memory, or with tiny batches, where few words share an expert and the hardware sits idle."
+    a: "When the memory is small, because all experts must be stored, or when few tokens are processed at once, because each expert then receives only small groups of tokens."
 tough:
   - kind: Case
-    q: "You can run either a **dense model with 70 billion** numbers or a **mixture with 140 billion in total and 20 billion active**. Both have the same quality. You have (a) a laptop-like machine for one user, (b) a server cluster with thousands of users.\n\nWhich one, where, and why? What does the router do to your batches?"
+    q: "You can run either a **dense model with 70 billion parameters** or a **mixture of experts with 140 billion in total and 20 billion active**. Assume that both have the same quality. The model must run (a) on one machine for a single user or (b) on a cluster for thousands of users.\n\nWhich model do you choose in each case, and why? How does the router affect the batches?"
     hints:
-      - "Which number sets memory? Which sets computing per word?"
+      - "Which number sets the memory, and which one sets the work per token?"
       - "Which of the two is scarce in each case?"
-      - "If 8 words go to 8 different experts, how well is each expert's matrix product used?"
-    a: "**(b) Cluster: the mixture.** With thousands of users, computing per word is what costs. 20 against 70 billion active is about 3.5 times cheaper. The extra memory for 140 billion is shared by everyone.\n\n**(a) One user:** memory is scarce. At 4 bits: 70 GB against 35 GB. If it does not fit, the mixture is out. If it *does* fit, for example in a machine with 128 GB of slow shared memory, the mixture is much **faster**, because only 20 billion numbers must be read for each word.\n\n**Batches:** the router scatters words. With 8 users and 64 experts, most experts get one word or none, so the chip works on tiny pieces. With thousands of words in flight each expert gets a proper batch. So a mixture gets better the bigger the operation.\n\n**What a strong candidate adds:** the slowest expert decides the speed of the step. Watch the *busiest* one, not the average. And your users' language or domain may use the experts very unevenly, so measure with your own traffic."
+      - "If 8 tokens go to 8 different experts, how large is the batch of each expert?"
+    a: "**(b) Cluster: the mixture.** With thousands of users, the work per token is the main cost. 20 billion active parameters need about 3.5 times less work than 70 billion. All users share the memory for the 140 billion parameters.\n\n**(a) One user:** the memory is scarce. With 4 bits per parameter, the mixture needs 70 GB and the dense model 35 GB. If 70 GB do not fit, the mixture is not possible. If they do fit, the mixture is faster, because only 20 billion parameters are read for each token.\n\n**Batches:** the router distributes the tokens. With 8 users and 64 experts, most experts get one token or none, and the hardware works on very small matrices. With thousands of tokens at the same time, each expert gets a useful batch. A mixture therefore becomes more efficient with more traffic.\n\n**Further points:** the busiest expert sets the time of each step, so measure the *maximum* load and not only the average. The language or the subject of your users can load the experts unevenly, so test with your own traffic."
 ---
 
-<Story fig="llm/experts">
+## Definition
 
-<Step do={{"w": "def", "k": 2}}>
+<Definition>
 
-### A word arrives
+A **mixture of experts** (MoE) is a layer with several parallel networks, called **experts**, and a **router**. The router selects a few experts for each token. Only the selected experts are calculated.
 
-The **router** looks at the word and picks two of eight experts. Only these compute.
+</Definition>
 
-</Step>
+In a [transformer](/topics/transformers/), the feed-forward network holds about two thirds of the block parameters. An MoE model replaces this network by several experts. Attention stays the same for all tokens. The model can then have many parameters without using all of them for every token.
 
-<Step do={{"w": "Paris", "k": 2}}>
+## The formula
 
-### Another word
-
-Other experts.
-
-</Step>
-
-<Step do={{"w": "violin", "k": 2}}>
-
-### And another
-
-Nobody named these experts "music" or "code". They formed during training, and often they specialise in less tidy things, such as punctuation.
-
-</Step>
-
-<Step do={{"w": "∫", "k": 8}}>
-
-### Ask everybody
-
-Then you have an ordinary large layer, and pay for all of it.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Compare the words. Do some share an expert?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Two kinds of size drift apart: how much the model **knows** (all numbers) and how much it **costs per word** (the active ones). DeepSeek-V3 has 671 billion numbers and uses 37 billion for a word. The price is memory, and a tricky router: if it falls in love with one expert, the others never learn.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-y = \sum_{i \in \text{top-}k} \frac{e^{g_i}}{\sum_{j \in \text{top-}k} e^{g_j}}\; E_i(x), \qquad g = W_r x
+\mathbf{g} = \mathbf{x}\,W_r
 $$
 
-- It replaces the **feed-forward** part. Attention stays as it is.
-- **Balance:** an extra loss that rewards even use, or a bias per expert that is nudged up or down.
-- **Fine-grained experts:** 64 or more small ones plus a shared one that is always awake (DeepSeek).
-- **Capacity:** each expert takes only so many words of a batch. The rest is dropped or passed on.
-- On several GPUs, words travel to their experts and back. That talk is the bottleneck.
+$$
+p_i = \frac{e^{g_i}}{\sum_{j \in T} e^{g_j}}, \qquad \mathbf{y} = \sum_{i \in T} p_i\,E_i(\mathbf{x})
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{x}$ | The vector of one token, with $d$ entries |
+| $W_r$ | The router: a learned $d \times N$ matrix |
+| $g_i$ | The score of expert $i$, one of $N$ experts |
+| $T$ | The set of the $k$ experts with the highest scores |
+| $p_i$ | The weight of expert $i$. The weights in $T$ add up to 1 |
+| $E_i(\mathbf{x})$ | The output of expert $i$, a feed-forward network |
 
-<Terms>
+</Key>
 
-<Note term="Router">The small network that chooses experts.</Note>
-<Note term="Active parameters">Those used for one word.</Note>
-<Note term="Load balancing">Keeping all experts busy.</Note>
+The figure shows invented scores for three tokens. Change the number of selected experts.
 
-</Terms>
+<ExpertRouter />
 
-</Below>
+The experts have no assigned subjects. Their roles form during training and often do not correspond to a topic that a person would name.
 
-<Recipe steps={["The router scores all experts for this word", "Keep the best k, and turn their scores into weights", "Send the word to these experts", "Add their answers, weighted", "?Are some experts used far more than others? | Yes: raise the balancing term", "Next word"]}>
+## Two sizes of a model
+
+- **Total parameters** must all be stored, because each token may need other experts.
+- **Active parameters** are used for one token. They set the amount of calculation.
+
+| Model | Total | Active per token |
+|---|---|---|
+| Mixtral 8x7B (2024) | 47 billion | 13 billion |
+| DeepSeek-V3 (2024) | 671 billion | 37 billion |
+
+## Balancing the load
+
+If the router slightly prefers one expert at the start, this expert gets more tokens, learns faster and becomes even more attractive. Other experts may hardly learn. Two methods prevent this:
+
+- **An additional loss.** The Switch Transformer adds the term below to the training loss. $f_i$ is the share of tokens sent to expert $i$, $P_i$ is the average router probability of this expert, and $\alpha$ is a small constant. Lowering the term reduces the probability of busy experts.
+
+$$
+L_{\text{balance}} = \alpha\,N \sum_{i=1}^{N} f_i\,P_i
+$$
+
+- **A bias for each expert.** DeepSeek-V3 adds a number $b_i$ to the score when the experts are *selected*. After each training step, $b_i$ is lowered for busy experts and raised for idle ones. The weights $p_i$ still use the original scores.
+
+The figure uses the second method on simulated scores.
+
+<ExpertLoad />
+
+## Assumptions
+
+- **Different tokens need different calculations.** Otherwise one network of the active size would be sufficient.
+- **There is enough memory for all experts.**
+- **Many tokens are processed at once,** so that each expert gets a batch of useful size.
+- **The router stays balanced** on the texts of the users, not only on the training texts.
+
+## Solved example 1: one token
+
+**Problem.** A layer has four experts and $k = 2$. The scores of a token are $(2, 1, 0, -1)$. The outputs of experts 1 and 2 are $(1, 0)$ and $(0, 2)$. Calculate the output of the layer.
+
+<Solve>
+
+<Do title="Select the experts">
+
+The two highest scores belong to experts 1 and 2. Experts 3 and 4 are not calculated.
+
+</Do>
+
+<Do title="Calculate the weights">
+
+$$
+p_1 = \frac{e^2}{e^2 + e^1} = \frac{7.389}{10.107} = 0.731, \qquad p_2 = 0.269
+$$
+
+</Do>
+
+<Do title="Add the outputs">
+
+$$
+0.731\,(1, 0) + 0.269\,(0, 2) = (0.731,\ 0.538)
+$$
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the size of Mixtral 8x7B
+
+<Source>
+
+A. Jiang and others, "Mixtral of Experts", 2024. The settings are those of Mistral 7B: 32 layers, width 4,096, inner width 14,336, 32 query heads and 8 key-value heads of size 128, and a vocabulary of 32,000.
+
+</Source>
+
+**Problem.** Estimate the total and the active number of parameters with 8 experts per layer and $k = 2$.
+
+<Solve>
+
+<Do title="One expert">
+
+The feed-forward network has three matrices of size $4096 \times 14336$:
+
+$$
+3 \times 4096 \times 14336 = 176.2 \text{ million}
+$$
+
+</Do>
+
+<Do title="All experts">
+
+In total, $8 \times 32 \times 176.2$ million $= 45.1$ billion. Active: $2 \times 32 \times 176.2$ million $= 11.3$ billion.
+
+</Do>
+
+<Do title="Attention and tables">
+
+Attention has $2 \times 4096^2 + 2 \times 4096 \times 1024 = 41.9$ million per layer, or 1.3 billion in 32 layers. The two token tables have 0.3 billion.
+
+</Do>
+
+<Do title="Result">
+
+The total is 46.7 billion, and 12.9 billion are active. This agrees with the published values of 47 and 13 billion.
+
+</Do>
+
+</Solve>
+
+The name 8x7B does not mean $8 \times 7 = 56$ billion, because the eight experts share the attention layers and the tables.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Select the best k experts">
+
+The bias influences only the selection.
+
+```python
+top = np.argsort(-(scores + bias), axis=1)[:, :k]
+```
+
+</Line>
+
+<Line title="Weights of the selected experts">
+
+$$
+p_i = \frac{e^{g_i}}{\sum_{j \in T} e^{g_j}}
+$$
+
+```python
+weights = softmax(np.take_along_axis(scores, top, axis=1))
+```
+
+</Line>
+
+<Line title="Each expert processes its own tokens">
+
+$$
+\mathbf{y} = \sum_{i \in T} p_i\,E_i(\mathbf{x})
+$$
+
+```python
+for e in range(E):
+    token, place = np.nonzero(top == e)
+    y[token] += w[token, place][:, None] * (X[token] @ experts[e])
+```
+
+</Line>
+
+<Line title="Adjust the biases">
+
+```python
+bias -= 2.0 * (moe(X, bias)[1] - 1 / E)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+In this small version, each expert is a single random matrix.
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(0)
-softmax = lambda a: np.exp(a - a.max(-1, keepdims=True)) / np.exp(a - a.max(-1, keepdims=True)).sum(-1, keepdims=True)
-d, E, k = 32, 8, 2
-experts = rng.normal(0, d ** -0.5, (E, d, d)); R = rng.normal(0, 1, (d, E)); R[:, 0] *= 3     # expert 1 shouts
+def softmax(a):
+    e = np.exp(a - a.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
 
-def moe(x, bias):
-    g = x @ R + bias
-    top = np.argpartition(-g, k, axis=1)[:, :k]
-    w = softmax(np.take_along_axis(g, top, 1))
-    y = np.einsum("nk,nkd->nd", w, np.einsum("nd,nkdo->nko", x, experts[top]))
+def route(scores, k, bias=0):
+    top = np.argsort(-(scores + bias), axis=1)[:, :k]
+    weights = softmax(np.take_along_axis(scores, top, axis=1))
+    return top, weights
+
+# Part 1: the solved example, one token and four experts
+g = np.array([[2.0, 1.0, 0.0, -1.0]])
+outputs = np.array([[1.0, 0.0], [0.0, 2.0], [5.0, 5.0], [-3.0, 1.0]])
+top, w = route(g, 2)
+print("selected experts:", (top[0] + 1).tolist(), "| weights:", w[0].round(3), "| output:", (w[0] @ outputs[top[0]]).round(3))
+
+# Part 2: a layer with 8 experts for 4,000 random tokens. The router prefers expert 1
+rng = np.random.default_rng(0)
+d, E, k = 32, 8, 2
+experts = rng.normal(0, d ** -0.5, (E, d, d))
+R = rng.normal(0, 1, (d, E))
+R[:, 0] *= 3
+
+def moe(X, bias):
+    top, w = route(X @ R, k, bias)
+    y = np.zeros_like(X)
+    for e in range(E):
+        token, place = np.nonzero(top == e)
+        y[token] += w[token, place][:, None] * (X[token] @ experts[e])
     return y, np.bincount(top.ravel(), minlength=E) / top.size
 
-x, bias = rng.normal(size=(4000, d)), np.zeros(E)
-print("share of the work before:", moe(x, bias)[1].round(2))
-for _ in range(400):
-    bias -= 0.5 * (moe(x, bias)[1] - 1 / E) * E * 0.2       # nudge busy experts down
-print("after balancing:         ", moe(x, bias)[1].round(2))
-print(f"numbers used per word: {k / E:.0%}")
+X, bias = rng.normal(size=(4000, d)), np.zeros(E)
+y, load = moe(X, bias)
+print("output shape:", y.shape, "| share of the work:", load.round(2))
+for step in range(200):
+    bias -= 2.0 * (moe(X, bias)[1] - 1 / E)
+print("after balancing:", moe(X, bias)[1].round(3))
+
+# Part 3: parameters of Mixtral 8x7B from its published settings
+L, d, inner, vocab = 32, 4096, 14336, 32000
+expert = 3 * d * inner
+attention = 2 * d * d + 2 * d * 1024
+rest = L * (attention + d * 8) + 2 * vocab * d
+print(f"total: {(8 * L * expert + rest) / 1e9:.1f} billion, active per token: {(2 * L * expert + rest) / 1e9:.1f} billion")
 ```
 
 ```text
-share of the work before: [0.21 0.1  0.1  0.12 0.11 0.13 0.1  0.12]
-after balancing:          [0.13 0.12 0.12 0.12 0.12 0.12 0.12 0.12]
-numbers used per word: 25%
+selected experts: [1, 2] | weights: [0.731 0.269] | output: [0.731 0.538]
+output shape: (4000, 32) | share of the work: [0.21 0.1  0.1  0.12 0.11 0.13 0.1  0.12]
+after balancing: [0.126 0.125 0.125 0.125 0.125 0.125 0.125 0.125]
+total: 46.7 billion, active per token: 12.9 billion
 ```
 
-</Recipe>
+## Common mistakes
+
+- **Using the total number of parameters to estimate the speed,** or the active number to estimate the memory.
+- **Calculating all experts and then discarding most results.** This gives the correct output but saves no work.
+- **Assigning topics to the experts by hand.** The router and the experts are trained together.
+- **Checking only the average load.** The busiest expert limits the speed.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A layer has 16 experts of equal size and k = 2. Which share of the expert parameters does one token use?</summary>
+
+$2/16 = 12.5\%$.
+
+</details>
+
+<details class="check">
+<summary>2. Two experts are selected and have the same score. What is the output?</summary>
+
+Both weights are 0.5, so the output is the average of the two expert outputs.
+
+</details>
+
+<details class="check">
+<summary>3. How much memory does a model with 47 billion parameters need with 16 bits and with 4 bits per parameter?</summary>
+
+With 16 bits, $47 \times 2 = 94$ GB. With 4 bits, $47 \times 0.5 = 23.5$ GB. The number of active parameters does not change these values.
+
+</details>
+
+<details class="check">
+<summary>4. Calculate the balance term without α for N = 4, once with f = P = (0.25, 0.25, 0.25, 0.25) and once with f = P = (0.7, 0.1, 0.1, 0.1).</summary>
+
+Balanced: $4 \times 4 \times 0.0625 = 1$. Unbalanced: $4 \times (0.49 + 3 \times 0.01) = 2.08$. The unbalanced case has the higher loss.
+
+</details>
+
+## Further reading
+
+- **Shazeer and others**, "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", 2017.
+- **Fedus, Zoph and Shazeer**, "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity", 2021.
+- **Jiang and others**, "Mixtral of Experts", 2024.
+- **DeepSeek-AI**, "DeepSeek-V3 Technical Report", 2024.
+
+Next lesson: [Pretraining and scaling laws](/topics/pretraining-and-scaling/).

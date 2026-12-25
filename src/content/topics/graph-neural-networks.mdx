@@ -1,139 +1,363 @@
 ---
 title: "Graph neural networks"
-ask: "How can a node learn from its neighbours?"
-summary: "Everyone tells their neighbours what they know. Then everyone updates. Repeat."
-date: 2026-12-23
+summary: "Let every node combine its own features with those of its neighbours, and learn how to do this from data."
+notes: true
+date: 2026-12-24
 remember:
-  - "One layer: average the neighbours, mix with yourself, apply a small network."
-  - "K layers reach K steps away."
-  - "The weights are shared by all nodes, so it works on new graphs."
-example: "In the karate club, person 17 hears from 3 people after one layer, 6 after two, and all 34 after five."
-source: "Kipf and Welling, graph convolutional networks (2017). Section follows Stanford CS224W, lecture 3."
+  - "One layer: each node averages the vectors of its neighbours, combines the result with its own vector and applies an activation."
+  - "GCN in matrix form: $H^{(l+1)} = g(SH^{(l)}W^{(l)})$ with $S = \\tilde{D}^{-1/2}\\tilde{A}\\tilde{D}^{-1/2}$ and $\\tilde{A} = A + I$."
+  - "With $K$ layers, a prediction depends on all nodes within $K$ steps."
+  - "All nodes share the same weights, so the model also works on new nodes and new graphs."
+example: "With the labels of only two people, a two-layer network finds the group of 95% of the other members of the karate club."
 questions:
-  - q: "Why must the aggregation be permutation invariant?"
-    a: "Neighbours have no order. The result must be the same whichever way you list them, so we use a sum, mean or maximum."
-  - q: "How is a GNN different from a CNN?"
-    a: "A CNN has neighbours at fixed positions, so it can give each position its own weight. In a graph the number of neighbours varies and they have no order, so all share one weight."
+  - q: "Why must the aggregation not depend on the order of the neighbours?"
+    a: "Neighbours have no natural order. The result must be the same however they are listed, so the aggregation is a sum, a mean or a maximum."
+  - q: "How is a graph neural network different from a convolutional network?"
+    a: "In an image, every pixel has neighbours at fixed positions, so each position can have its own weight. In a graph, the number of neighbours varies and they have no order, so they share one weight matrix."
+  - q: "What limits how far information can travel?"
+    a: "The number of layers. Each layer moves information by one edge, so K layers reach nodes that are at most K steps away."
+  - q: "What does inductive mean?"
+    a: "The model can be applied to nodes or graphs that were not present in training. This is possible because it learns a function of features and neighbours, not one vector per node."
+  - q: "How do you get a prediction for a whole graph?"
+    a: "Combine the final vectors of all nodes with a sum, a mean or a maximum, and pass the result to a small network. This step is called the readout or global pooling."
 tough:
   - kind: Why
-    q: "On your graph, a GNN is **worse** than a plain network that ignores all the links. Nobody made a coding error.\n\nHow can extra information hurt? What do you measure, and what do you change?"
+    q: "On your graph, a graph neural network is **worse** than an ordinary network that ignores all edges. The code has no errors.\n\nHow can additional information make the result worse? What do you measure, and what do you change?"
     hints:
-      - "What does averaging your neighbours assume about them?"
-      - "On a dating network or in a fraud network, are linked nodes alike?"
-      - "Measure the share of edges that join the same class. Compare with chance."
-    a: "A GNN **averages neighbours**, so it assumes linked nodes are alike (*homophily*). If opposites link, averaging washes out the signal. Fraudsters link to victims, not to each other. After one layer, both look like the same mixture.\n\n**Measure** the share of edges that join equal labels, and compare it with what you would get by chance.\n\n**Change:**\n- Keep the node's own vector **separate**: concatenate it with the neighbour average instead of mixing them.\n- Use 2-hop neighbours. A fraudster's victims' other contacts may be fraudsters.\n- Let messages be negative, or use a different weight for each type of edge.\n\n**What a strong candidate adds:** low homophily is not always bad. If \"linked to opposites\" is a **consistent** pattern, a GNN with separate self-weights can learn it perfectly. What really hurts is links that carry no pattern at all."
+      - "What does averaging over the neighbours assume about them?"
+      - "Are linked nodes alike in a dating network, or in a network of fraud?"
+      - "Measure the share of edges that join two nodes of the same class. Compare it with the share expected by chance."
+    a: "The network **averages the neighbours**, so it works best if linked nodes are alike (*homophily*). If linked nodes are usually different, averaging removes the signal. Fraudsters are linked to their victims, not to each other. After one layer, both groups can look like the same mixture.\n\n**Measure** the share of edges that join equal labels, and compare it with the share expected by chance.\n\n**Change:**\n- Keep the node's own vector **separate**. Concatenate it with the average of the neighbours instead of mixing the two.\n- Use neighbours at distance 2. The other contacts of a victim may include fraudsters.\n- Allow negative messages, or use different weights for each type of edge.\n\n**A further point:** low homophily is not always a problem. If \"linked to the opposite class\" is a **consistent** pattern, a network with separate weights for the node itself can learn it. Edges that carry no pattern at all are the real problem."
 ---
 
-<Story fig="graphs/reach">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### On your own
+A **graph neural network (GNN)** calculates a vector for each node of a graph. In every layer, each node collects the vectors of its neighbours, combines them with its own vector and applies a learned function. This is called **message passing**.
 
-Person 17 knows only their own features. With no graph, this is all a normal model ever sees.
+</Definition>
 
-</Step>
+[Node embeddings](/topics/node-embeddings/) from random walks store one vector per node. They cannot use the features of the nodes and have no vector for a new node. A GNN does not store vectors. It learns the weights of a function that calculates them from the features and the edges.
 
-<Step do={{"k": 1}}>
+## One layer
 
-### One layer: ask your friends
-
-Each friend sends a **message**: their numbers. Average them, mix in your own, and pass the result through a small network.
-
-</Step>
-
-<Step do={{"k": 2}}>
-
-### Two layers: friends of friends
-
-Your friends have already listened to **their** friends. So now you hear from two steps away.
-
-</Step>
-
-<Step do={{"k": 3}}>
-
-### Three
-
-Eighteen of 34 people. The circle grows very fast.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-With five layers everybody hears everybody. More layers mean **further**, not "more clever".
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-A convolution on a photo is a special case: a graph where every pixel has 8 neighbours in fixed places. A GNN is what is left when you **remove the grid**. The same small network is used at every node, so it works on graphs of any size, and on nodes it has never seen.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-h_v^{(l+1)} = \sigma\!\left( W_l \sum_{u \in N(v)} \frac{h_u^{(l)}}{|N(v)|} + B_l\, h_v^{(l)} \right)
+\mathbf{m}_v = \frac{1}{|N(v)|}\sum_{u \in N(v)} \mathbf{h}_u^{(l)}
 $$
 
-- $h_v^{(0)}$ are the input features. $W_l$ and $B_l$ are shared by all nodes.
-- In matrix form (GCN): $H^{(l+1)} = \sigma\!\left(\tilde D^{-1/2}\tilde A\,\tilde D^{-1/2} H^{(l)} W_l\right)$ with $\tilde A = A + I$.
-- **Node task:** a classifier on $h_v$. **Edge task:** a score from $h_u$ and $h_v$. **Graph task:** add up all $h_v$ first.
-- The order of the neighbours must not matter, so use a sum, a mean or a maximum.
+$$
+\mathbf{h}_v^{(l+1)} = g\left(W^{(l)}\,\mathbf{m}_v + B^{(l)}\,\mathbf{h}_v^{(l)}\right)
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{h}_v^{(l)}$ | Vector of node $v$ after $l$ layers. $\mathbf{h}_v^{(0)}$ holds its input features |
+| $N(v)$ | The set of neighbours of $v$, and $\lvert N(v)\rvert$ is their number |
+| $\mathbf{m}_v$ | The **aggregated message**: here the mean over the neighbours |
+| $W^{(l)}$, $B^{(l)}$ | Weight matrices for the neighbours and for the node itself. They are learned |
+| $g$ | An [activation function](/topics/activation-functions/), such as ReLU |
 
-<Terms>
+</Key>
 
-<Note term="Message passing">Collect from the neighbours, then update.</Note>
-<Note term="Computation graph">The tree of nodes that feeds one prediction.</Note>
-<Note term="Inductive">Works on nodes and graphs not seen in training.</Note>
+The figure uses one number per node, $W = B = 0.5$ and ReLU. All values stay positive, so ReLU changes nothing. Press the button and follow the messages.
 
-</Terms>
+<MessagePass />
 
-</Below>
+Two properties are important:
 
-<Recipe steps={["Give every node its features", "Every node collects the vectors of its neighbours", "Average them, multiply by W. Multiply its own by B. Add.", "Apply a nonlinearity", "?Done K layers? | No: go back to step 2", "Predict, compare with the known labels, and backpropagate"]}>
+- **Shared weights.** Every node uses the same $W$ and $B$. The number of parameters does not depend on the size of the graph.
+- **No order.** The mean is the same however the neighbours are listed. If the nodes are renumbered, the results are only renumbered.
+
+## More layers reach further
+
+After one layer, a node knows its direct neighbours. These have already listened to their own neighbours when the second layer starts. So with $K$ layers, a node receives information from all nodes within $K$ steps. This set is called the **receptive field**.
+
+<ReachLayers />
+
+The receptive field grows quickly. Most GNNs therefore have only two to four layers. The next lesson explains what goes wrong with many layers.
+
+## The GCN layer in matrix form
+
+The **graph convolutional network (GCN)** by Kipf and Welling is the best-known version. It gives each node an edge to itself, so that one weight matrix is enough.
+
+<Key>
+
+$$
+\tilde{A} = A + I, \qquad S = \tilde{D}^{-1/2}\tilde{A}\,\tilde{D}^{-1/2}
+$$
+
+$$
+H^{(l+1)} = g\left(S\,H^{(l)}\,W^{(l)}\right)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $A$ | [Adjacency matrix](/topics/graphs/), and $I$ adds an edge from each node to itself |
+| $\tilde{D}$ | Diagonal matrix with the row sums $\tilde{d}_i = d_i + 1$ of $\tilde{A}$ |
+| $S$ | Entries $S_{ij} = \frac{1}{\sqrt{\tilde{d}_i\tilde{d}_j}}$ for linked nodes and for $i = j$, otherwise 0 |
+| $H^{(l)}$ | Matrix with one row per node: the vectors $\mathbf{h}_v^{(l)}$ |
+
+</Key>
+
+Here the vectors are rows, so $W$ is multiplied from the right. The division by the degrees keeps the values in a stable range and makes messages from nodes with very many neighbours smaller.
+
+## From vectors to predictions
+
+| Task | Calculation from the final vectors |
+|---|---|
+| Node | A classifier on $\mathbf{h}_v$, for example softmax |
+| Edge | A score for the pair, such as $\mathbf{h}_u^T\mathbf{h}_v$ |
+| Graph | Sum or mean of all $\mathbf{h}_v$, followed by a small network |
+
+The loss compares the predictions with the known labels, and [backpropagation](/topics/backpropagation/) gives the gradients as in any [neural network](/topics/neural-networks/). For node tasks, the labels of a few nodes can be enough, because the messages also pass through nodes without a label. This is called **semi-supervised** learning.
+
+## Assumptions
+
+- **Neighbours are informative.** Averaging helps if linked nodes are alike or follow another consistent pattern. If the edges carry no information, they only add noise.
+- **The answer is within reach.** It must lie within $K$ steps of the node.
+- **The graph is available at prediction time,** including the edges of new nodes.
+- **Nodes are not independent examples.** Splitting the data needs special care. See [Training a GNN](/topics/gnn-training/).
+
+## Solved example
+
+**Problem.** The graph has the edges 1–2, 1–3, 2–3, 3–4 and 4–5. The features are $x = (6, 0, 0, 3, 12)$. Use $W = B = 0.5$ and ReLU. (a) Calculate the values after one layer. (b) Calculate node 3 after two layers. (c) Find row 3 of the GCN matrix $S$.
+
+<Solve>
+
+<Do title="Node 3, first layer">
+
+Its neighbours are 1, 2 and 4. The mean of the messages is $(6 + 0 + 3)/3 = 3$, so
+
+$$
+h_3 = 0.5 \times 3 + 0.5 \times 0 = 1.5
+$$
+
+</Do>
+
+<Do title="The other nodes, first layer">
+
+$$
+\begin{aligned}
+h_1 &= 0.5 \times \tfrac{0 + 0}{2} + 0.5 \times 6 = 3 \\
+h_2 &= 0.5 \times \tfrac{6 + 0}{2} + 0.5 \times 0 = 1.5 \\
+h_4 &= 0.5 \times \tfrac{0 + 12}{2} + 0.5 \times 3 = 4.5 \\
+h_5 &= 0.5 \times 3 + 0.5 \times 12 = 7.5
+\end{aligned}
+$$
+
+All nodes are calculated from the old values, not from values that were just updated.
+
+</Do>
+
+<Do title="Node 3, second layer">
+
+$$
+h_3 = 0.5 \times \tfrac{3 + 1.5 + 4.5}{3} + 0.5 \times 1.5 = 2.25
+$$
+
+The 4.5 of node 4 already contains a part of the 12 of node 5. So node 3 now has information from a node that is not its neighbour.
+
+</Do>
+
+<Do title="Row 3 of the GCN matrix">
+
+With the added self-loops, the degrees are 3, 3, 4, 3 and 2. For the neighbours 1, 2 and 4, the entry is $1/\sqrt{4 \times 3} = 0.289$. For node 3 itself it is $1/4 = 0.25$. For node 5 it is 0.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Collect and average the messages">
+
+$A H$ adds up the rows of the neighbours.
+
+$$
+M = D^{-1}AH
+$$
 
 ```python
-import numpy as np, networkx as nx
+average = A @ H / A.sum(axis=1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Update every node">
+
+$$
+H \leftarrow \max(0,\, MW + HB)
+$$
+
+```python
+return np.maximum(0, average @ W + H @ B)
+```
+
+</Line>
+
+<Line title="GCN: normalise once">
+
+$$
+S_{ij} = \frac{\tilde{A}_{ij}}{\sqrt{\tilde{d}_i\tilde{d}_j}}
+$$
+
+```python
+A_loop = A + np.eye(len(A))
+d = A_loop.sum(axis=1)
+return A_loop / np.sqrt(np.outer(d, d))
+```
+
+</Line>
+
+<Line title="Two layers and softmax">
+
+$$
+p = \text{softmax}\left(S\tanh(SXW_1)W_2\right)
+$$
+
+```python
+H = np.tanh(S @ X @ W1)                     # layer 1
+score = S @ H @ W2                          # layer 2
+p = np.exp(score) / np.exp(score).sum(axis=1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Learn from the known labels only">
+
+The error is zero for all nodes without a label.
+
+$$
+\frac{\partial L}{\partial \text{score}} = p - y
+$$
+
+```python
+error[known] = p[known] - target            # loss only on known labels
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part trains a GCN on Zachary's karate club. Only the instructor (person 1) and the officer (person 34) have a label. The program then removes the edges and repeats the training.
+
+```python
+import networkx as nx
+import numpy as np
+
+def mean_layer(A, H, W, B):
+    average = A @ H / A.sum(axis=1, keepdims=True)
+    return np.maximum(0, average @ W + H @ B)
+
+def gcn_matrix(A):
+    A_loop = A + np.eye(len(A))
+    d = A_loop.sum(axis=1)
+    return A_loop / np.sqrt(np.outer(d, d))
+
+# Solved example: five nodes with one feature each
+A = np.zeros((5, 5))
+for i, j in [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)]:
+    A[i, j] = A[j, i] = 1
+X = np.array([[6.0], [0], [0], [3], [12]])
+W, B = np.array([[0.5]]), np.array([[0.5]])
+H1 = mean_layer(A, X, W, B)
+H2 = mean_layer(A, H1, W, B)
+print("layer 1:", H1.ravel().tolist())
+print("layer 2:", H2.ravel().tolist())
+print("row 3 of the GCN matrix:", gcn_matrix(A)[2].round(3).tolist())
+
+# Renumber the nodes: the results are renumbered in the same way
+order = [3, 0, 4, 2, 1]
+again = mean_layer(A[np.ix_(order, order)], X[order], W, B)
+print("same after renumbering:", np.allclose(again, H1[order]))
+
+# Karate club: a two-layer GCN, trained with the labels of persons 1 and 34 only
+def train(S, y, known, seed, steps=300, rate=0.3):
+    n = len(S)
+    rng = np.random.default_rng(seed)
+    X = np.eye(n)                                   # no features, only an identity
+    W1, W2 = rng.normal(0, 0.3, (n, 8)), rng.normal(0, 0.3, (8, 2))
+    target = np.eye(2)[y[known]]
+    for _ in range(steps):
+        H = np.tanh(S @ X @ W1)                     # layer 1
+        score = S @ H @ W2                          # layer 2
+        p = np.exp(score) / np.exp(score).sum(axis=1, keepdims=True)
+        error = np.zeros_like(p)
+        error[known] = p[known] - target            # loss only on known labels
+        back = S.T @ error @ W2.T * (1 - H ** 2)
+        W2 -= rate * (S @ H).T @ error
+        W1 -= rate * (S @ X).T @ back
+    return p.argmax(axis=1)
 
 G = nx.karate_club_graph()
-n = len(G)
-y = np.array([G.nodes[i]["club"] == "Officer" for i in range(n)], int)
-known = [0, 33]                                  # only the two leaders
-
-A = nx.to_numpy_array(G, weight=None) + np.eye(n)
-d = A.sum(1) ** -0.5
-A = d[:, None] * A * d                           # D^-1/2 A D^-1/2
-
-rng = np.random.default_rng(1)
-X = np.eye(n)                                    # no features: just an ID
-W1, W2 = rng.normal(0, 0.3, (n, 8)), rng.normal(0, 0.3, (8, 2))
-
-for step in range(300):
-    H = np.tanh(A @ X @ W1)                      # layer 1
-    S = A @ H @ W2                               # layer 2
-    p = np.exp(S) / np.exp(S).sum(1, keepdims=True)
-    g = np.zeros_like(p)
-    g[known] = p[known] - np.eye(2)[y[known]]
-    back = A @ g @ W2.T * (1 - H**2)
-    W2 -= 0.3 * (A @ H).T @ g
-    W1 -= 0.3 * (A @ X).T @ back
-
-print(f"2 labels given, {(p.argmax(1) == y).mean():.0%} of all 34 correct")
+K = nx.to_numpy_array(G, weight=None)
+y = np.array([G.nodes[i]["club"] == "Officer" for i in G], dtype=int)
+known, hidden = [0, 33], np.arange(1, 33)
+for name, S in [("with the graph", gcn_matrix(K)), ("without edges", np.eye(34))]:
+    runs = [(train(S, y, known, seed)[hidden] == y[hidden]).mean() for seed in range(10)]
+    print(f"{name}: {np.mean(runs):.2f} of the 32 unknown labels correct, average of 10 runs")
 ```
 
 ```text
-2 labels given, 97% of all 34 correct
+layer 1: [3.0, 1.5, 1.5, 4.5, 7.5]
+layer 2: [2.25, 1.875, 2.25, 4.5, 6.0]
+row 3 of the GCN matrix: [0.289, 0.289, 0.25, 0.289, 0.0]
+same after renumbering: True
+with the graph: 0.95 of the 32 unknown labels correct, average of 10 runs
+without edges: 0.44 of the 32 unknown labels correct, average of 10 runs
 ```
 
-</Recipe>
+Without edges, the network has no information about the other 32 people, and its answers are no better than guessing. With the edges, the two labels spread through the graph. In practice you would use a library such as PyTorch Geometric or DGL, which stores the edges in a sparse form.
+
+## Common mistakes
+
+- **Forgetting the node itself.** Without self-loops or a matrix $B$, a node loses its own features after one layer.
+- **Adding layers to make the model "deeper".** In a GNN, a layer mainly increases the distance. To make a layer stronger, use a larger network inside it.
+- **Updating nodes one after the other.** All nodes of a layer must use the values of the previous layer.
+- **Not comparing with a model without edges.** Always train an ordinary network on the node features too. It shows whether the graph helps.
+- **Using a node number as a feature.** The model then cannot be applied to new nodes.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, calculate node 4 after two layers.</summary>
+
+Its neighbours 3 and 5 have the values 1.5 and 7.5, with the mean 4.5. So $h_4 = 0.5 \times 4.5 + 0.5 \times 4.5 = 4.5$.
+
+</details>
+
+<details class="check">
+<summary>2. How many layers does node 1 need before it is influenced by node 5?</summary>
+
+The shortest path 1–3–4–5 has three edges, so three layers are needed.
+
+</details>
+
+<details class="check">
+<summary>3. A GCN layer maps 16 features to 32 features. How many weights does it have for a graph with 100 nodes, and how many for a graph with a million nodes?</summary>
+
+$16 \times 32 = 512$ in both cases, plus 32 if a bias is used. The weights are shared by all nodes.
+
+</details>
+
+<details class="check">
+<summary>4. Two nodes have the same features, and their neighbours have the same features in the same number. What can one layer say about them?</summary>
+
+They get exactly the same vector. A layer only sees the node's own features and the collection of its neighbours' features. This limit is the subject of the lesson [How powerful are GNNs?](/topics/gnn-theory/)
+
+</details>
+
+## Further reading
+
+- **Kipf and Welling**, "Semi-Supervised Classification with Graph Convolutional Networks", ICLR 2017.
+- **Gilmer and others**, "Neural Message Passing for Quantum Chemistry", ICML 2017. It describes many earlier models as message passing.
+- **Hamilton**, *Graph Representation Learning*, chapter 5. Free online.
+
+Next lesson: [Designing a GNN](/topics/gnn-design/).

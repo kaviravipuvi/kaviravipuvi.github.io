@@ -1,136 +1,388 @@
 ---
 title: "Designing a GNN"
-ask: "Why do deep graph networks go blind?"
-summary: "Average your neighbours thirty times and everybody becomes the same person."
-date: 2026-12-23
+summary: "Choose how messages are weighted and combined, how many layers to use, and how to keep the nodes different from each other."
+notes: true
+date: 2026-12-24
 remember:
-  - "A layer is a message plus an aggregation."
-  - "GAT learns how much each neighbour counts."
-  - "Depth sets the distance. Too much depth makes all nodes the same."
-example: "Only the two leaders start with an opinion. After 3 layers, 33 of 34 people lean the right way. After 30, all are nearly identical."
-source: "GraphSAGE (Hamilton and others, 2017) and GAT (Veličković and others, 2018). Section follows Stanford CS224W, lecture 4."
+  - "A layer consists of a message, an aggregation and an update. GCN, GraphSAGE and GAT differ only in these parts."
+  - "GAT learns the weight $\\alpha_{vu}$ of each neighbour. The weights of all neighbours add up to 1."
+  - "Too many layers make all node vectors alike. This is called over-smoothing."
+  - "Choose the number of layers from the distance that information must travel, and add skip connections if you need many."
+example: "Repeated averaging in the karate club gives 33 of 34 people the correct sign after 3 layers. After 30 layers all values lie within 0.021."
 questions:
   - q: "What is over-smoothing?"
-    a: "With many layers the receptive fields of all nodes overlap almost completely, so their embeddings become nearly equal and no longer separate the classes."
+    a: "With many layers, the vectors of all nodes become nearly equal, because repeated averaging removes the differences. A classifier can then no longer separate the classes."
   - q: "How does GAT differ from GCN?"
-    a: "GCN weighs neighbours by a fixed number that depends on degree. GAT learns the weight from the features of both nodes with attention."
+    a: "GCN weights a neighbour by a fixed number that depends only on the degrees. GAT calculates the weight from the features of both nodes with a learned attention function."
+  - q: "What is over-squashing?"
+    a: "The number of nodes within K steps can grow exponentially with K, but all their information must fit into one vector of fixed size. Signals from distant nodes are then lost."
+  - q: "How do skip connections help?"
+    a: "They pass the earlier vector of a node past the layer. The node keeps its own information even after many layers, so the vectors stay different."
+  - q: "How do you make a GNN more expressive without increasing its reach?"
+    a: "Use a larger network inside each layer, or add ordinary fully connected layers before and after the graph layers."
 tough:
   - kind: Maths
-    q: "A GNN layer replaces each node by the **average of its neighbours and itself**. The graph is connected.\n\nWhat do all values become after infinitely many layers? Does the start of a node with 17 friends count more than one with 1 friend?"
+    q: "Each layer of a GNN without weights replaces the value of a node by the **average of itself and its neighbours**. The graph is connected.\n\nWhich value do all nodes approach after infinitely many layers? Does the starting value of a node with 17 friends count more than that of a node with 1 friend?"
     hints:
-      - "The averaging matrix has rows that add up to 1. What is that in probability?"
-      - "It is the transition matrix of a random walk. Repeating it leads to its stationary distribution."
-      - "For a walk with self-loops the stationary chance of node $i$ is proportional to $d_i + 1$."
-    a: "The averaging matrix is the transition matrix of a **random walk** with self-loops. Its powers converge to the same row everywhere, so every node ends at the same value:\n\n$$x_\\infty = \\sum_i \\pi_i\\,x_i(0), \\qquad \\pi_i = \\frac{d_i + 1}{\\sum_j (d_j + 1)}$$\n\nSo yes: 18 against 2, the popular node counts **9 times** more. In the karate club the sum is $2 \\times 78 + 34 = 190$, so the final value is $\\frac{17 - 18}{190} = -0.005$ for everybody.\n\n**What a strong candidate adds:** the speed is set by the second-largest eigenvalue. Tight communities mix slowly inside one another, so over-smoothing first merges people **within** a group, which is exactly the useful part. Stop there."
+      - "The rows of the averaging matrix add up to 1. What does such a matrix describe in probability?"
+      - "It is the transition matrix of a random walk. Its powers lead to the stationary distribution."
+      - "For a walk with self-loops, the stationary probability of node $i$ is proportional to $d_i + 1$."
+    a: "The averaging matrix is the transition matrix of a **random walk** with self-loops. All rows of its powers converge to the same row, so every node approaches the same value:\n\n$$x_\\infty = \\sum_i \\pi_i\\,x_i(0), \\qquad \\pi_i = \\frac{d_i + 1}{\\sum_j (d_j + 1)}$$\n\nSo the starting values do not count equally. The weights are in the ratio 18 to 2, so the node with 17 friends counts **9 times** as much. In the karate club, the sum in the denominator is $2 \\times 78 + 34 = 190$. If person 1 starts at +1, person 34 at −1 and all others at 0, the final value is $\\frac{17 - 18}{190} = -0.005$ for everybody.\n\n**A further point:** the speed depends on the second-largest absolute eigenvalue of the matrix. Values usually become equal inside a dense community long before they become equal between communities. The first effect is useful for classification, the second is not. So stop between the two."
 ---
 
-<Story fig="graphs/smooth">
+## Definition
 
-<Step do={{"k": 0, "skip": 0}}>
+<Definition>
 
-### Two people have an opinion
+**GNN design** is the choice of the parts of a graph neural network: the message each neighbour sends, the way messages are combined, the number of layers, and the connections between the layers.
 
-The teacher says +1, the president says −1. Everybody else has no idea.
+</Definition>
 
-</Step>
+The [previous lesson](/topics/graph-neural-networks/) used one kind of layer. This lesson compares the common ones and shows how the number of layers changes the result.
 
-<Step do={{"k": 3, "skip": 0}}>
+## The general layer
 
-### A few layers work wonders
+<Key>
 
-After three rounds of averaging, 33 of 34 people lean towards the group they really joined. **Nobody trained anything.**
+$$
+\mathbf{h}_v' = \text{UPDATE}\Big(\mathbf{h}_v,\; \underset{u \in N(v)}{\text{AGG}}\; \text{MSG}(\mathbf{h}_u, \mathbf{h}_v)\Big)
+$$
 
-</Step>
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{h}_v$, $\mathbf{h}_v'$ | Vector of node $v$ before and after the layer |
+| MSG | The **message**: what a neighbour $u$ sends to $v$ |
+| AGG | The **aggregation**: a sum, mean, maximum or weighted sum. It must not depend on the order |
+| UPDATE | Combines the aggregated message with the node's own vector |
 
-<Step do={{"k": 30, "skip": 0, "ms": 3000}}>
+</Key>
 
-### Too many
-
-After 30 rounds everybody has almost the same number. This is **over-smoothing**.
-
-</Step>
-
-<Step do={{"k": 30, "skip": 0.2}}>
-
-### Remember where you came from
-
-Let every layer keep part of the **starting** value. Now even 30 layers stay sharp.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Look for the layer count where the groups are clearest without a skip.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-In images, deep is good because each layer builds new features. In a graph, each layer mainly looks **further away**. So first ask how far the answer lies. If two steps are enough, use two layers, and make each layer stronger inside instead of adding more.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Every GNN layer = message + aggregation.** The famous ones differ only here:
-
-| Layer | Message | Aggregation |
+| Layer | Weight of neighbour $u$ | Own vector |
 |---|---|---|
-| GCN | $W h_u$ divided by degree | Sum |
-| GraphSAGE | $h_u$ | Mean, max or LSTM, then **concatenate** with $h_v$ |
-| GAT | $\alpha_{vu} W h_u$ | Sum with learned weights |
+| **GCN** | $\frac{1}{\sqrt{\tilde{d}_v\tilde{d}_u}}$, from the degrees | Treated like a neighbour |
+| **GraphSAGE** | $\frac{1}{\lvert N(v)\rvert}$ for the mean. Maximum and other functions are possible | **Concatenated** with the result |
+| **GAT** | $\alpha_{vu}$, learned from the features | Treated like a neighbour |
 
-Attention in GAT: $\;e_{vu} = a(Wh_v, Wh_u)$, and $\alpha_{vu} = \mathrm{softmax}_u(e_{vu})$
+Here $\tilde{d}_v = d_v + 1$ is the degree with a self-loop. All three also multiply the vectors by a learned matrix $W$.
 
-**Making it work:** batch norm, dropout, PReLU, skip connections, and small networks (MLPs) before and after the graph layers.
+## Attention: learned weights
 
-</Tools>
+In a **graph attention network (GAT)**, node $v$ gives each neighbour a score. A softmax turns the scores into weights.
 
-<Terms>
+<Key>
 
-<Note term="Receptive field">All nodes that can influence one prediction.</Note>
-<Note term="Over-smoothing">Too many layers make all nodes look alike.</Note>
-<Note term="Over-squashing">Too much distant information forced through one small vector.</Note>
+$$
+e_{vu} = \text{LeakyReLU}\left(\mathbf{a}^T\left[W\mathbf{h}_v \,\|\, W\mathbf{h}_u\right]\right)
+$$
 
-</Terms>
+$$
+\alpha_{vu} = \frac{\exp(e_{vu})}{\sum_{k}\exp(e_{vk})}, \qquad \mathbf{h}_v' = g\Big(\sum_{u}\alpha_{vu}W\mathbf{h}_u\Big)
+$$
 
-</Below>
+| Symbol | Meaning |
+|---|---|
+| $e_{vu}$ | Score: how important $u$ is for $v$ |
+| $\mathbf{a}$ | Learned vector of the attention function |
+| $\|$ | Concatenation: the two vectors are written one after the other |
+| $\alpha_{vu}$ | Attention weight, between 0 and 1. The sums run over the neighbours of $v$ and $v$ itself |
+| LeakyReLU | Equal to $z$ for $z > 0$ and to $0.2z$ otherwise |
 
-<Recipe steps={["Measure how far apart related nodes are", "Set the number of layers to a little more than that distance", "Choose a layer: GCN to start, GAT if neighbours differ in importance", "?Is the score too low? | Yes: add MLPs before and after, not more layers", "?Do you need many layers? | Yes: add skip connections"]}>
+</Key>
+
+This is the same idea as [attention](/topics/attention/) in language models, but only along the edges. In practice several attention functions work in parallel, called heads. Compare the three layers in the figure. The features are single numbers, $W = 1$, and $\mathbf{a} = (1, a_2)$. The value of node 3 is 0, so only $a_2$ matters.
+
+<LayerWeights />
+
+## How many layers?
+
+Each layer averages over the neighbours. After many layers, each node has averaged over the whole graph, and all nodes have nearly the same vector. This is **over-smoothing**.
+
+The figure uses the karate club without any learned weights. Person 1 starts with +1, person 34 with −1 and everybody else with 0. Increase the number of layers. Then keep a part of the start in every layer.
+
+<SmoothOut />
+
+A few layers are useful, because the two values spread inside the two groups. Too many layers remove the difference between the groups.
+
+### Why does this happen?
+
+Averaging is multiplication by the matrix $P = \tilde{D}^{-1}\tilde{A}$, whose rows add up to 1. This is the transition matrix of a [Markov chain](/topics/markov-chains/). For a connected graph, its powers converge to a matrix with equal rows, so all nodes approach the same weighted average:
+
+<Key>
+
+$$
+\lim_{K \to \infty} P^K x = \Big(\sum_i \pi_i x_i\Big)\mathbf{1}, \qquad \pi_i = \frac{\tilde{d}_i}{\sum_j \tilde{d}_j}
+$$
+
+$x$ holds the starting values, and $\mathbf{1}$ is a vector of ones. Only the degrees matter in the limit, not the position of a node.
+
+</Key>
+
+The result holds exactly for averaging without weights. Real GNNs with weights and activations often show the same behaviour, but not always.
+
+### Skip connections
+
+If a problem needs many layers, let each node keep a part of an earlier vector:
+
+$$
+H^{(l+1)} = (1 - s)\,P H^{(l)} + s\,H^{(0)}
+$$
+
+With $s > 0$, a node remembers where it started. Other forms add the previous vector $H^{(l)}$, as in a [residual network](/topics/residual-networks/), or give the vectors of all layers to the classifier.
+
+### Over-squashing
+
+There is a second problem with distant information. If each node has about $d$ neighbours, up to about $d^K$ nodes lie within $K$ steps. All of their information must pass through vectors of fixed size, and often through a few edges between two parts of the graph. This is **over-squashing**. More layers do not solve it. Additional edges, a **virtual node** joined to all others, or a [graph transformer](/topics/graph-transformers/) can help.
+
+## Practical recommendations
+
+| Decision | Good first choice |
+|---|---|
+| Number of graph layers | 2 or 3, or a little more than the distance that matters |
+| Layer type | GCN or GraphSAGE. Use GAT if neighbours differ in importance |
+| More capacity | Fully connected layers before and after the graph layers |
+| Stable training | [Batch or layer normalisation](/topics/normalisation/), [dropout](/topics/dropout/), skip connections |
+
+## Assumptions
+
+- **GCN:** the importance of a neighbour depends only on its degree, and linked nodes are usually alike.
+- **GAT:** the features contain enough information to decide which neighbours matter. With few labels, the additional parameters can overfit.
+- **The over-smoothing limit:** the graph is connected and has self-loops. If it has several components, each component approaches its own value.
+
+## Solved example
+
+**Problem.** Node 3 has the value 0. Its neighbours 1, 2 and 4 have the values 1, 2 and −1, and each of them has degree 2. Calculate the new value of node 3 with GCN, GraphSAGE and GAT. Use $W = 1$, $\mathbf{a} = (1, 1)$ and no activation $g$.
+
+<Solve>
+
+<Do title="GCN">
+
+With self-loops, node 3 has degree 4 and the neighbours have degree 3. Each neighbour gets the weight $1/\sqrt{4 \times 3} = 0.289$, and node 3 gets $1/4$:
+
+$$
+h_3' = 0.289 \times (1 + 2 - 1) + 0.25 \times 0 = 0.577
+$$
+
+</Do>
+
+<Do title="GraphSAGE with the mean">
+
+The mean of the neighbours is $(1 + 2 - 1)/3 = 0.667$. It is placed next to the own value, so the result is the vector $(0, 0.667)$. A weight matrix would follow.
+
+</Do>
+
+<Do title="GAT: the scores">
+
+Add the two values and apply LeakyReLU:
+
+$$
+\begin{aligned}
+e_{31} &= 0 + 1 = 1 \\
+e_{32} &= 0 + 2 = 2 \\
+e_{33} &= 0 + 0 = 0 \\
+e_{34} &= 0.2 \times (0 - 1) = -0.2
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="GAT: the weights">
+
+The exponentials are 2.718, 7.389, 1 and 0.819, with the sum 11.926. The weights are 0.228, 0.620, 0.084 and 0.069.
+
+</Do>
+
+<Do title="GAT: the new value">
+
+$$
+\begin{aligned}
+h_3' &= 0.228 \times 1 + 0.620 \times 2 \\
+&\quad + 0.084 \times 0 + 0.069 \times (-1) \\
+&= 1.398
+\end{aligned}
+$$
+
+GAT gives a larger value than the other two, because it pays most attention to node 2. The last digit comes from weights that were not rounded.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="GCN weights from the degrees">
+
+$$
+\frac{1}{\sqrt{\tilde{d}_v\tilde{d}_u}}
+$$
 
 ```python
-import numpy as np, networkx as nx
+gcn_weight = {u: 1 / np.sqrt((degree[u] + 1) * (degree[3] + 1)) for u in group}
+```
 
+</Line>
+
+<Line title="GAT weights from the features">
+
+$$
+\alpha_{vu} = \text{softmax}_u(e_{vu})
+$$
+
+```python
+e = np.array([leaky(a_self * h[3] + a_other * h[u]) for u in group])
+alpha = np.exp(e) / np.exp(e).sum()
+```
+
+</Line>
+
+<Line title="Averaging matrix with self-loops">
+
+$$
+P = \tilde{D}^{-1}\tilde{A}
+$$
+
+```python
+A = nx.to_numpy_array(G, weight=None) + np.eye(34)
+P = A / A.sum(axis=1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Many layers with a skip connection">
+
+$$
+x \leftarrow (1 - s)Px + s\,x^{(0)}
+$$
+
+```python
+for _ in range(layers):
+    x = (1 - keep) * P @ x + keep * start
+```
+
+</Line>
+
+<Line title="The limit after many layers">
+
+$$
+\sum_i \frac{\tilde{d}_i}{\sum_j\tilde{d}_j}\,x_i
+$$
+
+```python
+limit = A.sum(axis=1) @ start / A.sum()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import networkx as nx
+import numpy as np
+
+# Solved example: node 3 with the neighbours 1, 2 and 4
+h = {1: 1.0, 2: 2.0, 3: 0.0, 4: -1.0}
+degree = {1: 2, 2: 2, 3: 3, 4: 2}
+group = [1, 2, 3, 4]                                # the neighbours and node 3 itself
+
+gcn_weight = {u: 1 / np.sqrt((degree[u] + 1) * (degree[3] + 1)) for u in group}
+gcn = sum(gcn_weight[u] * h[u] for u in group)
+
+sage = (h[3], np.mean([h[u] for u in (1, 2, 4)]))
+
+def leaky(z):
+    return z if z > 0 else 0.2 * z
+
+a_self, a_other = 1.0, 1.0
+e = np.array([leaky(a_self * h[3] + a_other * h[u]) for u in group])
+alpha = np.exp(e) / np.exp(e).sum()
+gat = sum(w * h[u] for w, u in zip(alpha, group))
+print("GCN:", round(gcn, 3))
+print("GraphSAGE:", tuple(float(np.round(z, 3)) for z in sage))
+print("GAT weights:", alpha.round(3), "-> output", round(gat, 3))
+
+# Over-smoothing on the karate club: average again and again
 G = nx.karate_club_graph()
 A = nx.to_numpy_array(G, weight=None) + np.eye(34)
-A /= A.sum(1, keepdims=True)                     # average of me and my friends
-start = np.zeros(34); start[0], start[33] = 1, -1
-truth = np.array([1 if G.nodes[i]["club"] == "Mr. Hi" else -1 for i in range(34)])
+P = A / A.sum(axis=1, keepdims=True)
+start = np.zeros(34)
+start[0], start[33] = 1, -1
+truth = np.array([1 if G.nodes[i]["club"] == "Mr. Hi" else -1 for i in G])
 
-def spread(layers, keep):
+def smooth(layers, keep):
     x = start
     for _ in range(layers):
-        x = (1 - keep) * A @ x + keep * start
+        x = (1 - keep) * P @ x + keep * start
     return x
 
-for layers, keep in [(3, 0), (30, 0), (30, 0.2)]:
-    x = spread(layers, keep)
-    print(layers, "layers, keep", keep, "| gap", (x.max() - x.min()).round(3),
-          "| correct", (np.sign(x) == truth).sum())
+for layers, keep in [(1, 0), (3, 0), (10, 0), (30, 0), (30, 0.2)]:
+    x = smooth(layers, keep)
+    correct = (np.sign(x) == truth).sum()
+    print(f"{layers:2d} layers, keep {keep}: range {x.max() - x.min():.3f}, correct sign {correct} of 34")
+
+limit = A.sum(axis=1) @ start / A.sum()
+print("limit from the degrees:", round(limit, 4), "| after 300 layers:", smooth(300, 0)[:2].round(4))
 ```
 
 ```text
-3 layers, keep 0 | gap 0.413 | correct 33
-30 layers, keep 0 | gap 0.021 | correct 23
-30 layers, keep 0.2 | gap 0.544 | correct 33
+GCN: 0.577
+GraphSAGE: (0.0, 0.667)
+GAT weights: [0.228 0.62  0.084 0.069] -> output 1.398
+ 1 layers, keep 0: range 0.833, correct sign 27 of 34
+ 3 layers, keep 0: range 0.413, correct sign 33 of 34
+10 layers, keep 0: range 0.177, correct sign 32 of 34
+30 layers, keep 0: range 0.021, correct sign 23 of 34
+30 layers, keep 0.2: range 0.544, correct sign 33 of 34
+limit from the degrees: -0.0053 | after 300 layers: [-0.0053 -0.0053]
 ```
 
-</Recipe>
+After one layer, some people still have the value 0, because no message has reached them. Three layers give 33 correct signs. After 30 layers the values are almost equal, and their signs follow the limit −0.005 instead of the groups. With a skip connection, 30 layers are as good as 3.
+
+## Common mistakes
+
+- **Adding layers because deep networks work for images.** In a GNN, each layer also averages over a larger part of the graph.
+- **Reading attention weights as an explanation.** They show how much a message counted in one layer. They do not prove that the neighbour caused the prediction.
+- **Leaving out the self-loop or the own vector.** The node then loses its own features.
+- **Using a sum when the degrees vary greatly.** Nodes with thousands of neighbours get huge values. Normalise, or use a mean.
+- **Comparing layers without tuning them equally.** Differences between layer types are often smaller than differences between training settings.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Two neighbours have the GAT scores 1 and 1, and the node itself has the score 0. What are the weights?</summary>
+
+The exponentials are 2.718, 2.718 and 1, with the sum 6.437. The weights are 0.422, 0.422 and 0.155.
+
+</details>
+
+<details class="check">
+<summary>2. A graph is a path 1–2–3. The starting values are 3, 0 and 0. Average with self-loops once. Then find the limit.</summary>
+
+After one layer: node 1 has $(3 + 0)/2 = 1.5$, node 2 has $(3 + 0 + 0)/3 = 1$ and node 3 has 0. The degrees with self-loops are 2, 3 and 2, with the sum 7. The limit is $3 \times 2/7 = 0.857$ for all nodes.
+
+</details>
+
+<details class="check">
+<summary>3. In the solved example, node 4 has a million additional neighbours. How do the GCN weight and the GAT weight of node 4 change?</summary>
+
+The GCN weight becomes $1/\sqrt{4 \times 1{,}000{,}003} \approx 0.0005$, so the message almost disappears. The GAT weight does not change, because it depends on the features only.
+
+</details>
+
+<details class="check">
+<summary>4. The answer for a node depends on another node seven steps away. Name two designs that can work.</summary>
+
+One is a network with at least seven layers and skip connections. The other shortens the distance, for example with a virtual node joined to all nodes, which makes every distance at most two, or with a graph transformer.
+
+</details>
+
+## Further reading
+
+- **Hamilton, Ying and Leskovec**, "Inductive Representation Learning on Large Graphs", 2017. The GraphSAGE paper.
+- **Veličković and others**, "Graph Attention Networks", ICLR 2018. For a limit of its attention function and a simple correction, see **Brody, Alon and Yahav**, "How Attentive are Graph Attention Networks?", ICLR 2022.
+- **Li, Han and Wu**, "Deeper Insights into Graph Convolutional Networks for Semi-Supervised Learning", AAAI 2018. It explains over-smoothing.
+- **Alon and Yahav**, "On the Bottleneck of Graph Neural Networks and its Practical Implications", ICLR 2021. It introduces over-squashing.
+
+Next lesson: [Training a GNN](/topics/gnn-training/).

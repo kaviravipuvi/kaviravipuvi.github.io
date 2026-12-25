@@ -1,148 +1,352 @@
 ---
 title: "Designing a machine learning system"
-ask: "The model is 5% of the work. What is the rest?"
-summary: "Start from the decision and its price. Work backwards to the data, and forwards to the day it breaks."
-date: 2026-12-23
+summary: "Start from the decision and its cost, and work through data, model, test, operation and monitoring."
+notes: true
+date: 2026-12-24
 remember:
-  - "Start from the decision, not from the model."
-  - "Simple baseline first, then prove every addition."
-  - "Plan monitoring, fallback and retraining before launch."
-example: "One GPU handles 50 requests a second one by one, and about 225 when it works on eight at a time."
-source: "Sculley and others, Hidden Technical Debt in Machine Learning Systems (2015)."
+  - "Start with the decision that the prediction changes, and not with the model."
+  - "Measure what is done today, and build a simple baseline first."
+  - "Value of a list of $k$ actions: $k \\cdot p \\cdot b - k \\cdot c$, where $p$ is the precision. It pays if $p > c/b$."
+  - "The time for an answer rises sharply when the load comes close to 100%."
+example: "A clinic can make 50 reminder calls a day. Random calls lose \\$37 a day, a simple rule gains \\$11, and a model gains \\$36 (simulated data)."
 questions:
   - q: "How do you choose between batch and live prediction?"
-    a: "Batch if the answer can be computed beforehand and does not depend on what just happened. It is simpler and cheaper. Live if fresh information matters or the possible inputs are endless."
+    a: "Use batch if the answer can be calculated in advance and does not depend on what has just happened. It is simpler and cheaper. Use live prediction if fresh information matters or if the possible inputs cannot be listed in advance."
   - q: "What is training-serving skew?"
-    a: "Features are computed differently in training and in production, so the model sees other inputs than it learned from. Share the code, and log what was served."
+    a: "The features are calculated differently in training and in use, so the model sees other inputs than those it learned from. Use the same code for both, and store the inputs that were really used."
+  - q: "Why should you build a simple baseline first?"
+    a: "It shows how much a complex model really adds. Often a simple rule already gives most of the value, and it produces data and experience quickly."
+  - q: "What does Little's law say?"
+    a: "The average number of requests in a system equals the arrival rate times the average time that a request spends there. It holds for any stable system."
+  - q: "Why is accuracy often the wrong measure for a business problem?"
+    a: "It treats all errors alike and ignores how many cases can be acted on. If only 50 cases per day can be handled, the quality of the top 50 matters."
 tough:
   - kind: Case
-    q: "Design a system that predicts **which machines in 40 factories will fail within 7 days**. There are 12,000 machines, sensors every minute, and about 300 failures a year. Technicians can check **50 machines a week**.\n\nGo through it in ten minutes. Where are the traps?"
+    q: "Design a system that predicts **which machines in 40 factories will fail within 7 days**. There are 12,000 machines with sensor values every minute, and about 300 failures a year. Technicians can check **50 machines a week**.\n\nDescribe the design in ten minutes. Where are the traps?"
     hints:
-      - "How many positive examples are there? What are they worth?"
-      - "What does 50 checks a week tell you about the measure?"
-      - "What happens to the labels once you start repairing?"
-    a: "**Goal:** avoid downtime. A failure costs, say, ₹20 lakh, a needless check ₹5,000. So even a precision of 5% pays.\n\n**Measure:** of the 50 machines on the weekly list, how many would really have failed? (Precision and recall at 50.) Not AUC.\n\n**Baseline:** oldest first, or the technicians' own list.\n\n**Label:** \"fails within 7 days\", one row for each machine and week: 600,000 rows a year with 300 positives. Weeks just before a failure are alike, so there are only 300 *independent* events.\n\n**Model:** features per day (mean, trend, peaks, hours since repair), gradient boosting. Compare each machine with **its own** history and with its sisters. No deep network with 300 events.\n\n**Split:** by time, plus one test with whole factories left out.\n\n**Serving:** once a night is enough. A list with reasons: \"vibration up 40% in 9 days\".\n\n**Traps:**\n- *Repairs hide failures.* If you act on the list, those machines do not fail, and the next model learns that high vibration is harmless. Log every action, and leave a small random part unchecked where that is safe.\n- Sensors that stop sending may be the best signal.\n- A new machine type has no history.\n\n**What a strong candidate adds:** the launch depends on the technicians. If the first ten calls are wrong, nobody will look at the list again. So start with a precise short list, ask for their feedback on every visit, and use it as labels."
+      - "How many positive examples are there, and what is a prevented failure worth?"
+      - "What do 50 checks a week tell you about the right measure?"
+      - "What happens to the labels when you start to repair machines early?"
+    a: "**Aim:** avoid downtime. Assume that a failure costs ₹20 lakh and an unnecessary check ₹5,000. Then even a precision of 5% is worthwhile.\n\n**Measure:** how many of the 50 machines on the weekly list would really have failed? This is precision at 50, together with the share of all failures that were found. The AUC does not answer this question.\n\n**Baseline:** the oldest machines first, or the list that the technicians make today.\n\n**Label:** \"fails within 7 days\", with one row for each machine and week. This gives about 600,000 rows a year with only 300 failures. Rows from the weeks shortly before the same failure are related, so there are only 300 *independent* events.\n\n**Model:** daily features (mean, trend, peaks, hours since the last repair) and gradient boosting. Compare each machine with **its own** past and with machines of the same type. A large neural network is not suitable for 300 events.\n\n**Split:** by time, plus a second test in which whole factories are left out.\n\n**Operation:** once a night is enough. The result is a list with reasons, such as \"vibration up by 40% in 9 days\".\n\n**Traps:**\n\n- *Repairs hide failures.* Machines that are repaired because of the list do not fail. The next model then learns that high vibration is harmless. Record every action, and leave a small random part unchecked where this is safe.\n- A sensor that stops sending may be the best warning sign.\n- A new type of machine has no history.\n\n**A further point:** the success depends on the technicians. If the first ten warnings are wrong, nobody will use the list again. Start with a short and precise list, ask for feedback after every visit, and use this feedback as labels."
 ---
 
-<Story fig="llm/batch">
+## Definition
 
-<Step do={{"r": 20, "b": 1}}>
+<Definition>
 
-### Begin with the user
+A **machine learning system** consists of a model and everything around it that turns predictions into decisions: the data, the calculation of features, the service that delivers predictions, the monitoring and the people who act on the results.
 
-How fast must the answer come? 100 milliseconds or tomorrow morning? This question decides the design more than the choice of model.
+</Definition>
 
-</Step>
+The model is often a small part of the whole code. Sculley and others (2015) describe how the parts around it can cause high maintenance costs for years, for example through dependencies between data sources and hidden feedback loops. This lesson gives a process for planning such a system. It works through one invented case: a clinic that wants to reduce missed appointments.
 
-<Step do={{"r": 45, "b": 1}}>
+## The process
 
-### The rush hour
+<Key>
 
-The closer to the limit, the longer the queue. At 90% load people wait many times longer than at 50%.
+$$
+\text{value} = k \cdot p \cdot b - k \cdot c
+$$
 
-</Step>
+$$
+p > \frac{c}{b} \quad \Longrightarrow \quad \text{acting is worthwhile}
+$$
 
-<Step do={{"r": 45, "b": 8}}>
-
-### Work in batches
-
-Eight together: each waits a bit for the others, but the machine gets far more done.
-
-</Step>
-
-<Step do={{"r": 20, "b": 32}}>
-
-### Too patient
-
-Now everyone waits for a full batch.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find the best batch size for 90 requests a second.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-In an interview, and in life, the weakest answer starts with "I would use XGBoost". The strongest starts with "**What happens with the prediction? What does a mistake cost? What do they do today?**" Often the best first version is a simple rule plus logging, because it creates the data you need.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Eight questions, in this order:**
-
-1. **Goal:** which decision changes, and how is success measured in money?
-2. **Baseline:** what is done today? How good is it?
-3. **Framing:** input, output, label. When is the prediction made? When is the truth known?
-4. **Data:** where from, how much, how biased, may we use it?
-5. **Features and model:** simple first.
-6. **Offline test:** a split like reality. Then an online test with guardrails.
-7. **Serving:** batch or live, latency, cost, a fallback if it fails.
-8. **After launch:** monitoring, retraining, who gets the call at night?
-
-| Pattern | When |
+| Symbol | Meaning |
 |---|---|
-| Batch, once a night | Offers, churn, reports |
-| Live, on request | Fraud, search, prices |
-| Streaming | Sensors, feeds |
-| On the device | Privacy, no network |
+| $k$ | Number of cases on which we act, for example calls per day |
+| $p$ | [Precision](/topics/precision-recall/): share of these cases that are real problems |
+| $b$ | Average benefit of acting on a real problem |
+| $c$ | Cost of one action |
 
-- **Two stages** for recommendations: fetch 500 out of millions cheaply, then rank these carefully.
-- **Little's law:** requests in the system = arrival rate × time each spends there.
+</Key>
 
-</Tools>
+1. **Decision.** Which decision changes because of the prediction? Who makes it? What do mistakes cost?
+2. **Baseline.** What is done today, and how good is it?
+3. **Task.** Define the input, the output and the label. When is the prediction made, and when is the truth known?
+4. **Data.** Where do they come from, how many are there, who is missing, and may we use them?
+5. **Model.** Start with a rule or a simple model. Add complexity only if it helps.
+6. **Test.** Split the data as in real use, usually by time. Then compare with today's process in an [experiment](/topics/ab-testing/).
+7. **Operation.** Choose batch or live prediction, a time limit, and a fallback for the case that the model is not available.
+8. **After the launch.** Plan [monitoring](/topics/drift-and-monitoring/), retraining and responsibilities.
 
-<Terms>
+## The worked case: missed appointments
 
-<Note term="Latency">Time for one answer. Look at the slowest 1%, not the average.</Note>
-<Note term="Throughput">Answers per second.</Note>
-<Note term="Fallback">What happens when the model is not available.</Note>
+All numbers in this case are invented. A clinic has 200 appointments a day, and 12% are missed. A missed appointment costs \$40. The staff can make 50 reminder calls a day, a call costs \$2, and a call prevents 30% of the missed visits. The clinic asks for a model.
 
-</Terms>
+The model should not predict missed visits as such. It should choose the **50 people to call**. Change the numbers in the figure.
 
-</Below>
+<CallValue />
 
-<Recipe steps={["Write down the decision, who makes it, and what a mistake costs", "Measure how good today's way is", "?Would a perfect model be worth the effort? | No: stop here", "Define label, moment of prediction and a split like reality", "Ship the simplest thing that logs everything", "Improve the model offline, then test it online", "?Better, with no guardrail broken? | No: go back to step 6", "Monitor, retrain, and keep a way back"]}>
+The value depends only on the **precision among the 50 calls**. So this is the right measure for the model, and not the accuracy. A model that always answers "will come" has an accuracy of 88% and no value.
+
+## Solved example
+
+**Problem.** Is it worthwhile to call 50 random people? Which precision must a list have so that the calls pay for themselves? What is a list with a precision of 30% worth?
+
+<Solve>
+
+<Do title="Benefit of a call to someone who would not come">
+
+$$
+b = 0.3 \times 40 = 12 \text{ dollars}
+$$
+
+</Do>
+
+<Do title="Break-even precision">
+
+$$
+p > \frac{c}{b} = \frac{2}{12} = 16.7\%
+$$
+
+</Do>
+
+<Do title="Random calls">
+
+A random list has the precision 12%.
+
+$$
+50 \times 0.12 \times 12 - 50 \times 2 = 72 - 100 = -28
+$$
+
+Random calls lose \$28 a day.
+
+</Do>
+
+<Do title="A list with a precision of 30%">
+
+$$
+50 \times 0.30 \times 12 - 100 = 180 - 100 = 80
+$$
+
+This is \$80 a day, or about \$20,000 in a year with 250 working days.
+
+</Do>
+
+<Do title="Decide">
+
+Only 24 of the 200 people miss their visit, so even a perfect list has a precision of $24/50 = 48\%$ and a value of \$188 a day. If building and running the system costs more than it can bring in, a simple rule is the better choice. Do this calculation before any modelling.
+
+</Do>
+
+</Solve>
+
+## Batch or live?
+
+| Kind | Suitable for | Example |
+|---|---|---|
+| Batch, for example every night | Answers that can wait | The call list of the clinic |
+| Live, on request | Answers that need fresh information | Card fraud, search |
+| Streaming | Continuous signals | Sensors of a machine |
+| On the device | No network, or private data | Keyboard suggestions |
+
+For the clinic, a nightly batch is enough. A live system would add cost without any benefit.
+
+### Live systems: waiting time
+
+A live system must answer within a time limit. Requests arrive at random moments, so sometimes several arrive together and must wait. For random arrivals and a fixed amount of work $s$ per request, the mean time for an answer is
+
+<Key>
+
+$$
+T = s + \frac{\rho\,s}{2(1 - \rho)}, \qquad \rho = \lambda s
+$$
+
+$$
+L = \lambda T
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $s$ | Work for one request, in seconds |
+| $\lambda$ | Requests per second |
+| $\rho$ | **Load**: the share of the time in which the server is busy |
+| $T$ | Mean time from the request to the answer |
+| $L$ | Average number of requests in the system (**Little's law**) |
+
+</Key>
+
+<WaitingTime />
+
+At a load of 50%, the waiting time is still small. Close to 100%, it grows without limit. So plan with a reserve, and measure the slowest 1% of the answers in addition to the mean. Processing several requests together in a small batch can raise the possible load, especially on a GPU, but the first request must then wait for the others.
+
+## Assumptions
+
+- **The labels are correct and known in time.** In many cases, the truth is known only after weeks.
+- **The past resembles the future.** If this changes, see [drift](/topics/drift-and-monitoring/).
+- **The prediction leads to an action.** A perfect prediction without any possible action has no value.
+- **The action does not destroy the labels.** If a call prevents a missed visit, the data show "came". Record which people were called.
+- **The waiting-time formula** assumes random, independent arrivals, one server and equal work for each request.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate the value of a list">
+
+$$
+k\,p\,b - k\,c
+$$
+
+```python
+return calls * precision * EFFECT * MISSED - calls * CALL
+```
+
+</Line>
+
+<Line title="Split by time">
+
+```python
+train, test = day < 90, day >= 90        # split by time: train on the past, test on the future
+```
+
+</Line>
+
+<Line title="Start with a simple model">
+
+```python
+model = LogisticRegression(max_iter=1000).fit(X[train], missed[train])
+```
+
+</Line>
+
+<Line title="Measure the precision of each daily list">
+
+```python
+today = np.flatnonzero(day == d)
+chosen = today[np.argsort(-score[today])[:50]]
+hits.append(missed[chosen].mean())
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The visits are simulated. The chance of missing a visit depends on the waiting time since the booking, on earlier missed visits and a little on the age.
 
 ```python
 import numpy as np
+from sklearn.linear_model import LogisticRegression
 
+# Part 1: value of the reminder calls (invented prices)
+MISSED, CALL, EFFECT = 40, 2, 0.3        # cost of a missed visit, cost of a call, share prevented
+def value(calls, precision):
+    return calls * precision * EFFECT * MISSED - calls * CALL
+print(f"break-even chance: {CALL / (EFFECT * MISSED):.3f}")
+print(f"50 calls per day: random {value(50, 0.12):.0f}, precision 30% {value(50, 0.30):.0f}")
+
+# Part 2: simulated visits, 200 per day for 120 days. The day of the week and the past matter.
 rng = np.random.default_rng(0)
-def simulate(rate, batch, n=40000, wait=0.03):
-    """Requests arrive at random. The GPU takes up to `batch` at a time: 18 ms + 2.2 ms each."""
-    t = rng.exponential(1 / rate, n).cumsum(); free = 0.0; i = 0; out = []
-    while i < n:
-        start = max(free, t[i])
-        if batch > 1: start = max(free, min(t[i] + wait, t[min(i + batch - 1, n - 1)]))
-        j = i
-        while j < n and j - i < batch and t[j] <= start: j += 1
-        free = start + 0.018 + 0.0022 * (j - i)
-        out += list(free - t[i:j]); i = j
-        if free - t[min(i, n - 1)] > 5: return None
-    return np.percentile(out, [50, 99]) * 1000
+n = 200 * 120
+day = np.repeat(np.arange(120), 200)
+wait = rng.exponential(14, n)            # days between booking and visit
+missed_before = rng.poisson(0.4, n)
+age = rng.uniform(18, 90, n)
+z = -3.3 + 0.04 * wait + 0.9 * missed_before - 0.01 * (age - 50)
+missed = rng.random(n) < 1 / (1 + np.exp(-z))
 
-for rate, batch in ((20, 1), (45, 1), (45, 8), (150, 1), (150, 8)):
-    r = simulate(rate, batch)
-    print(f"{rate:>3} per second, batch {batch}:", "queue explodes" if r is None else f"median {r[0]:.0f} ms, slowest 1% {r[1]:.0f} ms")
+X = np.column_stack([wait, missed_before, age])
+train, test = day < 90, day >= 90        # split by time: train on the past, test on the future
+model = LogisticRegression(max_iter=1000).fit(X[train], missed[train])
+print(f"share of missed visits: {missed[test].mean():.3f}")
+
+def precision_at_50(score):
+    hits = []
+    for d in range(90, 120):
+        today = np.flatnonzero(day == d)
+        chosen = today[np.argsort(-score[today])[:50]]
+        hits.append(missed[chosen].mean())
+    return np.mean(hits)
+
+chance = np.zeros(n)
+chance[test] = model.predict_proba(X[test])[:, 1]
+for name, score in (("random", rng.random(n)), ("rule: missed before", missed_before + 0.01 * rng.random(n)), ("model", chance)):
+    p = precision_at_50(score)
+    print(f"{name}: precision at 50 is {p:.3f}, value per day {value(50, p):.0f}")
+
+# Part 3: how long do live requests wait? Random arrivals, 20 ms of work for each
+def waiting(rate, work=0.020, n=100000):
+    arrive = np.cumsum(rng.exponential(1 / rate, n))
+    free, total = 0.0, np.zeros(n)
+    for i in range(n):
+        free = max(free, arrive[i]) + work
+        total[i] = free - arrive[i]
+    return total * 1000
+for rate in (10, 25, 40, 45):
+    t = waiting(rate)
+    print(f"{rate} per second, load {rate * 0.02:.0%}: mean {t.mean():.0f} ms, slowest 1% above {np.quantile(t, 0.99):.0f} ms")
 ```
 
 ```text
- 20 per second, batch 1: median 20 ms, slowest 1% 72 ms
- 45 per second, batch 1: median 93 ms, slowest 1% 533 ms
- 45 per second, batch 8: median 50 ms, slowest 1% 59 ms
-150 per second, batch 1: queue explodes
-150 per second, batch 8: median 50 ms, slowest 1% 75 ms
+break-even chance: 0.167
+50 calls per day: random -28, precision 30% 80
+share of missed visits: 0.108
+random: precision at 50 is 0.105, value per day -37
+rule: missed before: precision at 50 is 0.185, value per day 11
+model: precision at 50 is 0.226, value per day 36
+10 per second, load 20%: mean 22 ms, slowest 1% above 48 ms
+25 per second, load 50%: mean 30 ms, slowest 1% above 85 ms
+40 per second, load 80%: mean 60 ms, slowest 1% above 219 ms
+45 per second, load 90%: mean 112 ms, slowest 1% above 423 ms
 ```
 
-</Recipe>
+The simple rule "call people who missed a visit before" already gives a gain. The model is better, but the difference is only \$25 a day. The clinic can now decide with real numbers. A sensible plan is to start with the rule, record all calls and results, and then test the model against the rule.
+
+The last part confirms the formula for the waiting time: for a load of 90%, it gives $20 + \frac{0.9 \times 20}{0.2} = 110$ ms.
+
+## Before the launch: a checklist
+
+- The features in use are calculated by the **same code** as in training.
+- The model was compared with the baseline on later data.
+- Every prediction is stored with its inputs and the version of the model.
+- There is a fallback, for example the simple rule.
+- The old version can be restored within minutes.
+- A named person is responsible for alarms.
+
+## Common mistakes
+
+- **Starting with the model.** First clarify the decision, the costs and the baseline.
+- **Using information from the future.** A feature must be known at the moment of the prediction. This error is called [leakage](/topics/leakage/).
+- **Splitting related rows at random.** Several rows of the same person or week must not be in both training and test.
+- **Reporting only a statistical measure.** Translate it into money, time or another quantity that matters to the users.
+- **Not planning for failures.** Every service is unavailable at some time.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A check costs $30, and a detected problem saves $400. Which precision is needed?</summary>
+
+$p > \frac{30}{400} = 7.5\%$.
+
+</details>
+
+<details class="check">
+<summary>2. A service gets 30 requests per second, and each needs 25 ms of work. What are the load and the mean time for an answer?</summary>
+
+$\rho = 30 \times 0.025 = 75\%$. The mean time is $25 + \frac{0.75 \times 25}{2 \times 0.25} = 62.5$ ms.
+
+</details>
+
+<details class="check">
+<summary>3. A system gets 150 requests per second, and each spends 50 ms in it. How many requests are in the system on average?</summary>
+
+By Little's law, $150 \times 0.05 = 7.5$.
+
+</details>
+
+<details class="check">
+<summary>4. After the launch of the call list, the number of missed visits among the called people falls. Next year, a new model is trained on the new data. What can go wrong?</summary>
+
+The people with the highest risk were called, so many of them came. The new model may learn that their features mean a low risk. Use the information about the calls as a feature, or keep a small random group without calls.
+
+</details>
+
+## Further reading
+
+- **Sculley and others**, "Hidden Technical Debt in Machine Learning Systems", 2015.
+- **Breck and others**, "The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction", 2017. 28 concrete tests.
+
+Next lesson: [Drift and monitoring](/topics/drift-and-monitoring/).

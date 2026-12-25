@@ -1,0 +1,26 @@
+---
+// Simulated values of a swap, the expected exposure and the effect of a collateral threshold.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="exposureprofile" title="The possible future value of a swap" alt="Simulated values of a five-year swap with the expected exposure over time">
+  <Fragment slot="controls">
+    <Slide k="s" label="Volatility of the value" min={1} max={5} step={0.5} value={3} dp={1} />
+    <Slide k="l" label="Collateral above" min={0} max={6} step={0.5} value={6} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, seg, span, path, C } from '../../lib/fig.js';
+  import { normPdf, normCdf } from '../../lib/dist.js';
+  figure('exposureprofile', (el, $) => {
+    const m = (q) => String(q).replace('-', '−'), c = chart({ x: [0, 5], y: [-6, 6], xl: 'Time (years)', yl: 'Value for you (million dollars)', xt: [0, 1, 2, 3, 4, 5], yt: [-6, -3, 0, 3, 6], fy: m }), N = 100; let a = 21; const u = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const W = Array.from({ length: 25 }, () => { let w = 0; return [0, ...Array.from({ length: N }, () => (w += Math.sqrt(5 / N) * Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u())))]; }), [v] = controls(el, () => draw());
+    legend(el, [['Simulated values', C.main, 'line'], ['Expected exposure EE(t)', C.red, 'line'], ['Collateral threshold', C.gold, 'dash']]);
+    function draw() {
+      const L = v.l >= 6 ? Infinity : v.l, sd = (t) => v.s * Math.sqrt(t) * (1 - t / 5), ee = (t) => { const s = sd(t); if (s < 1e-9 || L === 0) return 0; const d = L / s; return L === Infinity ? s * 0.39894 : s * (0.39894 - normPdf(d)) + L * (1 - normCdf(d)); }, T = span(0, 5, 100), E = T.map(ee), pk = Math.max(...E), cl = (y) => Math.max(-6, Math.min(6, y));
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(0), c.X(5), c.Y(0), C.ink, 1.3) + W.map((w) => trace(w.map((q, i) => [c.X((i * 5) / N), c.Y(cl(v.s * q * (1 - i / N)))]), C.main, 1, 'opacity=".5"')).join('') + `<path d="${path([[c.X(0), c.Y(0)], ...T.map((t, i) => [c.X(t), c.Y(E[i])]), [c.X(5), c.Y(0)]])}Z" fill="${C.red}" fill-opacity=".2"/>` + trace(T.map((t, i) => [c.X(t), c.Y(E[i])]), C.red, 4) + (L < 6 ? seg(c.X(0), c.Y(L), c.X(5), c.Y(L), C.gold, 2.5, 'stroke-dasharray="7 5"') : '');
+      $('[data-says]').textContent = `The expected exposure is highest after about ${T[E.indexOf(pk)].toFixed(1)} years, at ${pk.toFixed(2)} million. ${L === Infinity ? 'There is no collateral. Move the second slider to the left to require it.' : L === 0 ? 'Every positive value is covered by collateral at once, so no exposure is left in this model.' : `The other side provides collateral for every amount above ${L.toFixed(1)} million, so the exposure is cut off there.`}`;
+    }
+    draw();
+  });
+</script>

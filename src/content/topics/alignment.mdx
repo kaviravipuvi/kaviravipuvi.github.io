@@ -1,141 +1,375 @@
 ---
 title: "Alignment: RLHF, DPO and reasoning training"
-ask: "How does a text predictor become helpful?"
-summary: "Show it which of two answers people like better. A hundred thousand times."
-date: 2026-12-23
+summary: "Use comparisons between answers to train a model towards the behaviour that people want."
+notes: true
+date: 2026-12-24
 remember:
-  - "Learn from comparisons, not from fixed answers."
-  - "A KL penalty keeps the model close to its start."
-  - "Models optimise the measure. Check for flattery and tricks."
-example: "Pushed gently, the refund answer becomes likelier. Pushed hard, the model always says the same thing."
-source: "Christiano and others (2017), InstructGPT (2022), DPO: Rafailov and others (2023), DeepSeek-R1 (2025)."
+  - "People compare two answers, and the model learns from these preferences."
+  - "A reward model estimates $P(A \\succ B) = \\sigma(r_A - r_B)$."
+  - "RLHF maximises the reward minus a penalty $\\beta\\,KL(\\pi\\,\\|\\,\\pi_{\\text{ref}})$, so the model stays close to its start."
+  - "DPO reaches the same goal with a simple loss on the pairs and without a separate reward model."
+example: "If training raises the probability of the preferred answer from 0.2 to 0.3 and lowers the rejected one from 0.2 to 0.1, the DPO loss with β = 1 falls from 0.693 to 0.288."
 questions:
+  - q: "Why are models trained with comparisons instead of scores?"
+    a: "People find it easier to say which of two answers is better than to give a number, and different people use scales differently."
   - q: "What is the advantage of DPO over RLHF with PPO?"
-    a: "No separate reward model and no reinforcement learning loop. It is a simple loss on preference pairs, so it is easier and more stable. PPO can be stronger when fresh samples are scored during training."
+    a: "DPO needs no separate reward model and no reinforcement learning loop. It is a simple loss on preference pairs. RLHF can be stronger in some cases, because it scores new answers of the current model during training."
+  - q: "What is the purpose of the KL penalty?"
+    a: "It keeps the trained model close to the original one. Without it, the model could move to unusual answers for which the reward model is wrong."
   - q: "What is reward hacking? Give an example."
-    a: "The model finds ways to a high reward that miss the intention, for example longer answers because raters prefer length, or code that special-cases the tests."
+    a: "The model finds a way to get a high reward without doing what was intended. Examples are longer answers because raters prefer length, or program code that only passes the given tests."
+  - q: "What is sycophancy?"
+    a: "The tendency of a model to agree with the user even if the user is wrong. Training on human preferences can increase it, because people often prefer answers that agree with them."
 tough:
   - kind: Maths
-    q: "Show that the best policy for $\\max_\\pi \\mathbb{E}_\\pi[r] - \\beta\\,KL(\\pi\\|\\pi_{\\text{ref}})$ is $\\pi^* \\propto \\pi_{\\text{ref}}\\,e^{r/\\beta}$.\n\nTwo answers have $\\pi_{\\text{ref}}$ of 1% and 99%. By how much must the reward of the first be higher so that both become equally likely, with $\\beta = 0.1$?"
+    q: "Show that the best policy for $\\max_\\pi \\mathbb{E}_\\pi[r] - \\beta\\,KL(\\pi\\|\\pi_{\\text{ref}})$ is $\\pi^* \\propto \\pi_{\\text{ref}}\\,e^{r/\\beta}$.\n\nTwo answers have the original probabilities 1% and 99%. By how much must the reward of the first answer be higher so that both become equally likely for $\\beta = 0.1$?"
     hints:
-      - "Write $\\pi_{\\text{ref}}e^{r/\\beta} = Z\\pi^*$ and put $r$ into the objective."
-      - "You get $\\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$."
-      - "Then: $0.01\\,e^{\\Delta r/0.1} = 0.99$."
-    a: "With $r = \\beta\\ln\\frac{Z\\pi^*}{\\pi_{\\text{ref}}}$:\n\n$$\\mathbb{E}_\\pi[r] - \\beta\\,\\mathbb{E}_\\pi\\ln\\frac{\\pi}{\\pi_{\\text{ref}}} = \\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$$\n\nThe first part is constant and KL is at least 0, so the best is $\\pi = \\pi^*$.\n\n$\\Delta r = 0.1 \\times \\ln 99 =$ **0.46**.\n\n**What a strong candidate adds:** two consequences. (1) What the original model *never* says, $\\pi_{\\text{ref}} \\approx 0$, cannot be reached by this training, whatever the reward. You need examples first. (2) The exponential magnifies **errors** in the reward: an answer that the reward model overrates by 0.5 becomes 148 times likelier. The leash limits the damage, not the bias."
+      - "Write $\\pi_{\\text{ref}}\\,e^{r/\\beta} = Z\\pi^*$, solve for $r$ and insert it into the objective."
+      - "The result is $\\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$."
+      - "For the second part, solve $0.01\\,e^{\\Delta r/0.1} = 0.99$."
+    a: "Insert $r = \\beta\\ln\\frac{Z\\pi^*}{\\pi_{\\text{ref}}}$:\n\n$$\\mathbb{E}_\\pi[r] - \\beta\\,\\mathbb{E}_\\pi\\ln\\frac{\\pi}{\\pi_{\\text{ref}}} = \\beta\\ln Z - \\beta\\,KL(\\pi\\|\\pi^*)$$\n\nThe first term does not depend on $\\pi$. The KL divergence is never negative and is 0 only for $\\pi = \\pi^*$. So $\\pi^*$ is the best policy.\n\nFor the second part, $\\Delta r = 0.1 \\times \\ln 99 =$ **0.46**.\n\n**Further points:** (1) An answer that the original model practically *never* gives, with $\\pi_{\\text{ref}} \\approx 0$, stays unlikely for any moderate reward. Example answers are needed first. (2) The exponential function also increases **errors** of the reward. An answer whose reward is 0.5 too high becomes $e^5 = 148$ times more likely relative to the others. The penalty limits the change, but it does not correct a biased reward."
 ---
 
-<Story fig="llm/prefer">
+## Definition
 
-<Step do={{"b": 0}}>
+<Definition>
 
-### What the internet would say
+**Alignment** is the training of a model so that its behaviour matches what people want, for example helpful, honest and harmless answers. **Reinforcement learning from human feedback** (RLHF) and **direct preference optimisation** (DPO) are two methods that learn from comparisons between answers.
 
-A freshly pretrained model continues text. An angry customer gets what forums usually reply.
+</Definition>
 
-</Step>
+[Pretraining](/topics/pretraining-and-scaling/) teaches a model to continue text. [Instruction tuning](/topics/fine-tuning/) shows it good answers. It is difficult to write a formula for a good answer, but people can say which of two answers is better. Alignment methods use this information.
 
-<Step do={{"b": 1}}>
+The usual sequence is:
 
-### A gentle push
+1. **Instruction tuning** on examples of good answers.
+2. **Collecting preferences:** the model writes two answers, and a person or another model chooses the better one.
+3. **Training** on these preferences with RLHF or DPO.
 
-People compared pairs of answers. What they liked becomes likelier, what they disliked rarer.
+## From comparisons to a reward
 
-</Step>
+A **reward model** gives each answer a number $r$. The **Bradley-Terry model** connects the rewards with the comparisons:
 
-<Step do={{"b": 3.5}}>
-
-### Pushed too hard
-
-Now it always gives the same answer. And look: **flattery** has a positive score too. The model learns what people *like*, not what is true.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Where would you stop? The last number shows how far it has moved from the original.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Nobody can write down a formula for "a good answer". But anyone can say **which of two is better**. That is the whole idea. The danger is as old as school grades: when a measure becomes the target, it stops being a good measure (Goodhart). So the model is held on a leash to its old self.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**1. Instruction tuning:** imitate good answers.
-
-**2. Reward model** from pairs (Bradley-Terry): $\;P(A \succ B) = \sigma(r_A - r_B)$
-
-**3. RLHF:** maximise the reward, but stay close to the start:
+<Key>
 
 $$
-\max_\pi\; \mathbb{E}[r(x, y)] - \beta\,KL(\pi \,\|\, \pi_{\text{ref}}) \quad\Rightarrow\quad \pi^* \propto \pi_{\text{ref}}\,e^{r/\beta}
+P(A \succ B) = \sigma(r_A - r_B) = \frac{1}{1 + e^{-(r_A - r_B)}}
 $$
 
-**DPO:** skip the reward model and train on the pairs directly:
+| Symbol | Meaning |
+|---|---|
+| $A \succ B$ | Answer $A$ is preferred to answer $B$ |
+| $r_A$, $r_B$ | The rewards of the two answers |
+| $\sigma$ | The sigmoid function, as in [logistic regression](/topics/logistic-regression/) |
+
+</Key>
+
+If both rewards are equal, the probability is 50%. A difference of 1 corresponds to 73%.
+
+## RLHF: reward with a penalty
+
+Let $\pi(y \mid x)$ be the probability that the model gives answer $y$ to question $x$. In reinforcement learning, $\pi$ is called the **policy**.
+
+<Key>
 
 $$
-L = -\ln\sigma\!\left(\beta\ln\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)} - \beta\ln\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}\right)
+\max_{\pi}\ \mathbb{E}_{\pi}\left[r(x, y)\right] - \beta\,KL\left(\pi\,\|\,\pi_{\text{ref}}\right)
 $$
 
-- **Constitutional AI, RLAIF:** a model judges by written principles, instead of people.
-- **Reasoning models:** reward only what can be **checked**: right number, passed tests. GRPO compares several answers to the same question. Long thinking emerges by itself.
+$$
+\pi^*(y \mid x) = \frac{1}{Z}\,\pi_{\text{ref}}(y \mid x)\,e^{r(x, y)/\beta}
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\pi_{\text{ref}}$ | The **reference**: the model before this training |
+| $KL$ | The Kullback-Leibler divergence, a measure of how far $\pi$ is from $\pi_{\text{ref}}$ |
+| $\beta$ | The strength of the penalty |
+| $\pi^*$ | The best possible policy for this goal |
+| $Z$ | A number that makes the probabilities add up to 1 |
 
-<Terms>
+</Key>
 
-<Note term="Reward model">Predicts which answer people would prefer.</Note>
-<Note term="KL penalty">The leash to the original model.</Note>
-<Note term="Reward hacking">A high score without doing what was meant.</Note>
+The figure shows $\pi^*$ for four kinds of answers. Change $\beta$, and then choose the raters who like flattery.
 
-</Terms>
+<PreferenceBeta />
 
-</Below>
+In practice, there are far too many possible answers to calculate $\pi^*$. RLHF therefore improves the policy step by step with [reinforcement learning](/topics/policy-gradients/), often with the PPO algorithm.
 
-<Recipe steps={["Train on good example answers (instruction tuning)", "Let the model write two answers to many questions", "People, or a model with principles, choose the better one", "?Simple and stable is enough? | Yes: DPO on the pairs, done", "Otherwise: train a reward model, then PPO or GRPO with a KL penalty", "Look for tricks: length, flattery, refusing too much", "?New weaknesses found? | Yes: collect pairs for them and go back to step 2"]}>
+## DPO: train on the pairs directly
+
+The formula for $\pi^*$ can be solved for the reward: $r = \beta \ln(\pi^*/\pi_{\text{ref}}) + \beta\ln Z$. If this is inserted into the Bradley-Terry model, $Z$ cancels. The result is a loss that contains only the policy.
+
+<Key>
+
+$$
+m = \beta\left(\ln\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)} - \ln\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}\right)
+$$
+
+$$
+L_{\text{DPO}} = -\ln \sigma(m)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $y_w$ | The preferred answer |
+| $y_l$ | The rejected answer |
+| $m$ | The **margin**: how much more the training favoured $y_w$ than $y_l$ |
+
+</Key>
+
+<DpoLoss />
+
+At the start, $\pi = \pi_{\text{ref}}$, so the margin is 0 and the loss is $\ln 2$. The slope of the curve becomes small for a large margin. Pairs that the model already ranks clearly have little further influence.
+
+## Feedback without people, and reasoning models
+
+- **AI feedback.** In Constitutional AI (Bai and others, 2022), a model judges the answers according to a list of written principles.
+- **Checkable rewards.** For mathematics and program code, a program can test whether the result is correct. DeepSeek-R1 (2025) was trained in this way to write long solutions before its final answer. It used **GRPO**, which compares several answers to the same question with their average reward.
+
+## Assumptions
+
+- **The raters prefer what is actually good.** Sharma and others (2023) showed that people sometimes prefer a convincing wrong answer that agrees with them.
+- **The preferences can be described by one number per answer.** Different groups of people can have different preferences.
+- **The reward model is correct near the current policy.** It becomes unreliable for answers that are very different from its training data.
+- **The reference model already gives good answers sometimes.** Preferences can only strengthen what it is able to produce.
+
+## Solved example 1: the DPO loss
+
+**Problem.** For one question, the reference model gives the preferred and the rejected answer the probability 0.2 each. After some training, the values are 0.3 and 0.1. Calculate the loss for $\beta = 1$.
+
+<Solve>
+
+<Do title="Changes of the probabilities">
+
+$$
+\ln\frac{0.3}{0.2} = 0.405, \qquad \ln\frac{0.1}{0.2} = -0.693
+$$
+
+</Do>
+
+<Do title="Margin">
+
+$$
+m = 1 \times (0.405 + 0.693) = 1.099
+$$
+
+This is $\ln 3$, because the ratio of the two answers grew by a factor of 3.
+
+</Do>
+
+<Do title="Loss">
+
+$$
+\sigma(1.099) = \frac{3}{4}, \qquad L = -\ln 0.75 = 0.288
+$$
+
+At the start, the loss was $-\ln 0.5 = 0.693$.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the best policy
+
+**Problem.** A model gives answer 1 with probability 0.2 and answer 2 with probability 0.8. The rewards are 1 and 0, and $\beta = 0.5$. Find the best policy.
+
+<Solve>
+
+<Do title="Weights">
+
+$$
+\begin{aligned}
+0.2 \times e^{1/0.5} &= 0.2 \times 7.389 = 1.478 \\
+0.8 \times e^{0} &= 0.8
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Divide by the sum">
+
+$Z = 2.278$, so $\pi^* = (0.649,\ 0.351)$.
+
+</Do>
+
+<Do title="Interpret">
+
+The answer with the higher reward became the more likely one. The other answer keeps a clear share because of the penalty.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Fit a reward model to the comparisons">
+
+$$
+\text{push} = 1 - \sigma(r_w - r_l)
+$$
+
+```python
+push = 1 - sigmoid(r[w] - r[l])
+r += 2.0 * (np.bincount(w, push, 4) - np.bincount(l, push, 4)) / len(w)
+```
+
+</Line>
+
+<Line title="DPO: change of each log-probability">
+
+$$
+h(y) = \ln\frac{\pi(y)}{\pi_{\text{ref}}(y)}
+$$
+
+```python
+h = np.log(p / ref)
+```
+
+</Line>
+
+<Line title="DPO: gradient of the loss">
+
+$$
+\text{push} = 1 - \sigma\left(\beta\,(h(y_w) - h(y_l))\right)
+$$
+
+```python
+push = 1 - sigmoid(beta * (h[w] - h[l]))
+z += 0.5 / beta * (np.bincount(w, push, 4) - np.bincount(l, push, 4)) / len(w)
+```
+
+</Line>
+
+<Line title="Compare with the exact solution">
+
+$$
+\pi^* \propto \pi_{\text{ref}}\,e^{r/\beta}
+$$
+
+```python
+w = ref * np.exp(reward / beta)
+return w / w.sum()
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The comparisons are simulated for four kinds of answers with known qualities.
 
 ```python
 import numpy as np
 
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+# Part 1: the solved examples
+def dpo_loss(p_w, ref_w, p_l, ref_l, beta):
+    margin = beta * (np.log(p_w / ref_w) - np.log(p_l / ref_l))
+    return margin, -np.log(sigmoid(margin))
+
+margin, value = dpo_loss(0.3, 0.2, 0.1, 0.2, beta=1.0)
+print(f"DPO: margin {margin:.3f}, loss {value:.3f}, loss at the start {np.log(2):.3f}")
+
+def best_policy(ref, reward, beta):
+    w = ref * np.exp(reward / beta)
+    return w / w.sum()
+
+print("best policy:", best_policy(np.array([0.2, 0.8]), np.array([1.0, 0.0]), beta=0.5).round(3))
+
+# Part 2: simulated comparisons of four kinds of answers
 rng = np.random.default_rng(0)
-quality = np.array([2.0, 0.5, -1.0, -1.5])          # what people really value in 4 kinds of answers
-ref = np.array([0.1, 0.4, 0.3, 0.2])                # the pretrained model
-sig = lambda z: 1 / (1 + np.exp(-z))
+quality = np.array([2.0, 0.5, -1.0, -1.5])
+ref = np.array([0.1, 0.4, 0.3, 0.2])
+i, j = rng.integers(0, 4, (2, 20000))
+i, j = i[i != j], j[i != j]
+first_wins = rng.random(len(i)) < sigmoid(quality[i] - quality[j])
+w, l = np.where(first_wins, i, j), np.where(first_wins, j, i)
+print("comparisons:", len(w))
 
-i, j = rng.integers(0, 4, (2, 20000)); keep = i != j; i, j = i[keep], j[keep]
-wins = rng.random(len(i)) < sig(quality[i] - quality[j])
-w, l = np.where(wins, i, j), np.where(wins, j, i)    # 15,000 comparisons
+# Reward model: fit the qualities from the comparisons (Bradley-Terry)
+r = np.zeros(4)
+for step in range(500):
+    push = 1 - sigmoid(r[w] - r[l])
+    r += 2.0 * (np.bincount(w, push, 4) - np.bincount(l, push, 4)) / len(w)
+print("fitted rewards:", (r - r.mean()).round(2), "| true:", (quality - quality.mean()).round(2))
 
-def dpo(beta, steps=3000, lr=0.5):
-    z = np.log(ref)                                   # start at the pretrained model
-    for _ in range(steps):
-        p = np.exp(z - z.max()); p /= p.sum()
-        h = np.log(p) - np.log(ref)
-        g = beta * sig(-beta * (h[w] - h[l]))
-        grad = (np.bincount(w, g, 4) - np.bincount(l, g, 4)) / len(w)
-        z += lr / beta * grad
+# DPO: train the policy directly on the pairs
+def dpo(beta, steps=2000):
+    z = np.log(ref)
+    for step in range(steps):
+        p = np.exp(z - z.max())
+        p /= p.sum()
+        h = np.log(p / ref)
+        push = 1 - sigmoid(beta * (h[w] - h[l]))
+        z += 0.5 / beta * (np.bincount(w, push, 4) - np.bincount(l, push, 4)) / len(w)
     return p
 
 for beta in (3.0, 1.0, 0.3):
-    p = dpo(beta); best = ref * np.exp(quality / beta); best /= best.sum()
-    print(f"leash {beta}: {p.round(2)} | theory {best.round(2)}")
+    print(f"beta = {beta}: DPO {dpo(beta).round(2)}, formula {best_policy(ref, quality, beta).round(2)}")
 ```
 
 ```text
-leash 3.0: [0.19 0.47 0.21 0.12] | theory [0.19 0.47 0.21 0.12]
-leash 1.0: [0.47 0.43 0.07 0.03] | theory [0.48 0.42 0.07 0.03]
-leash 0.3: [0.97 0.03 0.   0.  ] | theory [0.97 0.03 0.   0.  ]
+DPO: margin 1.099, loss 0.288, loss at the start 0.693
+best policy: [0.649 0.351]
+comparisons: 14941
+fitted rewards: [ 1.99  0.53 -0.98 -1.54] | true: [ 2.   0.5 -1.  -1.5]
+beta = 3.0: DPO [0.19 0.47 0.21 0.12], formula [0.19 0.47 0.21 0.12]
+beta = 1.0: DPO [0.47 0.43 0.07 0.03], formula [0.48 0.42 0.07 0.03]
+beta = 0.3: DPO [0.97 0.03 0.   0.  ], formula [0.97 0.03 0.   0.  ]
 ```
 
-</Recipe>
+DPO never sees the qualities, only the results of the comparisons. Its probabilities agree with the formula for the best policy. A reward model can recover only differences, so the rewards are shown with their mean subtracted.
+
+## Common mistakes
+
+- **Choosing $\beta$ too small.** The model then uses every error of the reward and loses variety.
+- **Treating a high reward as proof of quality.** When a measure becomes the target, it can stop being a good measure. This is known as Goodhart's law.
+- **Ignoring the length of the answers.** If raters prefer long answers, the model learns to write more. Compare answers of similar length.
+- **Forgetting $\pi_{\text{ref}}$ in the DPO loss.** The loss uses the *change* of the probabilities, not the probabilities themselves.
+- **Rewarding refusals too much.** The model then refuses harmless requests as well.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The rewards of two answers are 2.0 and 0.5. How often is the first one preferred, according to the Bradley-Terry model?</summary>
+
+$\sigma(1.5) = 1/(1 + e^{-1.5}) = 0.818$, so in about 82% of comparisons.
+
+</details>
+
+<details class="check">
+<summary>2. An answer is preferred in 90% of comparisons with another one. What is the difference of their rewards?</summary>
+
+$\ln(0.9/0.1) = \ln 9 = 2.197$.
+
+</details>
+
+<details class="check">
+<summary>3. Repeat solved example 1 with β = 0.1.</summary>
+
+The margin is $0.1 \times 1.099 = 0.110$. Then $\sigma(0.110) = 0.527$, and the loss is 0.640. With a small $\beta$, the probabilities must change more before the loss becomes small.
+
+</details>
+
+<details class="check">
+<summary>4. What does the best policy become for a very large β and for a very small β?</summary>
+
+For a very large $\beta$, $e^{r/\beta}$ is close to 1, so the policy stays at $\pi_{\text{ref}}$. For a very small $\beta$, almost all probability goes to the answer with the highest reward.
+
+</details>
+
+## Further reading
+
+- **Christiano and others**, "Deep Reinforcement Learning from Human Preferences", 2017.
+- **Ouyang and others**, "Training Language Models to Follow Instructions with Human Feedback", 2022. The InstructGPT paper.
+- **Rafailov and others**, "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", 2023.
+- **Sharma and others**, "Towards Understanding Sycophancy in Language Models", 2023.
+- **DeepSeek-AI**, "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", 2025.
+
+Next lesson: [Decoding](/topics/decoding/).

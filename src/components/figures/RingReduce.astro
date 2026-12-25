@@ -1,0 +1,30 @@
+---
+// Ring all-reduce with four GPUs and four chunks, one step at a time.
+import Fig from '../Fig.astro';
+---
+<Fig name="ringreduce" title="Ring all-reduce with four GPUs" box="0 0 600 370" alt="Four GPUs, each with four chunks, and the number of gradients that each chunk already contains">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-next>Next step</button>
+    <button class="btn plain" type="button" data-zero>Start again</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('ringreduce', (el, $) => {
+    legend(el, [['Part of the sum', C.pale, 'box'], ['Complete sum', C.main, 'box'], ['Just received', C.gold, 'box']]);
+    const G = 4; let S, step, got; const zero = () => { S = Array.from({ length: G }, () => Array(G).fill(1)); step = 0; got = []; }; zero();
+    function next() {
+      if (step === 6) return; const add = step < 3, s = add ? step : step - 3, M = Array.from({ length: G }, (_, i) => [i, (i - s + (add ? 0 : 1) + 2 * G) % G]).map(([i, k]) => [(i + 1) % G, k, S[i][k]]);
+      got = M.map(([to, k]) => `${to}${k}`); M.forEach(([to, k, n]) => { S[to][k] = add ? S[to][k] + n : n; }); step++;
+    }
+    function draw() {
+      let s = [0, 1, 2, 3].map((k) => label(208 + k * 100, 26, `Chunk ${k + 1}`, C.ink, 15)).join('');
+      for (let i = 0; i < G; i++) { const y = 42 + i * 80; s += label(56, y + 37, `GPU ${i + 1}`, C.ink, 17); if (i < 3) s += arrow(120, y + 38, 120, y + 98, C.muted, 2.5);
+        for (let k = 0; k < G; k++) { const full = S[i][k] === 4, now = got.includes(`${i}${k}`); s += rect(166 + k * 100, y, 84, 60, full ? C.main : '#e6e8e3', `rx="6" stroke="${now ? C.gold : 'none'}" stroke-width="6"`) + label(208 + k * 100, y + 38, `${S[i][k]} of 4`, full ? '#fff' : C.ink, 18); } }
+      $('[data-main]').innerHTML = s;
+      const sent = step * 0.25;
+      $('[data-says]').textContent = step === 0 ? 'At the start, every GPU has only its own gradient, cut into four chunks. In each step, every GPU sends one chunk to the next GPU, and the last one sends to the first.' : `Step ${step} of 6, ${step <= 3 ? 'adding' : 'copying'}. Each GPU has now sent ${sent} times the size of the gradient.` + (step === 3 ? ' Each GPU holds the complete sum of one chunk.' : step === 6 ? ' All GPUs have the complete sum. The formula gives 2 × 3/4 = 1.5.' : '');
+    }
+    $('[data-next]').addEventListener('click', () => { next(); draw(); }); $('[data-zero]').addEventListener('click', () => { zero(); draw(); }); draw();
+  });
+</script>

@@ -1,0 +1,32 @@
+---
+// Two Lorenz paths from almost the same start: the attractor, x over time, and the gap on a logarithmic scale.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="lorenzpair" title="Two starts that differ by a tiny amount" box="0 0 640 700" alt="Two paths on the Lorenz attractor, their x values over time, and the distance between them on a logarithmic scale">
+  <Fragment slot="controls">
+    <label>Gap at the start <select data-k="e"><option value="1e-2">0.01</option><option value="1e-3" selected>0.001</option><option value="1e-4">0.0001</option><option value="1e-6">0.000001</option></select></label>
+    <Slide k="t" label="Time" min={0} max={30} step={0.1} value={15} dp={1} />
+    <button class="btn" type="button" data-go>Play</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, trace, seg, dot, text, label, whileVisible, C } from '../../lib/fig.js';
+  figure('lorenzpair', (el, $) => {
+    const f = ([x, y, z]) => [10 * (y - x), x * (28 - z) - y, x * y - (8 / 3) * z], ad = (s, k, h) => s.map((q, i) => q + h * k[i]), H = 0.01, st = (s) => { const a = f(s), b = f(ad(s, a, H / 2)), c = f(ad(s, b, H / 2)), d = f(ad(s, c, H)); return s.map((q, i) => q + (H / 6) * (a[i] + 2 * b[i] + 2 * c[i] + d[i])); };
+    let O = [1, 1, 20], A = [], B = [], G = [], go = false; for (let i = 0; i < 2000; i++) O = st(O);
+    legend(el, [['First path', C.main, 'line'], ['Second path', C.gold, 'line'], ['Distance between the paths', C.red, 'line']]);
+    const solve = () => { let a = O, b = [O[0] + +v.e, O[1], O[2]]; A = [a]; B = [b]; for (let i = 0; i < 3000; i++) { a = st(a); b = st(b); A.push(a); B.push(b); } G = A.map((q, i) => Math.hypot(...q.map((w, k) => w - B[i][k]))); };
+    const [v, set] = controls(el, (k) => { go = false; if (k === 'e') solve(); draw(); });
+    const X = (t) => 60 + (t / 30) * 560, Y1 = (x) => 395 - x * 2.6, Y2 = (g) => 650 - ((Math.log10(Math.max(1e-7, g)) + 7) / 9) * 140, PX = (x) => 330 + x * 10, PZ = (z) => 305 - z * 5.6;
+    function draw() {
+      const n = Math.round(v.t / H), lo = Math.max(0, n - 500), cut = (P, g) => P.slice(0, n + 1).filter((_, i) => i % 2 === 0 || i === n).map(g), th = G.findIndex((g) => g > 5); let s = text(4, 18, 'Attractor, x across and z up (last 5 time units in colour)', 'class="axis"');
+      s += trace(A.filter((_, i) => i % 3 === 0).map((q) => [PX(q[0]), PZ(q[2])]), C.pale, 0.8) + trace(A.slice(lo, n + 1).map((q) => [PX(q[0]), PZ(q[2])]), C.main, 2.2) + trace(B.slice(lo, n + 1).map((q) => [PX(q[0]), PZ(q[2])]), C.gold, 2.2) + dot(PX(A[n][0]), PZ(A[n][2]), 7, C.main, 'stroke="#fff" stroke-width="2"') + dot(PX(B[n][0]), PZ(B[n][2]), 7, C.gold, 'stroke="#fff" stroke-width="2"');
+      s += text(4, 322, 'x over time', 'class="axis"') + [-20, 0, 20].map((q) => seg(60, Y1(q), 620, Y1(q), C.line, 1) + text(52, Y1(q) + 5, String(q).replace('-', '−'), 'text-anchor="end"')).join('') + trace(cut(A, (q, i) => [X(Math.min(n, i * 2) * H), Y1(q[0])]), C.main, 2.4) + trace(cut(B, (q, i) => [X(Math.min(n, i * 2) * H), Y1(q[0])]), C.gold, 2.4);
+      s += text(4, 488, 'Distance (each line is a factor of 100)', 'class="axis"') + [[1e-6, '10⁻⁶'], [1e-4, '10⁻⁴'], [1e-2, '10⁻²'], [1, '1'], [100, '100']].map(([q, w]) => seg(60, Y2(q), 620, Y2(q), C.line, 1) + text(52, Y2(q) + 5, w, 'text-anchor="end"')).join('') + trace(cut(G, (g, i) => [X(Math.min(n, i * 2) * H), Y2(g)]), C.red, 2.4) + [0, 5, 10, 15, 20, 25, 30].map((q) => label(X(q), 671, q, C.muted, 14)).join('') + label(340, 694, 'Time', C.ink, 14);
+      $('[data-main]').innerHTML = s;
+      const g = G[n]; $('[data-says]').textContent = `At time ${v.t.toFixed(1)} the distance is ${g < 0.001 ? g.toExponential(1).replace(/e-(\d)/, (_, d) => ' × 10⁻' + '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]) : g.toFixed(3)}. ${th > 0 && n >= th ? `It first passed 5 at time ${(th * H).toFixed(1)}. From then on, one path says nothing about the other.` : 'The paths still look alike, but their distance grows.'}`;
+    }
+    $('[data-go]').addEventListener('click', () => { set('t', 0); go = true; }); whileVisible(el, (dt) => { if (!go) return; const t = Math.min(30, v.t + dt * 2.5); set('t', t); if (t >= 30) go = false; draw(); }); solve(); draw();
+  });
+</script>

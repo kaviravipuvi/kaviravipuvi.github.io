@@ -1,0 +1,26 @@
+---
+// The best policy for reward minus beta times KL: pi* is proportional to pi_ref exp(r / beta).
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="preferencebeta" title="Reward against distance from the original model" box="0 0 600 340" alt="Probabilities of four answers in the original model and after training with a reward">
+  <Fragment slot="controls">
+    <Slide k="b" label="Penalty β" min={0.2} max={5} step={0.1} value={1} dp={1} />
+    <label>Reward <select data-k="r"><option value="0">from careful raters</option><option value="1">from raters who like flattery</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, C } from '../../lib/fig.js';
+  figure('preferencebeta', (el, $) => {
+    legend(el, [['Original model', C.pale, 'box'], ['After training', C.main, 'box']]);
+    const N = ['helpful', 'vague', 'flattering', 'rude'], ref = [0.1, 0.4, 0.3, 0.2], R = [[2, 0.5, -0.5, -1.5], [1.2, 0.3, 1.8, -1.5]], [v] = controls(el, () => draw()), m = (q) => q.toFixed(1).replace('-', '−');
+    function draw() {
+      const r = R[+v.r], w = ref.map((p, i) => p * Math.exp(r[i] / v.b)), Z = w.reduce((a, b) => a + b), p = w.map((q) => q / Z), kl = p.reduce((s, q, i) => s + (q > 0 ? q * Math.log(q / ref[i]) : 0), 0), er = p.reduce((s, q, i) => s + q * r[i], 0); let s = text(4, 22, 'answer', 'class="axis"') + label(160, 22, 'reward', C.ink, 15) + label(380, 22, 'probability', C.ink, 15);
+      N.forEach((n, i) => { const y = 40 + i * 62; s += text(4, y + 30, n, 'class="axis"') + label(160, y + 30, m(r[i]), C.ink, 16) + rect(210, y + 2, Math.max(2, ref[i] * 310), 18, C.pale) + rect(210, y + 22, Math.max(2, p[i] * 310), 26, C.main) + text(220 + Math.max(p[i], ref[i]) * 310, y + 36, `${Math.round(100 * p[i])}%`, 'class="axis"'); });
+      $('[data-main]').innerHTML = s + label(300, 318, `mean reward ${er.toFixed(2).replace('-', '−')},  KL divergence ${kl.toFixed(2)}`, C.ink, 17, 'font-weight="600"');
+      const k = p.indexOf(Math.max(...p));
+      $('[data-says]').textContent = (v.b >= 3 ? 'A large β keeps the model close to the original. ' : v.b <= 0.5 ? 'A small β lets the reward dominate. The model gives nearly always the same kind of answer. ' : 'The reward shifts the probabilities, but the original model still has influence. ') + `The most likely answer is now "${N[k]}" with ${Math.round(100 * p[k])}%.` + (+v.r ? ' The training increases what the raters preferred, even if it is not the best answer.' : '') + ' All numbers are invented.';
+    }
+    draw();
+  });
+</script>

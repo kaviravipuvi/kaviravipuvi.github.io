@@ -1,0 +1,30 @@
+---
+// Which nodes of an uneven triangular mesh can influence a node after k rounds?
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="messagerounds" title="Each round carries information one edge further" box="0 0 600 340" alt="A triangular mesh in which the nodes reached after some rounds are marked">
+  <Fragment slot="controls">
+    <Slide k="r" label="Rounds" min={0} max={15} value={2} />
+    <label><input type="checkbox" data-k="far" /> Add a long-range edge</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, C } from '../../lib/fig.js';
+  figure('messagerounds', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Start', C.gold], ['Reached', C.main], ['Not reached yet', C.pale]]);
+    const nx = 14, ny = 8, id = (i, j) => j * nx + i; let seed = 11; const u = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+    const P = [], E = []; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) P.push([22 + i * 42.8 + (i % (nx - 1) ? u() * 20 : 0), 20 + j * 42.8 + (j % (ny - 1) ? u() * 20 : 0)]);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { if (i < nx - 1) E.push([id(i, j), id(i + 1, j)]); if (j < ny - 1) E.push([id(i, j), id(i, j + 1)]); if (i < nx - 1 && j < ny - 1) E.push((i + j) % 2 ? [id(i, j), id(i + 1, j + 1)] : [id(i + 1, j), id(i, j + 1)]); }
+    const from = id(1, 4), far = [id(1, 4), id(11, 2)];
+    function draw() {
+      const all = v.far ? [...E, far] : E, d = P.map(() => 99); d[from] = 0; for (let r = 1; r < 30; r++) for (const [a, b] of all) { if (d[a] === r - 1 && d[b] > r) d[b] = r; if (d[b] === r - 1 && d[a] > r) d[a] = r; }
+      let s = E.map(([a, b]) => seg(P[a][0].toFixed(1), P[a][1].toFixed(1), P[b][0].toFixed(1), P[b][1].toFixed(1), d[a] <= v.r && d[b] <= v.r ? C.main : C.line, 1.5, 'opacity=".7"')).join('');
+      if (v.far) s += `<path d="M${P[far[0]]}Q300 20 ${P[far[1]]}" fill="none" stroke="${C.red}" stroke-width="4"/>`;
+      s += P.map((p, i) => dot(p[0], p[1], i === from ? 11 : 7, i === from ? C.gold : d[i] <= v.r ? C.main : C.pale)).join('');
+      $('[data-main]').innerHTML = s; const k = d.filter((q) => q <= v.r).length, need = Math.max(...d);
+      $('[data-says]').textContent = `After ${v.r} ${v.r === 1 ? 'round' : 'rounds'}, ${k} of ${P.length} nodes have information from the start node. ` + (k === P.length ? 'It has reached the whole mesh.' : `The whole mesh needs ${need} rounds.`);
+    }
+    draw();
+  });
+</script>

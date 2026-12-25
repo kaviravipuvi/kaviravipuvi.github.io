@@ -1,139 +1,385 @@
 ---
-title: "State space"
-ask: "What must you know about a broom to predict it?"
-summary: "Two numbers: how far it leans and how fast. Put them on a map, and every future is a path."
-date: 2026-12-23
+title: "State-space models"
+summary: "Collect everything that determines the future in one vector, and design feedback with matrices."
+notes: true
+date: 2026-12-24
 remember:
-  - "The state is the least you need to know to predict what comes."
-  - "Feedback changes A into A − BK."
-  - "Check controllability and observability first."
-example: "Without help a broom has the eigenvalues +3.2 and −3.2. Feedback moves both to the left."
-source: "Åström and Murray, Feedback Systems (free online). Kálmán's papers around 1960 founded this view."
+  - "The state $x$ is the smallest set of numbers that, together with the future input, determines the future."
+  - "$\\dot{x} = Ax + Bu$ and $y = Cx + Du$. The system is stable if all eigenvalues of $A$ have a negative real part."
+  - "The feedback $u = -Kx$ changes the matrix $A$ into $A - BK$."
+  - "Check controllability before you design $K$, and observability before you design an observer."
+example: "A balanced broom has the eigenvalues +3.16 and −3.16. The feedback K = (18, 6) moves them to −2 and −4."
 questions:
+  - q: "What is the state of a system?"
+    a: "The smallest set of variables that you must know now to predict the future, if the future input is also known. For a moving mass it is the position and the velocity."
   - q: "When do you use state space instead of a transfer function?"
-    a: "With several inputs and outputs, with inner states you care about, for time-varying or nonlinear systems, and for modern methods such as LQR, Kalman filters and MPC."
+    a: "With several inputs and outputs, with internal variables that matter, for time-varying or nonlinear systems, and for methods such as LQR, Kalman filters and MPC."
   - q: "What does \"not controllable\" mean in practice?"
     a: "Some combination of states cannot be influenced by the inputs. If that part is unstable, no controller can help, and you need another actuator."
+  - q: "What is an observer?"
+    a: "A copy of the model that runs in the computer and is corrected by the measurements. It estimates the states that no sensor measures."
 tough:
   - kind: Why
-    q: "A broom leans by 0.6 radians and stands still. Your controller has perfect eigenvalues, but the motor can push with **at most 5**. The broom follows $\\ddot\\theta = 10\\theta + u$.\n\nWhy does it fall, whatever $K$ you choose? From which lean can it still be saved?"
+    q: "A broom leans by 0.6 radians and does not move. The controller gives perfect eigenvalues, but the motor can produce **at most 5** units of angular acceleration. The broom follows $\\ddot\\theta = 10\\theta + u$.\n\nWhy does it fall for every choice of $K$? From which angles can it still be saved?"
     hints:
-      - "What is the acceleration at $\\theta = 0.6$ with the strongest push?"
-      - "If it starts at rest, the push must beat the fall."
-      - "If it also moves, look along the unstable direction: $\\theta + \\dot\\theta/\\sqrt{10}$."
-    a: "At 0.6 the broom falls with $10 \\times 0.6 = 6$. The motor gives at most 5. So the net acceleration is +1, the lean grows, and it only gets worse. **No $K$ can produce force that the motor does not have.**\n\nFrom rest it can be saved only if $10\\,\\theta < 5$: up to **0.5 radians**. With speed the condition is $\\lvert\\theta + \\dot\\theta/\\sqrt{10}\\rvert < 0.5$.\n\n**What a strong candidate adds:** \"eigenvalues in the left half-plane\" is a statement about a motor without limits. For an unstable system with limits there is a **safe region**, and beyond it nothing helps. So compute this region, keep a distance from it, and size the motor by the worst push you expect. MPC can take the limit into account in advance, but it cannot enlarge the region either."
+      - "Calculate the acceleration at $\\theta = 0.6$ with the strongest possible push."
+      - "If the broom starts at rest, the push must be stronger than the effect of gravity."
+      - "If it also moves, use the combination that belongs to the unstable eigenvalue: $\\theta + \\dot\\theta/\\sqrt{10}$."
+    a: "At 0.6 radians, gravity causes an acceleration of $10 \\times 0.6 = 6$. The motor can remove at most 5. The remaining acceleration is +1, so the angle grows and the situation becomes worse. No $K$ can produce a force that the motor does not have.\n\nFrom rest, the broom can be saved only if $10\\,\\theta < 5$, that is, below **0.5 radians**. With a velocity the condition is $\\lvert\\theta + \\dot\\theta/\\sqrt{10}\\rvert < 0.5$.\n\n**A further point:** the statement that all eigenvalues are in the left half-plane assumes a motor without limits. An unstable system with limits has a **safe region**, and outside it no controller helps. Calculate this region, keep a distance from its edge, and choose the motor for the largest disturbance that you expect. MPC can take the limit into account in advance, but it cannot enlarge the region."
 ---
 
-<Story fig="control/balance">
+## Definition
 
-<Step do={{"a": 0, "b": 0}}>
+<Definition>
 
-### Nobody holds it
+The **state** of a system is the smallest set of variables that determines its future, if the future input is known. A **state-space model** describes how this set of variables changes and how the output depends on it.
 
-Each point of the map is one situation. Nearly all paths run **away** from the middle. It falls.
+</Definition>
 
-</Step>
+For a car, the position alone is not a state. Two cars at the same place with different speeds have different futures. Position and velocity together are a state for a simple model.
 
-<Step do={{"a": 20, "b": 0, "ms": 1500}}>
+A differential equation of order $n$ becomes $n$ equations of first order. This is the same step as in the lesson on [coupled differential equations](/topics/coupled-odes/).
 
-### Push against the lean
+## The formula
 
-Now it goes round and round. It never falls and never rests.
-
-</Step>
-
-<Step do={{"a": 20, "b": 3, "ms": 1500}}>
-
-### Also against the speed
-
-It spirals into the middle.
-
-</Step>
-
-<Step do={{"a": 20, "b": 8, "ms": 1500}}>
-
-### More of that
-
-It glides in without swinging.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Which is the smallest push against the lean that saves it?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-We did not change the broom. We changed the **map**. Feedback $u = -Kx$ turns the matrix $A$ into $A - BK$, and with it all paths. If the system is controllable, you may put the eigenvalues **wherever you like**. Only the motor sets a limit.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\dot x = Ax + Bu, \qquad y = Cx, \qquad u = -Kx \;\Rightarrow\; \dot x = (A - BK)\,x
+\dot{x} = Ax + Bu
 $$
 
-For the broom: $A = \begin{pmatrix} 0 & 1 \\ 10 & 0 \end{pmatrix}, \quad B = \begin{pmatrix} 0 \\ 1 \end{pmatrix}$
+$$
+y = Cx + Du
+$$
 
-- **Stable** if all eigenvalues of $A - BK$ have a negative real part.
-- **Controllable** if $[B, AB, A^2B, \dots]$ has full rank: the motor reaches everything.
-- **Observable** if $[C; CA; CA^2; \dots]$ has full rank: the sensors reveal everything.
-- **In steps:** $x_{k+1} = e^{A\Delta t}x_k + \dots$ Stable if all $\lvert\lambda\rvert < 1$.
-- **Observer:** a copy of the model, corrected by the measurement. Design it separately from $K$ (separation principle).
+| Symbol | Meaning |
+|---|---|
+| $x$ | State vector with $n$ entries |
+| $\dot{x}$ | Its derivative with respect to time |
+| $u$ | Input vector: what the controller can change |
+| $y$ | Output vector: what the sensors measure |
+| $A$ | System matrix: how the state changes by itself |
+| $B$ | Input matrix: how the input changes the state |
+| $C$ | Output matrix: which part of the state is measured |
+| $D$ | Direct effect of the input on the output, often 0 |
 
-</Tools>
+</Key>
 
-<Terms>
+The system is **stable** if all [eigenvalues](/topics/eigenvectors/) of $A$ have a negative real part. The [transfer function](/topics/transfer-functions/) of the same system is
 
-<Note term="State">The least you must know to predict the future.</Note>
-<Note term="Pole placement">Choosing K so that the eigenvalues are where you want.</Note>
-<Note term="Observer">Estimates the parts of the state you cannot measure.</Note>
+$$
+G(s) = C(sI - A)^{-1}B + D
+$$
 
-</Terms>
+Its poles are eigenvalues of $A$.
 
-</Below>
+### Example: a balanced broom
 
-<Recipe steps={["Choose the state: what do you need to know to predict?", "Write ẋ = Ax + Bu, linearise around the resting point if needed", "?Is it controllable? | No: move or add an actuator", "Choose eigenvalues: fast enough, but not faster than the motor allows", "Solve for K", "?Can you measure all states? | No: add an observer or a Kalman filter", "Test with limits, delay and a wrong mass"]}>
+A broom stands upright on a hand or a small cart. Let $\theta$ be its angle from the vertical. For small angles, a simple model with invented numbers is $\ddot{\theta} = 10\,\theta + u$. Gravity makes a leaning broom lean further, and the input $u$ is the angular acceleration from the motor. With the state $x = (\theta, \dot{\theta})$:
+
+$$
+A = \begin{pmatrix} 0 & 1 \\ 10 & 0 \end{pmatrix}, \quad
+B = \begin{pmatrix} 0 \\ 1 \end{pmatrix}, \quad
+C = \begin{pmatrix} 1 & 0 \end{pmatrix}
+$$
+
+The first row says that the derivative of the angle is the angular velocity. The second row is the equation of motion. The eigenvalues are $\pm\sqrt{10} = \pm 3.16$. One is positive, so the broom falls.
+
+## State feedback
+
+Measure the state and use it to calculate the input with a gain matrix $K$:
+
+<Key>
+
+$$
+u = -Kx
+$$
+
+$$
+\dot{x} = (A - BK)\,x
+$$
+
+</Key>
+
+The feedback replaces the matrix $A$ by $A - BK$. The eigenvalues of this new matrix decide the behaviour, and the designer chooses $K$. Choosing $K$ so that the eigenvalues are at given places is called **pole placement**.
+
+In the figure, each point of the left panel is one state of the broom, and each curve is a path over time. Start with no feedback. Raise $k_1$ above 10, then raise $k_2$. Drag the starting point as well.
+
+<BroomPhase />
+
+With the motor limit switched on, the shaded region shows the states from which the broom can still be saved. The eigenvalues do not show this limit.
+
+## Controllability and observability
+
+**Controllable** means that the input can move the state from any point to any other point in finite time. **Observable** means that the state can be calculated from the measured outputs over some time. For a state with $n$ entries:
+
+<Key>
+
+$$
+\operatorname{rank}\begin{pmatrix} B & AB & \dots & A^{n-1}B \end{pmatrix} = n
+$$
+
+$$
+\operatorname{rank}\begin{pmatrix} C \\ CA \\ \vdots \\ CA^{n-1} \end{pmatrix} = n
+$$
+
+The first condition means controllable, the second means observable.
+
+</Key>
+
+If the system is controllable, the eigenvalues of $A - BK$ can be placed anywhere, as long as complex ones come in conjugate pairs.
+
+### Observers
+
+Often only a part of the state is measured. An **observer** runs a copy of the model and corrects it with the measurement:
+
+$$
+\dot{\hat{x}} = A\hat{x} + Bu + L(y - C\hat{x})
+$$
+
+Here $\hat{x}$ is the estimated state and $L$ is the observer gain. The estimation error follows $A - LC$, so $L$ is chosen in the same way as $K$. The two designs do not affect each other's eigenvalues. This result is called the **separation principle**. The [Kalman filter](/topics/kalman-filter/) is an observer whose gain follows from the noise.
+
+## Discrete time
+
+A computer measures and acts at fixed times, $\Delta t$ apart. If the input is constant between two samples, the model is
+
+$$
+x_{k+1} = A_d\,x_k + B_d\,u_k, \qquad A_d = e^{A\Delta t}
+$$
+
+The matrix $e^{A\Delta t}$ is the matrix exponential. A discrete system is stable if all eigenvalues have an absolute value below 1. A continuous eigenvalue $\lambda$ becomes $e^{\lambda\Delta t}$.
+
+## Assumptions
+
+- **Linear model:** most real systems are nonlinear. The model is a linear approximation around a resting point, and it is good only near that point.
+- **Constant matrices:** the parameters do not change over time.
+- **The state is known:** state feedback needs all entries of $x$, either measured or estimated.
+- **No limits on the input:** the eigenvalues describe the behaviour only while the actuator is not at its limit.
+
+## Solved example: place the eigenvalues of the broom
+
+**Problem.** Find $K = (k_1, k_2)$ so that the controlled broom has the eigenvalues $-2$ and $-4$.
+
+<Solve>
+
+<Do title="Check controllability">
+
+$$
+\begin{pmatrix} B & AB \end{pmatrix} = \begin{pmatrix} 0 & 1 \\ 1 & 0 \end{pmatrix}
+$$
+
+The determinant is $-1$, so the rank is 2. The system is controllable.
+
+</Do>
+
+<Do title="Write the closed-loop matrix">
+
+$$
+A - BK = \begin{pmatrix} 0 & 1 \\ 10 - k_1 & -k_2 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Find its characteristic polynomial">
+
+$$
+\lambda^2 + k_2\lambda + (k_1 - 10)
+$$
+
+</Do>
+
+<Do title="Write the desired polynomial">
+
+$$
+(\lambda + 2)(\lambda + 4) = \lambda^2 + 6\lambda + 8
+$$
+
+</Do>
+
+<Do title="Compare the coefficients">
+
+$k_2 = 6$ and $k_1 - 10 = 8$, so $K = (18, 6)$.
+
+</Do>
+
+<Do title="Interpret">
+
+The input is $u = -18\,\theta - 6\,\dot{\theta}$. From the characteristic polynomial, the broom is stable for every $k_1 > 10$ and $k_2 > 0$. The first gain must be larger than the effect of gravity, and the second one adds damping.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write the matrices">
+
+$$
+\dot{x} = Ax + Bu, \quad y = Cx
+$$
+
+```python
+A = np.array([[0.0, 1.0], [10.0, 0.0]])
+B = np.array([[0.0], [1.0]])
+C = np.array([[1.0, 0.0]])
+```
+
+</Line>
+
+<Line title="Check controllability and observability">
+
+Both matrices need full rank.
+
+```python
+ctrb = np.hstack([B, A @ B])
+obsv = np.vstack([C, C @ A])
+```
+
+</Line>
+
+<Line title="Place the eigenvalues">
+
+$$
+\operatorname{eig}(A - BK) = \{-2, -4\}
+$$
+
+```python
+K = place_poles(A, B, [-2, -4]).gain_matrix
+```
+
+</Line>
+
+<Line title="Design the observer">
+
+$A - LC$ has the same eigenvalues as $A^T - C^T L^T$, so the same function can be used.
+
+```python
+L = place_poles(A.T, C.T, [-10, -12]).gain_matrix.T
+```
+
+</Line>
+
+<Line title="Convert to discrete time">
+
+One matrix exponential gives $A_d$ and $B_d$ together.
+
+```python
+M = expm(np.block([[A, B], [np.zeros((1, 3))]]) * dt)
+Ad, Bd = M[:2, :2], M[:2, 2:]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from scipy.signal import place_poles
+from scipy.linalg import expm
+from scipy.signal import place_poles, ss2tf
 
-A = np.array([[0, 1], [10, 0]]); B = np.array([[0], [1]])
-print("free:", np.linalg.eigvals(A).round(2))
-print("controllable:", np.linalg.matrix_rank(np.hstack([B, A @ B])) == 2)
+# A broom balanced upright: state = (angle, angular velocity), input = angular acceleration
+A = np.array([[0.0, 1.0], [10.0, 0.0]])
+B = np.array([[0.0], [1.0]])
+C = np.array([[1.0, 0.0]])
+print("eigenvalues without control:", np.sort(np.linalg.eigvals(A)).round(3))
 
+ctrb = np.hstack([B, A @ B])
+obsv = np.vstack([C, C @ A])
+print("rank of controllability matrix:", np.linalg.matrix_rank(ctrb))
+print("rank of observability matrix:", np.linalg.matrix_rank(obsv))
+num, den = ss2tf(A, B, C, [[0.0]])
+print("transfer function:", num[0].round(3), "/", den.round(3))
+
+# Solved example: eigenvalues -2 and -4
 K = place_poles(A, B, [-2, -4]).gain_matrix
-print("K =", K.round(2), "->", np.sort(np.linalg.eigvals(A - B @ K)).round(2))
+print("K =", K.round(3), "| closed loop:", np.sort(np.linalg.eigvals(A - B @ K)).round(3))
 
-def falls(K, limit, dt=0.001):
-    x = np.array([0.6, 0.0])
+# Observer: the same method applied to the transposed matrices
+L = place_poles(A.T, C.T, [-10, -12]).gain_matrix.T
+print("observer gain L =", L.ravel().round(3))
+
+# Exact step of 0.1 s, with the input held constant
+dt = 0.1
+M = expm(np.block([[A, B], [np.zeros((1, 3))]]) * dt)
+Ad, Bd = M[:2, :2], M[:2, 2:]
+print("Ad =", Ad.round(4).tolist(), "Bd =", Bd.ravel().round(4).tolist())
+print("discrete eigenvalues:", np.sort(np.linalg.eigvals(Ad - Bd @ K)).round(3))
+
+# A real motor has a limit
+def simulate(limit, start=0.6, dt=0.001):
+    x = np.array([start, 0.0])
     for _ in range(5000):
         u = np.clip(-K @ x, -limit, limit)
         x = x + dt * (A @ x + B @ u)
-        if abs(x[0]) > 1.5: return "falls"
-    return "stands"
-for limit in (20, 7, 5): print(f"motor limit {limit}:", falls(K, limit))
+        if abs(x[0]) > 1.5:
+            return "falls"
+    return "stays up"
+
+for limit in (20, 7, 5):
+    print(f"start at 0.6 rad, |u| <= {limit}: {simulate(limit)}")
 ```
 
 ```text
-free: [ 3.16+0.j -3.16+0.j]
-controllable: True
-K = [[18.  6.]] -> [-4.+0.j -2.+0.j]
-motor limit 20: stands
-motor limit 7: stands
-motor limit 5: falls
+eigenvalues without control: [-3.162+0.j  3.162+0.j]
+rank of controllability matrix: 2
+rank of observability matrix: 2
+transfer function: [0. 0. 1.] / [  1.   0. -10.]
+K = [[18.  6.]] | closed loop: [-4.+0.j -2.+0.j]
+observer gain L = [ 22. 130.]
+Ad = [[1.0504, 0.1017], [1.0168, 1.0504]] Bd = [0.005, 0.1017]
+discrete eigenvalues: [0.603+0.j 0.797+0.j]
+start at 0.6 rad, |u| <= 20: stays up
+start at 0.6 rad, |u| <= 7: stays up
+start at 0.6 rad, |u| <= 5: falls
 ```
 
-</Recipe>
+The transfer function is $1/(s^2 - 10)$, as expected from $\ddot{\theta} = 10\theta + u$. The discrete eigenvalues are close to $e^{-0.2} = 0.819$ and $e^{-0.4} = 0.670$, but not equal to them. The reason is that $K$ was designed for continuous feedback, while the computer holds the input constant for 0.1 s.
+
+## Common mistakes
+
+- **Leaving out a state.** If the model of a moving mass has only the position, its future cannot be predicted.
+- **Asking for eigenvalues that are too fast.** They need large inputs, and the actuator reaches its limit. A faster design can then fail where a slower one works.
+- **Testing stability of $A$ instead of $A - BK$.** With feedback, the closed-loop matrix decides.
+- **Mixing continuous and discrete conditions.** Continuous: real part below 0. Discrete: absolute value below 1.
+- **Using a slow observer.** Its eigenvalues are often placed several times further left than those of the controller. If they are too far left, the observer amplifies the measurement noise.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Write y″ + 3y′ + 2y = u in state-space form and find the eigenvalues.</summary>
+
+With $x_1 = y$ and $x_2 = \dot{y}$: $A = \begin{pmatrix} 0 & 1 \\ -2 & -3 \end{pmatrix}$ and $B = \begin{pmatrix} 0 \\ 1 \end{pmatrix}$. The polynomial $\lambda^2 + 3\lambda + 2$ gives $\lambda = -1$ and $\lambda = -2$. The system is stable.
+
+</details>
+
+<details class="check">
+<summary>2. Is the system with A = diag(1, −2) and B = (0, 1) controllable? Can feedback make it stable?</summary>
+
+$(B, AB) = \begin{pmatrix} 0 & 0 \\ 1 & -2 \end{pmatrix}$ has rank 1, so it is not controllable. The first state grows with $e^t$ and the input never reaches it. No feedback can make this system stable.
+
+</details>
+
+<details class="check">
+<summary>3. Find K for the broom so that both eigenvalues are −3.</summary>
+
+$(\lambda + 3)^2 = \lambda^2 + 6\lambda + 9$. So $k_2 = 6$ and $k_1 = 19$.
+
+</details>
+
+<details class="check">
+<summary>4. Only the angular velocity of the broom is measured, so C = (0, 1). Is the angle observable?</summary>
+
+$\begin{pmatrix} C \\ CA \end{pmatrix} = \begin{pmatrix} 0 & 1 \\ 10 & 0 \end{pmatrix}$ has rank 2, so the system is observable. The angle causes the angular acceleration, so it can be calculated from the change of the velocity.
+
+</details>
+
+## Further reading
+
+- **Åström and Murray**, *Feedback Systems*, second edition, chapters on state feedback and output feedback.
+- **Kalman**, "Mathematical Description of Linear Dynamical Systems", 1963. An original paper on controllability and observability.
+
+Next lesson: [The Kalman filter](/topics/kalman-filter/), which estimates the state from noisy measurements.

@@ -1,0 +1,40 @@
+---
+// A two-step MPC problem: the cost over the two planned inputs with the limits as a box, and the closed loop that follows.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="mpcbox" title="The best plan inside the limits">
+  <Fragment slot="controls">
+    <Slide k="x" label="Start x₀" min={-5} max={5} step={0.5} value={4} dp={1} />
+    <Slide k="m" label="Limit |u| ≤" min={0.5} max={4} step={0.1} value={1.5} dp={1} />
+    <Slide k="r" label="Price of effort r" min={0.2} max={3} step={0.1} value={1} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 380" role="img" aria-label="Contour lines of the cost over the two inputs, with the allowed box"></svg>
+    <svg class="half" data-b viewBox="0 0 400 380" role="img" aria-label="State over time, with the plan made at each step"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, trace, clamp, span, C } from '../../lib/fig.js';
+  figure('mpcbox', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 380, x: [-5, 5], y: [-5, 5], xl: 'First input u₀', yl: 'Second input u₁', xt: [-4, -2, 0, 2, 4], yt: [-4, -2, 0, 2, 4], l: 34, fx: mi, fy: mi }), b = chart({ w: 400, h: 380, x: [0, 8], y: [-5, 5], xl: 'Step k', yl: 'State x', xt: [0, 2, 4, 6, 8], yt: [-4, -2, 0, 2, 4], l: 34, fy: mi });
+    legend(el, [['Lines of equal cost', C.grey, 'line'], ['Allowed inputs', C.main, 'box'], ['Lowest cost without limits', C.blue], ['Best allowed plan', C.main], ['What happens', C.main, 'line'], ['Plans', C.gold, 'dash']]);
+    const [v] = controls(el, () => draw());
+    const J = (x, u, w, r) => (x + u) ** 2 + (x + u + w) ** 2 + r * (u * u + w * w);
+    const free = (x, r) => { const d = (2 + r) * (1 + r) - 1; return [(-2 * x * (1 + r) + x) / d, (-x * (2 + r) + 2 * x) / d]; };
+    const best = (x, r, m) => { const f = free(x, r); if (Math.max(Math.abs(f[0]), Math.abs(f[1])) <= m) return f; return [-m, m].flatMap((q) => [[q, clamp(-(x + q) / (1 + r), -m, m)], [clamp(-(2 * x + q) / (2 + r), -m, m), q]]).reduce((p, q) => (J(x, ...q, r) < J(x, ...p, r) ? q : p)); };
+    function draw() {
+      const { x, m, r } = v, f = free(x, r), o = best(x, r, m), H = [2 + r, 1, 1 + r], tr = (H[0] + H[2]) / 2, D = Math.hypot((H[0] - H[2]) / 2, 1), l1 = tr + D, l2 = tr - D, th = 0.5 * Math.atan2(2, H[0] - H[2]);
+      const ell = (q) => { const p = []; for (const t of span(0, 2 * Math.PI, 90)) { const e = Math.sqrt(q / l1) * Math.cos(t), g = Math.sqrt(q / l2) * Math.sin(t), X = f[0] + e * Math.cos(th) - g * Math.sin(th), Y = f[1] + e * Math.sin(th) + g * Math.cos(th); p.push([X, Y]); } return p; };
+      const clip = (p, col, w) => { let s = '', run = []; const end = () => { if (run.length > 1) s += trace(run, col, w); run = []; }; p.forEach(([X, Y]) => (Math.abs(X) <= 5 && Math.abs(Y) <= 5 ? run.push([a.X(X), a.Y(Y)]) : end())); end(); return s; };
+      const gap = J(x, ...o, r) - J(x, ...f, r);
+      $('[data-a]').innerHTML = a.base + rect(a.X(-m), a.Y(m), a.X(m) - a.X(-m), a.Y(-m) - a.Y(m), C.main, `opacity=".16"`) + [1, 4, 10, 20, 35, 55].map((q) => clip(ell(q), C.grey, 1.4)).join('') + (gap > 0.01 ? clip(ell(gap), C.main, 2) : '') + dot(a.X(f[0]), a.Y(f[1]), 7, C.blue, 'stroke="#fff" stroke-width="2"') + dot(a.X(o[0]), a.Y(o[1]), 7, C.main, 'stroke="#fff" stroke-width="2"');
+      let s = b.base + seg(b.X(0), b.Y(0), b.X(8), b.Y(0), C.muted, 1.5), z = x; const path = [[b.X(0), b.Y(x)]];
+      for (let k = 0; k < 8; k++) { const [p, q] = best(z, r, m), pts = [[k, z], [k + 1, z + p], [k + 2, z + p + q]].filter((t) => t[0] <= 8).map((t) => [b.X(t[0]), b.Y(t[1])]); s += trace(pts, C.gold, 2.5, 'stroke-dasharray="5 4"') + (pts[2] ? dot(...pts[2], 4, C.gold) : ''); z += p; path.push([b.X(k + 1), b.Y(z)]); }
+      $('[data-b]').innerHTML = s + trace(path, C.main, 3) + path.map((p) => dot(p[0], p[1], 5, C.main)).join('');
+      const g = (q) => mi((Math.abs(q) < 0.005 ? 0 : q).toFixed(2));
+      $('[data-says]').textContent = `Without limits the best plan is (${g(f[0])}, ${g(f[1])}). ` + (gap < 0.005 ? 'It is inside the box, so the limits change nothing.' : `With |u| ≤ ${m.toFixed(1)} it is (${g(o[0])}, ${g(o[1])}): the point of the box on the lowest cost line.`) + ` Only the first input, ${g(o[0])}, is applied. Then the problem is solved again.`;
+    }
+    draw();
+  });
+</script>

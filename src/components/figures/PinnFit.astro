@@ -1,0 +1,33 @@
+---
+// Fit ten polynomials to three measurements, with and without the law of cooling in the loss.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="pinnfit" title="Three measurements, with and without the law" box="0 0 600 380" alt="The fitted curve, the true curve, three measurements and the points where the law is checked">
+  <Fragment slot="controls">
+    <label><input type="checkbox" data-k="law" /> Use the law</label>
+    <Slide k="k" label="k in the law" min={0.1} max={1} step={0.05} value={0.45} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, C } from '../../lib/fig.js';
+  figure('pinnfit', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Measurement', C.gold], ['Fitted curve', C.main, 'line'], ['True temperature', C.grey, 'dash'], ['The law is checked here', C.red, 'ring']]);
+    const n = 10, truth = (t) => 20 + 60 * Math.exp(-0.45 * t), D = [0, 1, 2.2], P = Array.from({ length: 40 }, (_, i) => (10 * i) / 39);
+    const phi = (t) => { const x = t / 5 - 1, r = [1, x]; for (let i = 2; i < n; i++) r.push(2 * x * r[i - 1] - r[i - 2]); return r; };
+    const dphi = (t) => { const x = t / 5 - 1, u = [1, 2 * x]; for (let i = 2; i < n; i++) u.push(2 * x * u[i - 1] - u[i - 2]); return Array.from({ length: n }, (_, i) => (i ? (i * u[i - 1]) / 5 : 0)); };
+    function fit() {
+      const A = Array.from({ length: n }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === j ? 1e-8 : 0))), add = (r, y, w) => { for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) A[i][j] += w * r[i] * r[j]; A[i][n] += w * r[i] * y; } };
+      D.forEach((t) => add(phi(t), truth(t) - 20, 1 / 3)); if (v.law) P.forEach((t) => { const p = phi(t), d = dphi(t); add(p.map((q, i) => d[i] + v.k * q), 0, 1 / 40); });
+      for (let i = 0; i < n; i++) { let m = i; for (let r = i; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[m][i])) m = r; [A[i], A[m]] = [A[m], A[i]]; for (let r = 0; r < n; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let j = i; j <= n; j++) A[r][j] -= f * A[i][j]; } }
+      return A.map((r, i) => r[n] / r[i]);
+    }
+    function draw() {
+      const c = chart({ h: 380, x: [0, 10], y: [-20, 100], xl: 'Time (minutes)', yl: 'Temperature (°C)', xt: [0, 2, 4, 6, 8, 10], yt: [0, 20, 40, 60, 80], fy: String }), th = fit(), raw = (t) => 20 + phi(t).reduce((s, q, i) => s + q * th[i], 0), f = (t) => Math.max(-20, Math.min(100, raw(t)));
+      const data = D.reduce((s, t) => s + (raw(t) - truth(t)) ** 2 / 3, 0), law = P.reduce((s, t) => s + (dphi(t).reduce((q, d, i) => q + d * th[i], 0) + v.k * (raw(t) - 20)) ** 2 / 40, 0);
+      $('[data-main]').innerHTML = c.base + plot(c, truth, 0, 10, C.grey, 3, 'stroke-dasharray="7 5"') + plot(c, f, 0, 10, C.main, 3) + (v.law ? P.filter((_, i) => i % 3 === 0).map((t) => dot(c.X(t), c.Y(f(t)), 4.5, C.panel, `stroke="${C.red}" stroke-width="2.5"`)).join('') : '') + D.map((t) => dot(c.X(t), c.Y(truth(t)), 8, C.gold)).join('');
+      $('[data-says]').textContent = v.law ? `Data loss ${data.toFixed(2)}, law loss ${law.toFixed(2)}. At 8 minutes, the fit gives ${raw(8).toFixed(1)} °C and the truth is ${truth(8).toFixed(1)} °C.` + (Math.abs(v.k - 0.45) < 0.01 ? ' With the right k, data and law can both be satisfied.' : ' With this k, data and law contradict each other, so a loss remains.') : `Without the law, the curve passes through the measurements, but it is wrong after them: ${raw(8).toFixed(1).replace('-', '−')} °C at 8 minutes instead of ${truth(8).toFixed(1)} °C.`;
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,28 @@
+---
+// Simulated short rates in the Vasicek model, pulled towards a long-run level of 6%.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="vasicekpaths" title="A rate that is pulled back to its normal level" box="0 0 600 400" alt="Simulated interest rates over ten years, their mean and a band around it">
+  <Fragment slot="controls">
+    <Slide k="k" label="Pull κ" min={0.05} max={2} step={0.05} value={0.5} dp={2} />
+    <Slide k="s" label="Volatility σ" min={0.2} max={2} step={0.2} value={1} dp={1} unit="%" />
+    <Slide k="r" label="Rate today" min={0} max={10} step={0.5} value={2} dp={1} unit="%" />
+    <button class="btn plain" type="button" data-new>New paths</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, trace, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('vasicekpaths', (el, $) => {
+    let seed = 2; legend(el, [['Simulated rate', C.main, 'line'], ['Mean', C.ink, 'line'], ['Mean ± 2 standard deviations', C.gold, 'dash'], ['Long-run level, 6%', C.blue, 'dash']]);
+    const [v] = controls(el, () => draw()), lim = (y) => Math.max(-5, Math.min(15, y)), c = chart({ h: 400, x: [0, 10], y: [-5, 15], xl: 'Years', yl: 'Short rate (%)', xt: [0, 2, 4, 6, 8, 10], yt: [-5, 0, 5, 10, 15], fy: (q) => String(q).replace('-', '−') });
+    function draw() {
+      const g = rng(seed), n = 240, dt = 10 / n, mean = (t) => 6 + (v.r - 6) * Math.exp(-v.k * t), sd = (t) => v.s * Math.sqrt((1 - Math.exp(-2 * v.k * t)) / (2 * v.k)); let s = c.base, neg = 0;
+      for (let j = 0; j < 30; j++) { let r = v.r, below = false; const P = [[c.X(0), c.Y(r)]]; for (let i = 1; i <= n; i++) { r += v.k * (6 - r) * dt + v.s * Math.sqrt(dt) * gauss(g); if (r < 0) below = true; P.push([c.X(i * dt), c.Y(lim(r))]); } if (below) neg++; s += trace(P, C.main, 1.2, 'opacity=".45"'); }
+      $('[data-main]').innerHTML = s + seg(c.X(0), c.Y(6), c.X(10), c.Y(6), C.blue, 2.5, 'stroke-dasharray="4 5"') + plot(c, mean, 0, 10, C.ink, 3.5) + [2, -2].map((q) => plot(c, (t) => lim(mean(t) + q * sd(t)), 0, 10, C.gold, 3, 'stroke-dasharray="7 5"')).join('');
+      $('[data-says]').textContent = `Half of the distance to 6% is gone after ln 2 / κ = ${(Math.LN2 / v.k).toFixed(1)} years. After 10 years, the mean is ${mean(10).toFixed(2)}% and the standard deviation is ${sd(10).toFixed(2)}%. ${neg} of these 30 paths were below zero at some time.`;
+    }
+    $('[data-new]').addEventListener('click', () => { seed++; draw(); }); draw();
+  });
+</script>

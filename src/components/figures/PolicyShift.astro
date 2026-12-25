@@ -1,0 +1,37 @@
+---
+// A normal policy for a throw, moved by the policy gradient towards the throws that got a better reward than usual.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="policyshift" title="A policy moves towards better rewards" box="0 0 600 420" alt="The reward for each throwing distance and the probability density of the policy, with the latest throw">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="1">One throw</button>
+    <button class="btn" type="button" data-n="20">20 throws</button>
+    <button class="btn" type="button" data-n="200">200 throws</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+    <Slide k="r" label="Learning rate α" min={0.01} max={0.2} step={0.01} value={0.05} dp={2} />
+    <label><input type="checkbox" data-k="b" checked /> Subtract the baseline</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, arrow, clamp, C } from '../../lib/fig.js';
+  import { normPdf, randn, area } from '../../lib/dist.js';
+  figure('policyshift', (el, $) => {
+    const mi = (q, d = 2) => q.toFixed(d).replace('-', '−'), R = (a) => 10 - (a - 7) ** 2 / 2.5;
+    legend(el, [['Reward R(a)', C.gold, 'line'], ['Policy: density of the throw', C.main, 'box'], ['Latest throw', C.ink], ['Baseline', C.blue, 'dash'], ['Shift of the mean (enlarged)', C.red, 'line']]);
+    let m, ls, avg, n, last;
+    const reset = () => { m = 2; ls = 0; avg = 0; n = 0; last = null; draw(); };
+    const [v] = controls(el, () => reset());
+    const one = () => { const s = Math.exp(ls), a = m + s * randn(), r = R(a), b = v.b ? avg : 0, d = clamp(r - b, -10, 10), z = (a - m) / s, old = m; m = clamp(m + v.r * d * (a - m), -1, 13); ls = clamp(ls + 0.1 * v.r * d * (z * z - 1), Math.log(0.3), Math.log(2)); avg += 0.1 * (r - avg); n++; last = { a, r, b, d, old, s }; };
+    function draw() {
+      const c = chart({ h: 420, x: [-2, 14], y: [-12, 12], xl: 'Distance of the throw a (m)', yl: 'Reward', xt: [0, 2, 4, 6, 8, 10, 12, 14], yt: [-10, -5, 0, 5, 10], fx: (q) => mi(q, 0), fy: (q) => mi(q, 0) }), s = Math.exp(ls);
+      const d = { X: c.X, Y: (p) => c.Y(-12 + p * 9) };
+      let o = c.base + area(d, (x) => normPdf(x, m, s), -2, 14, C.main, 0.35) + plot(d, (x) => normPdf(x, m, s), -2, 14, C.main, 3, '', 240) + plot(c, R, 7 - Math.sqrt(55), 14, C.gold, 3) + (last && v.b ? seg(c.X(-2), c.Y(clamp(last.b, -12, 12)), c.X(14), c.Y(clamp(last.b, -12, 12)), C.blue, 2, 'stroke-dasharray="7 5"') : '');
+      if (last) { const y = clamp(last.r, -12, 12), a = clamp(last.a, -2, 14), dm = clamp((m - last.old) * 4, -4, 4); o += seg(c.X(a), c.Y(-12), c.X(a), c.Y(y), C.ink, 1.5, 'stroke-dasharray="4 4"') + dot(c.X(a), c.Y(y), 7, C.ink) + dot(c.X(a), c.Y(-12), 6, C.ink) + (Math.abs(dm) > 0.05 ? arrow(c.X(last.old), c.Y(-9.5), c.X(clamp(last.old + dm, -2, 14)), c.Y(-9.5), C.red, 4) : ''); }
+      $('[data-main]').innerHTML = o;
+      $('[data-says]').textContent = !n ? 'The policy throws about 2 m. It does not know that the best distance is 7 m.' : `${n} ${n === 1 ? 'throw' : 'throws'}. The policy now has the mean ${mi(m)} m and the standard deviation ${s.toFixed(2)} m. Latest throw: ${mi(last.a, 1)} m with reward ${mi(last.r, 1)}` + (v.b ? `, which is ${last.d >= 0 ? 'better than usual, so such throws become more likely' : 'worse than usual, so such throws become less likely'}.` : `. Without a baseline, ${last.r >= 0 ? 'every positive reward makes the throw more likely, even if it was worse than usual' : 'the negative reward makes the throw less likely'}.`);
+    }
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.n; if (!k) return reset(); for (let i = 0; i < k; i++) one(); draw(); }));
+    reset();
+  });
+</script>

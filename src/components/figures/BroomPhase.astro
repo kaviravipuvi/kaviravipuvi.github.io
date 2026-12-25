@@ -1,0 +1,43 @@
+---
+// State feedback on a broom: the phase plane on the left, the eigenvalues of A - BK on the right.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="broomphase" title="Feedback changes every path in the state plane">
+  <Fragment slot="controls">
+    <Slide k="a" label="Gain k₁ on the angle" min={0} max={30} step={0.5} value={0} dp={1} />
+    <Slide k="b" label="Gain k₂ on the speed" min={0} max={10} step={0.5} value={0} dp={1} />
+    <button class="btn plain" type="button" data-set="18,6">Eigenvalues −2 and −4</button>
+    <label><input type="checkbox" data-k="lim" /> Motor limit |u| ≤ 5</label>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 350" role="img" aria-label="Paths of the broom in the plane of angle and angular velocity"></svg>
+    <svg class="half" data-b viewBox="0 0 400 350" role="img" aria-label="Eigenvalues in the complex plane"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, trace, arrow, grip, draggable, clamp, C } from '../../lib/fig.js';
+  figure('broomphase', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 350, x: [-1, 1], y: [-3, 3], xl: 'Angle θ (rad)', yl: 'Angular velocity', xt: [-1, -0.5, 0, 0.5, 1], yt: [-3, -2, -1, 0, 1, 2, 3], l: 36, fx: mi, fy: mi }), b = chart({ w: 400, h: 350, x: [-10, 4], y: [-5, 5], xl: 'Real part', yl: 'Imaginary part', xt: [-10, -5, 0], yt: [-5, 0, 5], l: 36, fx: mi, fy: mi });
+    legend(el, [['Path from your start', C.main, 'line'], ['Other paths', C.grey, 'line'], ['Start (drag it)', C.gold], ['Eigenvalues of A − BK', C.blue, 'line'], ['Can still be saved', 'rgb(120 130 120 / 0.3)', 'box']]);
+    let s0 = [0.6, 0];
+    const [v, set] = controls(el, () => draw());
+    const acc = (x, y) => { let u = -v.a * x - v.b * y; if (v.lim) u = clamp(u, -5, 5); return 10 * x + u; };
+    const run = (x, y) => { const p = [[a.X(x), a.Y(y)]]; let ok = true; for (let i = 0; i < 1600; i++) { const h = 0.005, k = acc(x, y), xm = x + (h / 2) * y, ym = y + (h / 2) * k; x += h * ym; y += h * acc(xm, ym); if (Math.abs(x) > 1 || Math.abs(y) > 3) { ok = Math.abs(x) < 6 && Math.abs(y) < 20; p.push([a.X(clamp(x, -1, 1)), a.Y(clamp(y, -3, 3))]); break; } if (i % 4 === 0) p.push([a.X(x), a.Y(y)]); } return { p, end: [x, y], out: Math.abs(x) >= 1 || Math.abs(y) >= 3, ok }; };
+    function draw() {
+      let s = '';
+      if (v.lim) { const q = Math.sqrt(10), L = (k, y) => [a.X(clamp(k - y / q, -1, 1)), a.Y(y)]; const ys = Array.from({ length: 61 }, (_, i) => -3 + i / 10); s += `<path d="${[...ys.map((y) => L(0.5, y)), ...ys.reverse().map((y) => L(-0.5, y))].map((p, i) => (i ? 'L' : 'M') + p.map((z) => z.toFixed(1)).join(' ')).join('')}Z" fill="rgb(120 130 120 / 0.2)"/>`; }
+      s += a.base + seg(a.X(0), a.Y(-3), a.X(0), a.Y(3), C.grey, 1.2) + seg(a.X(-1), a.Y(0), a.X(1), a.Y(0), C.grey, 1.2);
+      for (const [x, y] of [[-0.9, 1], [-0.9, 2.6], [-0.4, 2.8], [0.1, 2.8], [0.9, -1], [0.9, -2.6], [0.4, -2.8], [-0.1, -2.8]]) { const { p } = run(x, y); s += trace(p, C.grey, 1.4); const k = Math.min(p.length - 1, 14); if (k > 3) s += arrow(p[k - 3][0], p[k - 3][1], p[k][0], p[k][1], C.grey, 1.4); }
+      const m = run(...s0); s += trace(m.p, C.main, 3.5) + grip('s', a.X(s0[0]), a.Y(s0[1]), C.gold);
+      $('[data-a]').innerHTML = s;
+      const D = v.b * v.b - 4 * (v.a - 10), r = Math.sqrt(Math.abs(D)) / 2, E = D >= 0 ? [[-v.b / 2 + r, 0], [-v.b / 2 - r, 0]] : [[-v.b / 2, r], [-v.b / 2, -r]], X = ([x, y]) => { const p = b.X(clamp(x, -10, 4)), q = b.Y(y); return seg(p - 7, q - 7, p + 7, q + 7, C.blue, 3.5) + seg(p - 7, q + 7, p + 7, q - 7, C.blue, 3.5); };
+      $('[data-b]').innerHTML = rect(b.X(-10), b.Y(5), b.X(0) - b.X(-10), b.Y(-5) - b.Y(5), 'rgb(120 130 120 / 0.12)') + b.base + seg(b.X(0), b.Y(-5), b.X(0), b.Y(5), C.ink, 1.6) + dot(b.X(0), b.Y(0), 2.5, C.ink) + E.map(X).join('');
+      const f = (q) => mi((Math.abs(q) < 0.005 ? 0 : q).toFixed(2)), re = E[0][0];
+      $('[data-says]').textContent = `Eigenvalues: ${D >= 0 ? `${f(E[0][0])} and ${f(E[1][0])}` : `${f(re)} ± ${r.toFixed(2)}i`}. ` + (re > 1e-9 ? 'One has a positive real part, so the broom falls.' : Math.abs(re) < 1e-9 ? 'The real part is zero, so the broom does not come to rest.' : v.lim && m.out ? 'They are all in the left half-plane, but from this start the limited motor cannot stop the fall.' : D < 0 ? 'The broom swings and settles upright.' : 'The broom returns without repeated swinging.');
+    }
+    $('[data-set]').addEventListener('click', () => { set('a', 18); set('b', 6); draw(); });
+    draggable($('[data-a]'), (_, x, y) => { s0 = [clamp(((x - a.X(-1)) / (a.X(1) - a.X(-1))) * 2 - 1, -0.95, 0.95), clamp(3 - ((y - a.Y(3)) / (a.Y(-3) - a.Y(3))) * 6, -2.9, 2.9)]; draw(); });
+    draw();
+  });
+</script>

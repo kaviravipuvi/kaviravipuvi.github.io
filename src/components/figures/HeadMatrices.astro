@@ -1,0 +1,30 @@
+---
+// Three attention heads with different patterns, with or without the causal mask. Scores are invented.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="headmatrices" title="Each head has its own attention matrix" box="0 0 600 330" alt="A matrix of attention weights for seven tokens, and the scores and weights of the selected row">
+  <Fragment slot="controls">
+    <label>Head <select data-k="h"><option value="0">1: pronoun to noun</option><option value="1">2: previous token</option><option value="2">3: verb to subject</option></select></label>
+    <Slide k="r" label="Row (query)" min={1} max={7} value={5} />
+    <label><input type="checkbox" data-k="m" checked /> Causal mask</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, C } from '../../lib/fig.js';
+  figure('headmatrices', (el, $) => {
+    legend(el, [['Weight: darker means larger', C.main, 'box'], ['Hidden by the mask', C.pale, 'box'], ['Selected row', C.gold, 'ring']]);
+    const W = ['The', 'cat', 'sat', 'because', 'it', 'was', 'tired'], n = 7, [v] = controls(el, () => draw());
+    const score = [(i, j) => (i === 4 && j === 1 ? 4 : i === j ? 2 : 0), (i, j) => (j === i - 1 ? 4 : 0), (i, j) => ((i === 2 && j === 1) || (i === 5 && j === 4) ? 4 : i === j ? 2 : 0)];
+    function draw() {
+      const f = score[+v.h], r = v.r - 1, hid = (i, j) => v.m && j > i, P = W.map((_, i) => { const e = W.map((_, j) => (hid(i, j) ? 0 : Math.exp(f(i, j)))), S = e.reduce((a, b) => a + b); return e.map((q) => q / S); }), c = 34, x0 = 100, y0 = 44; let s = '';
+      W.forEach((w, i) => { s += label(x0 + (i + 0.5) * c, 34, i + 1, C.muted, 15) + text(2, y0 + (i + 0.5) * c + 6, w, 'class="axis"'); W.forEach((_, j) => { s += rect(x0 + j * c + 1, y0 + i * c + 1, c - 2, c - 2, hid(i, j) ? C.pale : C.main, `rx="4" opacity="${hid(i, j) ? 0.7 : (0.07 + 0.93 * P[i][j]).toFixed(3)}"`); }); });
+      s += `<rect x="${x0 - 1}" y="${y0 + r * c - 1}" width="${n * c + 2}" height="${c + 2}" rx="6" fill="none" stroke="${C.gold}" stroke-width="3.5"/>` + label(450, 34, 'score', C.muted, 15) + label(545, 34, 'weight', C.muted, 15);
+      W.forEach((w, j) => { const y = y0 + (j + 0.5) * c + 6, p = P[r][j]; s += text(352, y, w, hid(r, j) ? '' : 'class="axis"') + label(450, y, hid(r, j) ? '−∞' : f(r, j), hid(r, j) ? C.red : C.ink, 16) + rect(484, y - 17, Math.max(1.5, 60 * p), 22, C.main) + text(490 + 60 * p, y, `${Math.round(100 * p)}%`, 'class="axis"'); });
+      $('[data-main]').innerHTML = s + label(300, 316, `row ${v.r}: what the token "${W[r]}" attends to`, C.ink, 16);
+      const k = P[r].indexOf(Math.max(...P[r])), eq = P[r].filter((p) => Math.abs(p - P[r][k]) < 1e-9).length;
+      $('[data-says]').textContent = (eq > 1 ? `In this head, the token "${W[r]}" has ${eq} equally large weights.` : `In this head, the token "${W[r]}" gives its largest weight, ${Math.round(100 * P[r][k])}%, to "${W[k]}".`) + (v.m ? ` The mask sets the scores of the ${n - 1 - r} later tokens to −∞, so their weights are exactly 0. The remaining weights still add up to 100%.` : ' Without the mask, every token can use the whole sentence.');
+    }
+    draw();
+  });
+</script>

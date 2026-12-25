@@ -1,0 +1,46 @@
+---
+// Value iteration on a small grid world. Select a field to see its Bellman update.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="gridvalues" title="Value iteration in a grid world" box="0 0 600 404" alt="A grid of four rows and six columns with a goal, a pit and walls. Each field shows its value and the best direction.">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="1">One round</button>
+    <button class="btn" type="button" data-n="300">Until it stops</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+    <Slide k="g" label="Discount γ" min={0.3} max={0.99} step={0.01} value={0.9} dp={2} />
+    <Slide k="s" label="Chance to slip" min={0} max={0.6} step={0.05} value={0} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('gridvalues', (el, $) => {
+    const H = 4, W = 6, goal = 5, pit = 11, walls = [8, 14, 15], M = [[0, 1], [1, 0], [0, -1], [-1, 0]], A = ['right', 'down', 'left', 'up'], svg = $('[data-main]'), mi = (q) => q.toFixed(2).replace('-', '−'), fixed = (i) => i === goal || i === pit || walls.includes(i);
+    legend(el, [['Positive value', C.main, 'box'], ['Negative value', C.red, 'box'], ['Wall', C.grey, 'box'], ['Selected field', C.gold, 'ring'], ['Best direction', C.ink, 'line']]);
+    let V, k, sel = 4, stop;
+    const [v] = controls(el, () => reset());
+    const after = (i, m) => { const r = Math.floor(i / W) + M[m][0], c = (i % W) + M[m][1], j = r * W + c, to = r < 0 || r >= H || c < 0 || c >= W || walls.includes(j) ? i : j; return to === goal ? 1 : to === pit ? -1 : v.g * V[to]; };
+    const Q = (i, m) => (1 - v.s) * after(i, m) + (v.s / 2) * (after(i, (m + 1) % 4) + after(i, (m + 3) % 4));
+    const qs = (i) => [0, 1, 2, 3].map((m) => Q(i, m));
+    const reset = () => { V = Array(H * W).fill(0); k = 0; stop = false; draw(); };
+    const round = () => { const n = V.map((_, i) => (fixed(i) ? 0 : Math.max(...qs(i)))), d = Math.max(...n.map((q, i) => Math.abs(q - V[i]))); if (d < 1e-4) { stop = true; return; } V = n; k++; };
+    function draw() {
+      const S = 98, O = 6; let s = '';
+      for (let i = 0; i < H * W; i++) {
+        const x = O + (i % W) * S, y = O + Math.floor(i / W) * S, q = V[i], wall = walls.includes(i), end = i === goal || i === pit;
+        s += `<g data-c="${i}" style="cursor:pointer">` + rect(x, y, S - 4, S - 4, C.panel, `rx="6" stroke="${C.line}"`);
+        if (wall) s += rect(x, y, S - 4, S - 4, C.grey, 'rx="6"');
+        else if (end) s += rect(x, y, S - 4, S - 4, i === goal ? C.main : C.red, 'rx="6"') + label(x + 47, y + 44, i === goal ? 'Goal' : 'Pit', '#fff', 17, 'font-weight="600"') + label(x + 47, y + 70, i === goal ? '+1' : '−1', '#fff', 17);
+        else { s += rect(x, y, S - 4, S - 4, q >= 0 ? C.main : C.red, `rx="6" opacity="${(Math.min(1, Math.abs(q)) * 0.5).toFixed(3)}"`) + label(x + 47, y + 34, mi(Math.abs(q) < 0.005 ? 0 : q), C.ink, 18, 'font-weight="600"'); const z = qs(i), b = z.indexOf(Math.max(...z)); if (Math.max(...z) - Math.min(...z) > 1e-6) { const [dr, dc] = M[b]; s += arrow(x + 47 - dc * 15, y + 65 - dr * 15, x + 47 + dc * 15, y + 65 + dr * 15, C.ink, 2.5); } }
+        if (i === sel) s += rect(x, y, S - 4, S - 4, 'none', `rx="6" stroke="${C.gold}" stroke-width="4"`);
+        s += '</g>';
+      }
+      svg.innerHTML = s;
+      const z = qs(sel), b = z.indexOf(Math.max(...z));
+      $('[data-says]').textContent = (stop ? `The values stopped changing after ${k} rounds. ` : `Round ${k}. `) + `Selected field, row ${Math.floor(sel / W) + 1}, column ${(sel % W) + 1}: ` + A.map((n, i) => `${n} ${mi(Math.abs(z[i]) < 0.005 ? 0 : z[i])}`).join(', ') + `. The new value is the largest, ${mi(z[b])}.`;
+    }
+    svg.addEventListener('click', (e) => { const g = e.target.closest('[data-c]'); if (g && !fixed(+g.dataset.c)) { sel = +g.dataset.c; draw(); } });
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const n = +b.dataset.n; if (!n) return reset(); for (let i = 0; i < n && !stop; i++) round(); draw(); }));
+    reset();
+  });
+</script>

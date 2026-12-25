@@ -1,140 +1,340 @@
 ---
 title: "Decoding and sampling"
-ask: "Why does the same question get different answers?"
-summary: "The model gives chances. A small dice game picks the word."
-date: 2026-12-23
+summary: "Rules that turn the probabilities of a language model into an actual text."
+notes: true
+date: 2026-12-24
 remember:
-  - "Temperature sharpens or flattens the chances."
-  - "Top-p cuts the long tail of unlikely words."
-  - "Use low temperature for facts, higher for ideas."
-example: "\"The cat sat on the ...\". At temperature 0.2 it is nearly always \"mat\". At 2.5 even the moon gets a chance."
+  - "A language model gives probabilities. The decoding rule decides which token is written."
+  - "Temperature divides the scores before softmax. Top-k and top-p remove unlikely tokens."
+  - "Top-p keeps the smallest group of tokens whose probabilities add up to at least $p$."
+  - "Beam search looks for the most likely text. Sampling gives variety."
+example: "With the probabilities 0.5, 0.25, 0.15, 0.07 and 0.03, top-p = 0.8 keeps the first three tokens and removes the other two."
 questions:
   - q: "What do temperature 0 and temperature 1 mean?"
-    a: "0 always takes the most likely word. 1 samples from the model's own probabilities."
-  - q: "Why does beam search work for translation but not for stories?"
-    a: "Translation has a narrow set of right answers, so the most probable sequence is good. Open text needs variety, and the most probable sequence is bland and repetitive."
+    a: "Temperature 0 stands for the rule that always takes the most likely token. Temperature 1 draws from the unchanged probabilities of the model."
+  - q: "What is the difference between top-k and top-p?"
+    a: "Top-k always keeps the same number of tokens. Top-p keeps as many tokens as are needed to reach the probability p, so the number changes with the context."
+  - q: "Why does beam search work for translation but less well for stories?"
+    a: "A translation has a small set of good results, so a very likely text is a good text. Stories need variety, and the most likely text is often dull and repetitive."
+  - q: "What is speculative decoding?"
+    a: "A small model suggests several tokens, and the large model checks them in one pass. The method is faster, and with the correct acceptance rule the texts have the same distribution as those of the large model alone."
+  - q: "How can you make sure that a model writes valid JSON?"
+    a: "Use constrained decoding. At each step, all tokens that would break the grammar get the probability 0."
 tough:
   - kind: Maths
-    q: "A model solves a maths problem with a chance of **60%** in one try. You ask 5 times and take the majority. Assume that wrong answers are all different, or all the same.\n\nHow good is the majority in the worst case? When does this trick make things *worse*?"
+    q: "A model solves a mathematics problem with probability **60%** in one attempt. You ask 5 times and take the most frequent answer. Assume that the attempts are independent. Consider two cases: all wrong answers are equal, or all wrong answers are different.\n\nHow often is the final answer correct in each case? When does this method make the result *worse*?"
     hints:
-      - "Worst case: all wrong answers agree. Then it is a coin with 60%."
-      - "$P(\\ge 3 \\text{ of } 5)$."
-      - "What if the chance is 40%?"
-    a: "**Worst case**, all wrong answers agree: $P(X \\ge 3)$ with $n = 5$, $p = 0.6$: $0.3456 + 0.2592 + 0.0778 =$ **68%**.\n\nIf wrong answers are all different, two right ones already win: $1 - 0.4^5 - 5 \\times 0.6 \\times 0.4^4 = $ **91%**. Reality lies in between.\n\n**Worse** when the *same* mistake is likelier than the right answer: at $p = 0.4$ in the worst case it drops to 32%. The model is then \"consistently wrong\", and the majority makes it look certain.\n\n**What a strong candidate adds:** the samples are not independent. They share the same model and the same misreading of the question. So 40 samples bring little more than 10. Better: if you can *check* an answer (run the code, insert the number), take the first that passes. Then even $p = 0.2$ gives $1 - 0.8^{20} = 99\\%$ in 20 tries."
+      - "If all wrong answers are equal, at least 3 of 5 attempts must be correct."
+      - "If all wrong answers are different, 2 correct attempts are enough."
+      - "Repeat the first case with a probability of 40%."
+    a: "**All wrong answers equal:** $P(X \\ge 3)$ for $n = 5$ and $p = 0.6$ is $0.3456 + 0.2592 + 0.0778 =$ **68%**.\n\n**All wrong answers different:** two correct attempts already form the largest group. $1 - 0.4^5 - 5 \\times 0.6 \\times 0.4^4 =$ **91%**. Real cases lie between these values.\n\n**It is worse** if one particular wrong answer is more likely than the correct one. For $p = 0.4$ and equal wrong answers, the result falls to 32%. The agreement of the attempts then gives a false impression of certainty.\n\n**Further points:** real attempts are not independent, because they come from the same model and can share the same misunderstanding. If an answer can be *checked*, for example by running the code, take the first one that passes. Then even $p = 0.2$ gives $1 - 0.8^{20} = 99\\%$ within 20 attempts."
 ---
 
-<Story fig="llm/sample">
+## Definition
 
-<Step do={{"T": 1, "k": 8, "p": 1}}>
+<Definition>
 
-### Chances for the next word
+**Decoding** is the process that turns the probabilities of a language model into a text. **Sampling** means that each token is drawn at random. **Search** means that the program looks for a text with a high total probability.
 
-The model never says one word. It gives **every** word a chance.
+</Definition>
 
-</Step>
+A [language model](/topics/next-word/) calculates a probability for every token of its vocabulary. It does not say which token to write. This choice is made by a separate rule, and the same model can write very different texts with different rules.
 
-<Step do={{"T": 0.2, "k": 8, "p": 1}}>
+## Temperature, top-k and top-p
 
-### Cold
-
-Low temperature exaggerates the differences. Safe, precise, a bit dull. Good for code and facts.
-
-</Step>
-
-<Step do={{"T": 2.5, "k": 8, "p": 1}}>
-
-### Hot
-
-High temperature flattens them. Surprising, and soon nonsense.
-
-</Step>
-
-<Step do={{"T": 1, "k": 8, "p": 0.9}}>
-
-### Cut the tail
-
-**Top-p:** keep the most likely words until they add up to 90%, and drop the rest. In a real vocabulary of 100,000 words, the many tiny chances together would otherwise ruin a text.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Combine a higher temperature with a tight top-p.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Always taking the likeliest word sounds best and writes worst: it **runs in circles**. Human text is not the most probable text. It keeps surprising a little. So sampling is not a flaw of the model. It is what makes the text sound like a person.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-p_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}
+q_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}
 $$
 
-| Way | Idea | For |
+$$
+q'_i = \begin{cases} \dfrac{q_i}{\sum_{j \in S} q_j} & \text{if } i \in S \\[8pt] 0 & \text{otherwise} \end{cases}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $z_i$ | The score of token $i$ |
+| $T$ | The temperature |
+| $q_i$ | The probability after the temperature |
+| $S$ | The set of tokens that are kept |
+| $q'_i$ | The final probability from which the token is drawn |
+
+</Key>
+
+The rules differ in the set $S$. Sort the tokens by probability first.
+
+- **Top-k:** $S$ contains the $k$ most likely tokens.
+- **Top-p**, also called **nucleus sampling**: $S$ is the smallest group of the most likely tokens whose probabilities add up to at least $p$.
+
+Change the three settings in the figure. The dashed line separates the kept words from the removed ones.
+
+<NucleusSampling />
+
+A real vocabulary has many thousands of tokens. Each unsuitable token has a tiny probability, but together they can reach several percent. In a text of 50 tokens, an unsuitable token would then occur in most cases. Top-k and top-p remove this **long tail**.
+
+Top-p adapts to the situation. If one token is almost certain, only this token remains. If many tokens are plausible, many remain.
+
+## Search for a likely text
+
+**Greedy search** takes the most likely token at each step. This does not always lead to the most likely text, because a good continuation can start with a less likely word.
+
+**Beam search** keeps the $b$ most likely partial texts at each step. The number $b$ is the **beam width**.
+
+<BeamTree />
+
+Beam search is useful if there are few correct results, as in translation. For open text, Holtzman and others (2020) showed that texts with a very high probability are often dull and repetitive. Texts written by people contain less likely words regularly.
+
+## Overview
+
+| Rule | Idea | Suitable for |
 |---|---|---|
-| Greedy, $T \to 0$ | Always the top word | Extraction, tests |
-| Top-k | Only the $k$ best | Simple |
-| Top-p (nucleus) | The smallest set with mass $p$ | Good default: $T$ = 0.7, $p$ = 0.9 |
-| Min-p | Everything above a share of the best | Higher temperatures |
-| Beam search | Follow several texts at once | Translation, speech |
-| Self-consistency | Ask 20 times, take the majority | Maths |
-| Constrained | Only words that fit a grammar | JSON, SQL |
+| Greedy | Always the most likely token | Extraction, repeatable tests |
+| Top-k | Draw from the $k$ best tokens | Open text |
+| Top-p | Draw from the smallest group with probability $p$ | Open text |
+| Beam search | Follow the $b$ best partial texts | Translation |
+| Self-consistency | Solve the task several times and take the most frequent answer | Mathematics with one answer |
+| Constrained decoding | Allow only tokens that fit a grammar | JSON, program code |
 
-- **Repetition penalty** lowers words that have already appeared.
-- Even at $T = 0$ results can differ: rounding depends on which requests share a batch.
+A **repetition penalty** lowers the scores of tokens that already occur in the text.
 
-</Tools>
+### Speculative decoding
 
-<Terms>
+This method makes decoding faster. A small model suggests several tokens, and the large model checks all of them in one pass. A suggestion $x$ is accepted with probability $\min\left(1, \frac{p(x)}{q(x)}\right)$, where $p$ belongs to the large and $q$ to the small model. After the first rejection, a replacement is drawn from a corrected distribution. The result has the same distribution as text from the large model alone (Leviathan and others, 2023).
 
-<Note term="Logit">The raw score of a word before softmax.</Note>
-<Note term="Nucleus">The smallest group of words that holds most of the chance.</Note>
-<Note term="Greedy">Taking the best word each time.</Note>
+## Assumptions
 
-</Terms>
+- **The probabilities are useful.** No decoding rule can repair a model that gives the correct answer almost no probability.
+- **Unlikely tokens are usually unsuitable.** This is the reason for top-k and top-p. It is not always true for rare names or unusual words.
+- **The settings match the task.** Use a low temperature for facts and code, and a higher one for ideas.
 
-</Below>
+## Solved example 1: top-p by hand
 
-<Recipe steps={["Get the scores for every word in the vocabulary", "Apply rules: forbid what breaks the format, penalise repetition", "Divide by the temperature and take the softmax", "Sort, keep the top k, then keep until p is reached", "Rescale the rest to 100% and draw one word", "?Is it the end token? | No: append it and go back to step 1"]}>
+**Problem.** Five tokens have the probabilities 0.5, 0.25, 0.15, 0.07 and 0.03. Apply top-p with $p = 0.8$.
+
+<Solve>
+
+<Do title="Add the probabilities in order">
+
+The sums are 0.50, 0.75, 0.90, 0.97 and 1.00.
+
+</Do>
+
+<Do title="Find the smallest group">
+
+Two tokens reach only 0.75. Three tokens reach 0.90, which is at least 0.8. So the first three tokens are kept.
+
+</Do>
+
+<Do title="Divide by the sum">
+
+$$
+\frac{0.5}{0.9} = 0.556, \quad \frac{0.25}{0.9} = 0.278, \quad \frac{0.15}{0.9} = 0.167
+$$
+
+</Do>
+
+</Solve>
+
+## Solved example 2: greedy and beam search
+
+**Problem.** Use the tree from the figure. After "The", the words *nice*, *dog* and *car* have the probabilities 0.5, 0.4 and 0.1. The best continuations are *nice day* with 0.4, *dog barks* with 0.9 and *car stops* with 0.7. Compare greedy search with a beam width of 2.
+
+<Solve>
+
+<Do title="Greedy search">
+
+It takes *nice* and then *day*. The probability of the text is $0.5 \times 0.4 = 0.20$.
+
+</Do>
+
+<Do title="Beam search, first step">
+
+It keeps the two best words, *nice* and *dog*.
+
+</Do>
+
+<Do title="Beam search, second step">
+
+It compares all continuations of both words. The best one is *dog barks* with $0.4 \times 0.9 = 0.36$.
+
+</Do>
+
+<Do title="Compare">
+
+Beam search found a text that is almost twice as likely. It needed about twice the work.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Probabilities with temperature">
+
+$$
+q_i = \frac{e^{(z_i - \max z)/T}}{\sum_j e^{(z_j - \max z)/T}}
+$$
+
+```python
+q = np.exp((z - z.max()) / T)
+q /= q.sum()
+```
+
+</Line>
+
+<Line title="Top-p: keep a token if the sum before it is below p">
+
+```python
+before = np.cumsum(q[order]) - q[order]
+keep = before < p
+```
+
+</Line>
+
+<Line title="Top-k: remove everything after place k">
+
+```python
+if k:
+    keep[k:] = False
+```
+
+</Line>
+
+<Line title="Divide by the remaining sum">
+
+```python
+ids = order[keep]
+return ids, q[ids] / q[ids].sum()
+```
+
+</Line>
+
+<Line title="Beam search: extend all texts and keep the best">
+
+```python
+longer = [(text + (w,), p * q) for text, p in beams for w, q in tree[text].items()]
+beams = sorted(longer, key=lambda b: -b[1])[:width]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Part 3 uses a simulated vocabulary in which only 20 of 50,000 words fit the context. The probabilities are calculated exactly, without drawing.
 
 ```python
 import numpy as np
+from math import comb
 
-def sample(logits, T=1.0, k=0, p=1.0, rng=np.random.default_rng(0)):
-    if T == 0: return int(np.argmax(logits))
-    z = logits / T; q = np.exp(z - z.max()); q /= q.sum()
+def filtered(z, T=1.0, k=0, p=1.0):
+    q = np.exp((z - z.max()) / T)
+    q /= q.sum()
     order = np.argsort(-q)
-    keep = np.cumsum(q[order]) - q[order] < p               # stop once p is reached
-    if k: keep[k:] = False
+    before = np.cumsum(q[order]) - q[order]
+    keep = before < p
+    if k:
+        keep[k:] = False
     ids = order[keep]
-    return int(rng.choice(ids, p=q[ids] / q[ids].sum()))
+    return ids, q[ids] / q[ids].sum()
 
-# A vocabulary of 50,000: 20 sensible words, the rest very unlikely
+# Part 1: the solved example
+z = np.log([0.5, 0.25, 0.15, 0.07, 0.03])
+print("top-p 0.8:", filtered(z, p=0.8)[1].round(3))
+print("top-k 2:  ", filtered(z, k=2)[1].round(3))
+
+# Part 2: greedy search and beam search on a small tree
+tree = {(): {"nice": 0.5, "dog": 0.4, "car": 0.1},
+        ("nice",): {"day": 0.4, "house": 0.35, "idea": 0.25},
+        ("dog",): {"barks": 0.9, "runs": 0.1},
+        ("car",): {"stops": 0.7, "turns": 0.3}}
+
+def beam_search(width, steps=2):
+    beams = [((), 1.0)]
+    for _ in range(steps):
+        longer = [(text + (w,), p * q) for text, p in beams for w, q in tree[text].items()]
+        beams = sorted(longer, key=lambda b: -b[1])[:width]
+    return beams[0]
+
+for width in (1, 2):
+    text, p = beam_search(width)
+    print(f"beam width {width}: The {' '.join(text)}, probability {p:.2f}")
+
+# Part 3: a simulated vocabulary of 50,000 words, of which 20 fit the context
 rng = np.random.default_rng(1)
-logits = np.r_[rng.normal(10.6, 0.7, 20), rng.normal(0, 1, 49980)]
-for name, a in (("plain sampling", {}), ("top-p 0.9", {"p": 0.9}), ("top-k 20", {"k": 20}), ("T = 1.5", {"T": 1.5})):
-    bad = np.mean([sample(logits, rng=rng, **a) >= 20 for _ in range(1000)])
-    print(f"{name:15}: {bad:5.1%} nonsense words -> a clean text of 50 words: {(1 - bad) ** 50:.0%}")
+z = np.concatenate([rng.normal(10.6, 0.7, 20), rng.normal(0, 1, 49980)])
+for name, setting in (("no filter", {}), ("top-p 0.9", {"p": 0.9}), ("top-k 20", {"k": 20}), ("T = 1.5", {"T": 1.5})):
+    ids, q = filtered(z, **setting)
+    bad = q[ids >= 20].sum()
+    print(f"{name:9}: {len(ids):5} words possible, unsuitable word {bad:6.2%}, 50 suitable words in a row {(1 - bad) ** 50:.0%}")
+
+# Part 4: majority of five independent answers, each correct with probability p
+for p in (0.6, 0.4):
+    print(f"p = {p}: majority of 5 correct {sum(comb(5, i) * p**i * (1 - p)**(5 - i) for i in (3, 4, 5)):.3f}")
 ```
 
 ```text
-plain sampling :  8.7% nonsense words -> a clean text of 50 words: 1%
-top-p 0.9      :  0.0% nonsense words -> a clean text of 50 words: 100%
-top-k 20       :  0.0% nonsense words -> a clean text of 50 words: 100%
-T = 1.5        : 71.9% nonsense words -> a clean text of 50 words: 0%
+top-p 0.8: [0.556 0.278 0.167]
+top-k 2:   [0.667 0.333]
+beam width 1: The nice day, probability 0.20
+beam width 2: The dog barks, probability 0.36
+no filter: 50000 words possible, unsuitable word  8.43%, 50 suitable words in a row 1%
+top-p 0.9:    20 words possible, unsuitable word  0.00%, 50 suitable words in a row 100%
+top-k 20 :    20 words possible, unsuitable word  0.00%, 50 suitable words in a row 100%
+T = 1.5  : 50000 words possible, unsuitable word 71.53%, 50 suitable words in a row 0%
+p = 0.6: majority of 5 correct 0.683
+p = 0.4: majority of 5 correct 0.317
 ```
 
-</Recipe>
+Without a filter, an unsuitable word has a probability of about 8% in each step, so a text of 50 words is almost never clean. A higher temperature makes this much worse. This simulation is simple: in a real model, the border between suitable and unsuitable words is not sharp.
+
+## Common mistakes
+
+- **Raising the temperature without a filter.** The long tail then gets much more probability.
+- **Expecting identical results at temperature 0.** On real hardware, rounding can depend on how requests are grouped, so small differences can still occur.
+- **Multiplying many probabilities directly.** The product becomes too small for the computer. Add the logarithms instead.
+- **Comparing texts of different length by their total probability.** Longer texts always have a smaller product. Beam search programs usually correct for the length.
+- **Treating a majority of samples as a proof.** All samples can share the same error.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Apply top-k with k = 2 to the probabilities 0.5, 0.25, 0.15, 0.07 and 0.03.</summary>
+
+The first two are kept. Divided by 0.75, they are 0.667 and 0.333.
+
+</details>
+
+<details class="check">
+<summary>2. One token has the probability 0.95. How many tokens does top-p with p = 0.9 keep?</summary>
+
+Only one, because this token alone reaches 0.9. The choice is then fixed.
+
+</details>
+
+<details class="check">
+<summary>3. A beam search with width 4 works with a vocabulary of 50,000 tokens. How many continuations does it compare in one step?</summary>
+
+$4 \times 50{,}000 = 200{,}000$. It keeps the best 4.
+
+</details>
+
+<details class="check">
+<summary>4. In speculative decoding, the small model gives a token the probability 0.5 and the large model 0.3. How often is the token accepted?</summary>
+
+With probability $\min(1, 0.3/0.5) = 0.6$.
+
+</details>
+
+## Further reading
+
+- **Holtzman and others**, "The Curious Case of Neural Text Degeneration", ICLR 2020. It introduced nucleus sampling.
+- **Fan, Lewis and Dauphin**, "Hierarchical Neural Story Generation", 2018. It used top-k sampling.
+- **Wang and others**, "Self-Consistency Improves Chain of Thought Reasoning in Language Models", 2022.
+- **Leviathan, Kalman and Matias**, "Fast Inference from Transformers via Speculative Decoding", 2023.
+
+Next lesson: [Quantisation](/topics/quantisation/).

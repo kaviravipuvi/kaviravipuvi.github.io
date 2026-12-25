@@ -1,123 +1,345 @@
 ---
 title: "In-context learning on graphs"
-ask: "Can a graph model learn a new task without training?"
-summary: "Language models learn from examples in the prompt. Here is the same trick for graphs."
-date: 2026-12-23
+summary: "Give a trained graph model a few examples of a new task as input, and let it answer without changing its weights."
+notes: true
+date: 2026-12-24
 remember:
-  - "Examples and labels can form a small task graph."
+  - "In-context learning puts the examples of a new task into the input. The weights stay fixed."
+  - "A task can be written as a graph: examples and questions are linked to label nodes."
+  - "Each label gets a vector from its examples. The question gets the most similar label."
   - "Pretraining on many artificial tasks teaches the model how to use examples."
-  - "No gradient step is taken for the new task."
-example: "With one example per class the averages are off by 1.67. With twelve, by 0.24. No weight ever changes."
-source: "PRODIGY (Huang and others, 2023) and the Relational Transformer, as taught in Stanford CS224W, lecture 14."
+example: "In the karate club, one example per group gives 91% correct answers on average, and five give 96%, without any training."
 questions:
   - q: "How is in-context learning different from fine-tuning?"
-    a: "Fine-tuning changes the weights with gradient steps for each task. In-context learning leaves them alone and gives the examples as input."
-  - q: "Why does the task graph link examples to all labels?"
-    a: "So that each label's vector is built from its positive and negative examples, and the question can be compared with every label at once."
+    a: "Fine-tuning changes the weights with gradient steps for each task. In-context learning leaves the weights as they are and gives the examples as input."
+  - q: "Why does the task graph link every example to all labels?"
+    a: "Each label is described by examples that have it and examples that do not. The question can then be compared with every label at once."
+  - q: "What is neighbour matching?"
+    a: "A pretraining task without human labels. A few nodes are chosen as classes, and the model must find out in whose neighbourhood another node lies. Examples of the neighbourhoods are given in the input."
+  - q: "What do few-shot and zero-shot mean?"
+    a: "Few-shot means that the model receives a small number of examples for each class. Zero-shot means that it receives no example of the new task."
 tough:
   - kind: Why
-    q: "An in-context graph model reaches 75% with 3 examples per class. Fine-tuning on **all** labels reaches 92%.\n\nWhen is the 75% model the better product? And what must you check before trusting it on a new graph?"
+    q: "An in-context model for graphs is correct in 75% of cases with 3 examples per class. A model fine-tuned on **all** labels is correct in 92%.\n\nWhen is the 75% model the better product? What do you check before you trust it on a new graph?"
     hints:
-      - "What does each new task cost you with either approach?"
-      - "How often do your tasks change? How many labels are there on day one?"
-      - "Did the new graph's features mean the same thing as in pretraining?"
-    a: "It wins when tasks are **many, new, or short-lived**: a new fraud pattern that appeared this morning, one classifier per customer, or a category invented yesterday. Three examples exist now. Thousands may never exist. There is also no training job to run, check and deploy for each task.\n\nIt is also a good **bridge**: start in context, collect labels, fine-tune when you have enough.\n\n**Check on a new graph:**\n- Do the features live in the **same space**? \"Column 7\" may mean something else. Text descriptions of the features help.\n- How much does the result change with a **different three examples**? Report the spread, not the average.\n- Does it beat a simple baseline: the nearest class average on raw features?\n\n**What a strong candidate adds:** check that the pretraining data did not already contain the benchmark. Public graphs are reused everywhere, and then \"zero-shot\" is only memory."
+      - "What does each new task cost with either approach?"
+      - "How often do your tasks change? How many labels exist on the first day?"
+      - "Do the features of the new graph mean the same as in pretraining?"
+    a: "The in-context model is better when tasks are **many, new or short-lived**: a fraud pattern that appeared this morning, a separate classifier for each customer, or a category that was created yesterday. Three examples exist now, and thousands may never exist. There is also no training job to run, check and deploy for each task.\n\nIt is also a good **first stage**: start with it, collect labels, and fine-tune when there are enough.\n\n**Check on a new graph:**\n- Do the features have the **same meaning**? \"Column 7\" may be something else here. Text descriptions of the features can help.\n- How much does the result change with **other examples**? Report the spread, not only the mean.\n- Is it better than a simple baseline, such as the nearest class mean on the raw features?\n\n**A further point:** check whether the pretraining data already contained the test data. Public graphs are used in many places, and a good \"zero-shot\" result can then be memory."
 ---
 
-<Story fig="graphs/shots">
+## Definition
 
-<Step do={{"n": 1, "x": 4.2}}>
+<Definition>
 
-### A new task, two examples
+**In-context learning** means that a trained model solves a new task from a few examples that are part of its input. No weight is changed. On graphs, the examples are nodes, edges or whole graphs together with their surroundings.
 
-The red question belongs to A or B. You only have **one example** of each. The model compares distances, and is barely sure.
+</Definition>
 
-</Step>
+The idea is known from large language models. Their prompt can contain a few solved examples, and the model continues the pattern. An ordinary [graph neural network](/topics/gnn-training/) cannot do this. Its last layer belongs to a fixed set of classes, and new classes require new training.
 
-<Step do={{"n": 5, "x": 4.2}}>
+This lesson describes how the idea was transferred to graphs. It is a young field: the first methods for graphs are from 2023, and the results depend strongly on the data.
 
-### A few more
+## A label as a vector
 
-The average of each class is now a better anchor.
+The key step is to describe a label by its examples, not by a trained output.
 
-</Step>
+<Key>
 
-<Step do={{"n": 12, "x": 4.2}}>
+$$
+\mathbf{c}_y = \frac{1}{k}\sum_{i=1}^{k}\mathbf{z}_{y,i}
+$$
 
-### Twelve
+$$
+s_y = \frac{\mathbf{c}_y^T\mathbf{z}_q}{\lVert\mathbf{c}_y\rVert\,\lVert\mathbf{z}_q\rVert}, \qquad p_y = \frac{e^{s_y/\tau}}{\sum_{y'} e^{s_{y'}/\tau}}
+$$
 
-Clearly A. Nothing was trained. The **examples are the program**.
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{z}_{y,i}$ | Vector of example $i$ with label $y$, calculated by a graph network from its neighbourhood |
+| $k$ | Number of examples for each label, the **shots** |
+| $\mathbf{c}_y$ | Vector of the label |
+| $\mathbf{z}_q$ | Vector of the question: the node to classify |
+| $s_y$ | Cosine similarity, between $-1$ and 1 |
+| $\tau$ | Temperature: a small value makes the probabilities more extreme |
 
-</Step>
+</Key>
 
-<Step do={{"free": 1}}>
+The mean is the simplest choice. With more examples, it lies closer to the true centre of the class. The figure uses simulated points.
 
-### Your turn
+<ShotsPlane />
 
-Move the question to the middle. More examples do not help there: it is a hard question.
+## A task as a graph
 
-</Step>
+**PRODIGY** (Huang and others, NeurIPS 2023) lets a graph network calculate the vectors of the labels. It uses two levels:
 
-</Story>
+- **Data graph.** For each example and each question, take the node together with its neighbourhood. A first GNN turns it into one vector.
+- **Task graph.** Each example is linked to every label, and the edge says whether the example has this label. The question is linked to all labels too, but without an answer. A second GNN with attention passes messages over this graph.
 
-<Below>
+<TaskGraph />
 
-<Insight>
+The figure replaces the second GNN by a mean. A trained network can also use the examples that do **not** have a label, and give more weight to typical examples.
 
-The learning happened **before**, in pretraining, on thousands of made-up tasks. There the model learned how to use examples. So at test time it only has to read. That is the real difference from fine-tuning: the knowledge of *how to learn* is in the weights.
+## Pretraining
 
-</Insight>
+The network must have learned before how to use examples. For this, it is trained on many artificial tasks. In **neighbour matching**, no human labels are needed:
 
-<Tools>
+1. Choose a few nodes at random. Each of them is a "class".
+2. Take some nodes from the neighbourhood of each as examples.
+3. Take another node from one of the neighbourhoods as the question.
+4. The network must say to which class it belongs.
 
-## The tools you need
+Each task has different classes, so memorising a class does not help. The network can only succeed by reading the examples.
 
-**PRODIGY: a prompt drawn as a graph**
+In the paper, the model was trained on a citation graph and on a knowledge graph, and tested on other graphs of the same two kinds without further training.
 
-- **Data graph:** each example with the neighbourhood around it.
-- **Task graph:** every example is linked to every label ("is" or "is not"). The question is linked too, without an answer.
-- A GNN passes messages over both. The score of a label is its cosine similarity to the question.
-- **Pretraining task:** *neighbour matching*. Pick a few nodes, and guess which of them a new node lives close to.
+### The same idea for databases
 
-**Relational Transformer:** each **cell** of a database is a token (value, column name, table name). Hide some cells and predict them. A new task is just another hidden cell, so it can work with no examples at all.
+The **relational transformer** (Ranjan and others, ICLR 2026) makes each **cell** of a [database](/topics/relational-deep-learning/) a token: its value, the name of its column and the name of its table. In pretraining, cells are hidden and must be predicted. A new task is then one more hidden cell, in a table that lists the entity and the time. The authors report predictions on unseen databases without any training on them. For yes-or-no tasks, the AUC was on average about nine tenths of that of models trained on the task. When you read such a number, remember that guessing already gives an AUC of 0.5.
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **The examples are typical and correct.** One wrong label among three examples has a large effect.
+- **The new graph resembles the graphs in pretraining.** Features with another meaning lead to useless vectors.
+- **The label can be seen from the neighbourhood** of a node.
+- **The question belongs to one of the given labels.** The model always chooses one of them.
 
-<Note term="In-context learning">Solving a new task from examples in the input, with no training.</Note>
-<Note term="Few-shot">Only a handful of examples per class.</Note>
-<Note term="Zero-shot">None at all.</Note>
+## Solved example
 
-</Terms>
+**Problem.** A graph network has calculated the vectors $(2, 0)$ and $(1, 1)$ for two examples of label A, and $(0, 1)$ and $(1, 3)$ for two examples of label B (invented numbers). Classify a question with the vector $(1, 1)$. Use $\tau = 0.1$.
 
-</Below>
+<Solve>
 
-<Recipe steps={["Take a few labelled examples and one question", "Cut out the neighbourhood of each and encode it with a GNN", "Build the task graph: link examples to labels, with yes or no", "Pass messages, so every label learns what it means", "Compare the question with each label", "Answer with the most similar one"]}>
+<Do title="Label vectors">
+
+$$
+\mathbf{c}_A = \tfrac{1}{2}\big((2, 0) + (1, 1)\big) = (1.5, 0.5)
+$$
+
+$$
+\mathbf{c}_B = \tfrac{1}{2}\big((0, 1) + (1, 3)\big) = (0.5, 2)
+$$
+
+</Do>
+
+<Do title="Similarity with A">
+
+$$
+s_A = \frac{1.5 + 0.5}{\sqrt{2.5}\,\sqrt{2}} = \frac{2}{2.236} = 0.894
+$$
+
+</Do>
+
+<Do title="Similarity with B">
+
+$$
+s_B = \frac{0.5 + 2}{\sqrt{4.25}\,\sqrt{2}} = \frac{2.5}{2.915} = 0.857
+$$
+
+</Do>
+
+<Do title="Probabilities">
+
+Divide by $\tau$ and apply softmax. Only the difference matters:
+
+$$
+p_A = \frac{1}{1 + e^{(0.857 - 0.894)/0.1}} = 0.59
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The answer is A, but with little confidence. More examples would make the label vectors more reliable. The question itself may still lie between the two classes.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Vectors from the neighbourhood">
+
+Two rounds of averaging, as in a GNN without weights.
+
+$$
+Z = P^2, \qquad P = \tilde{D}^{-1}\tilde{A}
+$$
 
 ```python
+P = A / A.sum(axis=1, keepdims=True)
+Z = P @ P
+```
+
+</Line>
+
+<Line title="One vector for each label">
+
+$$
+\mathbf{c}_y = \frac{1}{k}\sum_i\mathbf{z}_{y,i}
+$$
+
+```python
+return np.array([examples[labels == c].mean(axis=0) for c in range(classes)])
+```
+
+</Line>
+
+<Line title="Answer with the most similar label">
+
+```python
+answer = np.array([cosine(L, Z[i]).argmax() for i in rest])
+```
+
+</Line>
+
+<Line title="Pretraining on artificial tasks">
+
+Collect how much each feature separates the classes (between), compared with the noise (within).
+
+```python
+X, _, _ = task(5)
+between += X.mean(axis=1).var(axis=0, ddof=1)
+within += X.var(axis=1, ddof=1).mean(axis=0) / 5
+```
+
+</Line>
+
+<Line title="Keep only the weights of the features">
+
+```python
+useful = np.maximum(between - within, 0) / within
+weight = np.sqrt(useful / useful.max())               # the only thing that is kept
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The second part uses the karate club, where the question is which group a person joined. The third part is a simulation of pretraining in the smallest possible form. Each task has 5 new classes. Only 5 of the 20 features carry information, and the pretraining finds out which.
+
+```python
+import networkx as nx
 import numpy as np
 
+def cosine(A, b):
+    return A @ b / (np.linalg.norm(A, axis=-1) * np.linalg.norm(b))
+
+def label_vectors(examples, labels, classes):
+    return np.array([examples[labels == c].mean(axis=0) for c in range(classes)])
+
+# Solved example: two examples for each of two labels, and one question
+examples = np.array([[2.0, 0], [1, 1], [0, 1], [1, 3]])
+labels = np.array([0, 0, 1, 1])
+L = label_vectors(examples, labels, 2)
+question = np.array([1.0, 1])
+s = cosine(L, question)
+p = np.exp(s / 0.1) / np.exp(s / 0.1).sum()
+print("label vectors:", L.tolist(), "| cosine:", s.round(3), "| probabilities:", p.round(3))
+
+# Real graph: karate club, vectors from two rounds of averaging, nothing is trained
+G = nx.karate_club_graph()
+club = np.array([G.nodes[i]["club"] == "Officer" for i in G], dtype=int)
+A = nx.to_numpy_array(G, weight=None) + np.eye(34)
+P = A / A.sum(axis=1, keepdims=True)
+Z = P @ P
 rng = np.random.default_rng(0)
 
-def episode(shots, classes=5, dim=20, noise=1.6):
-    """One brand new task: new classes, a few examples, one question."""
-    centres = rng.normal(size=(classes, dim))
-    examples = centres[:, None] + noise * rng.normal(size=(classes, shots, dim))
-    truth = rng.integers(classes)
-    question = centres[truth] + noise * rng.normal(size=dim)
-    labels = examples.mean(1)                       # message passing: examples to label
-    cos = labels @ question / np.linalg.norm(labels, axis=1)
-    return cos.argmax() == truth
+def draw(shots):
+    chosen = np.concatenate([rng.choice(np.flatnonzero(club == c), shots, replace=False) for c in (0, 1)])
+    L = label_vectors(Z[chosen], club[chosen], 2)
+    rest = np.setdiff1d(np.arange(34), chosen)
+    answer = np.array([cosine(L, Z[i]).argmax() for i in rest])
+    return (answer == club[rest]).mean()
+
+for shots in (1, 3, 5):
+    score = [draw(shots) for _ in range(500)]
+    print(f"karate club, {shots} per group: mean {np.mean(score):.2f}, worst 5% below {np.quantile(score, 0.05):.2f}")
+
+# Simulated tasks: pretraining learns which of 20 features are useful
+def task(shots, classes=5):
+    centre = np.r_[rng.normal(size=(5, classes)), np.zeros((15, classes))].T   # 5 useful, 15 noise
+    X = centre[:, None] + rng.normal(size=(classes, shots, 20))
+    c = rng.integers(classes)
+    return X, centre[c] + rng.normal(size=20), c
+
+between, within = np.zeros(20), np.zeros(20)
+for _ in range(300):                                  # artificial tasks with other classes
+    X, _, _ = task(5)
+    between += X.mean(axis=1).var(axis=0, ddof=1)
+    within += X.var(axis=1, ddof=1).mean(axis=0) / 5
+useful = np.maximum(between - within, 0) / within
+weight = np.sqrt(useful / useful.max())               # the only thing that is kept
+
+def accuracy(shots, w, n=3000):
+    right = 0
+    for _ in range(n):                                # new classes in every task
+        X, q, c = task(shots)
+        right += cosine(X.mean(axis=1) * w, q * w).argmax() == c
+    return right / n
 
 for shots in (1, 3, 10):
-    print(shots, "examples per class:", f"{np.mean([episode(shots) for _ in range(4000)]):.0%}")
+    print(f"new tasks, {shots:2d} per class: without pretraining {accuracy(shots, np.ones(20)):.2f}, with {accuracy(shots, weight):.2f}")
 ```
 
 ```text
-1 examples per class: 58%
-3 examples per class: 73%
-10 examples per class: 84%
+label vectors: [[1.5, 0.5], [0.5, 2.0]] | cosine: [0.894 0.857] | probabilities: [0.591 0.409]
+karate club, 1 per group: mean 0.91, worst 5% below 0.72
+karate club, 3 per group: mean 0.95, worst 5% below 0.89
+karate club, 5 per group: mean 0.96, worst 5% below 0.92
+new tasks,  1 per class: without pretraining 0.42, with 0.54
+new tasks,  3 per class: without pretraining 0.55, with 0.64
+new tasks, 10 per class: without pretraining 0.64, with 0.68
 ```
 
-</Recipe>
+- In the karate club, a single example per group is often enough, but the result depends on the example. In the worst 5% of the draws, less than 72% of the answers are correct.
+- In the simulation, pretraining raises the accuracy with one example from 0.42 to 0.54, although all classes are new. Guessing would give 0.20. The gain is largest when there are few examples.
+
+## Common mistakes
+
+- **Reporting one choice of examples.** Repeat with many random choices and report the spread.
+- **Calling it training.** If any weight changes for the new task, it is fine-tuning.
+- **Comparing only with weak methods.** The nearest class mean on raw features is a simple baseline and sometimes a good one.
+- **Testing on graphs that were part of the pretraining.**
+- **Ignoring the case "none of these".** Set a threshold on the similarity if questions can be outside the given labels.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A third example of label A has the vector (0, 2). What is the new label vector, and what is its cosine similarity with the question (1, 1)?</summary>
+
+$(2 + 1 + 0,\; 0 + 1 + 2)/3 = (1, 1)$. It has the same direction as the question, so the similarity is 1.
+
+</details>
+
+<details class="check">
+<summary>2. A task graph has 4 labels, 3 examples for each label and 5 questions. How many edges does it have?</summary>
+
+There are 12 examples and 5 questions, and each is linked to all 4 labels: $17 \times 4 = 68$ edges.
+
+</details>
+
+<details class="check">
+<summary>3. The examples of a class scatter with a standard deviation of 1 in each coordinate. How far does the label vector typically scatter with 1, 4 and 16 examples?</summary>
+
+The standard error of the mean is $1/\sqrt{k}$: 1, 0.5 and 0.25 in each coordinate. See [the central limit theorem](/topics/central-limit/).
+
+</details>
+
+<details class="check">
+<summary>4. You have 5,000 labels for one fixed task that will be used for years. Would you use in-context learning?</summary>
+
+Probably not. With many labels and a stable task, a trained or fine-tuned model is usually more accurate, and the training is needed only once in a while. The in-context model is still a useful baseline.
+
+</details>
+
+## Further reading
+
+- **Huang and others**, "PRODIGY: Enabling In-context Learning Over Graphs", NeurIPS 2023.
+- **Ranjan and others**, "Relational Transformer: Toward Zero-Shot Foundation Models for Relational Data", ICLR 2026.
+
+Next lesson: [Foundation models for knowledge graphs](/topics/kg-foundation-models/).

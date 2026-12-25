@@ -1,0 +1,31 @@
+---
+// Recommendation as walks on a graph of users and films: scores after 1, 3, 5 and 7 steps.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="tastewalk" title="From user to film in several steps" box="0 0 600 400" alt="Four users on the left and five films on the right, joined by their likes. Bars show the score of each film for one user">
+  <Fragment slot="controls">
+    <label>User <select data-k="u"><option value="0">Asha</option><option value="1">Ravi</option><option value="2">Mia</option><option value="3">Tom</option></select></label>
+    <Slide k="k" label="Steps" min={1} max={7} step={2} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, rect, label, C } from '../../lib/fig.js';
+  figure('tastewalk', (el, $) => {
+    const U = ['Asha', 'Ravi', 'Mia', 'Tom'], F = ['Alien', 'Dune', 'Arrival', 'Amélie', 'Paddington'], R = [[1, 1, 0, 0, 0], [0, 1, 1, 0, 0], [0, 0, 1, 1, 0], [0, 0, 0, 1, 1]], du = R.map((r) => r.reduce((a, b) => a + b)), di = F.map((_, j) => R.reduce((s, r) => s + r[j], 0));
+    const N = R.map((r, i) => r.map((q, j) => q / Math.sqrt(du[i] * di[j]))), uy = (i) => 75 + i * 85, fy = (j) => 50 + j * 72;
+    legend(el, [['User', C.blue], ['Film already liked', C.main], ['Possible suggestion', C.gold], ['Edge used by the walks', C.ink, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const u = +v.u; let f = N[u], ru = new Set([u]), rf = new Set(), used = new Set(); const add = () => ru.forEach((i) => R[i].forEach((q, j) => { if (q) { rf.add(j); used.add(i + '-' + j); } })); add();
+      for (let k = 1; k < v.k; k += 2) { const w = N.map((r) => r.reduce((s, q, j) => s + q * f[j], 0)); f = F.map((_, j) => N.reduce((s, r, i) => s + r[j] * w[i], 0)); rf.forEach((j) => R.forEach((r, i) => r[j] && (ru.add(i), used.add(i + '-' + j)))); add(); }
+      let s = R.map((r, i) => r.map((q, j) => (q ? seg(98, uy(i), 262, fy(j), used.has(i + '-' + j) ? C.ink : C.pale, used.has(i + '-' + j) ? 3 : 2) : '')).join('')).join('');
+      s += U.map((n, i) => rect(10, uy(i) - 20, 88, 40, ru.has(i) ? C.blue : C.pale, 'rx="8"') + (i === u ? rect(6, uy(i) - 24, 96, 48, 'none', `rx="10" stroke="${C.ink}" stroke-width="3"`) : '') + label(54, uy(i) + 6, n, ru.has(i) ? '#fff' : C.ink, 16, 'font-weight="600"')).join('');
+      s += F.map((n, j) => { const c = f[j] < 1e-9 ? C.pale : R[u][j] ? C.main : C.gold; return rect(262, fy(j) - 20, 126, 40, c, 'rx="8"') + label(325, fy(j) + 6, n, f[j] < 1e-9 ? C.ink : '#fff', 16, 'font-weight="600"') + rect(398, fy(j) - 12, 190 * f[j], 24, c) + label(398 + 190 * f[j] + 26, fy(j) + 6, f[j].toFixed(2), C.ink, 16); }).join('');
+      $('[data-main]').innerHTML = s + label(480, 14, 'score', C.muted, 15);
+      const cand = F.map((n, j) => [f[j], n, j]).filter((q) => !R[u][q[2]] && q[0] > 1e-9).sort((a, b) => b[0] - a[0]);
+      $('[data-says]').textContent = cand.length ? `After ${v.k} steps, the best new film for ${U[u]} is ${cand[0][1]} with the score ${cand[0][0].toFixed(2)}. ${cand.length === 1 ? 'It is the only new film that can be reached.' : `${cand.length} new films can be reached.`}` : `One step from ${U[u]} leads only to films that ${U[u]} already likes. No suggestion is possible yet.`;
+    }
+    draw();
+  });
+</script>

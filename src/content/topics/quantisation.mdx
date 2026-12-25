@@ -1,139 +1,343 @@
 ---
 title: "Quantisation and compression"
-ask: "Can a weight do with 16 values instead of 65,536?"
-summary: "Mostly yes. What breaks it is one giant among them."
-date: 2026-12-23
+summary: "Store the weights of a model with fewer bits, so that it needs less memory and runs faster."
+notes: true
+date: 2026-12-24
 remember:
-  - "Fewer bits per weight: less memory and faster reading."
-  - "Outliers ruin a shared scale, so use one per group."
-  - "Always test on your own task. Averages hide damage."
-example: "7 billion weights: 14 GB at 16 bits, 3.5 GB at 4 bits. The rounding error is 14.7% of a typical weight."
-source: "LLM.int8: Dettmers and others (2022), GPTQ: Frantar and others (2022), AWQ: Lin and others (2023)."
+  - "Quantisation stores each weight as a small whole number $q = \\text{round}(w/s)$ and one shared scale $s$."
+  - "The recovered weight is $\\hat{w} = s\\,q$, and the rounding error is at most $s/2$."
+  - "One very large weight makes the scale too coarse for all others. Use one scale per small group."
+  - "The speed of writing is often limited by reading the weights from memory, so smaller weights are also faster."
+example: "7 billion weights need 14 GB with 16 bits and 3.5 GB with 4 bits."
 questions:
-  - q: "Why does a 4-bit model also generate faster?"
-    a: "Generating each token requires reading all weights from memory, and that is the bottleneck. A quarter of the bytes means up to four times the speed."
+  - q: "What is quantisation?"
+    a: "The storage of numbers with fewer bits. The weights of a model are rounded to a small set of levels, for example 256 levels with 8 bits or 16 levels with 4 bits."
+  - q: "Why does a 4-bit model often write faster?"
+    a: "For every token, all weights must be read from memory, and this is often the slowest part. A quarter of the bytes can be read in a quarter of the time."
+  - q: "Why are outliers a problem for quantisation?"
+    a: "The scale is set by the largest absolute value. One very large weight makes the steps so wide that most other weights are rounded to zero."
   - q: "What is distillation?"
-    a: "Training a small model on the output probabilities of a large one. These carry more information than plain right answers, such as which wrong answers are nearly right."
+    a: "A small model is trained to imitate the output probabilities of a large one. These contain more information than the correct answers alone, for example which wrong answers are nearly correct."
+  - q: "What is the difference between post-training quantisation and quantisation-aware training?"
+    a: "Post-training quantisation rounds the weights of a finished model. Quantisation-aware training simulates the rounding during training, so the model can adapt to it."
 tough:
   - kind: Case
-    q: "A 4-bit version of your model scores **0.3 points lower** on the usual benchmarks. You ship it. A week later the **Hindi** users complain, and the JSON output breaks in 3% of cases instead of 0.1%.\n\nHow could the benchmarks miss it? What do you do now, and next time?"
+    q: "The 4-bit version of a model scores only **0.3 points lower** on the usual benchmarks, so it is released. A week later, **Hindi** speakers complain, and JSON outputs are invalid in 3% of cases instead of 0.1%.\n\nWhy did the benchmarks not show this? What do you do now, and what do you change for the next release?"
     hints:
-      - "What does an average over questions in English show?"
-      - "Which tokens are \"almost certain\" in JSON, and how many are there in one answer?"
-      - "Rare languages: how strongly is the model's knowledge of them anchored?"
-    a: "**Averages hide the edges.** Rounding adds a little noise everywhere. Where the model was sure, nothing changes. Where it was unsure, answers flip. Hindi is rarer in training, so its margins are smaller.\n\n**JSON:** an answer needs perhaps 300 tokens that are *all* right. If the chance of a slip rises from 0.0003% to 0.01% per token, whole answers fail in 3% instead of 0.1%. A multiple-choice benchmark looks at **one** token.\n\n**Now:** switch back for affected users. Use constrained decoding, so that broken JSON is impossible. Calibrate again with Hindi and JSON in the calibration texts: many methods protect only what they saw there. Keep the most sensitive layers at 8 bits.\n\n**Next time:** a test set by user group and by task, with long answers. Compare the two models **answer by answer**: what share *changed*? 0.3 points on average can mean that 8% got better and 8.3% got worse.\n\n**What a strong candidate adds:** send 1% of real traffic to both versions silently and compare, before anyone notices."
+      - "What does an average over mostly English questions show?"
+      - "How many tokens of a JSON answer must be correct at the same time?"
+      - "How certain is a model in a language that was rare in its training data?"
+    a: "**An average hides weak areas.** Rounding adds a small error everywhere. Where the model was certain, the answer does not change. Where it was uncertain, the answer can change. Hindi may have been rare in the training data, so the differences between the scores are smaller there.\n\n**JSON:** an answer has perhaps 300 tokens, and *all* of them must be valid. If the error rate per token rises from 0.0003% to 0.01%, the share of invalid answers rises from 0.1% to 3%. A multiple-choice benchmark often evaluates only **one** token per question.\n\n**Now:** return to the previous version for the affected users. Use constrained decoding, which makes invalid JSON impossible. Repeat the calibration with Hindi and JSON examples, because many methods use the calibration texts to decide which weights to protect. Keep the most sensitive layers at 8 bits.\n\n**Next release:** test by language and by task, and include long answers. Compare the two versions **answer by answer**. A difference of 0.3 points can mean that 8.0% of the answers improved and 8.3% became worse.\n\n**Further point:** before the release, send a small share of real requests to both versions, show only the answers of the old one, and compare the results."
 ---
 
-<Story fig="llm/bits">
+## Definition
 
-<Step do={{"b": 8, "o": 1, "per": "one for all"}}>
+<Definition>
 
-### Eight bits
+**Quantisation** stores numbers with fewer bits. The weights of a model are rounded to a small set of equally spaced levels. It is the most common method to make a language model smaller after training.
 
-The gold marks are the values we can store. 256 of them: you cannot see the difference.
+</Definition>
 
-</Step>
+The weights of a language model are usually stored with 16 bits each. Many of them can be stored with 8 or 4 bits with only a small loss of quality. This makes it possible to run a model on a smaller device.
 
-<Step do={{"b": 4, "o": 1, "per": "one for all"}}>
+## The formula
 
-### Four bits
-
-Only 16 marks. Each weight moves to the nearest one. A quarter of the memory, and the model hardly notices.
-
-</Step>
-
-<Step do={{"b": 4, "o": 12, "per": "one for all"}}>
-
-### One giant weight
-
-A single weight of 12 stretches the ruler. Now nearly all others fall onto the **same mark**: zero.
-
-</Step>
-
-<Step do={{"b": 4, "o": 12, "per": "one per group"}}>
-
-### A ruler for each group
-
-Give each small group its own scale. The giant only hurts its own group.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Go down to 2 bits. Where does it hurt?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Why does it help **speed**, not only memory? Because writing text means reading all weights from memory again for every word. Four times smaller, up to four times faster. Rounding errors are random and mostly cancel in sums over thousands of weights. The rare giants do not cancel, so all good methods are about protecting them.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-q = \mathrm{round}\!\left(\frac{w}{s}\right), \quad \hat w = s\,q, \quad s = \frac{\max\lvert w\rvert}{2^{b-1} - 1}
+s = \frac{\max_i |w_i|}{2^{b-1} - 1}
 $$
 
-| Way | Idea |
+$$
+q_i = \text{round}\!\left(\frac{w_i}{s}\right), \qquad \hat{w}_i = s\,q_i
+$$
+
+| Symbol | Meaning |
 |---|---|
-| Per group | One scale for every 32 to 128 weights |
-| GPTQ | Round one weight, let the others make up for it |
-| AWQ | Protect the weights that see large inputs |
-| QAT | Pretend to round already during training |
-| KV cache at 4 to 8 bits | Longer chats |
+| $w_i$ | An original weight |
+| $b$ | The number of bits per weight |
+| $s$ | The **scale**: the distance between two levels |
+| $q_i$ | The whole number that is stored, between $-(2^{b-1} - 1)$ and $2^{b-1} - 1$ |
+| $\hat{w}_i$ | The weight that is used in the calculation |
 
-- **Other ways to shrink:** *distillation* (a small model imitates the chances of a large one), *pruning* (remove weights, heads or layers).
-- **Formats:** FP16, BF16 (same range as FP32), FP8, INT8, INT4, GGUF for laptops.
-- **Rule of thumb:** a larger model at 4 bits beats a smaller one at 16 bits in the same memory.
+</Key>
 
-</Tools>
+With 4 bits, $q$ is between −7 and 7. With 8 bits, it is between −127 and 127. This version is called **symmetric**, because the levels are placed symmetrically around 0.
 
-<Terms>
+The rounding error of a weight is at most $s/2$. If the errors are spread evenly between $-s/2$ and $s/2$, their typical size is $s/\sqrt{12}$.
 
-<Note term="Scale">The step between two storable values.</Note>
-<Note term="Outlier">A weight or activation far larger than the rest.</Note>
-<Note term="Distillation">Learning from the soft answers of a bigger model.</Note>
+## Outliers and groups
 
-</Terms>
+The scale depends on the largest weight. The figure shows eight invented weights. Increase the largest one, and then use a separate scale for each group.
 
-</Below>
+<RoundingScale />
 
-<Recipe steps={["Collect a few hundred typical texts for calibration", "Split each weight matrix into small groups", "For each group: scale = largest value / steps", "Round every weight to the nearest step", "?Do important inputs come out wrong? | Yes: protect those weights (AWQ) or correct the others (GPTQ)", "Compare on your own test questions, not only on perplexity"]}>
+If one weight is very large, the steps become so wide that the other weights are rounded to 0. With one scale for each small group of weights, only the group with the large weight is affected. Common groups have 32 to 128 weights. Each scale needs some additional memory. With 4-bit weights and one 16-bit scale per 32 weights, the average is 4.5 bits per weight.
+
+## Memory and speed
+
+<Key>
+
+$$
+\text{memory in bytes} = \frac{N\,b}{8}
+$$
+
+$$
+\text{tokens per second} \le \frac{\text{memory bandwidth}}{\text{size of the weights}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | The number of weights |
+| $b$ | The number of bits per weight |
+
+</Key>
+
+To write one token, a dense model uses all its weights once. They must be read from memory. For a single user, this is usually slower than the calculation itself. This is why fewer bits can also mean more speed.
+
+<ModelMemory />
+
+## Better methods
+
+| Method | Idea |
+|---|---|
+| LLM.int8() (2022) | Calculate the few dimensions with outliers in 16 bits and the rest in 8 bits |
+| GPTQ (2022) | Round the weights one after another and adjust the remaining ones to compensate for the error |
+| AWQ (2023) | Find the weights that are multiplied by large inputs and protect them |
+| Quantisation-aware training | Simulate the rounding during training |
+
+GPTQ and AWQ need some example texts, called **calibration data**, to see which inputs are typical.
+
+The [KV cache](/topics/efficient-attention/) can be quantised as well, which allows longer texts.
+
+### Other ways to compress a model
+
+- **Distillation** (Hinton and others, 2015): a small model, the student, learns to reproduce the probabilities of a large model, the teacher.
+- **Pruning:** weights, heads or whole layers with little influence are removed.
+
+## Assumptions
+
+- **Many small errors partly cancel.** An output is a sum over many weights. Independent rounding errors with different signs reduce each other.
+- **The weights in a group have a similar size.** Otherwise the scale is too coarse.
+- **The calibration data resemble the later use.** Languages or tasks that are missing there may suffer more.
+- **The memory bandwidth limits the speed.** With many users at the same time, the calculation can become the limit instead.
+
+## Solved example 1: four weights with 4 bits
+
+**Problem.** Quantise the weights 0.70, −0.32, 0.14 and −0.06 with 4 bits and one scale. Then add a fifth weight of 7.0 and repeat.
+
+<Solve>
+
+<Do title="Scale">
+
+$$
+s = \frac{0.70}{2^3 - 1} = \frac{0.70}{7} = 0.1
+$$
+
+</Do>
+
+<Do title="Round">
+
+$w/s$ is 7, −3.2, 1.4 and −0.6. The stored numbers are 7, −3, 1 and −1.
+
+</Do>
+
+<Do title="Recover the weights">
+
+The recovered weights are 0.7, −0.3, 0.1 and −0.1. The errors are 0, 0.02, −0.04 and −0.04, all below $s/2 = 0.05$. Their root mean square is 0.030.
+
+</Do>
+
+<Do title="Add the outlier">
+
+Now $s = 7.0/7 = 1$. The stored numbers are 1, 0, 0, 0 and 7. Three of the four original weights are lost, and the first one is changed from 0.70 to 1.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: will the model fit?
+
+**Problem.** A laptop has 12 GB of free memory with a bandwidth of 100 GB/s. A model has 7 billion weights. Which precision is possible, and how fast can the model write?
+
+<Solve>
+
+<Do title="Memory">
+
+$$
+\begin{aligned}
+16 \text{ bits:} \quad 7 \times 10^9 \times 2 \text{ bytes} &= 14 \text{ GB} \\
+8 \text{ bits:} \quad 7 \times 10^9 \times 1 \text{ byte} &= 7 \text{ GB} \\
+4 \text{ bits:} \quad 7 \times 10^9 \times 0.5 \text{ bytes} &= 3.5 \text{ GB}
+\end{aligned}
+$$
+
+The versions with 8 and 4 bits fit.
+
+</Do>
+
+<Do title="Speed limit">
+
+With 8 bits, $100/7 = 14.3$ tokens per second. With 4 bits, $100/3.5 = 28.6$ tokens per second. Real programs reach somewhat less.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Divide the weights into groups">
+
+```python
+V = W.reshape(1, -1) if group is None else W.reshape(-1, group)
+```
+
+</Line>
+
+<Line title="One scale per group">
+
+$$
+s = \frac{\max |w|}{2^{b-1} - 1}
+$$
+
+```python
+s = np.abs(V).max(axis=1, keepdims=True) / (2 ** (bits - 1) - 1)
+```
+
+</Line>
+
+<Line title="Round to whole numbers">
+
+$$
+q = \text{round}\!\left(\frac{w}{s}\right)
+$$
+
+```python
+q = np.round(V / s).astype(int)
+```
+
+</Line>
+
+<Line title="Recover the weights for the calculation">
+
+$$
+\hat{w} = s\,q
+$$
+
+```python
+return q.reshape(W.shape), (s * q).reshape(W.shape), s
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The output error is the size of the change of $xW$, divided by the size of $xW$. The weights are simulated. In the second case, about one weight in 2,000 is 40 times larger.
 
 ```python
 import numpy as np
 
+def quantise(W, bits, group=None):
+    V = W.reshape(1, -1) if group is None else W.reshape(-1, group)
+    s = np.abs(V).max(axis=1, keepdims=True) / (2 ** (bits - 1) - 1)
+    q = np.round(V / s).astype(int)
+    return q.reshape(W.shape), (s * q).reshape(W.shape), s
+
+# Part 1: the solved example
+w = np.array([0.70, -0.32, 0.14, -0.06])
+q, back, s = quantise(w, 4)
+print("4 bits: scale", round(s.item(), 3), "| stored", q, "| back", back.round(2), f"| rms error {np.sqrt(np.mean((back - w) ** 2)):.3f}")
+q, back, s = quantise(np.append(w, 7.0), 4)
+print("with an outlier: scale", round(s.item(), 3), "| stored", q)
+
+# Part 2: a simulated weight matrix, without and with a few outliers
 rng = np.random.default_rng(0)
-W = rng.normal(0, 0.02, (512, 512)); W[rng.random(W.shape) < 0.0005] *= 40        # a few giants
+plain = rng.normal(0, 0.02, (512, 512))
+spiky = plain.copy()
+spiky[rng.random(plain.shape) < 0.0005] *= 40
 x = rng.normal(size=(1000, 512))
 
-def quantise(W, bits, group):
-    V = W.reshape(-1, group) if group else W.reshape(1, -1)
-    s = abs(V).max(1, keepdims=True) / (2 ** (bits - 1) - 1)
-    return (np.round(V / s) * s).reshape(W.shape)
+def output_error(W, bits, group=None):
+    y = x @ W
+    return np.linalg.norm(x @ quantise(W, bits, group)[1] - y) / np.linalg.norm(y)
 
-y = x @ W
-for bits, group, name in ((8, 0, "one scale"), (4, 0, "one scale"), (4, 32, "scale per 32")):
-    e = np.linalg.norm(x @ quantise(W, bits, group) - y) / np.linalg.norm(y)
-    print(f"{bits} bits, {name:12}: output error {e:.1%}")
-print("7 billion weights at 4 bits plus a 16-bit scale per 32:", round(7e9 * (4 + 16 / 32) / 8 / 1e9, 1), "GB")
+for bits, group in ((8, None), (4, None), (4, 32)):
+    name = "one scale" if group is None else f"scale per {group}"
+    print(f"{bits} bits, {name:12}: output error {output_error(plain, bits, group):5.1%} plain, {output_error(spiky, bits, group):5.1%} with outliers")
+
+# Part 3: the rounding error agrees with s / sqrt(12)
+_, back, s = quantise(plain, 8)
+print(f"rms error {np.sqrt(np.mean((back - plain) ** 2)):.6f}, s / sqrt(12) = {s.item() / np.sqrt(12):.6f}")
+
+# Part 4: memory and the speed limit for 7 billion weights
+for bits in (16, 8, 4):
+    size = 7e9 * bits / 8 / 1e9
+    print(f"{bits:2} bits: {size:4.1f} GB, at most {100 / size:4.1f} tokens per second with 100 GB/s")
+print(f"4 bits with a 16-bit scale per 32 weights: {7e9 * (4 + 16 / 32) / 8 / 1e9:.2f} GB")
 ```
 
 ```text
-8 bits, one scale   : output error 19.9%
-4 bits, one scale   : output error 70.7%
-4 bits, scale per 32: output error 10.1%
-7 billion weights at 4 bits plus a 16-bit scale per 32: 3.9 GB
+4 bits: scale 0.1 | stored [ 7 -3  1 -1] | back [ 0.7 -0.3  0.1 -0.1] | rms error 0.030
+with an outlier: scale 1.0 | stored [1 0 0 0 7]
+8 bits, one scale   : output error  1.1% plain, 19.9% with outliers
+4 bits, one scale   : output error 19.5% plain, 70.7% with outliers
+4 bits, scale per 32: output error  9.7% plain, 10.1% with outliers
+rms error 0.000215, s / sqrt(12) = 0.000215
+16 bits: 14.0 GB, at most  7.1 tokens per second with 100 GB/s
+ 8 bits:  7.0 GB, at most 14.3 tokens per second with 100 GB/s
+ 4 bits:  3.5 GB, at most 28.6 tokens per second with 100 GB/s
+4 bits with a 16-bit scale per 32 weights: 3.94 GB
 ```
 
-</Recipe>
+Without outliers, 8 bits are almost perfect. With outliers, even 8 bits with one scale are poor. Groups of 32 solve this problem: 4 bits with groups are better than 8 bits with one scale in the second case.
+
+## Common mistakes
+
+- **Using one scale for a whole matrix** that contains outliers.
+- **Checking only an average score.** Test languages, long answers and strict formats separately.
+- **Forgetting the other data in memory.** The KV cache, the inputs and the program also need space.
+- **Quantising several times.** Always start from the original weights, because errors add up.
+- **Confusing the number of bits with the number of levels.** 4 bits give 16 patterns, and the symmetric version uses 15 of them.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The largest absolute weight is 1.27. What is the scale with 8 bits, and what is the largest rounding error?</summary>
+
+$s = 1.27/127 = 0.01$. The largest error is $s/2 = 0.005$.
+
+</details>
+
+<details class="check">
+<summary>2. Quantise the weights 0.3, −0.12 and 0.04 with 3 bits.</summary>
+
+$s = 0.3/3 = 0.1$. $w/s$ is 3, −1.2 and 0.4. The stored numbers are 3, −1 and 0, and the recovered weights are 0.3, −0.1 and 0.
+
+</details>
+
+<details class="check">
+<summary>3. How much memory do 70 billion weights need with 4 bits, and with 4 bits plus a 16-bit scale per 64 weights?</summary>
+
+$70 \times 0.5 = 35$ GB. The scales add $16/64 = 0.25$ bits per weight, so the total is $70 \times 4.25/8 = 37.2$ GB.
+
+</details>
+
+<details class="check">
+<summary>4. By which factor does the typical rounding error fall if one bit is added?</summary>
+
+The number of levels almost doubles, so $s$ is almost halved, and the error too. From 4 to 5 bits the factor is $7/15 = 0.47$.
+
+</details>
+
+## Further reading
+
+- **Dettmers and others**, "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale", 2022.
+- **Frantar and others**, "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers", 2022.
+- **Lin and others**, "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration", 2023.
+- **Hinton, Vinyals and Dean**, "Distilling the Knowledge in a Neural Network", 2015.
+
+Next lesson: [Retrieval (RAG)](/topics/rag/).

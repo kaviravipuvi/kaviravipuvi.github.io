@@ -1,0 +1,30 @@
+---
+// Profit of a few option strategies on the last day.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="optionpayoff" title="Profit on the last day" box="0 0 600 400" alt="Payoff and profit of an option strategy for every share price on the last day">
+  <Fragment slot="controls">
+    <label>Position <select data-k="s"><option value="call">Buy a call</option><option value="put">Buy a put</option><option value="short">Sell a call</option><option value="ins">Share and put</option><option value="both">Call and put</option></select></label>
+    <Slide k="K" label="Strike" min={80} max={120} step={5} value={100} />
+    <Slide k="p" label="Premium" min={2} max={15} value={8} />
+    <Slide k="S" label="Final share price" min={60} max={140} value={120} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, seg, dot, label, plot, C } from '../../lib/fig.js';
+  figure('optionpayoff', (el, $) => {
+    const halo = 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:6px"', m = (q) => String(+q.toFixed(1)).replace('-', '−'), up = (x) => Math.max(x, 0);
+    const T = { call: (S, K) => up(S - K), put: (S, K) => up(K - S), short: (S, K) => -up(S - K), ins: (S, K) => S - 100 + up(K - S), both: (S, K) => up(S - K) + up(K - S) }, N = { call: 1, put: 1, short: -1, ins: 1, both: 2 };
+    legend(el, [['Before the premium', C.grey, 'dash'], ['Profit', C.main, 'line'], ['Break-even', C.gold], ['Final price', C.blue]]);
+    const [v] = controls(el, () => draw()), c = chart({ h: 400, x: [60, 140], y: [-50, 62], xl: 'Share price on the last day', yl: 'Profit', xt: [60, 80, 100, 120, 140], yt: [-40, -20, 0, 20, 40, 60], fy: (q) => String(q).replace('-', '−') });
+    function draw() {
+      const g = (S) => T[v.s](S, v.K), f = (S) => g(S) - N[v.s] * v.p; let s = c.base + seg(c.X(60), c.Y(0), c.X(140), c.Y(0), C.ink, 1.5) + plot(c, g, 60, 140, C.grey, 2.5, 'stroke-dasharray="6 5"', 320) + plot(c, f, 60, 140, C.main, 4, '', 320); const be = [];
+      for (let S = 60; S < 140; S += 0.5) { const a = f(S), b = f(S + 0.5); if (a * b < 0 || (a === 0 && f(S - 0.5) * b < 0)) be.push(S + (a === b ? 0 : (0.5 * a) / (a - b))); }
+      s += be.map((x) => dot(c.X(x), c.Y(0), 7, C.gold, 'stroke="#fff" stroke-width="2"')).join('') + dot(c.X(v.S), c.Y(f(v.S)), 9, C.blue, 'stroke="#fff" stroke-width="2"');
+      $('[data-main]').innerHTML = s; const lo = { call: `The largest possible loss is the premium, ${v.p}.`, put: `The largest possible loss is the premium, ${v.p}.`, short: `The largest possible gain is the premium, ${v.p}. The possible loss has no limit.`, ins: `The share was bought at 100. The largest possible loss is ${m(100 - v.K + v.p)}.`.replace('loss is −', 'result is a gain of '), both: `Both premiums are paid, so the largest possible loss is ${2 * v.p}.` }[v.s];
+      $('[data-says]').textContent = `At a final price of ${v.S}, the position gives ${m(g(v.S))} before and ${m(f(v.S))} after the premium. ${be.length ? `Break-even: ${be.map(m).join(' and ')}. ` : ''}${lo}`;
+    }
+    draw();
+  });
+</script>

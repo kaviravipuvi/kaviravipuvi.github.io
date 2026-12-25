@@ -1,121 +1,376 @@
 ---
 title: "Singular value decomposition"
-ask: "How much of a picture can you throw away?"
-summary: "Every table of numbers is a stack of simple layers. The first few carry almost everything."
-date: 2026-12-23
+summary: "Every matrix is a turn, a stretch and another turn. The largest stretches give the best approximation of low rank."
+notes: true
+date: 2026-12-24
 remember:
-  - "Every matrix is a rotation, a stretch and another rotation."
-  - "Keeping the k largest singular values gives the best rank-k approximation."
-  - "PCA is the SVD of centred data."
-example: "A 40 by 40 picture has 1,600 numbers. Five layers use 405 and it is already easy to recognise."
-source: "The low-rank theorem is by Eckart and Young (1936)."
+  - "$A = U\\Sigma V^T$ exists for every matrix, of any shape."
+  - "The singular values are $\\sigma_i = \\sqrt{\\lambda_i}$, where $\\lambda_i$ are the eigenvalues of $A^TA$."
+  - "Keeping the $k$ largest singular values gives the best approximation of rank $k$."
+  - "PCA is the SVD of the centred data matrix."
+example: "A photograph of 80 × 120 pixels has 9,600 numbers. Ten layers need 2,010 numbers and reproduce it with a relative error of 9.4%."
 questions:
+  - q: "What does the SVD say about a matrix, geometrically?"
+    a: "Every matrix first turns or reflects the space, then stretches it along the axes, and then turns or reflects it again. The unit circle becomes an ellipse whose half-axes have the singular values as lengths."
   - q: "What is the difference between SVD and eigendecomposition?"
     a: "SVD works for any matrix, even rectangular, with two orthonormal sets and non-negative values. Eigendecomposition needs a square matrix, and its eigenvectors need not be orthogonal. They agree for symmetric positive semi-definite matrices."
   - q: "How does SVD compress an image?"
     a: "Keep only the k largest singular values with their vectors. You store k(m + n + 1) numbers instead of m times n, with the smallest possible squared error for that rank."
+  - q: "How is PCA related to the SVD?"
+    a: "For the centred data matrix, the right singular vectors are the principal directions, and the squared singular values divided by n minus 1 are the variances of the components."
+  - q: "What is the condition number?"
+    a: "The largest singular value divided by the smallest. A large value means that small errors in the data can cause large errors in the solution of a linear system."
 tough:
   - kind: Case
-    q: "You have a ratings table: **1 million users by 10,000 films**, with 99% of it empty. A colleague fills the gaps with 0 and runs an SVD with 50 layers.\n\nWhat goes wrong, and what do you do?"
+    q: "You have a table of ratings from **1 million users for 10,000 films**, and 99% of it is empty. A colleague fills the gaps with 0 and calculates an SVD with 50 layers.\n\nWhat goes wrong, and what do you do?"
     hints:
       - "What does a 0 mean to the SVD? What does an empty cell really mean?"
-      - "99% of the squared error now comes from cells nobody rated."
-      - "Fit the factors only on the cells you know. What stops it from overfitting users with 3 ratings?"
-    a: "To the SVD, a 0 is a **real, terrible rating**. 99% of the error it minimises is about reproducing zeros, so it predicts that everybody dislikes everything.\n\n**Do this:** minimise only over the known cells, with a penalty:\n\n$$\\sum_{(u,i)\\ \\text{known}} \\left(r_{ui} - \\mu - b_u - b_i - p_u^\\top q_i\\right)^2 + \\lambda\\left(\\lVert p_u\\rVert^2 + \\lVert q_i\\rVert^2\\right)$$\n\nTrain with SGD or alternating least squares. The biases $b_u$, $b_i$ handle strict users and popular films. The penalty protects users with few ratings.\n\n**What a strong candidate adds:** ratings are not missing at random. People watch what they expect to like. For ranking, use implicit feedback (watched or not) with weights, and check the result with an online test."
+      - "99% of the cells in the squared error are now cells that nobody rated."
+      - "Fit the factors only to the known cells. What prevents overfitting for users with 3 ratings?"
+    a: "The SVD treats a 0 as a **real and very bad rating**. Since 99% of the cells are filled with zeros, the approximation mostly learns to reproduce them. Its predictions are far too low.\n\n**A better way** is to minimise the error over the known cells only, with a penalty:\n\n$$\\sum_{(u,i)\\ \\text{known}} \\left(r_{ui} - \\mu - b_u - b_i - p_u^\\top q_i\\right)^2 + \\lambda\\left(\\lVert p_u\\rVert^2 + \\lVert q_i\\rVert^2\\right)$$\n\nHere $r_{ui}$ is the rating of film $i$ by user $u$, $\\mu$ is the mean rating, and $p_u$ and $q_i$ are the factors. Train with stochastic gradient descent or alternating least squares. The biases $b_u$ and $b_i$ describe strict users and popular films. The penalty protects users with few ratings from overfitting.\n\n**A further point:** ratings are not missing at random. People watch the films they expect to like. For a ranking, use implicit feedback (watched or not) with weights, and check the result in an online test."
 ---
 
-<Story fig="maths/picture">
+## Definition
 
-<Step do={{"k": 1}}>
+<Definition>
 
-### One layer
+The **singular value decomposition** (SVD) writes any matrix as a product of three simple matrices, $A = U\Sigma V^T$. $U$ and $V$ have orthonormal columns, and $\Sigma$ is diagonal with numbers that are not negative, the **singular values**.
 
-One layer is a single column of numbers times a single row. Blurry, but it already knows sky from ground.
+</Definition>
 
-</Step>
+[Eigenvectors](/topics/eigenvectors/) exist only for square matrices, and some square matrices do not have enough of them. The SVD has no such limits. It exists for every matrix, including a data table with 1,000 rows and 5 columns.
 
-<Step do={{"k": 3}}>
-
-### Add the next strongest
-
-Each new layer fixes what the earlier ones got wrong. The bars show how **strong** each layer is.
-
-</Step>
-
-<Step do={{"k": 8}}>
-
-### Good enough
-
-Eight layers. The eye is happy, and you stored less than half the numbers.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Find the point where more layers stop helping. The bars tell you before your eyes do.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-SVD says that **every** matrix, whatever it is, does three simple things: turn, stretch, turn. The stretches are the singular values. Small stretches are detail or noise, so you can drop them. Compression, denoising, recommendations and LoRA are all this one trick.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-A = U \Sigma V^\top = \sum_i \sigma_i\, u_i v_i^\top
+A = U\,\Sigma\,V^T
 $$
 
-- $U$ and $V$ have orthonormal columns. $\Sigma$ holds $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$.
-- Keeping $k$ layers gives the **best possible** rank-$k$ copy. The squared error is $\sum_{i>k}\sigma_i^2$.
-- Storage: $k(m + n + 1)$ numbers instead of $mn$.
-- $\sigma_i^2$ are the eigenvalues of $A^\top A$. Works for any shape, unlike eigenvectors.
-- **PCA is the SVD** of the centred data: the rows of $V^\top$ are the components.
+| Symbol | Shape | Meaning |
+|---|---|---|
+| $A$ | $m \times n$ | Any matrix |
+| $U$ | $m \times r$ | Left singular vectors $u_i$ in the columns, orthonormal |
+| $\Sigma$ | $r \times r$ | Singular values $\sigma_1 \ge \sigma_2 \ge \dots > 0$ on the diagonal |
+| $V$ | $n \times r$ | Right singular vectors $v_i$ in the columns, orthonormal |
+| $r$ | | The [rank](/topics/linear-systems/) of $A$ |
 
-</Tools>
+</Key>
 
-<Terms>
+This is the compact form. The full form adds zeros to $\Sigma$ and extends $U$ and $V$ to square matrices.
 
-<Note term="Singular value">How much a layer stretches. Never negative.</Note>
-<Note term="Rank-k approximation">The matrix rebuilt from its k strongest layers.</Note>
-<Note term="Condition number">Largest singular value divided by the smallest. Large means fragile.</Note>
+## Turn, stretch, turn
 
-</Terms>
+Read the product from right to left. $V^T$ turns the space, $\Sigma$ stretches it along the axes, and $U$ turns it again. (A turn may also include a reflection.) The figure shows the three steps for the matrix
 
-</Below>
+$$
+A = \begin{pmatrix} 5 & 3 \\ 0 & 4 \end{pmatrix}
+$$
 
-<Recipe steps={["Take any matrix A", "Split it: A = U Σ Vᵀ, strongest layer first", "Choose k, for example to keep 95% of the energy", "Keep k columns of U, k values and k rows of Vᵀ", "Multiply them back together"]}>
+<SvdStages />
+
+The unit circle becomes an ellipse. The two perpendicular vectors $v_1$ and $v_2$ land on its half-axes:
+
+<Key>
+
+$$
+Av_i = \sigma_i u_i
+$$
+
+$v_1$ is the direction that $A$ stretches most, and $\sigma_1$ is the largest possible stretch of a vector of length 1.
+
+</Key>
+
+This is similar to the equation of an eigenvector, but the input direction $v_i$ and the output direction $u_i$ may differ.
+
+### How to find the singular values
+
+Insert the decomposition into $A^TA$. Because $U^TU = I$,
+
+$$
+A^TA = V\Sigma^2V^T
+$$
+
+This is the diagonalisation of the symmetric matrix $A^TA$. So the $v_i$ are its eigenvectors, and $\sigma_i = \sqrt{\lambda_i}$. Then $u_i = Av_i/\sigma_i$.
+
+## A sum of simple layers
+
+The product can also be written as a sum:
+
+<Key>
+
+$$
+A = \sigma_1 u_1 v_1^T + \sigma_2 u_2 v_2^T + \dots + \sigma_r u_r v_r^T
+$$
+
+$$
+A_k = \sum_{i=1}^{k} \sigma_i u_i v_i^T
+$$
+
+Each term is a matrix of rank 1: one column times one row. $A_k$ keeps only the $k$ largest terms.
+
+</Key>
+
+The **Eckart-Young theorem** says that $A_k$ is the best approximation of $A$ among all matrices of rank $k$ or less. Its squared error, summed over all elements, is
+
+$$
+\lVert A - A_k\rVert_F^2 = \sigma_{k+1}^2 + \dots + \sigma_r^2
+$$
+
+$\lVert\cdot\rVert_F$ is the **Frobenius norm**, the square root of the sum of all squared elements.
+
+A grey photograph is a matrix of brightness values. The figure rebuilds one from its first $k$ layers.
+
+<SvdPhoto />
+
+<Source>
+
+The photograph china.jpg by the Flickr user [danielbuechele](https://www.flickr.com/photos/danielbuechele/) is included with scikit-learn under the [Creative Commons Attribution 2.0 licence](https://creativecommons.org/licenses/by/2.0/). It was converted to grey and reduced to 120 × 80 pixels.
+
+</Source>
+
+One layer already shows where the image is bright and dark. The first layers contain the large structures, and the later ones add fine details. To store $k$ layers of an $m \times n$ matrix, you need $k(m + n + 1)$ numbers instead of $mn$.
+
+Formats such as JPEG use other methods, which are better for photographs. The SVD is important where the rows and columns have no spatial order, as in data tables and in the weights of neural networks.
+
+## Where the SVD is used
+
+- **[PCA](/topics/pca/):** for a centred data matrix $X = U\Sigma V^T$, the columns of $V$ are the principal directions, and $\sigma_i^2/(n-1)$ are the variances.
+- **[Least squares](/topics/projections/):** the SVD gives a solution even when the columns are dependent. It chooses the shortest one.
+- **Rank:** count the singular values that are clearly larger than zero.
+- **Condition number:** $\sigma_1/\sigma_r$ of an invertible matrix shows how much errors can grow when you solve a system.
+- **Recommendations and language models:** a large table is approximated by a product of two thin ones. LoRA uses a product of this kind for [fine-tuning](/topics/fine-tuning/).
+
+## Assumptions
+
+- **None for the decomposition itself.** Every real matrix has an SVD.
+- **A useful low-rank approximation** needs singular values that fall quickly. Pure noise has no small set of important layers.
+- **All elements must be known.** The SVD cannot handle missing values.
+- **Squared error must be a sensible measure.** Columns in large units dominate the result, so centre and scale a data table first.
+
+## Solved example 1: a decomposition by hand
+
+**Problem.** Find the SVD of the matrix in the first figure.
+
+<Solve>
+
+<Do title="Calculate AᵀA">
+
+$$
+A^TA = \begin{pmatrix} 5 & 0 \\ 3 & 4 \end{pmatrix}\begin{pmatrix} 5 & 3 \\ 0 & 4 \end{pmatrix} = \begin{pmatrix} 25 & 15 \\ 15 & 25 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Find its eigenvalues">
+
+$(25 - \lambda)^2 = 15^2$ gives $\lambda_1 = 40$ and $\lambda_2 = 10$. The singular values are $\sigma_1 = \sqrt{40} = 6.32$ and $\sigma_2 = \sqrt{10} = 3.16$.
+
+</Do>
+
+<Do title="Find the right singular vectors">
+
+$$
+v_1 = \frac{1}{\sqrt{2}}\begin{pmatrix} 1 \\ 1 \end{pmatrix}, \qquad v_2 = \frac{1}{\sqrt{2}}\begin{pmatrix} -1 \\ 1 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Find the left singular vectors">
+
+$$
+\begin{aligned}
+u_1 &= \frac{Av_1}{\sigma_1} = \frac{1}{\sqrt{80}}\begin{pmatrix} 8 \\ 4 \end{pmatrix} = \frac{1}{\sqrt{5}}\begin{pmatrix} 2 \\ 1 \end{pmatrix} \\[4pt]
+u_2 &= \frac{Av_2}{\sigma_2} = \frac{1}{\sqrt{20}}\begin{pmatrix} -2 \\ 4 \end{pmatrix} = \frac{1}{\sqrt{5}}\begin{pmatrix} -1 \\ 2 \end{pmatrix}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Check">
+
+$u_1$ and $u_2$ are perpendicular. The product $\sigma_1\sigma_2 = \sqrt{400} = 20$ equals $\lvert\det A\rvert = 5 \times 4$, because both are the factor by which areas change.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the best matrix of rank 1
+
+**Problem.** Approximate the same matrix by one of rank 1. How large is the error?
+
+<Solve>
+
+<Do title="Keep the first layer">
+
+$$
+\begin{aligned}
+A_1 = \sigma_1 u_1 v_1^T &= \frac{\sqrt{40}}{\sqrt{5}\sqrt{2}}\begin{pmatrix} 2 \\ 1 \end{pmatrix}\begin{pmatrix} 1 & 1 \end{pmatrix} \\
+&= 2\begin{pmatrix} 2 & 2 \\ 1 & 1 \end{pmatrix} = \begin{pmatrix} 4 & 4 \\ 2 & 2 \end{pmatrix}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Calculate the error">
+
+$$
+A - A_1 = \begin{pmatrix} 1 & -1 \\ -2 & 2 \end{pmatrix}
+$$
+
+The sum of squares is $1 + 1 + 4 + 4 = 10 = \sigma_2^2$, as the theorem says.
+
+</Do>
+
+<Do title="Interpret">
+
+The first layer contains $40/50 = 80\%$ of the sum of squares. No other matrix of rank 1 is closer to $A$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Decompose">
+
+$$
+A = U\Sigma V^T
+$$
+
+NumPy returns $V^T$, not $V$, and the singular values as a list.
+
+```python
+U, s, Vt = np.linalg.svd(A, full_matrices=False)
+```
+
+</Line>
+
+<Line title="Keep k layers">
+
+$$
+A_k = U_k \Sigma_k V_k^T
+$$
+
+```python
+return U[:, :k] * s[:k] @ Vt[:k]
+```
+
+</Line>
+
+<Line title="Relative error">
+
+$$
+\frac{\lVert A - A_k\rVert_F}{\lVert A\rVert_F}
+$$
+
+```python
+error = np.linalg.norm(photo - rank_k(photo, k)) / np.linalg.norm(photo)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_sample_image
 
-y, x = np.mgrid[0:64, 0:64]
-photo = np.sin(x / 9) * np.cos(y / 7) + (x > y) * 0.6   # any grey picture
+# Solved example 1
+A = np.array([[5.0, 3.0], [0.0, 4.0]])
+U, s, Vt = np.linalg.svd(A)
+print("singular values:", s.round(4), "= sqrt of", np.linalg.eigvalsh(A.T @ A)[::-1].round(4))
+print("A v1 / sigma1:", np.abs(A @ Vt[0] / s[0]).round(4), "| u1:", np.abs(U[:, 0]).round(4))
+print("U S V^T:", (U @ np.diag(s) @ Vt).round(4).tolist())
 
-U, s, Vt = np.linalg.svd(photo)
-
-def rebuild(k):
+def rank_k(A, k):
+    U, s, Vt = np.linalg.svd(A, full_matrices=False)
     return U[:, :k] * s[:k] @ Vt[:k]
 
-for k in (1, 5, 20):
-    error = np.linalg.norm(photo - rebuild(k)) / np.linalg.norm(photo)
-    print(k, "layers,", k * 129, "numbers, error", error.round(3))
+A1 = rank_k(A, 1)
+print("rank 1:", A1.round(4).tolist(), "| error:", round(np.linalg.norm(A - A1), 4), "= sigma2")
+
+# A photograph: grey values, every fourth pixel
+photo = load_sample_image("china.jpg").mean(axis=2)[::4, ::4]
+m, n = photo.shape
+for k in (1, 5, 20, 50):
+    error = np.linalg.norm(photo - rank_k(photo, k)) / np.linalg.norm(photo)
+    print(f"k = {k:>2}: {k * (m + n + 1):>6,} of {m * n:,} numbers, relative error {error:.3f}")
+
+# The error follows from the dropped singular values alone
+s = np.linalg.svd(photo, compute_uv=False)
+print("k = 20 from the singular values:", round(np.sqrt((s[20:] ** 2).sum() / (s ** 2).sum()), 3))
+
+# PCA is the SVD of the centred data
+rng = np.random.default_rng(0)
+X = rng.normal(size=(200, 3)) @ np.array([[2, 1, 0], [0, 1, 1], [0, 0, 0.5]])
+X -= X.mean(axis=0)
+s = np.linalg.svd(X, compute_uv=False)
+print("s^2 / (n - 1):", (s**2 / 199).round(4))
+print("eigenvalues of the covariance:", np.linalg.eigvalsh(np.cov(X.T))[::-1].round(4))
 ```
 
 ```text
-1 layers, 129 numbers, error 0.605
-5 layers, 645 numbers, error 0.125
-20 layers, 2580 numbers, error 0.061
+singular values: [6.3246 3.1623] = sqrt of [40. 10.]
+A v1 / sigma1: [0.8944 0.4472] | u1: [0.8944 0.4472]
+U S V^T: [[5.0, 3.0], [0.0, 4.0]]
+rank 1: [[4.0, 4.0], [2.0, 2.0]] | error: 3.1623 = sigma2
+k =  1:    268 of 17,120 numbers, relative error 0.291
+k =  5:  1,340 of 17,120 numbers, relative error 0.182
+k = 20:  5,360 of 17,120 numbers, relative error 0.117
+k = 50: 13,400 of 17,120 numbers, relative error 0.056
+k = 20 from the singular values: 0.117
+s^2 / (n - 1): [5.4093 1.8472 0.0979]
+eigenvalues of the covariance: [5.4093 1.8472 0.0979]
 ```
 
-</Recipe>
+The program uses the same photograph as the figure, but keeps more pixels, so its numbers differ from those in the figure. For very large matrices, you often need only a few layers. `scipy.sparse.linalg.svds` and `sklearn.decomposition.TruncatedSVD` calculate only these.
+
+## Common mistakes
+
+- **Transposing twice.** `np.linalg.svd` returns `Vt`. Its **rows** are the right singular vectors.
+- **Forgetting to centre** the data before using the SVD as PCA. The first direction then mostly points towards the mean.
+- **Calling singular values eigenvalues.** For the matrix in the examples, the eigenvalues are 5 and 4, but the singular values are 6.32 and 3.16.
+- **Calculating $A^TA$ in a program.** This squares the condition number and loses small singular values. Library functions work on $A$ directly.
+- **Reading a meaning into the sign.** $u_i$ and $v_i$ can both change their sign without changing $A$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. What are the singular values of the diagonal matrix with the elements 3 and −7?</summary>
+
+7 and 3. Singular values are never negative and are sorted by size. The minus sign goes into $U$ or $V$.
+
+</details>
+
+<details class="check">
+<summary>2. A matrix has the singular values 6, 3 and 2. What is the relative error of the best rank 1 approximation?</summary>
+
+$\sqrt{(9 + 4)/(36 + 9 + 4)} = \sqrt{13/49} = 0.515$, so 51.5%.
+
+</details>
+
+<details class="check">
+<summary>3. A table has 10,000 rows and 200 columns. How many numbers do you store for 10 layers?</summary>
+
+$10 \times (10{,}000 + 200 + 1) = 102{,}010$ instead of 2,000,000. This is about 5%.
+
+</details>
+
+<details class="check">
+<summary>4. All singular values of a square matrix are 1. What kind of matrix is it?</summary>
+
+$A = UV^T$ is an orthogonal matrix: a rotation, possibly with a reflection. It keeps all lengths and angles.
+
+</details>
+
+## Further reading
+
+- **Eckart and Young**, "The Approximation of One Matrix by Another of Lower Rank", *Psychometrika*, 1936.
+- **G. W. Stewart**, "On the Early History of the Singular Value Decomposition", *SIAM Review*, 1993.
+- **Koren, Bell and Volinsky**, "Matrix Factorization Techniques for Recommender Systems", *Computer*, 2009. How the idea is used when most ratings are missing.
+
+Next lesson: [Derivatives](/topics/derivatives/), the start of calculus.

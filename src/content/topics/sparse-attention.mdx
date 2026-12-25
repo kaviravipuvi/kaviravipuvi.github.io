@@ -1,164 +1,344 @@
 ---
 title: "Sparse attention: windows, strides, coarse and fine"
-ask: "Must every word look at every other word?"
-summary: "No. Read the last page word by word, the earlier chapters as summaries, and open only the two that matter."
-date: 2026-12-23
+summary: "Calculate only a part of the attention matrix, so that long texts need less work."
+notes: true
+date: 2026-12-24
 remember:
-  - "Most attention weights are close to zero, so skip them."
-  - "Fixed patterns are simple, learned ones choose by content."
-  - "Coarse to fine: summaries choose blocks, then read those in detail."
-example: "With 100,000 words, full attention compares 5 billion pairs in every layer."
-source: "Sparse Transformer: Child and others (2019). Longformer, BigBird (2020). Native Sparse Attention: DeepSeek (2025)."
+  - "Full attention needs about $n^2$ scores. Sparse attention calculates only a chosen part of them."
+  - "A sliding window of $w$ tokens needs about $n\\,w$ scores."
+  - "Through $L$ layers, a window reaches back $1 + L(w - 1)$ tokens."
+  - "Fixed patterns ignore the content. Learned patterns first compare the query with short summaries and then read the best blocks in detail."
+example: "For 100,000 tokens, full causal attention needs 5 billion scores per layer and head. A window of 4,096 tokens needs 0.4 billion."
 questions:
-  - q: "How can a sliding window pass on distant information?"
-    a: "Through layers. With window w, a word reaches L·w words back after L layers. In practice such information fades, so some full or global attention is mixed in."
-  - q: "Why must sparse attention be hardware-friendly?"
-    a: "GPUs are fast on contiguous blocks. Scattered entries need irregular memory access, which can cost more time than the skipped work saves."
+  - q: "What is sparse attention?"
+    a: "Attention in which each query is compared with only some of the keys. All other scores are treated as minus infinity, so their weights are 0."
+  - q: "How can a sliding window pass on information from far away?"
+    a: "Through several layers. Each layer moves information by at most w − 1 positions, so L layers reach L(w − 1) positions back. The information can become weaker in each step, so many models also use some layers with full attention."
+  - q: "What is a global token?"
+    a: "A token that every other token may attend to, in addition to its window. It can collect and distribute information over the whole text."
+  - q: "Why do sparse methods often select whole blocks of tokens?"
+    a: "GPUs are fast when they read data that lie next to each other in memory. Single scattered entries need irregular memory access, which can cost more time than the skipped work saves."
+  - q: "Is sparse attention the same as FlashAttention?"
+    a: "No. Sparse attention skips scores and is a different model. FlashAttention calculates all scores exactly and only organises the memory access better."
 tough:
   - kind: Case
-    q: "You must answer questions about **contracts of 300,000 tokens**. Model A uses a sliding window of 4,096 in all 48 layers. Model B has full attention in every sixth layer. Both claim \"supports 1 million tokens\".\n\nWhat do you expect? How do you test it, and what do you do if both fail?"
+    q: "You must answer questions about **contracts with 300,000 tokens**. Model A uses a sliding window of 4,096 tokens in all 48 layers. Model B has full attention in every sixth layer. Both are advertised with \"supports 1 million tokens\".\n\nWhat do you expect from each model? How do you test them, and what do you do if both fail?"
     hints:
-      - "How far back can A reach in theory? And in practice?"
-      - "What does \"supports\" mean?"
-      - "Is attention the only tool?"
-    a: "**A:** in theory it reaches $48 \\times 4096 \\approx 197{,}000$ tokens back, not 300,000. In practice much less: at each hand-over the information competes with everything else, and exact numbers fade after two or three.\n\n**B:** any word can look directly at any other in 8 of the 48 layers. It has a real chance.\n\n\"Supports\" only means **it does not crash**.\n\n**Test:**\n- Hide a clause at 5%, 25%, 50%, 75% and 95% of the contract, and ask for it.\n- Then harder: questions that need *two* clauses, and definitions at the start that change a clause at the end.\n- With distractors: a similar clause that has been cancelled.\n- Plot the score against the length.\n\n**If both fail:** split the contract by clauses, build an index, retrieve the ten relevant ones *plus* the definitions they refer to, and give the model 10,000 tokens instead of 300,000. Cheaper, and you can show the source.\n\n**What a strong candidate adds:** the price: 300,000 tokens for each question adds up. With prefix caching the contract is read once and asked many times, which can turn the economics around."
+      - "How far back can model A reach through all its layers?"
+      - "What does the word supports guarantee?"
+      - "Can you reduce the text before the model reads it?"
+    a: "**Model A** reaches at most about $48 \\times 4096 \\approx 197{,}000$ tokens back, which is less than 300,000. In practice, the useful distance is much shorter, because information competes with everything else at each step.\n\n**Model B** can look directly at any token in 8 of its 48 layers, so it has a better chance.\n\nThe word \"supports\" only means that the model **accepts the input**. It says nothing about the quality.\n\n**Tests:**\n- Place a clause at 5%, 25%, 50%, 75% and 95% of the contract and ask for it.\n- Ask questions that need *two* clauses, or a definition at the start that changes a clause at the end.\n- Add a similar clause that was cancelled.\n- Plot the share of correct answers against the length of the text.\n\n**If both fail:** divide the contract into clauses and build a search index. Retrieve the ten relevant clauses *and* the definitions that they use. The model then reads perhaps 10,000 tokens instead of 300,000. This is cheaper, and you can show the source of each answer.\n\n**Further point:** consider the cost of 300,000 tokens per question. With prefix caching, the contract is processed once and can be used for many questions."
 ---
 
-<Story fig="llm/pattern">
+## Definition
 
-<Step do={{"p": "full (causal)"}}>
+<Definition>
 
-### Everything
+**Sparse attention** calculates only a part of the [attention matrix](/topics/attention/). Each query is compared with a chosen set of keys, and all other weights are set to 0.
 
-Each row is a word looking back. Every square costs work. Double the text, **four times** the work.
+</Definition>
 
-</Step>
+Full attention compares every token with every other token. If the text is twice as long, it needs four times the work. In trained models, many of the weights are close to 0. If these entries were known in advance, they could be skipped with little effect on the result. Sparse methods differ in how they choose the entries.
 
-<Step do={{"p": "sliding window"}}>
+## The formula
 
-### Only the last few
+For each query $i$, let $S_i$ be the set of positions that it may attend to.
 
-Cheap and simple. News from further back must travel through many layers, a window at a time.
+<Key>
 
-</Step>
+$$
+A_{ij} = \begin{cases} \dfrac{e^{s_{ij}}}{\sum_{m \in S_i} e^{s_{im}}} & \text{if } j \in S_i \\[8pt] 0 & \text{otherwise} \end{cases}
+$$
 
-<Step do={{"p": "dilated (strided)"}}>
+| Symbol | Meaning |
+|---|---|
+| $s_{ij}$ | The scaled score $\mathbf{q}_i \cdot \mathbf{k}_j / \sqrt{d_k}$ |
+| $S_i$ | The positions that token $i$ may use |
+| $A_{ij}$ | The weight. Each row still adds up to 1 |
 
-### Every fourth word
+</Key>
 
-Reaches far, but with gaps.
+The [causal mask](/topics/multi-head-attention/) is one example, with $S_i = \{1, \dots, i\}$. Sparse patterns make $S_i$ smaller. Compare them in the figure.
 
-</Step>
+<AttentionMasks />
 
-<Step do={{"p": "window + global words"}}>
+## Fixed patterns
 
-### A few words for all
+| Pattern | Set $S_i$ | Scores for $n$ tokens | Used in |
+|---|---|---|---|
+| Full causal | All tokens up to $i$ | $n(n+1)/2$ | GPT-2 |
+| Sliding window | The last $w$ tokens | About $n w$ | Mistral 7B, with $w = 4{,}096$ |
+| Dilated window | Every $r$-th token, $w$ in total | About $n w$ | Some experiments in the Longformer paper |
+| Window and global | The window and $g$ global tokens | About $n(w + g)$ | Longformer |
+| Window, global and random | Also some random tokens | About $n(w + g + \text{random})$ | BigBird |
 
-Some words may see everything and be seen by all: a **relay station**. Good for the question at the start of a long text.
+The **Sparse Transformer** (Child and others, 2019) combines a local pattern with a strided one and needs work proportional to $n\sqrt{n}$.
 
-</Step>
+A single layer with a window cannot see the distant text. With several layers, information can travel further. In the figure, the last token is at the top right.
 
-<Step do={{"p": "coarse blocks (compressed)"}}>
+<WindowReach />
 
-### Coarse
+<Key>
 
-Near words one by one. Far away, one **summary for each block** of four.
+$$
+\text{reach} = 1 + L\,(w - 1)
+$$
 
-</Step>
+Here $L$ is the number of layers and $w$ is the window, including the token itself. For a large window, this is about $L\,w$.
 
-<Step do={{"p": "coarse to fine (NSA)"}}>
+</Key>
 
-### Coarse to fine
+This is an upper limit. The information must pass through a new weighted average in every layer, so details can be lost. Many models therefore mix the two types. In Gemma 3, for example, five layers with a window of 1,024 tokens are followed by one layer with full attention.
 
-First look at the summaries. Then open the few blocks that seem to matter and read them **word by word**. This is how you read a book.
+## Patterns that depend on the content
 
-</Step>
+A fixed pattern cannot know where the important passage is. Learned patterns use a cheap first comparison to decide what to read.
 
-<Step do={{"free": 1}}>
+**Native Sparse Attention** (Yuan and others, 2025) combines three branches:
 
-### Your turn
+1. **Coarse:** neighbouring tokens are compressed into one summary key and value per block. The query is compared with all summaries.
+2. **Fine:** the $k$ blocks with the highest coarse scores are read token by token.
+3. **Window:** the nearest tokens are always read.
 
-Which pattern would you choose for a computer program? For a novel?
+The three results are added with learned weights. If the blocks have $b$ tokens and do not overlap, one query needs about
 
-</Step>
+$$
+\frac{n}{b} + k\,b + w
+$$
 
-</Story>
+comparisons instead of $n$. **DeepSeek Sparse Attention**, used in DeepSeek-V3.2, selects single tokens instead of blocks. A small additional network scores all earlier tokens, and only the best $k$ of them are read.
 
-<Below>
+## Assumptions
 
-<Insight>
+- **The skipped weights would be small.** If an important token is outside the pattern, its information is lost for this layer.
+- **The model is trained with the pattern.** A model that was trained with full attention can become worse if a pattern is added later without training.
+- **The pattern suits the hardware.** Contiguous blocks are fast, and scattered entries are slow.
+- **The text is long.** For short texts, full attention is simpler and often faster.
 
-Nearly all attention weights are almost zero anyway. The hard part is knowing **which ones, beforehand**. Fixed patterns guess. Learned ones look at a cheap summary first. The second hurdle is the hardware: chips love solid blocks and hate scattered squares, so every good method selects **whole blocks**.
+## Solved example 1: one row with a window
 
-</Insight>
+**Problem.** Token 4 has the scaled scores $(2, 0, 1, 1)$ for tokens 1 to 4. Compare its weights for full causal attention and for a window of $w = 2$.
 
-<Tools>
+<Solve>
 
-## The tools you need
+<Do title="Full causal attention">
 
-| Pattern | Work for $n$ words | Used in |
-|---|---|---|
-| Full | $n^2$ | Most models |
-| Sliding window $w$ | $n w$ | Mistral, some layers of Gemma |
-| Strided, dilated | $n\sqrt n$ | Sparse Transformer |
-| Window + global | $n(w + g)$ | Longformer |
-| Window + global + random | $n(w + g + r)$ | BigBird |
-| Axial | rows, then columns | Images, protein tables |
-| Learned: compress, select, window | about $n(n/b + k b + w)$ | NSA |
-| Learned: pick the top $k$ words | small index + $n k$ | DeepSeek Sparse Attention (V3.2) |
+The exponentials are 7.389, 1, 2.718 and 2.718, with the sum 13.825. The weights are $(0.534, 0.072, 0.197, 0.197)$.
 
-**Native Sparse Attention**, three paths with a learned mixture:
+</Do>
 
-1. **Compressed** (coarse): one key and value for each block.
-2. **Selected** (fine): the best blocks by the coarse score, in full detail.
-3. **Sliding window:** the nearest words.
+<Do title="Window of 2">
 
-- **Alternate:** many models use a window in most layers and full attention in every fourth to sixth.
+Only tokens 3 and 4 are allowed. Their scores are equal, so the weights are $(0, 0, 0.5, 0.5)$.
 
-</Tools>
+</Do>
 
-<Terms>
+<Do title="Compare">
 
-<Note term="Coarse-grained">One summary stands for a block of words.</Note>
-<Note term="Fine-grained">Each word by itself.</Note>
-<Note term="Global token">A word everyone may see.</Note>
+The row still adds up to 1. The window removed token 1, which had the largest weight. This is the risk of a fixed pattern.
 
-</Terms>
+</Do>
 
-</Below>
+</Solve>
 
-<Recipe steps={["Cut the earlier text into blocks", "Make a summary key and value for each block", "Compare the query with the summaries (coarse)", "Open the best k blocks and attend to every word in them (fine)", "Attend to the nearest words (window)", "Mix the three results with learned weights", "?Is the text short? | Yes: use full attention, it is faster"]}>
+## Solved example 2: work and reach
+
+**Problem.** A text has $n = 100{,}000$ tokens. Compare full causal attention with a window of $w = 4{,}096$. How far does the window reach through 32 layers?
+
+<Solve>
+
+<Do title="Full causal attention">
+
+$$
+\frac{n(n+1)}{2} = \frac{100{,}000 \times 100{,}001}{2} \approx 5.00 \times 10^9
+$$
+
+</Do>
+
+<Do title="Sliding window">
+
+Each token has $w$ entries, except the first $w - 1$ tokens, which have fewer:
+
+$$
+\begin{aligned}
+n w - \frac{w(w-1)}{2} &= 409.6 \times 10^6 - 8.4 \times 10^6 \\
+&= 401.2 \times 10^6
+\end{aligned}
+$$
+
+This is about 12.5 times less work.
+
+</Do>
+
+<Do title="Reach">
+
+$1 + 32 \times 4{,}095 = 131{,}041$ tokens. In theory, the last token can be influenced by the whole text.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Masks for the fixed patterns">
+
+`i` is the position of the query and `j` the position of the key.
+
+```python
+causal = j <= i
+window = causal & (i - j < w)
+dilated = causal & ((i - j) % r == 0) & (i - j < w * r)
+with_global = window | (causal & (j < g))
+```
+
+</Line>
+
+<Line title="Coarse step: one summary per block">
+
+This small version uses the mean of the keys. Real models learn the compression.
+
+```python
+summaries = keys.reshape(-1, b, d).mean(axis=1)
+best = np.argsort(-(summaries @ q))[:k]
+```
+
+</Line>
+
+<Line title="Fine step: read the best blocks">
+
+```python
+fine = np.concatenate([np.arange(j * b, (j + 1) * b) for j in best])
+```
+
+</Line>
+
+<Line title="Attention over the chosen tokens only">
+
+```python
+return softmax(keys[chosen] @ q / np.sqrt(d)) @ values[chosen]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The third part simulates a text of 4,096 tokens. One block of 32 tokens fits the query, and it is far away from the end.
 
 ```python
 import numpy as np
 
+def softmax(a):
+    e = np.exp(a - a.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+def masks(n, w, r=3, g=2):
+    i, j = np.arange(n)[:, None], np.arange(n)[None]
+    causal = j <= i
+    window = causal & (i - j < w)
+    dilated = causal & ((i - j) % r == 0) & (i - j < w * r)
+    with_global = window | (causal & (j < g))
+    return {"full causal": causal, "sliding window": window, "dilated": dilated, "window + global": with_global}
+
+# Part 1: the solved example, one row of scores with a window of 2
+scores = np.array([2.0, 0.0, 1.0, 1.0])
+allowed = masks(4, 2)["sliding window"][3]
+print("allowed:", allowed.astype(int), "| weights:", softmax(np.where(allowed, scores, -np.inf)).round(3))
+print("entries for n = 6, w = 3:", {k: int(m.sum()) for k, m in masks(6, 3).items() if k in ("full causal", "sliding window")})
+
+# Part 2: entries and reach for 512 tokens and a window of 16
+for name, m in masks(512, 16).items():
+    reach = np.zeros(512, dtype=bool)
+    reach[-1] = True
+    for layer in range(4):
+        reach = m[reach].any(axis=0)
+    print(f"{name:15}: {m.sum():6} entries, after 4 layers {reach.sum():3} tokens can influence the last one, "
+          f"the farthest is {511 - reach.argmax()} back")
+
+# Part 3: coarse to fine. One block of 4,096 tokens contains the topic of the query (simulated)
 rng = np.random.default_rng(0)
-softmax = lambda a: np.exp(a - a.max()) / np.exp(a - a.max()).sum()
-n, d, block, top, window = 4096, 64, 32, 4, 64
+n, d, b, k, w = 4096, 64, 32, 4, 64
+keys, values = rng.normal(size=(n, d)), rng.normal(size=(n, d))
+topic = 1.2 * rng.normal(size=d)
+keys[1280:1312] += topic
+q = 1.2 * topic
 
-keys = rng.normal(size=(n, d)); values = rng.normal(size=(n, d))
-topic = rng.normal(size=d) * 1.2
-keys[1280:1312] += topic                                    # one paragraph is about the topic
-q = topic * 1.2                                             # and the last word asks about it
+def attend(chosen):
+    return softmax(keys[chosen] @ q / np.sqrt(d)) @ values[chosen]
 
-def attend(idx): return softmax(keys[idx] @ q / np.sqrt(d)) @ values[idx]
 full = attend(np.arange(n))
-
-coarse = keys.reshape(-1, block, d).mean(1) @ q             # one score per block
-best = np.argsort(-coarse)[:top]
-fine = np.concatenate([np.arange(b * block, (b + 1) * block) for b in best])
-near = np.arange(n - window, n)
-
-similar = lambda a: a @ full / np.linalg.norm(a) / np.linalg.norm(full)
-for name, idx in (("window only", near), ("coarse to fine", np.union1d(fine, near))):
-    print(f"{name:15}: looks at {len(idx):>3} of {n} words, similarity to full attention {similar(attend(idx)):.2f}")
-print("blocks opened:", sorted(best.tolist()), "(the topic is in block 40)")
+summaries = keys.reshape(-1, b, d).mean(axis=1)
+best = np.argsort(-(summaries @ q))[:k]
+fine = np.concatenate([np.arange(j * b, (j + 1) * b) for j in best])
+near = np.arange(n - w, n)
+for name, chosen in (("window only", near), ("window + selected blocks", np.union1d(fine, near))):
+    out = attend(chosen)
+    similarity = out @ full / (np.linalg.norm(out) * np.linalg.norm(full))
+    print(f"{name}: {len(chosen)} tokens read, cosine similarity to full attention {similarity:.2f}")
+print("selected blocks:", sorted(best.tolist()), "| the topic is in block", 1280 // b)
 ```
 
 ```text
-window only    : looks at  64 of 4096 words, similarity to full attention 0.02
-coarse to fine : looks at 192 of 4096 words, similarity to full attention 1.00
-blocks opened: [40, 47, 106, 122] (the topic is in block 40)
+allowed: [0 0 1 1] | weights: [0.  0.  0.5 0.5]
+entries for n = 6, w = 3: {'full causal': 21, 'sliding window': 15}
+full causal    : 131328 entries, after 4 layers 512 tokens can influence the last one, the farthest is 511 back
+sliding window :   8072 entries, after 4 layers  61 tokens can influence the last one, the farthest is 60 back
+dilated        :   7832 entries, after 4 layers  61 tokens can influence the last one, the farthest is 180 back
+window + global:   9063 entries, after 4 layers  63 tokens can influence the last one, the farthest is 511 back
+window only: 64 tokens read, cosine similarity to full attention 0.02
+window + selected blocks: 192 tokens read, cosine similarity to full attention 1.00
+selected blocks: [40, 47, 106, 122] | the topic is in block 40
 ```
 
-</Recipe>
+The window alone misses the relevant block, so its output has almost nothing in common with full attention. With the selected blocks, 192 of 4,096 tokens are enough. This simulated case is favourable, because all relevant tokens are in one block.
+
+Part 2 shows the difference between the patterns. The window and the dilated window have a similar number of entries. The dilated window reaches three times as far, but it skips two of three tokens on the way.
+
+## Common mistakes
+
+- **Calculating the full matrix and then masking it.** The result is correct, but no work is saved. An efficient program calculates only the chosen entries.
+- **Applying the mask after the softmax.** The rows then do not add up to 1.
+- **Reading the theoretical reach as a guarantee.** It shows what is possible, not what the model has learned.
+- **Confusing the number of supported tokens with quality.** Test the model with facts at different positions of a long text.
+
+## Practice problems
+
+<details class="check">
+<summary>1. How many entries does a causal window of w = 3 have for n = 6 tokens, and how many does full causal attention have?</summary>
+
+The rows of the window have 1, 2, 3, 3, 3 and 3 entries, which is 15. Full causal attention has $6 \times 7/2 = 21$.
+
+</details>
+
+<details class="check">
+<summary>2. How many layers with a window of w = 5 are needed so that the last of 41 tokens can be influenced by the first?</summary>
+
+$1 + L \times 4 \ge 41$ gives $L = 10$.
+
+</details>
+
+<details class="check">
+<summary>3. A query uses n = 65,536 earlier tokens, blocks of b = 64, k = 16 selected blocks and a window of 512. How many comparisons does it need?</summary>
+
+$65{,}536/64 + 16 \times 64 + 512 = 1{,}024 + 1{,}024 + 512 = 2{,}560$. This is about 26 times less than 65,536.
+
+</details>
+
+<details class="check">
+<summary>4. In problem 3, k and the window stay fixed. Which block size makes n/b + kb smallest?</summary>
+
+Set the derivative $-n/b^2 + k$ to zero: $b = \sqrt{n/k} = \sqrt{4096} = 64$. The chosen block size is optimal for this count.
+
+</details>
+
+## Further reading
+
+- **Child and others**, "Generating Long Sequences with Sparse Transformers", 2019.
+- **Beltagy, Peters and Cohan**, "Longformer: The Long-Document Transformer", 2020.
+- **Zaheer and others**, "Big Bird: Transformers for Longer Sequences", 2020.
+- **Yuan and others**, "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention", ACL 2025.
+
+Next lesson: [Linear attention](/topics/linear-attention/).

@@ -1,137 +1,344 @@
 ---
 title: "Linear attention and state-space models"
-ask: "Can attention be done without comparing all pairs?"
-summary: "Change the order of the multiplication, and the big table never appears."
-date: 2026-12-23
+summary: "Change the order of the multiplication, so that the work grows in proportion to the length of the text."
+notes: true
+date: 2026-12-24
 remember:
-  - "Combine keys and values first, and the n × n table disappears."
-  - "Work and memory grow linearly, or not at all per new word."
-  - "A fixed-size memory loses exact details. Hybrids help."
-example: "100,000 words: 10 billion steps with ordinary attention, 0.026 billion with 128 features."
-source: "Katharopoulos and others (2020), Performer: Choromanski and others (2020), Mamba: Gu and Dao (2023)."
+  - "Without softmax, $(\\phi(Q)\\,\\phi(K)^T)\\,V = \\phi(Q)\\,(\\phi(K)^T V)$. The second order never needs the $n \\times n$ matrix."
+  - "The work grows with $n$ instead of $n^2$, and the memory for writing text has a fixed size."
+  - "Linear attention can be calculated like a recurrent network: $S_t = S_{t-1} + \\phi(k_t)^T v_t$."
+  - "A memory of fixed size cannot keep every detail of a long text. Hybrid models add some layers with full attention."
+example: "For 100,000 tokens, the attention matrix has 10 billion entries. A linear memory with r = d = 128 has 16,384 entries for any length."
 questions:
-  - q: "Why can the order not be swapped with softmax?"
-    a: "Softmax is applied to the finished n × n table row by row, so the table must exist first. Without softmax, matrix products can be regrouped freely."
-  - q: "What is Mamba's main advantage and weakness?"
-    a: "It works through a sequence with linear cost and constant memory. Its fixed-size state makes exact recall of details from long ago harder than with attention."
+  - q: "Why can the order of multiplication not be changed with softmax?"
+    a: "Softmax is applied to the finished matrix of scores, row by row, so this matrix must be calculated first. Without softmax, only matrix products remain, and they can be grouped in any way."
+  - q: "What does the feature map do in linear attention?"
+    a: "It turns each query and key into a vector of positive numbers. Their dot products then replace the exponential function as positive weights."
+  - q: "Does linear attention give the same result as softmax attention?"
+    a: "No. The two orders of multiplication give the same result as each other, but the weights differ from those of softmax. Some methods, such as Performer, approximate the softmax weights."
+  - q: "What are the main advantage and the main weakness of Mamba?"
+    a: "It processes a sequence with work proportional to its length and with a state of fixed size. The fixed size makes it harder to recall exact details from far back."
 tough:
   - kind: Maths
-    q: "A linear memory stores $m$ facts as $S = \\sum_i k_i v_i^\\top$, with random unit keys in $d$ dimensions and values ±1. You ask for fact $j$.\n\nWhat do you get back? For how many facts can you still read the sign correctly in 99% of cases?"
+    q: "A linear memory stores $m$ facts as $S = \\sum_i k_i v_i^T$. The keys are random vectors of length 1 with $d$ entries, and the entries of the values are $+1$ or $-1$. You read fact $j$ with $k_j^T S$.\n\nWhat do you get? For how many facts is the sign of an entry still correct in 99% of the cases?"
     hints:
-      - "$k_j^\\top S = v_j + \\sum_{i \\ne j}(k_j \\cdot k_i)\\,v_i^\\top$."
-      - "Each $k_j \\cdot k_i$ has variance $1/d$."
-      - "The noise has variance $m/d$. The sign is wrong if the noise is beyond 1."
-    a: "You get $v_j$ **plus noise** with variance $(m - 1)/d$: crosstalk from all other facts.\n\nThe sign flips if a normal variable with spread $\\sqrt{m/d}$ is beyond 1 on the wrong side. For 1% errors: $\\frac{1}{\\sqrt{m/d}} = 2.33$, so $m = d/5.4 \\approx$ **0.18 d**.\n\nWith $d = 256$: about 47 facts. The memory does not fail suddenly, it gets hazy.\n\n**What a strong candidate adds:** softmax attention keeps all $m$ keys and makes the match *exponentially* sharper, so it can separate an enormous number of facts (the link to modern Hopfield networks). That is what you pay $n^2$ for. State-space models add a learned forget gate, so the capacity is spent on what matters, but the limit itself stays."
+      - "$k_j^T S = v_j^T + \\sum_{i \\ne j}(k_j \\cdot k_i)\\,v_i^T$."
+      - "Each $k_j \\cdot k_i$ has mean 0 and variance $1/d$."
+      - "The noise has the variance $(m-1)/d$. The sign is wrong if the noise is larger than 1 in the opposite direction."
+    a: "You get $v_j$ **plus noise** with the variance $(m - 1)/d$. The noise comes from all other facts.\n\nThe sign is wrong if a normal variable with standard deviation $\\sqrt{m/d}$ exceeds 1 in the wrong direction. For an error rate of 1%, $\\frac{1}{\\sqrt{m/d}} = 2.33$, so $m = d/5.4 \\approx$ **0.18 d**.\n\nFor $d = 256$, this is about 47 facts. The memory does not fail suddenly. Its error rate increases gradually.\n\n**Further points:** softmax attention keeps all $m$ keys, and the exponential function separates the matching key much more strongly from the others. It can therefore distinguish far more facts, which is the benefit of the $n^2$ work. State-space models add a learned rule for forgetting, so the capacity is used for the relevant information. The size of the state still limits what can be stored."
 ---
 
-<Story fig="llm/scale">
+## Definition
 
-<Step do={{"n": 8, "r": 128}}>
+<Definition>
 
-### Short texts
+**Linear attention** replaces the softmax in [attention](/topics/attention/) by a product of positive feature vectors. The matrix multiplications can then be done in an order whose work grows linearly with the number of tokens. A **state-space model** is a related method that updates a state of fixed size with each token.
 
-At 8,000 words the difference is there, but nobody suffers.
+</Definition>
 
-</Step>
+[Sparse attention](/topics/sparse-attention/) saves work by skipping scores. Linear attention uses all tokens but never calculates the scores one by one.
 
-<Step do={{"n": 90, "r": 128, "ms": 2000}}>
+## The formula
 
-### Long texts
+Let $\phi$ be a function that turns each query and each key into a vector of $r$ positive numbers, called a **feature map**.
 
-Ordinary attention grows with the **square**. Linear attention grows in a straight line.
-
-</Step>
-
-<Step do={{"n": 90, "r": 128}}>
-
-### The trick
-
-Ordinary: first compare all queries with all keys, a table of $n \times n$, then use the values. Linear: first **combine keys and values** into one small table. Then each query only reads from that.
-
-</Step>
-
-<Step do={{"n": 90, "r": 512}}>
-
-### More features
-
-More features copy the real thing better, and cost more.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-From which length on would you bother?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-That small table is a **memory of fixed size**. It does not grow with the text. That is wonderful for speed, and it is the weakness too: 100,000 words must fit into the same space as 100. It remembers the gist and loses the exact phone number. Hybrids with a few ordinary attention layers get the best of both.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\underbrace{(\phi(Q)\,\phi(K)^\top)}_{n \times n}\,V \;=\; \phi(Q)\,\underbrace{(\phi(K)^\top V)}_{r \times d}
+\text{output}_i = \frac{\phi(\mathbf{q}_i)\,S}{\phi(\mathbf{q}_i)\,\mathbf{z}^T}
 $$
 
-- Softmax does not allow this swap. So replace it by a feature map $\phi$, such as $\mathrm{elu}(x) + 1$ or random features (Performer).
-- **As a recurrent network:** $S_t = S_{t-1} + \phi(k_t)v_t^\top$, then read $\phi(q_t)S_t$. Constant memory for each word.
-- **State-space models (Mamba):** $h_t = A_t h_{t-1} + B_t x_t$, where $A_t, B_t$ depend on the input. It learns what to keep and what to forget.
-- **Others:** RetNet, RWKV, gated linear attention, Kimi Linear, Qwen3-Next (hybrids).
-- **Linformer:** squeeze the keys and values from $n$ to $k$ rows.
+$$
+S = \sum_{j=1}^{n} \phi(\mathbf{k}_j)^T\,\mathbf{v}_j, \qquad \mathbf{z} = \sum_{j=1}^{n} \phi(\mathbf{k}_j)
+$$
 
-</Tools>
+| Symbol | Meaning |
+|---|---|
+| $\phi$ | The feature map, for example $\phi(x) = \text{elu}(x) + 1$ for each entry |
+| $r$ | The number of features |
+| $S$ | An $r \times d$ matrix that sums up all keys and values |
+| $\mathbf{z}$ | A vector with $r$ entries. It is needed so that the weights add up to 1 |
 
-<Terms>
+</Key>
 
-<Note term="Feature map">Changes vectors so that a simple dot product acts like the softmax.</Note>
-<Note term="State">The fixed-size memory.</Note>
-<Note term="Hybrid">Mostly linear layers, a few full ones.</Note>
+All vectors are rows here. The function $\text{elu}(x) + 1$ equals $x + 1$ for $x > 0$ and $e^x$ for $x \le 0$, so it is always positive.
 
-</Terms>
+### Why the order matters
 
-</Below>
+The weight of token $j$ for query $i$ is $\phi(\mathbf{q}_i) \cdot \phi(\mathbf{k}_j)$, divided by the sum of the row. Matrix multiplication is associative, so the brackets can be moved:
 
-<Recipe steps={["Turn queries and keys into positive features φ", "Sum over all words: φ(key) times value, one small table S", "Sum over all words: φ(key), one vector z", "Answer for a word: φ(query)·S / φ(query)·z", "When writing: just add the new word to S and z", "?Must it quote exact details from far back? | Yes: add a few full attention layers"]}>
+$$
+\underbrace{\left(\phi(Q)\,\phi(K)^T\right)}_{n \times n} V = \phi(Q)\,\underbrace{\left(\phi(K)^T V\right)}_{r \times d}
+$$
+
+Both sides are equal. The left side needs a matrix that grows with $n^2$. The right side needs a small matrix of fixed size. Compare the shapes in the figure, which uses $r = 3$ and $d = 4$.
+
+<LinearOrder />
+
+With softmax this is not possible, because the exponential function and the division are applied to the finished $n \times n$ matrix.
+
+| Order | Multiplications | Largest intermediate matrix |
+|---|---|---|
+| Queries × keys first | $n^2 r + n^2 d$ | $n \times n$ |
+| Keys × values first | $2\,n\,r\,d$ | $r \times d$ |
+
+## Linear attention as a recurrent network
+
+When a model writes text, each token may use only the earlier ones. The sums $S$ and $\mathbf{z}$ can then be updated token by token:
+
+<Key>
+
+$$
+\begin{aligned}
+S_t &= S_{t-1} + \phi(\mathbf{k}_t)^T\,\mathbf{v}_t \\
+\mathbf{z}_t &= \mathbf{z}_{t-1} + \phi(\mathbf{k}_t)
+\end{aligned}
+$$
+
+$$
+\text{output}_t = \frac{\phi(\mathbf{q}_t)\,S_t}{\phi(\mathbf{q}_t)\,\mathbf{z}_t^T}
+$$
+
+</Key>
+
+This is a [recurrent network](/topics/recurrent-networks/) with the state $(S_t, \mathbf{z}_t)$. A [KV cache](/topics/efficient-attention/) grows with every token, but this state always has the same size. The work per token is also constant.
+
+## The price: a memory of fixed size
+
+The matrix $S$ must hold the information of all tokens. Suppose it stores $m$ facts, each with a random key of length 1. If you ask for one fact, you get its value plus noise from all other facts. The variance of the noise is about $m/r$. The figure shows how often the sign of a stored number is still correct.
+
+<FixedMemory />
+
+Softmax attention keeps every key and value, so it can still find a single fact among many. Linear attention keeps a summary, so it can lose exact details such as a number or a name.
+
+## State-space models
+
+A plain sum never forgets anything on purpose. State-space models such as **Mamba** (Gu and Dao, 2023) use a more general update:
+
+$$
+\begin{aligned}
+\mathbf{h}_t &= A_t\,\mathbf{h}_{t-1} + B_t\,\mathbf{x}_t \\
+\mathbf{y}_t &= C_t\,\mathbf{h}_t
+\end{aligned}
+$$
+
+Here $\mathbf{x}_t$ is the input, $\mathbf{h}_t$ is the state and $\mathbf{y}_t$ is the output. The form is the same as for [state-space models in control](/topics/state-space/). In Mamba, the update depends on the current input. The model can therefore learn which information to keep and which to forget.
+
+Other approaches:
+
+- **Performer** uses random features whose dot products approximate the softmax weights.
+- **Linformer** shortens the keys and values from $n$ rows to a fixed number of rows.
+- **Hybrid models** combine many linear layers with a few layers of full attention. Kimi Linear (2025), for example, uses three linear layers for each layer with full attention.
+
+## Assumptions
+
+- **The features are positive.** Negative weights could make the denominator zero or very small.
+- **The state is large enough** for the information that the task needs.
+- **The model is trained with linear attention.** Replacing the softmax in a finished model changes its results.
+- **The text is long.** If $n$ is not much larger than $r$ and $d$, there is little or no saving.
+
+## Solved example
+
+**Problem.** Three tokens have the key features $(1, 0)$, $(0, 1)$ and $(1, 1)$ and the values 2, 4 and 6. A query has the features $(1, 2)$. Calculate the output in both orders.
+
+<Solve>
+
+<Do title="First order: calculate the weights">
+
+The dot products of the query with the three keys are 1, 2 and 3. Their sum is 6.
+
+$$
+\frac{1 \times 2 + 2 \times 4 + 3 \times 6}{6} = \frac{28}{6} = 4.667
+$$
+
+</Do>
+
+<Do title="Second order: sum up the keys and values">
+
+$$
+\begin{aligned}
+S &= 2\,(1, 0) + 4\,(0, 1) + 6\,(1, 1) = (8, 10) \\
+\mathbf{z} &= (1, 0) + (0, 1) + (1, 1) = (2, 2)
+\end{aligned}
+$$
+
+There is one value per token, so $S$ has only one column. It is written as a row here.
+
+</Do>
+
+<Do title="Second order: read with the query">
+
+$$
+\frac{1 \times 8 + 2 \times 10}{1 \times 2 + 2 \times 2} = \frac{28}{6} = 4.667
+$$
+
+</Do>
+
+<Do title="Compare">
+
+The results are equal. The second order did not calculate the three weights. For a further query, $S$ and $\mathbf{z}$ can be used again.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Feature map">
+
+$$
+\phi(x) = \text{elu}(x) + 1
+$$
+
+```python
+return np.where(x > 0, x + 1, np.exp(np.minimum(x, 0)))
+```
+
+</Line>
+
+<Line title="Sum up all keys and values">
+
+$$
+S = \phi(K)^T V, \qquad \mathbf{z} = \sum_j \phi(\mathbf{k}_j)
+$$
+
+```python
+S = phi(K).T @ V
+z = phi(K).sum(axis=0)
+```
+
+</Line>
+
+<Line title="Read with every query">
+
+```python
+fast = phi(Q) @ S / (phi(Q) @ z)[:, None]
+```
+
+</Line>
+
+<Line title="Causal version: update and read token by token">
+
+$$
+S_t = S_{t-1} + \phi(\mathbf{k}_t)^T\,\mathbf{v}_t
+$$
+
+```python
+S += np.outer(k, value)
+z += k
+out.append(q @ S / (q @ z))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+def phi(x):
+    return np.where(x > 0, x + 1, np.exp(np.minimum(x, 0)))
+
+# Part 1: the solved example, features already given
+FK = np.array([[1, 0], [0, 1], [1, 1]], dtype=float)
+v = np.array([2, 4, 6], dtype=float)
+fq = np.array([1, 2], dtype=float)
+weights = FK @ fq
+print("weights:", weights, "| full matrix first:", round(weights @ v / weights.sum(), 3))
+S, z = FK.T @ v, FK.sum(axis=0)
+print("S =", S, "z =", z, "| S first:", round(fq @ S / (fq @ z), 3))
+
+# Part 2: both orders for 2,000 tokens
 rng = np.random.default_rng(0)
-n, d = 3000, 32
+n, d = 2000, 32
 Q, K, V = rng.normal(size=(3, n, d))
-phi = lambda x: np.where(x > 0, x + 1, np.exp(np.minimum(x, 0)))           # elu + 1
+A = phi(Q) @ phi(K).T
+slow = A @ V / A.sum(axis=1, keepdims=True)
+S = phi(K).T @ V
+z = phi(K).sum(axis=0)
+fast = phi(Q) @ S / (phi(Q) @ z)[:, None]
+print("same result:", np.allclose(slow, fast), "| entries stored:", A.size, "and", S.size + z.size)
 
-table = phi(Q) @ phi(K).T                                  # the big way: n × n
-big = table @ V / table.sum(1, keepdims=True)
-small = phi(Q) @ (phi(K).T @ V) / (phi(Q) @ phi(K).sum(0))[:, None]        # the small way
-print("same result:", np.allclose(big, small), "| numbers stored:", n * n, "against", d * d)
+# Part 3: the causal version as a recurrent network
+A = np.tril(A)
+masked = A @ V / A.sum(axis=1, keepdims=True)
+S, z, out = np.zeros((d, d)), np.zeros(d), []
+for q, k, value in zip(phi(Q), phi(K), V):
+    S += np.outer(k, value)
+    z += k
+    out.append(q @ S / (q @ z))
+print("recurrent form equals the causal mask:", np.allclose(masked, out))
 
-# The weakness: can a fixed memory recall one exact item among many?
-for items in (10, 100, 1000):
-    keys = rng.normal(size=(items, 256)); keys /= np.linalg.norm(keys, axis=1, keepdims=True)
-    vals = rng.choice([-1, 1], (items, 64))
-    S = keys.T @ vals                                      # everything squeezed into 256 × 64
-    linear = (np.sign(keys @ S) == vals).mean()
-    a = np.exp(40 * keys @ keys.T); full = (np.sign(a @ vals) == vals).mean()
-    print(f"{items:>4} facts: linear memory recalls {linear:.0%}, full attention {full:.0%}")
+# Part 4: recall of single facts from a memory with r = 256
+for m in (10, 100, 1000):
+    keys = rng.normal(size=(m, 256))
+    keys /= np.linalg.norm(keys, axis=1, keepdims=True)
+    values = rng.choice([-1, 1], size=(m, 64))
+    S = keys.T @ values
+    linear = np.mean(np.sign(keys @ S) == values)
+    w = np.exp(40 * (keys @ keys.T - 1))
+    full = np.mean(np.sign(w @ values) == values)
+    print(f"{m:4} facts: linear memory {linear:.1%} correct, softmax attention {full:.1%}")
 ```
 
 ```text
-same result: True | numbers stored: 9000000 against 1024
-  10 facts: linear memory recalls 100%, full attention 100%
- 100 facts: linear memory recalls 95%, full attention 100%
-1000 facts: linear memory recalls 69%, full attention 100%
+weights: [1. 2. 3.] | full matrix first: 4.667
+S = [ 8. 10.] z = [2. 2.] | S first: 4.667
+same result: True | entries stored: 4000000 and 1056
+recurrent form equals the causal mask: True
+  10 facts: linear memory 100.0% correct, softmax attention 100.0%
+ 100 facts: linear memory 94.8% correct, softmax attention 100.0%
+1000 facts: linear memory 69.5% correct, softmax attention 100.0%
 ```
 
-</Recipe>
+Part 2 confirms that both orders give the same result. Part 4 shows the price: with 1,000 facts, the linear memory recalls only about 70% of the signs, where guessing gives 50%.
+
+## Common mistakes
+
+- **Expecting the same weights as with softmax.** Only the two orders of the *same* linear attention agree with each other.
+- **Forgetting the denominator.** Without $\mathbf{z}$, the output grows with the number of tokens.
+- **Summing over all tokens in a model that writes text.** For the causal version, token $t$ may only use the sums up to $t$.
+- **Assuming that a longer possible input means better recall.** The work per token stays constant because the state does not grow.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, calculate the output for the same query after the first two tokens only.</summary>
+
+$S = (2, 4)$ and $\mathbf{z} = (1, 1)$. The output is $(1 \times 2 + 2 \times 4)/(1 + 2) = 10/3 = 3.333$.
+
+</details>
+
+<details class="check">
+<summary>2. Compare the number of multiplications of both orders for n = 10,000 and r = d = 64.</summary>
+
+The first order needs $2 \times 10{,}000^2 \times 64 = 1.28 \times 10^{10}$. The second needs $2 \times 10{,}000 \times 64 \times 64 = 8.19 \times 10^7$. This is about 156 times less.
+
+</details>
+
+<details class="check">
+<summary>3. For which n do both orders need the same work if r = d?</summary>
+
+$2n^2 d = 2n d^2$ gives $n = d$. Linear attention saves work only for $n > d$.
+
+</details>
+
+<details class="check">
+<summary>4. A linear memory has keys with r = 1,024 entries. About how many facts can it hold with 99% correct signs?</summary>
+
+About $0.18 \times 1{,}024 \approx 190$ facts, by the estimate of this lesson.
+
+</details>
+
+## Further reading
+
+- **Katharopoulos and others**, "Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention", 2020.
+- **Choromanski and others**, "Rethinking Attention with Performers", 2020.
+- **Gu and Dao**, "Mamba: Linear-Time Sequence Modeling with Selective State Spaces", 2023.
+- **Schlag, Irie and Schmidhuber**, "Linear Transformers Are Secretly Fast Weight Programmers", 2021. It explains the limited capacity of the fixed memory.
+
+Next lesson: [Mixture of experts](/topics/mixture-of-experts/).

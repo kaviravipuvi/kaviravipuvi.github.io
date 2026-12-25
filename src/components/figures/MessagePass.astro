@@ -1,0 +1,34 @@
+---
+// Message passing on five nodes: values travel along the edges, one layer at a time.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="messagepass" title="Message passing, one layer at a time" box="0 0 600 330" alt="Five nodes with one number each. Messages move along the edges and every node calculates a new number">
+  <Fragment slot="controls">
+    <Slide k="i" label="Explain node" min={1} max={5} value={3} />
+    <button class="btn" type="button" data-next>Next layer</button>
+    <button class="btn plain" type="button" data-reset>Start over</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, glide, seg, arrow, label, C } from '../../lib/fig.js';
+  figure('messagepass', (el, $) => {
+    const at = [[75, 80], [75, 270], [240, 175], [395, 175], [540, 175]], nb = [[1, 2], [0, 2], [0, 1, 3], [2, 4], [3]], E = [[0, 1], [0, 2], [1, 2], [2, 3], [3, 4]];
+    const H = [[6, 0, 0, 3, 12]]; for (let l = 0; l < 4; l++) H.push(H[l].map((h, i) => 0.5 * h + (0.5 * nb[i].reduce((s, j) => s + H[l][j], 0)) / nb[i].length));
+    const f = (q) => String(+q.toFixed(2)); let k = 0;
+    legend(el, [['Node to explain', C.main], ['Its neighbours', C.gold], ['Messages on their way', C.red]]);
+    const [v] = controls(el, () => draw(1)), id = 'mp' + Math.random();
+    function draw(t) {
+      const c = v.i - 1, moving = t < 1, now = H[moving ? k - 1 : k]; let s = E.map(([a, b]) => seg(...at[a], ...at[b], C.pale, 3)).join('');
+      nb[c].forEach((j) => { const [x1, y1] = at[j], [x2, y2] = at[c], L = Math.hypot(x2 - x1, y2 - y1), u = [(x2 - x1) / L, (y2 - y1) / L]; s += arrow(x1 + u[0] * 34, y1 + u[1] * 34, x2 - u[0] * 36, y2 - u[1] * 36, C.gold, 3.5); });
+      if (moving) nb.forEach((l, i) => l.forEach((j) => { const g = 0.18 + 0.64 * t, x = at[j][0] + (at[i][0] - at[j][0]) * g, y = at[j][1] + (at[i][1] - at[j][1]) * g; s += `<circle cx="${x}" cy="${y}" r="8" fill="${C.red}" stroke="#fff" stroke-width="2"/>`; }));
+      at.forEach(([x, y], i) => { const on = i === c, near = nb[c].includes(i); s += `<circle cx="${x}" cy="${y}" r="31" fill="${on ? C.main : '#fff'}" stroke="${on ? C.main : near ? C.gold : C.grey}" stroke-width="4"/>` + label(x, y + 7, f(now[i]), on ? '#fff' : C.ink, 19, 'font-weight="600"') + label(x + (i === 2 ? 22 : 0), i === 1 ? y + 52 : y - 41, `node ${i + 1}`, C.muted, 14); });
+      $('[data-main]').innerHTML = s + label(480, 40, `after ${k} layer${k === 1 ? '' : 's'}`, C.ink, 17, 'font-weight="600"');
+      const l = nb[c].length, old = H[k - 1];
+      $('[data-says]').textContent = k === 0 ? `The numbers in the circles are the input features. Node ${v.i} will receive messages from node${nb[c].length > 1 ? 's' : ''} ${nb[c].map((j) => j + 1).join(', ').replace(/, (\d)$/, ' and $1')}. Press “Next layer”.` : `Node ${v.i}: the mean of the messages is ${l > 1 ? `(${nb[c].map((j) => f(old[j])).join(' + ')}) / ${l} = ` : ''}${f(nb[c].reduce((q, j) => q + old[j], 0) / l)}. The new value is 0.5 × ${f(nb[c].reduce((q, j) => q + old[j], 0) / l)} + 0.5 × ${f(old[c])} = ${f(H[k][c])}.` + (k === 2 && c === 2 ? ' Part of it comes from node 5, which is two steps away.' : k === 4 ? ' The values become more and more alike.' : '');
+    }
+    $('[data-next]').addEventListener('click', () => { if (k < 4) { k++; glide(id, 900, (t) => draw(t)); } });
+    $('[data-reset]').addEventListener('click', () => { k = 0; glide(id, 1, () => draw(1)); });
+    draw(1);
+  });
+</script>

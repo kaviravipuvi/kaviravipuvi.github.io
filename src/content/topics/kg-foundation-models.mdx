@@ -1,129 +1,352 @@
 ---
 title: "Foundation models for knowledge graphs"
-ask: "What if even the relations are new?"
-summary: "Forget the names. Look at how relations touch each other. That pattern is the same everywhere."
-date: 2026-12-23
+summary: "Describe each relation by how it is connected with the other relations, so that one trained model works on graphs with new entities and new relations."
+notes: true
+date: 2026-12-24
 remember:
-  - "Lookup tables cannot move to a new graph."
-  - "A graph of relations describes each relation by how it touches the others."
-  - "Such a model can work on unseen things and unseen relations."
-example: "\"Directed\" and \"acted in\" share people in the same way as \"prescribed\" and \"treated\"."
-source: "InGram (Lee and others, 2023) and ULTRA (Galkin and others, 2024). Section follows Stanford CS224W, lecture 15."
+  - "Models such as TransE and R-GCN store a vector or a matrix for each relation. They cannot be used on a graph with other relations."
+  - "In a **relation graph**, the nodes are relations. Two relations are linked if they share entities as heads or tails."
+  - "A model that uses only this structure gives the same answers after all names are changed."
+  - "ULTRA uses four kinds of links: head-head, head-tail, tail-head and tail-tail."
+example: "A small model learned on teachers, students and friends finds missing facts between suppliers and buyers with an AUC of 0.91."
 questions:
-  - q: "Why can R-GCN not transfer to another knowledge graph?"
-    a: "It has one learned matrix per relation. A new graph has different relations, so there is no matrix for them."
+  - q: "Why can an R-GCN not be transferred to another knowledge graph?"
+    a: "It has one learned matrix for each relation. Another graph has other relations, so there is no matrix for them."
   - q: "What makes two relations neighbours in the relation graph?"
-    a: "They share things: the same nodes appear as heads or tails of both."
+    a: "They share entities. For example, the same people are heads of both relations, or the tail of one relation is the head of the other."
+  - q: "What is a foundation model?"
+    a: "A model that is trained once on broad data and then used for many tasks and datasets, with no or little further training."
+  - q: "What does the zero-shot result of ULTRA show?"
+    a: "One model trained on a few graphs was tested on many others without further training. On average it ranked the missing facts at least as well as strong models that had been trained on each graph."
 tough:
   - kind: Maths
-    q: "A model represents each relation only by its **number of facts**, and each thing only by its **degree**. Show a pair of relations it must confuse, although swapping them would be a terrible mistake.\n\nWhat is the smallest extra information that separates them?"
+    q: "A model describes each relation only by its **number of facts** and each entity only by its **total degree**. Name two relations that it must confuse, although exchanging them would be a serious error.\n\nWhat is the smallest additional information that separates such pairs from others?"
     hints:
-      - "Think of a relation and its opposite."
-      - "\"Parent of\" and \"child of\" have the same number of facts, on the same people."
-      - "Is a thing counted as a head or as a tail?"
-    a: "Take **\"parent of\"** and **\"child of\"**. Every fact in one is a fact in the other, reversed. They have the same number of facts, and each person has the same degree in total. The model cannot tell them apart, and would call your daughter your mother.\n\nThe missing piece is **direction**: whether a thing is a head or a tail. Count separately, for each pair of relations, how often they share a head with a head, a head with a tail, and so on. For \"parent of\" and \"child of\" the head-to-tail count is full, which marks one as the reverse of the other.\n\n**What a strong candidate adds:** one honest ambiguity stays. In a graph with only these two relations, the picture is symmetric: swap both and nothing changes. No model that ignores names can say which is which. You need one labelled fact, or the words themselves, so practical systems add text embeddings of the relation names."
+      - "Think of a relation and its reverse."
+      - "\"Parent of\" and \"child of\" have the same number of facts, about the same people."
+      - "Is an entity counted as a head or as a tail?"
+    a: "Take **\"parent of\"** and **\"child of\"**. Every fact of one is a fact of the other in the opposite direction. The numbers of facts are equal, and the total degree of a person does not say which role the person has. The model cannot tell the two relations apart.\n\nThe missing information is the **direction**: whether an entity is a head or a tail. For each pair of relations, count separately how many entities are heads of both, tails of both, or a head of one and a tail of the other. For \"parent of\" and \"child of\", every head of one is a tail of the other. This marks them as a possible pair of reverse relations.\n\n**A further point:** one ambiguity remains. If the graph contains only these two relations, exchanging them gives the same structure. A model that ignores names cannot say which one is \"parent of\". It needs a known fact in the question, or the words themselves, for example as a text embedding of the names."
 ---
 
-<Story fig="graphs/relgraph">
+## Definition
 
-<Step do={{"g": "Films", "k": "no"}}>
+<Definition>
 
-### A film graph
+A **foundation model for knowledge graphs** is trained on a few knowledge graphs and can then predict missing facts in other graphs, with entities and relations that it has never seen.
 
-Each circle is a **relation**, not a thing. A thick line means two relations often share the same people or films.
+</Definition>
 
-</Step>
+Language models can be used on many texts because all texts share the same words. Two [knowledge graphs](/topics/knowledge-graphs/) often share nothing: one contains films, the other patients and drugs. The names differ, and a vector learned for "directed" is useless in a hospital.
 
-<Step do={{"g": "Hospital", "k": "no"}}>
+What the graphs can share is the **structure**: the way in which relations are connected with each other.
 
-### A hospital graph
+## What can be transferred?
 
-Completely different words. Now look at the lines.
+| Method | What it stores | New entities | New relations |
+|---|---|---|---|
+| TransE, RotatE | A vector for each entity and each relation | no | no |
+| R-GCN with node features | A matrix for each relation | yes | no |
+| InGram, ULTRA | Only the weights of networks that read the structure | yes | yes |
 
-</Step>
+A model of the last kind has a useful property. If all entities and relations are renamed, its predictions do not change, apart from the names. This extends the idea of [permutation equivariance](/topics/graphs/) from nodes to relations.
 
-<Step do={{"g": "Hospital", "k": "yes"}}>
+## The graph of relations
 
-### Hide the names
+Build a second graph in which each node is a **relation**. Two relations are linked if they share entities.
 
-The same picture. A model that sees only this picture **can move from films to hospitals**.
+<Key>
 
-</Step>
+$$
+\begin{aligned}
+A_{hh} &= H^TH, & A_{tt} &= T^TT \\
+A_{ht} &= H^TT, & A_{th} &= T^TH
+\end{aligned}
+$$
 
-<Step do={{"free": 1}}>
+| Symbol | Meaning |
+|---|---|
+| $H$ | Matrix with a row for each entity and a column for each relation: $H_{er} = 1$ if $e$ is a head of $r$ |
+| $T$ | The same for tails |
+| $A_{hh}$ | Entry $(r, q)$: the number of entities that are heads of both $r$ and $q$ |
+| $A_{th}$ | Entry $(r, q)$: the number of entities that are a tail of $r$ and a head of $q$ |
 
-### Your turn
+</Key>
 
-Switch graphs with the names hidden. Can you tell which one it is?
+The figure shows two small graphs with nothing in common but their structure. The hospital is invented. Compare the numbers for the two graphs, and then hide the names.
 
-</Step>
+<RelationLift />
 
-</Story>
+## Two published models
 
-<Below>
+**InGram** (Lee, Chung and Whang, ICML 2023) gives each pair of relations one weight, the **affinity**. A shared entity counts less if it takes part in many facts:
 
-<Insight>
+<Key>
 
-TransE learns "Paris". A GNN learns "a node with these neighbours". This goes one step further and learns "**a relation that behaves like this**". Each step throws away names and keeps structure. The less it depends on names, the further it travels.
+$$
+a_{rq} = \sum_{e}\frac{H_{er}H_{eq}}{\left(\sum_{s} H_{es}\right)^2} + \sum_{e}\frac{T_{er}T_{eq}}{\left(\sum_{s} T_{es}\right)^2}
+$$
 
-</Insight>
+Here $H_{er}$ and $T_{er}$ count how often $e$ is a head or a tail of the relation $r$. The sums over $s$ run over all relations.
 
-<Tools>
+</Key>
 
-## The tools you need
+A first network with attention calculates vectors for the relations from this graph. A second one calculates vectors for the entities. A score function similar to DistMult then rates the facts.
 
-| Method | New things? | New relations? |
+**ULTRA** (Galkin and others, ICLR 2024) keeps the four kinds of links separate. These four kinds exist in every knowledge graph, so the model only needs weights for them. For a question $(h, q, ?)$:
+
+1. Mark the relation $q$ with ones and all other relations with zeros.
+2. Pass messages in the relation graph. Every relation gets a vector that describes its position **relative to** $q$.
+3. Use these vectors in a second network on the entities, starting at $h$.
+4. Score every entity as a possible tail.
+
+The authors tested one trained model on 57 knowledge graphs. Without any further training, its results were on average as good as or better than those of strong models trained on each graph. Fine-tuning improved them further.
+
+## Assumptions
+
+- **Similar structure means similar behaviour.** Two relations with the same connections are treated alike, even if they mean different things.
+- **The new graph has enough facts** to show how its relations are connected. A relation with a single fact has almost no structure.
+- **The training graphs cover the patterns** of the new graph.
+- **Names are ignored.** If the names contain information, add text embeddings.
+
+## Solved example
+
+**Problem.** Take the six facts about films in the figure: Nolan directed Dunkirk, Gerwig directed Barbie, Gerwig acted in Greenberg, Murphy acted in Dunkirk, and Dunkirk and Barbie were released by Warner. (a) Find the entries of the four matrices for "directed" and "acted in". (b) Find the tail-head entry for "directed" and "released by". (c) Calculate the InGram affinity of "directed" and "acted in".
+
+<Solve>
+
+<Do title="List heads and tails">
+
+| Relation | Heads | Tails |
 |---|---|---|
-| TransE, RotatE | no | no |
-| R-GCN, heterogeneous GNNs | yes | no |
-| InGram, ULTRA | yes | **yes** |
+| directed | Nolan, Gerwig | Dunkirk, Barbie |
+| acted in | Gerwig, Murphy | Greenberg, Dunkirk |
+| released by | Dunkirk, Barbie | Warner |
 
-**How InGram works:**
+</Do>
 
-1. Build the **relation graph**: relations are nodes, and the link is stronger the more heads and tails two relations share.
-2. Pass messages between relations. Each gets a vector from its **place** in that graph.
-3. Pass messages between things, using those relation vectors.
-4. Score a triple (h, r, t) as usual.
+<Do title="Directed and acted in">
 
-**ULTRA** uses four fixed links: head-to-head, head-to-tail, tail-to-head, tail-to-tail. Since these are the same four in every graph, one pretrained model can be used on any of them.
+They share the head Gerwig, so $A_{hh} = 1$. They share the tail Dunkirk, so $A_{tt} = 1$. No person is a film, so $A_{ht} = A_{th} = 0$.
 
-</Tools>
+</Do>
 
-<Terms>
+<Do title="Directed and released by">
 
-<Note term="Relation graph">A graph whose nodes are the relations.</Note>
-<Note term="Double equivariance">Renaming things or relations changes nothing.</Note>
-<Note term="Foundation model">One pretrained model used for many tasks and datasets.</Note>
+Both tails of "directed" are heads of "released by", so $A_{th} = 2$. This describes a chain: what was directed is then released.
 
-</Terms>
+</Do>
 
-</Below>
+<Do title="InGram affinity">
 
-<Recipe steps={["Take any knowledge graph", "For each pair of relations, count the things they share", "Build a graph of relations with those counts as weights", "Run a GNN on it: every relation gets a vector", "Run a second GNN on the things, using these vectors", "Score the missing facts and rank them"]}>
+Gerwig is a head in two facts, one for each relation. The contribution is $1 \times 1/2^2 = 0.25$. Dunkirk is a tail in two facts, which gives another $0.25$. The affinity is $0.5$.
+
+</Do>
+
+<Do title="Compare with the hospital">
+
+Replace directed by treated, acted in by examined and released by with stays in. All numbers are the same. A model that sees only these numbers must treat the two graphs alike.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Who is a head, who is a tail?">
+
+```python
+for h, r, t in facts:
+    H[entities.index(h), relations.index(r)] += 1
+    T[entities.index(t), relations.index(r)] += 1
+```
+
+</Line>
+
+<Line title="Four matrices">
+
+$$
+H^TH,\; H^TT,\; T^TH,\; T^TT
+$$
+
+```python
+return relations, {"h-h": H.T @ H, "h-t": H.T @ T, "t-h": T.T @ H, "t-t": T.T @ T}
+```
+
+</Line>
+
+<Line title="InGram affinity">
+
+$$
+H^TD_h^{-2}H + T^TD_t^{-2}T
+$$
+
+```python
+affinity = sum(E.T @ np.diag(1 / np.maximum(E.sum(axis=1), 1) ** 2) @ E for E in (H, T))
+```
+
+</Line>
+
+<Line title="Evidence from the reverse direction">
+
+For the question $(h, q, t)$, look at known facts $(t, r, h)$. They count more if the heads of $q$ are the tails of $r$, and the tails of $q$ are the heads of $r$.
+
+```python
+back = sum(overlap(heads[q], tails[r]) * overlap(tails[q], heads[r])
+           for r in relations if (t, r, h) in facts)
+```
+
+</Line>
+
+<Line title="Train on one graph, apply to another">
+
+```python
+model = LogisticRegression().fit(X, y)
+X, y = examples(("supplies", "buys from", "cooperates with"), seed=2)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The last part is a very small model in the same spirit. It is not ULTRA. It has two features per fact, which use only the overlap of relations and never a name. The graphs are simulated. Each has a relation, its reverse and a symmetric relation, and 20% of the facts are hidden.
 
 ```python
 import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
 
-films = [("nolan", "directed", "dunkirk"), ("gerwig", "directed", "barbie"),
-         ("gerwig", "acted in", "greenberg"), ("murphy", "acted in", "dunkirk")]
-hospital = [("rao", "treated", "p1"), ("iyer", "treated", "p2"),
-            ("iyer", "examined", "p3"), ("das", "examined", "p1")]
+films = [("Nolan", "directed", "Dunkirk"), ("Gerwig", "directed", "Barbie"),
+         ("Gerwig", "acted in", "Greenberg"), ("Murphy", "acted in", "Dunkirk"),
+         ("Dunkirk", "released by", "Warner"), ("Barbie", "released by", "Warner")]
+hospital = [("Rao", "treated", "p1"), ("Iyer", "treated", "p2"),
+            ("Iyer", "examined", "p3"), ("Das", "examined", "p1"),
+            ("p1", "stays in", "ward"), ("p2", "stays in", "ward")]
+
+def incidence(facts):
+    entities = list(dict.fromkeys(x for h, _, t in facts for x in (h, t)))
+    relations = list(dict.fromkeys(r for _, r, _ in facts))
+    H, T = np.zeros((2, len(entities), len(relations)))
+    for h, r, t in facts:
+        H[entities.index(h), relations.index(r)] += 1
+        T[entities.index(t), relations.index(r)] += 1
+    return entities, relations, H, T
 
 def relation_graph(facts):
-    rel = sorted({r for _, r, _ in facts}, key=[r for _, r, _ in facts].index)
-    heads = {r: {h for h, q, _ in facts if q == r} for r in rel}
-    tails = {r: {t for _, q, t in facts if q == r} for r in rel}
-    share = lambda A, B: np.array([[len(A[a] & B[b]) for b in rel] for a in rel])
-    return rel, share(heads, heads), share(tails, tails)
+    _, relations, H, T = incidence(facts)
+    H, T = (H > 0).astype(int), (T > 0).astype(int)
+    return relations, {"h-h": H.T @ H, "h-t": H.T @ T, "t-h": T.T @ H, "t-t": T.T @ T}
 
-for facts in (films, hospital):
-    rel, hh, tt = relation_graph(facts)
-    print(rel, "heads", hh.tolist(), "tails", tt.tolist())
+a, b = relation_graph(films), relation_graph(hospital)
+print("relations:", a[0], "and", b[0])
+print("shared heads:", a[1]["h-h"].tolist())
+print("tail of row = head of column:", a[1]["t-h"].tolist())
+print("both relation graphs are equal:", all((a[1][k] == b[1][k]).all() for k in a[1]))
+
+_, _, H, T = incidence(films)
+affinity = sum(E.T @ np.diag(1 / np.maximum(E.sum(axis=1), 1) ** 2) @ E for E in (H, T))
+print("InGram affinity:", affinity.round(2).tolist())
+
+# Simulated graphs: a relation, its reverse and a symmetric relation, with different names
+def make_graph(names, seed, n=60, pairs=250):
+    rng = np.random.default_rng(seed)
+    forward, reverse, both = names
+    facts = set()
+    for _ in range(pairs):
+        x, y = rng.integers(n // 2), n // 2 + rng.integers(n // 2)
+        facts |= {(x, forward, y), (y, reverse, x)}
+        x, y = rng.choice(n, 2, replace=False)
+        facts |= {(x, both, y), (y, both, x)}
+    facts = sorted((int(h), r, int(t)) for h, r, t in facts)
+    order = rng.permutation(len(facts))
+    hidden = [facts[i] for i in order[:len(facts) // 5]]
+    known = [facts[i] for i in order[len(facts) // 5:]]
+    false = [(h, r, int(rng.integers(n))) for h, r, _ in hidden]
+    return known, hidden, [f for f in false if f not in set(facts)]
+
+def features(known, queries):
+    """Only the overlap of relations is used, never a name."""
+    relations = sorted({r for _, r, _ in known})
+    heads = {r: {h for h, q, _ in known if q == r} for r in relations}
+    tails = {r: {t for _, q, t in known if q == r} for r in relations}
+    overlap = lambda A, B: len(A & B) / len(A | B)
+    facts = set(known)
+    X = []
+    for h, q, t in queries:
+        same = sum(overlap(heads[q], heads[r]) * overlap(tails[q], tails[r])
+                   for r in relations if r != q and (h, r, t) in facts)
+        back = sum(overlap(heads[q], tails[r]) * overlap(tails[q], heads[r])
+                   for r in relations if (t, r, h) in facts)
+        X.append([same, back])
+    return np.array(X)
+
+def examples(names, seed):
+    known, true, false = make_graph(names, seed)
+    return features(known, true + false), np.r_[np.ones(len(true)), np.zeros(len(false))]
+
+X, y = examples(("teaches", "is taught by", "is a friend of"), seed=1)
+model = LogisticRegression().fit(X, y)
+print("learned weights (same direction, reverse direction):", model.coef_[0].round(1))
+X, y = examples(("supplies", "buys from", "cooperates with"), seed=2)
+print(f"new graph with new relations: AUC {roc_auc_score(y, model.decision_function(X)):.2f}")
 ```
 
 ```text
-['directed', 'acted in'] heads [[2, 1], [1, 2]] tails [[2, 1], [1, 2]]
-['treated', 'examined'] heads [[2, 1], [1, 2]] tails [[2, 1], [1, 2]]
+relations: ['directed', 'acted in', 'released by'] and ['treated', 'examined', 'stays in']
+shared heads: [[2, 1, 0], [1, 2, 0], [0, 0, 2]]
+tail of row = head of column: [[0, 0, 2], [0, 0, 1], [0, 0, 0]]
+both relation graphs are equal: True
+InGram affinity: [[2.5, 0.5, 0.0], [0.5, 2.5, 0.0], [0.0, 0.0, 3.0]]
+learned weights (same direction, reverse direction): [-0.1  5. ]
+new graph with new relations: AUC 0.91
 ```
 
-</Recipe>
+The model learned on the first graph that a fact in the reverse direction is strong evidence if heads and tails exchange their roles. This rule also holds for suppliers and buyers, although none of these names appeared in training. A table of vectors, as in TransE, could not give any answer for the second graph.
+
+## Common mistakes
+
+- **Expecting meaning from structure.** A structural model does not know that "treated" and "directed" are different activities.
+- **Counting shared entities without the direction.** Heads and tails must be kept apart.
+- **Testing on a graph that shares facts with the training graphs.** Many public knowledge graphs have a common origin.
+- **Reading an average over many graphs as a guarantee.** On some graphs, a model trained on the graph itself is still better.
+- **Leaving out simple rules as a baseline.** Reverse and symmetric relations alone can explain many hidden facts.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, what is the tail-head entry for "acted in" and "released by"?</summary>
+
+The tails of "acted in" are Greenberg and Dunkirk, and the heads of "released by" are Dunkirk and Barbie. They share Dunkirk, so the entry is 1.
+
+</details>
+
+<details class="check">
+<summary>2. The fact "Gerwig acted in Barbie" is added as an invented example. How do the affinity contributions of the heads change for "directed" and "acted in"?</summary>
+
+Gerwig is now a head in three facts: once for "directed" and twice for "acted in". The contribution is $1 \times 2/3^2 = 0.222$ instead of 0.25.
+
+</details>
+
+<details class="check">
+<summary>3. A graph has 1 million entities, 200 relations and 5 million facts. How large is each of the four matrices of the relation graph?</summary>
+
+$200 \times 200 = 40{,}000$ entries. The relation graph is small, whatever the number of entities. It is calculated with one product of sparse matrices.
+
+</details>
+
+<details class="check">
+<summary>4. Which entries show that a relation r could be symmetric?</summary>
+
+For a symmetric relation, every head is also a tail. So the entry $(r, r)$ of $A_{ht}$ equals the number of heads. This is necessary but not sufficient. In a ring of people in which each one "sits to the left of" the next, everyone is a head and a tail, but the relation is not symmetric.
+
+</details>
+
+## Further reading
+
+- **Lee, Chung and Whang**, "InGram: Inductive Knowledge Graph Embedding via Relation Graphs", ICML 2023.
+- **Galkin and others**, "Towards Foundation Models for Knowledge Graph Reasoning", ICLR 2024. The ULTRA paper.
+
+Next lesson: [Synthetic relational data](/topics/synthetic-graph-data/).

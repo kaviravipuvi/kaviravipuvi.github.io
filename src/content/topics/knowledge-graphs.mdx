@@ -1,134 +1,365 @@
 ---
 title: "Knowledge graphs"
-ask: "Can a machine fill in facts nobody wrote down?"
-summary: "Store each fact as an arrow. If one arrow works for France, it should work for Japan."
-date: 2026-12-23
+summary: "Store facts as triples of head, relation and tail, and learn vectors that predict which facts are missing."
+notes: true
+date: 2026-12-24
 remember:
-  - "A knowledge graph stores facts as head, relation, tail."
-  - "TransE treats a relation as a step: h + r is close to t."
-  - "Choose the model by the patterns in your relations."
-example: "One single step, \"has capital\", takes India to Delhi, Japan to Tokyo, France to Paris and Kenya to Nairobi."
-source: "TransE (Bordes and others, 2013), RotatE (Sun and others, 2019). Section follows Stanford CS224W, lecture 10."
+  - "A fact is a triple $(h, r, t)$: head, relation, tail."
+  - "TransE represents a relation as a step: $\\mathbf{h} + \\mathbf{r} \\approx \\mathbf{t}$ for true facts."
+  - "TransE cannot represent symmetric or one-to-many relations. RotatE uses rotations and can represent symmetry."
+  - "To find a missing tail, score all entities and rank them. MRR and Hits@K measure the ranks."
+example: "After training on 15 facts, a small TransE model gives the correct hidden capital for all six countries."
 questions:
-  - q: "Why can TransE not model symmetric relations?"
-    a: "Symmetry needs h + r = t and t + r = h at the same time. That forces r = 0 and h = t, so the two things would have to be the same point."
-  - q: "How is training done without false facts?"
-    a: "Real triples are corrupted by swapping the head or tail for a random one. The model must score the real one higher by a margin."
+  - q: "Why can TransE not represent symmetric relations?"
+    a: "Symmetry needs h + r = t and t + r = h at the same time. Adding the two equations gives r = 0, and then h = t. The two entities would have the same vector."
+  - q: "How is a model trained if the graph contains only true facts?"
+    a: "The head or the tail of a true triple is replaced by a random entity. The model must give the true triple a better score than the corrupted one, by a margin."
+  - q: "What is the difference between a knowledge graph and an ordinary graph?"
+    a: "Its edges are directed and have a type, the relation. The same two entities can be joined by several relations."
+  - q: "What does filtered ranking mean?"
+    a: "Before ranking the candidates for a test fact, other answers that are known to be true are removed. Otherwise a correct answer could push the test answer down the list."
 tough:
   - kind: Why
-    q: "In your graph, \"**is a sibling of**\" is symmetric, \"**is the parent of**\" is one-to-many, and \"**grandparent**\" is parent of a parent.\n\nCan TransE handle each one? Which model would you choose?"
+    q: "In your graph, \"**is a sibling of**\" is symmetric, \"**is a parent of**\" is one-to-many, and \"**is a grandparent of**\" means parent of a parent.\n\nCan TransE represent each of them exactly? Which model would you choose?"
     hints:
-      - "For siblings: put $h + r = t$ and $t + r = h$ together."
-      - "For a parent with two children: $h + r = t_1$ and $h + r = t_2$."
-      - "For grandparents: what is $r_1 + r_1$?"
-    a: "**Sibling, symmetric:** both equations force $r = 0$ and the siblings onto one point. **Fails.**\n\n**Parent, one-to-many:** $t_1 = h + r = t_2$, so all children become the same person. **Fails.**\n\n**Grandparent, combined:** $r_{\\text{grand}} = 2\\,r_{\\text{parent}}$. **Works**, and elegantly.\n\n**RotatE** turns instead of stepping. A half turn is its own reverse, so symmetry works, and two turns make another turn, so combining works. It still struggles with one-to-many. **ComplEx** handles one-to-many but not combining.\n\n**What a strong candidate adds:** there is no perfect row in the table. Count which patterns your data really has and which ones the *question* needs. With good features on the nodes, a GNN encoder with a simple DistMult decoder often beats the clever geometry."
+      - "For siblings, write down $h + r = t$ and $t + r = h$."
+      - "For a parent with two children, write down $h + r = t_1$ and $h + r = t_2$."
+      - "For grandparents: what is the result of two steps $r$?"
+    a: "**Sibling, symmetric:** the two equations give $r = 0$ and $h = t$, so all siblings get the same vector. **TransE fails.**\n\n**Parent, one-to-many:** $t_1 = h + r = t_2$, so all children of a person get the same vector. **TransE fails.**\n\n**Grandparent, composition:** $r_{\\text{grandparent}} = 2\\,r_{\\text{parent}}$. This is **possible**.\n\n**RotatE** uses a rotation instead of a step. A half turn is its own reverse, so symmetry is possible. Two rotations give another rotation, so composition is possible too. An exact one-to-many relation remains impossible, because a rotation also has only one result. **ComplEx** can represent symmetric relations and one-to-many relations, but not composition.\n\n**A further point:** none of these simple models covers every pattern. Count which patterns occur in the data and which ones the questions need. Then compare the models on a validation set, together with a simple baseline. A model with approximate vectors can still rank well even if it cannot represent a pattern exactly."
 ---
 
-<Story fig="graphs/transe">
+## Definition
 
-<Step do={{"a": 45, "m": 0.6}}>
+<Definition>
 
-### Facts are triples
+A **knowledge graph** stores facts as triples (head, relation, tail). The heads and tails are **entities**, such as people, places or products. The **relation** is the type of the edge between them.
 
-India, *has capital*, Delhi. Head, relation, tail. Place each thing at a point. Make the relation a **step**. This step is wrong: it lands nowhere.
+</Definition>
 
-</Step>
+The fact "Paris is the capital of France" becomes the triple (France, has capital, Paris). A knowledge graph is therefore a [heterogeneous graph](/topics/heterogeneous-graphs/) with directed edges and often many relation types.
 
-<Step do={{"a": 0, "m": 0.6}}>
+Knowledge graphs are never complete. A person may have a place of birth that nobody entered. **Knowledge graph completion** predicts missing facts from the existing ones. A question has the form $(h, r, ?)$: for example, (Kenya, has capital, ?).
 
-### Turn it
+## Relations as steps: TransE
 
-The right direction, but too short.
+Each entity and each relation gets a vector. **TransE** requires that the relation leads from the head to the tail, like a step on a map.
 
-</Step>
+<Key>
 
-<Step do={{"a": 0, "m": 1}}>
+$$
+\mathbf{h} + \mathbf{r} \approx \mathbf{t}, \qquad d(h, r, t) = \lVert \mathbf{h} + \mathbf{r} - \mathbf{t} \rVert
+$$
 
-### Now it fits
+$$
+L = \sum \max\left(0,\; \gamma + d(h, r, t) - d(h, r, t')\right)
+$$
 
-The **same step** lands on the right city from every country. It has learned what "has capital" means.
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{h}, \mathbf{t}$ | Vectors of the head and tail entities |
+| $\mathbf{r}$ | Vector of the relation, the same for all facts of this type |
+| $d$ | Distance: small for facts that the model believes |
+| $t'$ | A random wrong tail. The triple $(h, r, t')$ is a **negative example**. The head can be replaced instead |
+| $\gamma$ | **Margin**: the true fact should be closer than the false one by at least this amount |
 
-</Step>
+</Key>
 
-<Step do={{"free": 1}}>
+The figure keeps the entities at fixed, invented points and lets you choose the step. Try the relation "has capital" first. Then see why the other two relations are difficult.
 
-### Your turn
+<TranslateStep />
 
-Every wrong step gives wrong facts. Training moves the points and the step until true facts fit.
+During training the entities can move too. For the last two relations this does not help. The only exact solution gives siblings, or all children of a parent, the same vector.
 
-</Step>
+## Other score functions
 
-</Story>
+<Key>
 
-<Below>
+$$
+\begin{aligned}
+\text{DistMult:} \quad & \textstyle\sum_i h_i r_i t_i \\
+\text{ComplEx:} \quad & \text{Re}\big(\textstyle\sum_i h_i r_i \bar{t}_i\big) \\
+\text{RotatE:} \quad & -\lVert \mathbf{h} \circ \mathbf{r} - \mathbf{t} \rVert, \quad |r_i| = 1
+\end{aligned}
+$$
 
-<Insight>
+For DistMult and ComplEx, a higher score means a more plausible fact. In ComplEx and RotatE the numbers are complex, $\bar{t}$ is the complex conjugate, and $\circ$ multiplies entry by entry.
 
-Now add a fifth country with no known capital, take the step, and see which city is nearest. That is **knowledge completion**: guessing a fact from the shape of the others. It is also why the choice of geometry matters: a step can never represent "is married to", because it would have to be its own reverse.
+</Key>
 
-</Insight>
+Multiplying by a complex number of length 1 is a rotation. In **RotatE**, each relation turns the head by an angle in every coordinate.
 
-<Tools>
+<RotateRelation />
 
-## The tools you need
-
-| Model | Score of (h, r, t) | Symmetric | Reverse | Combined | One to many |
+| Pattern | Example | TransE | DistMult | ComplEx | RotatE |
 |---|---|---|---|---|---|
-| TransE | $-\lVert h + r - t \rVert$ | no | yes | yes | no |
-| DistMult | $\sum h_i r_i t_i$ | **only** this | no | no | yes |
-| ComplEx | $\mathrm{Re}\sum h_i r_i \bar t_i$ | yes | yes | no | yes |
-| RotatE | $-\lVert h \circ r - t \rVert$ | yes | yes | yes | no |
+| Symmetric | sibling of | no | yes | yes | yes |
+| Antisymmetric | parent of | yes | no | yes | yes |
+| Inverse | teacher of, student of | yes | no | yes | yes |
+| Composition | parent of a parent | yes | no | no | yes |
+| One-to-many | has child | no | yes | yes | no |
 
-- **Symmetric:** married to. **Reverse:** teacher of, student of. **Combined:** mother's husband is father.
-- **Questions with several steps** (Query2Box): a question becomes a **box**, and answers lie inside. "And" means the overlap of two boxes.
-- **Measures:** Hits@10 and mean reciprocal rank.
+The first four rows are the comparison in the RotatE paper. The last row follows from the formulas: a step or a rotation has only one result. DistMult gives $(h, r, t)$ and $(t, r, h)$ the same score, so it treats every relation as symmetric.
 
-</Tools>
+## Measuring the predictions
 
-<Terms>
+For each test fact $(h, r, t)$, score all entities as tails and find the rank of the true one.
 
-<Note term="Triple">One fact: head, relation, tail.</Note>
-<Note term="Link prediction">Guessing the missing part of a triple.</Note>
-<Note term="Negative triple">A corrupted fact, with the head or tail swapped at random.</Note>
+- **Mean reciprocal rank (MRR):** the mean of $1/\text{rank}$.
+- **Hits@K:** the share of test facts with a rank of at most $K$.
 
-</Terms>
+If another candidate is also a true answer, remove it before ranking. This is called the **filtered** setting.
 
-</Below>
+## Questions with several steps
 
-<Recipe steps={["Give every thing and every relation a random vector", "Take a true triple. Make a false one by swapping its tail", "Score both: distance from h + r to t", "?Is the true one better by the margin? | Yes: nothing to learn here", "Move the vectors to widen the gap", "To answer a question: take h + r and list the nearest things"]}>
+"In which cities do the colleagues of Ana work?" needs two relations in a row. One approach is to follow the known edges, but a single missing fact then breaks the path. **Query2box** represents the set of possible answers by a box in the vector space. Each relation moves and resizes the box, and "and" becomes the intersection of two boxes.
+
+## Assumptions
+
+- **Relations have regular patterns** that the chosen score function can represent.
+- **A missing fact is not a false fact.** This is the **open world assumption**. Random negative examples are sometimes true, which adds a little noise.
+- **All entities and relations are known in training.** The vectors are stored in a table, so a new entity has none. [Foundation models for knowledge graphs](/topics/kg-foundation-models/) remove this limit.
+- **Facts do not change.** If they do, store the time with each fact.
+
+## Solved example
+
+**Problem.** Four entities have the vectors France $(1, 1)$, Paris $(3, 2)$, Japan $(0, 3)$ and Tokyo $(2, 3)$. The relation "has capital" is $\mathbf{r} = (2, 1)$ (invented numbers). (a) Rank Tokyo, Paris and France as the capital of Japan. (b) Calculate the loss for the wrong tail Paris with the margin $\gamma = 2$. (c) Three test facts have the ranks 1, 2 and 5. Find MRR and Hits@3.
+
+<Solve>
+
+<Do title="Take the step from Japan">
+
+$$
+\mathbf{h} + \mathbf{r} = (0, 3) + (2, 1) = (2, 4)
+$$
+
+</Do>
+
+<Do title="Distances to the candidates">
+
+$$
+\begin{aligned}
+\text{Tokyo: } & \sqrt{0^2 + 1^2} = 1 \\
+\text{Paris: } & \sqrt{1^2 + 2^2} = 2.236 \\
+\text{France: } & \sqrt{1^2 + 3^2} = 3.162
+\end{aligned}
+$$
+
+Tokyo is the nearest, so its rank is 1.
+
+</Do>
+
+<Do title="Loss with one negative example">
+
+$$
+L = \max(0,\; 2 + 1 - 2.236) = 0.764
+$$
+
+The ranking is correct, but Tokyo is not closer than Paris by the full margin. So the vectors are still adjusted.
+
+</Do>
+
+<Do title="Measures">
+
+$$
+\text{MRR} = \frac{1}{3}\left(1 + \frac{1}{2} + \frac{1}{5}\right) = 0.567
+$$
+
+Two of the three ranks are at most 3, so Hits@3 is $2/3 = 0.667$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Draw a true fact and a wrong tail">
+
+Skip the wrong tail if it forms a known fact.
+
+```python
+h, r, t = facts[rng.integers(len(facts))]
+wrong = rng.integers(len(names))
+```
+
+</Line>
+
+<Line title="Calculate both differences">
+
+$$
+\mathbf{h} + \mathbf{r} - \mathbf{t}, \qquad \mathbf{h} + \mathbf{r} - \mathbf{t}'
+$$
+
+```python
+good, bad = E[h] + R[r] - E[t], E[h] + R[r] - E[wrong]
+```
+
+</Line>
+
+<Line title="Is the margin violated?">
+
+The program uses squared distances, because their gradient is simpler.
+
+$$
+\gamma + d^2 - d'^2 > 0
+$$
+
+```python
+if margin + good @ good - bad @ bad > 0:    # squared distances
+```
+
+</Line>
+
+<Line title="Move the vectors">
+
+The true tail moves towards $\mathbf{h} + \mathbf{r}$, and the wrong tail moves away.
+
+```python
+step = rate * (good - bad)
+E[h] -= step
+R[r] -= step
+E[t] += rate * good
+E[wrong] -= rate * bad
+```
+
+</Line>
+
+<Line title="Answer a question">
+
+Sort all entities by their distance from $\mathbf{h} + \mathbf{r}$.
+
+```python
+order = [i for i in np.argsort(distance(E[h], R[r], E)) if i != h]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The graph has 12 entities, 6 facts for "has capital" and 10 facts for "lies north of". The program hides one capital, trains on the other 15 facts and asks for the hidden one. It repeats this for each country.
 
 ```python
 import numpy as np
 
-capital = [("India", "Delhi"), ("Japan", "Tokyo"), ("France", "Paris"),
+def distance(h, r, t):
+    return np.linalg.norm(h + r - t, axis=-1)
+
+# Solved example with two numbers per entity
+E = {"France": [1, 1], "Paris": [3, 2], "Japan": [0, 3], "Tokyo": [2, 3]}
+E = {name: np.array(v, dtype=float) for name, v in E.items()}
+r = np.array([2.0, 1.0])
+for name in ("Tokyo", "Paris", "France"):
+    print(f"Japan, has capital, {name}: distance {distance(E['Japan'], r, E[name]):.3f}")
+loss = max(0, 2 + distance(E["Japan"], r, E["Tokyo"]) - distance(E["Japan"], r, E["Paris"]))
+print(f"margin loss: {loss:.3f}")
+ranks = np.array([1, 2, 5])
+print(f"MRR {np.mean(1 / ranks):.3f}, Hits@3 {np.mean(ranks <= 3):.3f}")
+
+# A small knowledge graph with two relations
+capital = [("India", "New Delhi"), ("Japan", "Tokyo"), ("France", "Paris"),
            ("Kenya", "Nairobi"), ("Peru", "Lima"), ("Egypt", "Cairo")]
 countries, cities = zip(*capital)
 names = countries + cities
-ID = {n: i for i, n in enumerate(names)}
+number = {name: i for i, name in enumerate(names)}
+HAS_CAPITAL, NORTH_OF = 0, 1
+north_to_south = [2, 1, 5, 0, 3, 4]                 # France, Japan, Egypt, India, Kenya, Peru
+facts = [(number[a], HAS_CAPITAL, number[b]) for a, b in capital]
+for group in (countries, cities):
+    for i, j in zip(north_to_south, north_to_south[1:]):
+        facts.append((number[group[i]], NORTH_OF, number[group[j]]))
 
-facts = [(ID[a], 0, ID[b]) for a, b in capital]              # has capital
-facts += [(ID[c], 1, ID[d]) for group in (countries, cities)  # is further north than
-          for c, d in [(group[2], group[1]), (group[1], group[5]),
-                       (group[5], group[0]), (group[0], group[3]), (group[3], group[4])]]
-hidden = facts.pop(3)                                        # Kenya, has capital, ?
+def train(facts, dim=3, steps=10000, rate=0.03, margin=1.0, seed=0):
+    rng = np.random.default_rng(seed)
+    E, R = rng.normal(size=(len(names), dim)), rng.normal(size=(2, dim))
+    for _ in range(steps):
+        h, r, t = facts[rng.integers(len(facts))]
+        wrong = rng.integers(len(names))
+        if (h, r, wrong) in facts:
+            continue
+        good, bad = E[h] + R[r] - E[t], E[h] + R[r] - E[wrong]
+        if margin + good @ good - bad @ bad > 0:    # squared distances
+            step = rate * (good - bad)
+            E[h] -= step
+            R[r] -= step
+            E[t] += rate * good
+            E[wrong] -= rate * bad
+    return E, R
 
-rng = np.random.default_rng(1)
-E, R = rng.normal(size=(len(names), 3)), rng.normal(size=(2, 3))
-for step in range(20000):
-    h, r, t = facts[rng.integers(len(facts))]
-    bad = rng.integers(len(names))
-    d, db = E[h] + R[r] - E[t], E[h] + R[r] - E[bad]
-    E[h] -= 0.02 * d; R[r] -= 0.02 * d; E[t] += 0.02 * d     # pull the true fact together
-    if bad != t and db @ db < 1:                             # push a false one away
-        E[bad] -= 0.02 * db; E[h] += 0.02 * db; R[r] += 0.02 * db
-
-h, r, t = hidden
-order = np.argsort(((E[h] + R[r] - E) ** 2).sum(1))
-print("Kenya, has capital, ? ->", [names[i] for i in order if i != h][:3])
+# Hide one capital at a time and ask for it
+found = []
+for hidden in facts[:6]:
+    h, r, t = hidden
+    E, R = train([f for f in facts if f != hidden])
+    order = [i for i in np.argsort(distance(E[h], R[r], E)) if i != h]
+    found.append(order.index(t) + 1)
+    print(f"{names[h]}, has capital, ? first answers: {[names[i] for i in order[:3]]}")
+print("ranks of the true capitals among 11:", found, f"MRR {np.mean(1 / np.array(found)):.2f}")
 ```
 
 ```text
-Kenya, has capital, ? -> ['Nairobi', 'Lima', 'Delhi']
+Japan, has capital, Tokyo: distance 1.000
+Japan, has capital, Paris: distance 2.236
+Japan, has capital, France: distance 3.162
+margin loss: 0.764
+MRR 0.567, Hits@3 0.667
+India, has capital, ? first answers: ['New Delhi', 'Cairo', 'Nairobi']
+Japan, has capital, ? first answers: ['Tokyo', 'Paris', 'Cairo']
+France, has capital, ? first answers: ['Paris', 'Tokyo', 'Japan']
+Kenya, has capital, ? first answers: ['Nairobi', 'Lima', 'New Delhi']
+Peru, has capital, ? first answers: ['Lima', 'Nairobi', 'Kenya']
+Egypt, has capital, ? first answers: ['Cairo', 'New Delhi', 'Tokyo']
+ranks of the true capitals among 11: [1, 1, 1, 1, 1, 1] MRR 1.00
 ```
 
-</Recipe>
+The model finds every hidden capital. This is possible because "lies north of" orders the countries and the cities in the same way, and the other capitals define the step. The graph is tiny and very regular. On real knowledge graphs, the ranks are much worse.
+
+## Common mistakes
+
+- **Forgetting reverse facts in the split.** If (Ana, sibling of, Ben) is in training and (Ben, sibling of, Ana) in the test, the test is too easy.
+- **Not filtering known answers** when you calculate the ranks.
+- **Using DistMult for directed relations.** It cannot tell "parent of" from "child of".
+- **Treating all missing facts as false.**
+- **Letting the vectors grow without limit.** The loss can be reduced by scaling. TransE normalises the entity vectors, or you add regularisation.
+
+## Practice problems
+
+<details class="check">
+<summary>1. With the vectors of the solved example, how far is the model from the fact (France, has capital, Paris)?</summary>
+
+$(1, 1) + (2, 1) - (3, 2) = (0, 0)$, so the distance is 0. The fact fits exactly.
+
+</details>
+
+<details class="check">
+<summary>2. In TransE, "is the father of" has the vector r. What are the vectors of "is a child of the father" and "is the father of the father of"?</summary>
+
+The first is the reverse, $-\mathbf{r}$. The second is the composition of two steps, $2\mathbf{r}$.
+
+</details>
+
+<details class="check">
+<summary>3. In DistMult, h = (1, 2), r = (3, −1) and t = (2, 1). Calculate the scores of (h, r, t) and (t, r, h).</summary>
+
+$1 \times 3 \times 2 + 2 \times (-1) \times 1 = 4$. In the other direction, $2 \times 3 \times 1 + 1 \times (-1) \times 2 = 4$. The scores are always equal.
+
+</details>
+
+<details class="check">
+<summary>4. In RotatE, which angle must a symmetric relation have in each coordinate?</summary>
+
+Applying it twice must give the original vector, so twice the angle must be a multiple of 360°. The angle is 0° or 180°.
+
+</details>
+
+## Further reading
+
+- **Bordes and others**, "Translating Embeddings for Modeling Multi-relational Data", 2013. The TransE paper.
+- **Yang and others**, "Embedding Entities and Relations for Learning and Inference in Knowledge Bases", ICLR 2015. It contains the model later called DistMult.
+- **Trouillon and others**, "Complex Embeddings for Simple Link Prediction", ICML 2016.
+- **Sun and others**, "RotatE: Knowledge Graph Embedding by Relational Rotation in Complex Space", ICLR 2019.
+- **Ren, Hu and Leskovec**, "Query2box: Reasoning over Knowledge Graphs in Vector Space Using Box Embeddings", ICLR 2020.
+
+Next lesson: [Recommender systems with GNNs](/topics/graph-recommenders/).

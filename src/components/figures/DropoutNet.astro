@@ -1,0 +1,33 @@
+---
+// A network in which random hidden units are switched off in every training step.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dropoutnet" title="A new random mask in every training step" box="0 0 600 350" alt="A network with two hidden layers in which some units are switched off">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-next>Next training step</button>
+    <button class="btn plain" type="button" data-use>Use the model</button>
+    <Slide k="p" label="p" min={0} max={0.8} step={0.1} value={0.5} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, label, C } from '../../lib/fig.js';
+  figure('dropoutnet', (el, $) => {
+    const sizes = [3, 8, 8, 2], xs = [60, 220, 380, 540], y = (l, i) => 172 + (i - (sizes[l] - 1) / 2) * (sizes[l] > 4 ? 38 : 80);
+    let r, use = false, step = 1; const roll = () => { r = sizes.map((n) => Array.from({ length: n }, () => Math.random())); }; roll();
+    r[1] = [.1, .7, .6, .2, .9, .3, .8, .4]; r[2] = [.9, .3, .2, .7, .6, .4, .1, .8];
+    const [v] = controls(el, () => { use = false; draw(); });
+    legend(el, [['Active', C.main], ['Switched off', C.grey, 'ring']]);
+    function draw() {
+      const on = (l, i) => use || l === 0 || l === 3 || r[l][i] >= v.p; let s = '';
+      for (let l = 0; l < 3; l++) for (let i = 0; i < sizes[l]; i++) for (let j = 0; j < sizes[l + 1]; j++) if (on(l, i) && on(l + 1, j)) s += seg(xs[l], y(l, i), xs[l + 1], y(l + 1, j), C.main, 1.1, 'opacity=".5"');
+      for (let l = 0; l < 4; l++) for (let i = 0; i < sizes[l]; i++) s += on(l, i) ? `<circle cx="${xs[l]}" cy="${y(l, i)}" r="14" fill="${C.main}"/>` : `<circle cx="${xs[l]}" cy="${y(l, i)}" r="13" fill="${C.panel}" stroke="${C.pale}" stroke-width="2.5"/>`;
+      s += [['Input', 0], ['Hidden 1', 1], ['Hidden 2', 2], ['Output', 3]].map(([t, l]) => label(xs[l], 342, t, C.ink, 16)).join('');
+      $('[data-main]').innerHTML = s;
+      const k = [1, 2].map((l) => r[l].filter((_, i) => on(l, i)).length);
+      $('[data-says]').textContent = use ? 'When the model is used, all units are active, and nothing is multiplied by a factor.' : `Training step ${step}: ${k[0]} of 8 units are active in the first hidden layer and ${k[1]} of 8 in the second. Their outputs are multiplied by 1/(1 − ${v.p.toFixed(1)}) = ${(1 / (1 - v.p)).toFixed(2)}.`;
+    }
+    $('[data-next]').addEventListener('click', () => { use = false; step++; roll(); draw(); });
+    $('[data-use]').addEventListener('click', () => { use = true; draw(); }); draw();
+  });
+</script>

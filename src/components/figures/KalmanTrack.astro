@@ -1,0 +1,33 @@
+---
+// Tracking a simulated car: errors of the GPS and of the filter, with the uncertainty that the filter reports.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="kalmantrack" title="Track a car with noisy GPS" box="0 0 600 390" alt="Position errors of the GPS readings and of the filter over 60 seconds, with the uncertainty band of the filter">
+  <Fragment slot="controls">
+    <Slide k="s" label="Assumed GPS noise" min={1} max={60} value={15} unit=" m" />
+    <label><input type="checkbox" data-k="t" /> Tunnel from 25 s to 40 s</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, trace, clamp, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('kalmantrack', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), c = chart({ h: 390, x: [0, 60], y: [-50, 50], xl: 'Time (s)', yl: 'Position error (m)', xt: [0, 10, 20, 30, 40, 50, 60], yt: [-40, -20, 0, 20, 40], fy: mi });
+    legend(el, [['Error of a GPS reading', C.gold], ['Error of the filter', C.main, 'line'], ['Range that the filter reports, ± 2 sd', 'rgb(36 86 166 / 0.25)', 'box']]);
+    const r = rng(12), q = 0.05, l11 = Math.sqrt(q / 3), l21 = (q / 2) / l11, l22 = Math.sqrt(q - l21 * l21), N = Array.from({ length: 60 }, () => [gauss(r), gauss(r), gauss(r)]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      let t = [0, 12], x = [0, 10], P = [100, 0, 25]; const R = v.s ** 2, E = [[0, 0, 10]], G = [], after = []; let sg = 0, ng = 0, sf = 0;
+      N.forEach(([a, b, g], i) => {
+        const k = i + 1; t = [t[0] + t[1] + l11 * a, t[1] + l21 * a + l22 * b]; x = [x[0] + x[1], x[1]]; P = [P[0] + 2 * P[1] + P[2] + q / 3, P[1] + P[2] + q / 2, P[2] + q];
+        if (!(v.t && k > 25 && k <= 40)) { const S = P[0] + R, K = [P[0] / S, P[1] / S], e = t[0] + 15 * g - x[0]; x = [x[0] + K[0] * e, x[1] + K[1] * e]; P = [(1 - K[0]) * P[0], (1 - K[0]) * P[1], P[2] - K[1] * P[1]]; G.push([k, 15 * g]); sg += (15 * g) ** 2; ng++; }
+        E.push([k, x[0] - t[0], Math.sqrt(P[0])]); sf += (x[0] - t[0]) ** 2; if (Math.abs(x[0] - t[0]) > 2 * Math.sqrt(P[0])) after.push(k);
+      });
+      const y = (z) => c.Y(clamp(z, -50, 50)), up = E.map(([k, , s]) => [c.X(k), y(2 * s)]), dn = E.map(([k, , s]) => [c.X(k), y(-2 * s)]).reverse();
+      $('[data-main]').innerHTML = (v.t ? rect(c.X(25), c.Y(50), c.X(40) - c.X(25), c.Y(-50) - c.Y(50), 'rgb(23 25 26 / 0.09)') : '') + c.base + `<path d="M${[...up, ...dn].map((p) => p.map((z) => z.toFixed(1)).join(' ')).join('L')}Z" fill="${C.blue}" opacity=".2"/>` + seg(c.X(0), c.Y(0), c.X(60), c.Y(0), C.muted, 1.5) + G.map(([k, e]) => dot(c.X(k), y(e), 4.5, C.gold)).join('') + trace(E.map(([k, e]) => [c.X(k), y(e)]), C.main, 3.5);
+      $('[data-says]').textContent = `Typical error: GPS ${Math.sqrt(sg / ng).toFixed(1)} m, filter ${Math.sqrt(sf / 60).toFixed(1)} m. ` + (v.s < 6 ? `The filter trusts the GPS too much and follows its noise. In ${after.length} of 60 seconds the error is outside the range that it reports.` : v.t ? 'In the tunnel there are only predictions, so the range grows. The first readings after the tunnel make it small again.' : v.s > 35 ? 'The filter trusts the GPS too little. It reports a range that is much too wide and corrects slowly.' : `The real GPS noise is 15 m. The error is outside the range in ${after.length} of 60 seconds.`);
+    }
+    draw();
+  });
+</script>

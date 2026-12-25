@@ -1,147 +1,323 @@
 ---
 title: "Policy gradients"
-ask: "Can you learn to throw without knowing why it went well?"
-summary: "Try something. If it went better than usual, do it a bit more often."
-date: 2026-12-23
+summary: "Improve a random policy directly: make actions with a better result than usual more likely."
+notes: true
+date: 2026-12-24
 remember:
-  - "Make actions that did better than expected more likely."
-  - "A baseline cuts the noise and leaves the direction unchanged."
-  - "It works with continuous actions and any reward, but needs many samples."
-example: "From aiming at 2 m, 400 throws bring the aim to 6.9 m. The target is at 7 m."
-source: "Ronald Williams, REINFORCE (1992)."
+  - "The gradient of the expected return is $E[\\nabla\\ln\\pi(a \\mid s)\\,(G - b(s))]$."
+  - "Actions with a return above the baseline become more likely, the others less likely."
+  - "A baseline that does not depend on the action reduces the noise and does not change the mean gradient."
+  - "The method works with continuous actions and any reward, but it needs many samples."
+example: "At a policy mean of 5 m, the baseline lowers the noise of the gradient estimate from 7.6 to 2.6. Its mean stays at 1.6."
 questions:
-  - q: "Why does the baseline not bias the gradient?"
-    a: "The expected gradient of the log-probability is zero, so subtracting anything that does not depend on the action changes only the variance."
+  - q: "What is the idea of a policy gradient method?"
+    a: "The policy is a function with parameters that gives a probability for each action. The parameters are changed in the direction that increases the expected return, which is estimated from sampled actions."
+  - q: "Why does a baseline not bias the gradient?"
+    a: "The expected gradient of the log-probability is zero. So subtracting a number that does not depend on the action changes only the variance."
   - q: "When do you prefer policy gradients to Q-learning?"
-    a: "With continuous or very many actions, when random behaviour is useful, and when data from simulation is cheap. Q-learning uses old data and needs fewer samples."
+    a: "With continuous or very many actions, when a random policy is useful, and when simulated data is cheap. Q-learning can reuse old data and usually needs fewer samples."
+  - q: "Why can the reward be any function, even one without a derivative?"
+    a: "The gradient formula needs only the derivative of the log-probability of the policy. The reward appears as a number that weights this derivative."
 tough:
   - kind: Maths
-    q: "A policy chooses between **A** (reward 101) and **B** (reward 99), each with 50%. The policy is $\\pi(A) = \\sigma(\\theta)$ with $\\theta = 0$.\n\nWork out the gradient estimate for a single sample, with and without the baseline 100. Compare the average and the spread."
+    q: "A policy chooses between **A** (reward 101) and **B** (reward 99), each with probability 50%. The policy is $\\pi(A) = \\sigma(\\theta)$ with $\\theta = 0$, where $\\sigma$ is the logistic function.\n\nCalculate the gradient estimate from a single sample, without a baseline and with the baseline 100. Compare the mean and the standard deviation."
     hints:
       - "$\\frac{d}{d\\theta}\\ln\\pi(A) = 1 - \\sigma(\\theta)$ and $\\frac{d}{d\\theta}\\ln\\pi(B) = -\\sigma(\\theta)$."
-      - "At $\\theta = 0$ these are $+0.5$ and $-0.5$."
-      - "Multiply by the reward."
-    a: "**Without:** A gives $101 \\times 0.5 = 50.5$, B gives $99 \\times (-0.5) = -49.5$. Average **0.5**, spread **50**.\n\n**With baseline 100:** A gives $1 \\times 0.5 = 0.5$, B gives $-1 \\times -0.5 = 0.5$. Average **0.5**, spread **0**.\n\nThe same direction, but the first needs about $(50/0.5)^2 = 10{,}000$ samples just to be sure of the sign. The second needs **one**.\n\n**What a strong candidate adds:** with both rewards positive and no baseline, *whatever you try* becomes more likely. The agent may lock onto B only because it tried B first. That is why language models are trained with rewards normalised within each batch, or against the average of several answers to the same question."
+      - "At $\\theta = 0$ these derivatives are $+0.5$ and $-0.5$."
+      - "Multiply each derivative by the reward, or by the reward minus the baseline."
+    a: "**Without a baseline:** A gives $101 \\times 0.5 = 50.5$ and B gives $99 \\times (-0.5) = -49.5$. The mean is **0.5** and the standard deviation is **50**.\n\n**With the baseline 100:** A gives $1 \\times 0.5 = 0.5$ and B gives $-1 \\times (-0.5) = 0.5$. The mean is **0.5** and the standard deviation is **0**.\n\nThe mean is the same. Without the baseline, about $(50/0.5)^2 = 10{,}000$ samples are needed until the standard error is as small as the mean itself. With the baseline, **one** sample is enough.\n\n**A further point:** if all rewards are positive and there is no baseline, *every* action that is tried becomes more likely. The policy may then settle on B only because B was tried first. For this reason, rewards are often normalised within each batch, or compared with the mean reward of several answers to the same question when language models are trained."
 ---
 
-<Story fig="ml/pole">
+## Definition
 
-<Step do={{"n": 0, "base": "yes", "lr": 0.2}}>
+<Definition>
 
-### Never thrown before
+A **policy gradient method** describes the policy by a function with parameters $\theta$ and changes these parameters in the direction that increases the expected return.
 
-The curve shows where the ball will probably land. The target is far to the right.
+</Definition>
 
-</Step>
+[Q-learning](/topics/q-learning/) learns the values of the actions and then takes the best one. A policy gradient method learns the policy itself. The policy is random: $\pi_\theta(a \mid s)$ is the probability, or the probability density, of action $a$ in state $s$.
 
-<Step do={{"n": 100, "base": "yes", "lr": 0.2, "ms": 2000}}>
+- **A list of actions:** a softmax function turns one number per action into probabilities.
+- **A continuous action,** such as a force: the network gives the mean and the standard deviation of a normal distribution.
 
-### A hundred throws
+## The formula
 
-After each throw: **better than usual?** Then make this kind of throw more likely. The curve wanders towards the target.
-
-</Step>
-
-<Step do={{"n": 400, "base": "yes", "lr": 0.2, "ms": 2500}}>
-
-### Four hundred
-
-It aims well, and the curve has become narrow. It has stopped experimenting **by itself**.
-
-</Step>
-
-<Step do={{"n": 400, "base": "no", "lr": 0.2}}>
-
-### Without "than usual"
-
-Every score counts as praise, even a poor one. It gets confident too early, in the wrong place.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Raise the learning rate and see what happens.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Nobody told it the slope of the score. It only needs to know how to make its own action **more likely**, and that it can compute. So the reward may be anything: a game won, a human's thumbs up, a compiled program. That is why language models are trained with this method.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\nabla_\theta J = \mathbb{E}\Bigl[\sum_t \nabla_\theta \ln \pi_\theta(a_t \mid s_t)\,\bigl(G_t - b(s_t)\bigr)\Bigr]
+\nabla_\theta J = E\Big[\sum_t \nabla_\theta \ln \pi_\theta(a_t \mid s_t)\,\big(G_t - b(s_t)\big)\Big]
 $$
 
-- $G_t$: reward from here on. $b$: the **baseline**, what you expected. It removes noise without changing the average.
-- **Advantage** $A = Q - V$: how much better than usual was this action?
-- **Continuous actions:** the network returns the mean and spread of a bell curve.
-- **On-policy:** data from the old policy is no longer valid. So it needs many samples.
-- **Entropy bonus:** a small reward for staying curious.
+| Symbol | Meaning |
+|---|---|
+| $J$ | Expected return of the policy, to be maximised |
+| $\theta$ | Parameters of the policy, for example the weights of a network |
+| $\nabla_\theta$ | Gradient with respect to $\theta$ |
+| $\pi_\theta(a_t \mid s_t)$ | Probability of the action taken at step $t$ |
+| $G_t$ | **Return**: the sum of all rewards from step $t$ to the end |
+| $b(s_t)$ | **Baseline**: the usual return from this state |
 
-<Maths title="The log trick">
+</Key>
+
+The gradient $\nabla\ln\pi(a \mid s)$ is the direction in the parameter space that makes the action $a$ more likely. The factor $G_t - b(s_t)$ decides how far to go, and whether to go forwards or backwards. The parameters are updated by gradient **ascent**, $\theta \leftarrow \theta + \alpha\,\nabla_\theta J$, with the learning rate $\alpha$.
+
+The basic algorithm, which estimates this expectation from whole episodes, is called **REINFORCE** (Williams, 1992).
+
+### Why the logarithm?
+
+Consider one decision with the reward $R(a)$. The reward function is unknown, so it cannot be differentiated. The probabilities can be:
 
 $$
-\nabla_\theta\,\mathbb{E}_{a \sim \pi}[R(a)] = \int R(a)\,\nabla\pi(a)\,da = \int R(a)\,\pi(a)\,\nabla\ln\pi(a)\,da = \mathbb{E}\bigl[R\,\nabla\ln\pi(a)\bigr]
+\begin{aligned}
+\nabla_\theta\, E[R] &= \sum_a R(a)\,\nabla\pi(a) \\
+&= \sum_a \pi(a)\,R(a)\,\frac{\nabla\pi(a)}{\pi(a)} \\
+&= E\big[R(a)\,\nabla\ln\pi(a)\big]
+\end{aligned}
 $$
 
-A constant can be subtracted, since $\mathbb{E}[\nabla\ln\pi] = \nabla\int\pi\,da = \nabla 1 = 0$.
+The last line is an expectation under the policy itself. It can be estimated from the actions that the agent takes. The reward may be anything that gives a number: a won game, a measured cost or the opinion of a person.
 
-</Maths>
+## A policy that learns to throw
 
-</Tools>
+The policy throws a ball. Its distance is a draw from a normal distribution, first with a mean of 2 m. The reward is highest at 7 m, but the policy does not know this. Try single throws first. The red arrow shows in which direction the latest throw moves the mean. Then use 200 throws, and repeat the experiment without the baseline.
 
-<Terms>
+<PolicyShift />
 
-<Note term="Stochastic policy">Chances for each action instead of one fixed choice.</Note>
-<Note term="Baseline">The usual result, subtracted to reduce noise.</Note>
-<Note term="Trajectory">One whole game from start to end.</Note>
+The curve moves towards the better rewards. It also becomes narrower near the best distance, because random deviations no longer help there.
 
-</Terms>
+## The baseline
 
-</Below>
+A single sample gives a very noisy gradient. The baseline reduces this noise. It may be any number that does not depend on the action, because
 
-<Recipe steps={["Play a few whole games with the current policy", "For each step, add up the rewards from there on", "Subtract what you usually get from that state", "Better than usual: raise the chance of the action. Worse: lower it.", "Throw the data away", "?Still improving? | Yes: go back to step 1"]}>
+$$
+E\big[b\,\nabla\ln\pi(a)\big] = b\sum_a \nabla\pi(a) = b\,\nabla 1 = 0
+$$
+
+The probabilities always add up to 1, so their gradients add up to 0. Move the baseline in the figure and watch the mean and the spread.
+
+<BaselineNoise />
+
+A good and simple choice is the expected return from the state, $V(s)$. The difference $G_t - V(s_t)$ is an estimate of the **advantage**: how much better the action was than usual.
+
+## Assumptions
+
+- **The policy is differentiable** in its parameters, and each action that is needed has a positive probability.
+- **The data comes from the present policy.** The method is **on-policy**: after an update, the old samples do not match the new policy any more. This is why it needs many samples.
+- **Small steps.** The gradient is valid only near the present parameters. A large step can destroy a good policy.
+- **A local maximum may be the result.** Gradient ascent does not search the whole space.
+
+## Solved example: one update of a softmax policy
+
+**Problem.** A policy with three actions has $\theta = (0, 0, 0)$. The agent takes the second action and gets the return $G = 5$. The baseline is $b = 2$ and $\alpha = 0.3$. Find the new probabilities.
+
+<Solve>
+
+<Do title="Find the present probabilities">
+
+$\pi_i = e^{\theta_i}/\sum_j e^{\theta_j} = 1/3$ for each action.
+
+</Do>
+
+<Do title="Find the gradient of the logarithm">
+
+For a softmax policy, the gradient is 1 minus the probability for the action taken, and minus the probability for each of the others:
+
+$$
+\nabla\ln\pi(2) = \left(-\tfrac{1}{3},\ 1 - \tfrac{1}{3},\ -\tfrac{1}{3}\right)
+$$
+
+</Do>
+
+<Do title="Update the parameters">
+
+$$
+\begin{aligned}
+\theta &= 0.3 \times (5 - 2) \times \left(-\tfrac{1}{3},\ \tfrac{2}{3},\ -\tfrac{1}{3}\right) \\
+&= (-0.3,\ 0.6,\ -0.3)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Find the new probabilities">
+
+The exponentials are 0.741, 1.822 and 0.741, with the sum 3.304. So $\pi = (0.224,\ 0.552,\ 0.224)$.
+
+</Do>
+
+<Do title="Interpret">
+
+The second action was better than usual, and its probability rose from 0.333 to 0.552. With a return of 1, the factor would be negative and its probability would fall.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Play one episode with the present policy">
+
+```python
+steps, end = episode(theta)
+```
+
+</Line>
+
+<Line title="Go backwards and add up the rewards">
+
+$$
+G_t = r_t + G_{t+1}
+$$
+
+```python
+G = r + G                                      # reward from this step to the end
+```
+
+</Line>
+
+<Line title="Subtract the baseline and update it">
+
+$$
+A = G - V(s)
+$$
+
+```python
+advantage = G - value[s]
+value[s] += 0.05 * advantage                   # baseline: running mean of G in this state
+```
+
+</Line>
+
+<Line title="Update the policy">
+
+$$
+\theta_s \leftarrow \theta_s + \alpha\,A\,\nabla\ln\pi(a \mid s)
+$$
+
+```python
+theta[s] += 0.2 * advantage * (np.eye(2)[a] - softmax(theta[s]))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
 rng = np.random.default_rng(0)
+
+def softmax(theta):
+    e = np.exp(theta - theta.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+# Solved example: three actions, one update
+theta = np.zeros(3)
+action, reward_seen, baseline, alpha = 1, 5.0, 2.0, 0.3
+grad_log = np.eye(3)[action] - softmax(theta)
+theta = theta + alpha * (reward_seen - baseline) * grad_log
+print("gradient of ln pi:", grad_log.round(3), "| new theta:", theta.round(3), "| new pi:", softmax(theta).round(3))
+
+# Check the log-derivative formula against finite differences
+theta, R = np.array([0.2, -0.5, 0.4]), np.array([1.0, 3.0, 2.0])
+J = lambda th: softmax(th) @ R
+numeric = np.array([(J(theta + h) - J(theta - h)) / 2e-5 for h in 1e-5 * np.eye(3)])
+pi = softmax(theta)
+formula = sum(pi[a] * R[a] * (np.eye(3)[a] - pi) for a in range(3))
+print("finite differences:", numeric.round(4), "| formula:", formula.round(4))
+
+# A continuous action: the reward is highest at a = 7, the policy is normal with mean 5 and sd 1
 reward = lambda a: 10 - (a - 7) ** 2 / 2.5
+a = 5 + rng.normal(size=100_000)
+for name, b in (("no baseline", 0), ("baseline 8 ", 8)):
+    g = (reward(a) - b) * (a - 5)
+    print(f"{name}: mean gradient {g.mean():.2f}, standard deviation {g.std():.1f}")
 
-def gradient_noise(baseline, n=100_000, m=5.0, s=1.0):
-    a = m + s * rng.normal(size=n)
-    g = (reward(a) - baseline) * (a - m) / s**2
-    return g.mean(), g.std()
+# REINFORCE with several steps: a corridor with 7 fields, start in the middle.
+# The right end gives +1, the left end gives 0, and each step costs 0.02.
+def episode(theta):
+    s, steps = 3, []
+    while 0 < s < 6 and len(steps) < 200:
+        a = int(rng.random() < softmax(theta[s])[1])   # 0 = left, 1 = right
+        s2 = s + (1 if a else -1)
+        steps.append((s, a, -0.02 + (s2 == 6)))
+        s = s2
+    return steps, s
 
-expected = 10 - ((5 - 7) ** 2 + 1) / 2.5
-for name, b in (("no baseline", 0), ("minus the average", expected)):
-    mean, sd = gradient_noise(b)
-    print(f"{name:17}: gradient {mean:.2f}, noise {sd:.1f}")
-
-m, avg = 2.0, 0.0
-for step in range(400):
-    a = m + rng.normal()
-    m += 0.05 * np.clip(reward(a) - avg, -10, 10) * (a - m)
-    avg += 0.1 * (reward(a) - avg)
-print("aims at", round(m, 1), "after 400 throws (target 7)")
+theta, value = np.zeros((7, 2)), np.zeros(7)
+for k in range(1, 2001):
+    steps, end = episode(theta)
+    G = 0.0
+    for s, a, r in reversed(steps):
+        G = r + G                                      # reward from this step to the end
+        advantage = G - value[s]
+        value[s] += 0.05 * advantage                   # baseline: running mean of G in this state
+        theta[s] += 0.2 * advantage * (np.eye(2)[a] - softmax(theta[s]))
+    if k in (1, 100, 500, 2000):
+        ends = [episode(theta) for _ in range(500)]
+        print(f"after {k:>4} episodes: reaches the right end in {np.mean([e == 6 for _, e in ends]):.0%} of the tests, mean length {np.mean([len(q) for q, _ in ends]):.1f}")
 ```
 
 ```text
-no baseline      : gradient 1.60, noise 7.6
-minus the average: gradient 1.61, noise 2.6
-aims at 7.0 after 400 throws (target 7)
+gradient of ln pi: [-0.333  0.667 -0.333] | new theta: [-0.3  0.6 -0.3] | new pi: [0.224 0.552 0.224]
+finite differences: [-0.2998  0.2165  0.0832] | formula: [-0.2998  0.2165  0.0832]
+no baseline: mean gradient 1.60, standard deviation 7.6
+baseline 8 : mean gradient 1.60, standard deviation 2.6
+after    1 episodes: reaches the right end in 51% of the tests, mean length 9.1
+after  100 episodes: reaches the right end in 98% of the tests, mean length 4.2
+after  500 episodes: reaches the right end in 100% of the tests, mean length 3.4
+after 2000 episodes: reaches the right end in 100% of the tests, mean length 3.2
 ```
 
-</Recipe>
+The formula agrees with a numerical derivative. In the corridor, the first policy is almost random and reaches either end equally often. After 500 episodes it always walks to the right end. The shortest possible way has 3 steps.
+
+## Common mistakes
+
+- **Leaving out the baseline.** If all returns are positive, each action that is tried becomes more likely, whether it was good or not.
+- **Using rewards from before the action.** An action cannot influence them. They only add noise, so the sum starts at step $t$.
+- **Reusing old episodes without a correction.** The gradient formula holds only for samples from the present policy.
+- **Minimising in place of maximising.** Deep learning libraries minimise, so the loss is $-\ln\pi(a \mid s)\,A$.
+- **Losing the randomness too early.** If the standard deviation shrinks to zero, the policy cannot improve any more. A small bonus for randomness, the **entropy bonus**, prevents this.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A policy has the probabilities 0.7 and 0.3 (softmax). The second action is taken. What is the gradient of its log-probability?</summary>
+
+$(0 - 0.7,\ 1 - 0.3) = (-0.7,\ 0.7)$.
+
+</details>
+
+<details class="check">
+<summary>2. An episode has the rewards 0, 1 and 5. What are the returns G without discount?</summary>
+
+From the end: $G_3 = 5$, $G_2 = 6$ and $G_1 = 6$.
+
+</details>
+
+<details class="check">
+<summary>3. The policy is normal with mean 2 and standard deviation 1. The throw was 3 with an advantage of −4. In which direction does the mean move?</summary>
+
+The gradient of the log-density with respect to the mean is $(a - \mu)/\sigma^2 = 1$. The update is proportional to $-4 \times 1$, so the mean moves down, away from the bad throw.
+
+</details>
+
+<details class="check">
+<summary>4. The noise of a gradient estimate falls from 7.6 to 2.6. How many times fewer samples give the same precision?</summary>
+
+The number of samples is proportional to the variance: $(7.6/2.6)^2 \approx 8.5$ times fewer.
+
+</details>
+
+## Further reading
+
+- **Williams**, "Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning", *Machine Learning*, 1992. It introduces REINFORCE.
+- **Sutton, McAllester, Singh and Mansour**, "Policy Gradient Methods for Reinforcement Learning with Function Approximation", 2000.
+- **Sutton and Barto**, *Reinforcement Learning: An Introduction*, second edition.
+
+Next lesson: [Actor-critic methods](/topics/actor-critic/), which learn the baseline together with the policy.

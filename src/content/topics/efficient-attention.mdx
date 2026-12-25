@@ -1,145 +1,344 @@
 ---
 title: "KV cache, MQA, GQA and MLA"
-ask: "Why does a long chat get so expensive?"
-summary: "For every new word, the model looks at all earlier ones. So it must keep notes on them, and the notes fill the memory."
-date: 2026-12-23
+summary: "Store the keys and values of earlier tokens, and reduce the memory that this store needs."
+notes: true
+date: 2026-12-24
 remember:
-  - "Cache keys and values, compute only the new word."
-  - "GQA and MQA share them between heads, MLA compresses them."
-  - "Writing is limited by memory bandwidth, not by computing."
-example: "32,000 words, 80 layers, width 8,192: 84 GB of notes. With grouped queries 21 GB."
-source: "Multi-query: Shazeer (2019). Grouped-query: Ainslie and others (2023). Latent attention: DeepSeek-V2 (2024)."
+  - "A KV cache stores the keys and values of all earlier tokens, so each step calculates them for the new token only."
+  - "Cache size in bytes: $2 \\cdot L \\cdot g \\cdot d_k \\cdot n \\cdot b$."
+  - "Multi-query attention uses one key-value head, and grouped-query attention uses a few. Latent attention stores a compressed vector."
+  - "The cache does not change the result. Sharing or compressing the keys and values changes the model."
+example: "With 80 layers, 64 heads of size 128 and 16-bit numbers, a chat with 8,000 tokens needs 21 GB of cache. With 8 key-value heads, it needs 2.6 GB."
 questions:
   - q: "What does the KV cache save, and what does it cost?"
-    a: "Without it, each new word would recompute all earlier ones. With it, the work per word is linear, but memory grows with layers, heads and length."
+    a: "It avoids calculating the keys and values of all earlier tokens again in every step. It costs memory that grows with the number of layers, key-value heads and tokens."
+  - q: "Why are queries not stored?"
+    a: "The query of a token is used only in the step in which this token is the newest one. Later tokens compare their own queries with the stored keys."
+  - q: "What is the difference between multi-query and grouped-query attention?"
+    a: "In multi-query attention, all query heads share one set of keys and values. In grouped-query attention, each group of query heads shares one set, which is a compromise between memory and quality."
   - q: "Is FlashAttention an approximation?"
-    a: "No. It gives the exact result. It only orders the computation so that data stays in the fast memory close to the chip."
+    a: "No. It gives the exact result, apart from rounding. It processes the attention matrix in blocks, so that fewer data are moved between the slow and the fast memory of the GPU."
+  - q: "What are prefill and decode?"
+    a: "Prefill processes the whole prompt in one pass and fills the cache. Decode writes the answer one token at a time and reads the cache in every step."
 tough:
   - kind: Case
-    q: "You serve a 70-billion model (80 layers, 8 KV heads of size 128, 16 bits) on GPUs with 640 GB in total. The weights take 140 GB. A typical chat has **8,000 tokens**.\n\nHow many chats fit at once? Marketing wants 128,000 tokens. What does that do, and what can you offer?"
+    q: "You serve a model with 70 billion parameters (80 layers, 8 key-value heads of size 128, 16-bit numbers) on GPUs with 640 GB of memory in total. The weights need 140 GB. A typical chat has **8,000 tokens**.\n\nHow many chats fit into the memory at once? The marketing department wants to offer 128,000 tokens. What is the effect, and which measures are possible?"
     hints:
       - "Cache per token: $2 \\times 80 \\times 8 \\times 128 \\times 2$ bytes."
-      - "Times 8,000."
-      - "What is left after the weights?"
-    a: "Per token: $2 \\times 80 \\times 8 \\times 128 \\times 2 = 327{,}680$ bytes, so 0.33 MB. A chat with 8,000 tokens: **2.6 GB**.\n\nFree: 500 GB, minus about 10% for working space: 450 GB. So about **170 chats** at once.\n\nWith 128,000 tokens: 42 GB each, so about **10 chats**. The same hardware, a seventeenth of the customers. Whoever sells long texts at a flat price sells at a loss.\n\n**Offer:**\n- Price by length, or a limit on how many long chats run at once.\n- Store the cache in 8 or 4 bits: 2 to 4 times more, with little loss.\n- Prefix caching: documents that many people ask about are read once.\n- Move sleeping chats to normal memory or disk.\n- Ask whether retrieval of the right 5 pages does the job better than all 300.\n\n**What a strong candidate adds:** reading 128,000 tokens also takes many seconds and blocks others. Split long prompts into chunks and mix them with ongoing chats, or run prefill and decode on separate machines."
+      - "Multiply by 8,000 tokens."
+      - "How much memory remains after the weights are loaded?"
+    a: "The cache needs $2 \\times 80 \\times 8 \\times 128 \\times 2 = 327{,}680$ bytes per token, or 0.33 MB. A chat with 8,000 tokens needs **2.6 GB**.\n\nThe weights leave 500 GB. With about 10% reserved for other data, 450 GB remain. This is enough for about **170 chats** at once.\n\nWith 128,000 tokens, each chat needs 42 GB, so only about **10 chats** fit. The same hardware serves about one sixteenth of the users. A fixed price for any length would therefore be risky.\n\n**Possible measures:**\n- Charge by length, or limit the number of long chats at the same time.\n- Store the cache with 8 or 4 bits per number. This saves a factor of 2 to 4, and the loss of quality must be measured.\n- Store the cache of documents that many users ask about only once (prefix caching).\n- Move the cache of inactive chats to ordinary memory or to disk.\n- Check whether retrieving the 5 relevant pages works as well as sending all 300.\n\n**Further point:** processing a prompt of 128,000 tokens also takes time and can delay other users. Long prompts can be divided into parts that are processed between the steps of other chats, or prefill and decode can run on separate machines."
 ---
 
-<Story fig="llm/cache">
+## Definition
 
-<Step do={{"v": "multi-head", "n": 32}}>
+<Definition>
 
-### Notes for every word
+A **KV cache** stores the keys and values of all tokens that a model has already processed. **Efficient attention** is a general name for methods that reduce the time or the memory of [attention](/topics/attention/), for example by making this cache smaller.
 
-Keys and values of old words never change. So **store** them, and compute only the new word. This is the KV cache. It is larger than you think: 84 GB for one chat.
+</Definition>
 
-</Step>
+A [decoder](/topics/transformers/) writes one token at a time. To calculate the output for the newest token, it needs the query of this token and the keys and values of all tokens so far. The causal mask guarantees that later tokens never change the vectors of earlier ones. The old keys and values therefore stay the same, and it is enough to calculate them once.
 
-<Step do={{"v": "multi-query", "n": 32}}>
+## The cache in use
 
-### Share the notes
+The figure shows eight steps of writing. Each square is one key and one value. Switch the cache off to see the difference.
 
-All heads look with their own question, but into **one** notebook. Eight times smaller here. It costs a little quality.
+<KvCacheSteps />
 
-</Step>
+For $n$ tokens, a model without a cache calculates $1 + 2 + \dots + n = \frac{n(n+1)}{2}$ pairs. With a cache it calculates $n$. The comparison of the new query with all stored keys remains, so the work per step still grows with the length of the text.
 
-<Step do={{"v": "grouped-query", "n": 32}}>
+Serving a model has two phases:
 
-### The compromise
+- **Prefill:** the whole prompt is processed in one pass, and the cache is filled. This phase is usually limited by the speed of calculation.
+- **Decode:** the answer is written token by token. Each step reads the weights and the cache from memory, so this phase is usually limited by the speed of the memory.
 
-Four heads share one notebook. Nearly as good as the original, a quarter of the memory. Most open models do this.
+## The size of the cache
 
-</Step>
+<Key>
 
-<Step do={{"v": "latent (MLA)", "n": 32}}>
+$$
+\text{size} = 2 \cdot L \cdot g \cdot d_k \cdot n \cdot b
+$$
 
-### Compress the notes
+| Symbol | Meaning |
+|---|---|
+| 2 | One key and one value |
+| $L$ | The number of layers |
+| $g$ | The number of **key-value heads** |
+| $d_k$ | The number of entries per head |
+| $n$ | The number of tokens in the cache |
+| $b$ | The number of bytes per number, 2 for 16-bit numbers |
 
-Write one short summary per word, and **unfold** it when needed. Very small, and each head still has its own view.
+</Key>
 
-</Step>
+In ordinary multi-head attention, $g$ equals the number of query heads $h$. The query heads do not appear in the formula, because queries are not stored. The cache becomes smaller if several query heads share the same keys and values.
 
-<Step do={{"free": 1}}>
+<KvSharing />
 
-### Your turn
-
-Slide to 200,000 words. Which one would you like to pay for?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The queries are used once and thrown away. The keys and values are **kept for the whole chat**. So save on keys and values, not on queries. In practice reading this memory, not computing, decides how fast words come out.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Cache size** $= 2 \times \text{layers} \times \text{KV heads} \times d_{\text{head}} \times \text{words} \times \text{bytes}$
-
-| | KV heads | Note |
+| Method | Key-value heads | Example |
 |---|---|---|
-| Multi-head (MHA) | $h$ | GPT-2, GPT-3 |
-| Grouped-query (GQA) | $g < h$ | Llama 3, Mistral, Qwen |
-| Multi-query (MQA) | 1 | PaLM, Falcon |
-| Latent (MLA) | compressed vector $c$ | DeepSeek V2, V3 |
+| Multi-head attention (MHA) | $g = h$ | GPT-2 |
+| Grouped-query attention (GQA) | $1 < g < h$ | Llama 3 70B with $h = 64$, $g = 8$ |
+| Multi-query attention (MQA) | $g = 1$ | PaLM |
+| Multi-head latent attention (MLA) | One compressed vector per token | DeepSeek-V2 |
 
-- **Two phases:** *prefill* reads the prompt in one go and is limited by computing. *Decode* writes word by word and is limited by memory.
-- **FlashAttention:** the same result, computed in blocks so that it stays in fast memory. Not an approximation.
-- **Paged attention** (vLLM): store the cache in small pages, so nothing is wasted.
-- **Prefix caching:** share the cache of a common system prompt.
-- **Speculative decoding:** a small model guesses 4 words, the big one checks all of them at once.
+**Multi-query attention** (Shazeer, 2019) needs the smallest number of key-value heads, but it can reduce the quality. **Grouped-query attention** (Ainslie and others, 2023) is a compromise. **Latent attention** stores a short vector for each token and calculates the keys and values of all heads from it when they are needed. In DeepSeek-V2, 576 numbers per token and layer are stored: 512 for the compressed vector and 64 for a key with positional information.
 
-</Tools>
+## Other methods for fast attention
 
-<Terms>
+These methods keep the model as it is:
 
-<Note term="KV cache">Stored keys and values of all earlier words.</Note>
-<Note term="Prefill">Reading the prompt.</Note>
-<Note term="Decode">Writing, one word at a time.</Note>
+- **FlashAttention** calculates the exact attention in blocks that fit into the fast memory on the chip. The complete $n \times n$ matrix is never stored.
+- **PagedAttention** stores the cache in small pages, similar to the virtual memory of an operating system. Little memory is wasted when chats have different lengths.
+- **Prefix caching** stores the cache of a common beginning, such as a system prompt, once for many requests.
+- **Speculative decoding** lets a small model suggest several tokens, and the large model checks them in one pass.
 
-</Terms>
+## Assumptions
 
-</Below>
+- **The attention is causal.** In a bidirectional model, a new token changes the vectors of all earlier tokens, so this cache cannot be used.
+- **The earlier tokens stay unchanged.** If the start of a prompt is edited, the cache from this point on is invalid.
+- **The model was trained for its number of key-value heads.** Changing $g$ after training needs additional training.
 
-<Recipe steps={["Prefill: run the whole prompt once, store K and V of every layer", "New word: compute only its query, key and value", "Append key and value to the cache", "Attend: its query against all stored keys", "Choose the next word", "?Finished? | No: go back to step 2"]}>
+## Solved example 1: one step with a cache
+
+**Problem.** Three tokens have the vectors $(1, 0)$, $(0, 1)$ and $(1, 1)$. All matrices are the identity, so queries, keys and values equal the vectors. The first two tokens are in the cache. Calculate the output for token 3.
+
+<Solve>
+
+<Do title="Calculate only the new vectors">
+
+The new query, key and value are $(1, 1)$. The key and value are added to the cache, which now has three entries.
+
+</Do>
+
+<Do title="Compare the new query with all keys">
+
+The scores are 1, 1 and 2. Divided by $\sqrt{2}$, they are 0.707, 0.707 and 1.414.
+
+</Do>
+
+<Do title="Softmax">
+
+The exponentials are 2.028, 2.028 and 4.113, with the sum 8.169. The weights are $(0.248, 0.248, 0.503)$.
+
+</Do>
+
+<Do title="Weighted sum of the values">
+
+$$
+\begin{aligned}
+&0.248\,(1, 0) + 0.248\,(0, 1) + 0.503\,(1, 1) \\
+&\approx (0.752,\ 0.752)
+\end{aligned}
+$$
+
+The stored vectors were read and not calculated again. The result is the same as without a cache.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the memory of one chat
+
+**Problem.** A model has 80 layers, 64 query heads of size 128 and uses 16-bit numbers. Calculate the cache for 8,000 tokens with $g = 64$ and with $g = 8$.
+
+<Solve>
+
+<Do title="Bytes per token for g = 8">
+
+$$
+2 \times 80 \times 8 \times 128 \times 2 = 327{,}680
+$$
+
+</Do>
+
+<Do title="All tokens">
+
+$327{,}680 \times 8{,}000 = 2.62 \times 10^9$ bytes, which is 2.62 GB.
+
+</Do>
+
+<Do title="Multi-head attention">
+
+With $g = 64$, the cache is 8 times larger: 20.97 GB for one chat.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate and store only the new key and value">
+
+```python
+self.keys.append(self.heads(new[None], self.WK, self.g))
+self.values.append(self.heads(new[None], self.WV, self.g))
+```
+
+</Line>
+
+<Line title="Share each key-value head among several query heads">
+
+Each of the $g$ heads is used by $h/g$ query heads. The copies exist only during the calculation.
+
+```python
+K, V = np.repeat(K, share, axis=0), np.repeat(V, share, axis=0)
+```
+
+</Line>
+
+<Line title="Attend with the newest query">
+
+$$
+\mathbf{w} = \text{softmax}\left(\frac{\mathbf{q}\,K^T}{\sqrt{d_k}}\right)
+$$
+
+```python
+w = softmax(q @ K.transpose(0, 2, 1) / np.sqrt(self.k))
+```
+
+</Line>
+
+<Line title="Memory of the cache">
+
+$$
+\text{size} = 2\,L\,g\,d_k\,n\,b
+$$
+
+```python
+return 2 * layers * kv_heads * head_size * tokens * bytes_per_number / 1e9
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program writes 100 tokens with and without a cache, for three numbers of key-value heads.
 
 ```python
 import numpy as np
 
+def softmax(a):
+    e = np.exp(a - a.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+# Part 1: the solved example, all matrices equal to the identity
+x = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+w = softmax(x[2] @ x.T / np.sqrt(2))
+print("weights of token 3:", w.round(3), "| output:", (w @ x).round(3))
+
+# Part 2: attention with h query heads and g key-value heads
+class Attention:
+    def __init__(self, d, h, g, rng):
+        self.h, self.g, self.k = h, g, d // h
+        self.WQ = rng.normal(0, d ** -0.5, (d, h * self.k))
+        self.WK = rng.normal(0, d ** -0.5, (d, g * self.k))
+        self.WV = rng.normal(0, d ** -0.5, (d, g * self.k))
+        self.WO = rng.normal(0, d ** -0.5, (h * self.k, d))
+        self.keys, self.values, self.calculated = [], [], 0
+
+    def heads(self, x, W, count):
+        return (x @ W).reshape(len(x), count, self.k).transpose(1, 0, 2)
+
+    def last_output(self, q, K, V):
+        share = self.h // self.g
+        K, V = np.repeat(K, share, axis=0), np.repeat(V, share, axis=0)
+        w = softmax(q @ K.transpose(0, 2, 1) / np.sqrt(self.k))
+        return (w @ V).reshape(-1) @ self.WO
+
+    def without_cache(self, x):
+        self.calculated += len(x)
+        K, V = self.heads(x, self.WK, self.g), self.heads(x, self.WV, self.g)
+        return self.last_output(self.heads(x[-1:], self.WQ, self.h), K, V)
+
+    def with_cache(self, new):
+        self.calculated += 1
+        self.keys.append(self.heads(new[None], self.WK, self.g))
+        self.values.append(self.heads(new[None], self.WV, self.g))
+        K, V = np.concatenate(self.keys, axis=1), np.concatenate(self.values, axis=1)
+        return self.last_output(self.heads(new[None], self.WQ, self.h), K, V)
+
 rng = np.random.default_rng(0)
-softmax = lambda a: np.exp(a - a.max()) / np.exp(a - a.max()).sum()
-d = 64; Q, K, V = rng.normal(0, d ** -0.5, (3, d, d))
-words = rng.normal(size=(200, d))
+tokens = rng.normal(size=(100, 64))
+for g, name in ((8, "multi-head"), (2, "grouped-query"), (1, "multi-query")):
+    layer = Attention(64, 8, g, rng)
+    slow = np.array([layer.without_cache(tokens[:t]) for t in range(1, 101)])
+    work, layer.calculated = layer.calculated, 0
+    fast = np.array([layer.with_cache(t) for t in tokens])
+    stored = sum(k.size for k in layer.keys) + sum(v.size for v in layer.values)
+    print(f"{name:13}: same output {np.allclose(slow, fast)}, keys calculated {work} and {layer.calculated}, "
+          f"numbers stored {stored}")
 
-def slow(x):                                               # recompute everything for the last word
-    k, v = x @ K, x @ V
-    return softmax((x[-1] @ Q) @ k.T / np.sqrt(d)) @ v
+# Part 3: memory for 80 layers, 64 query heads of size 128 and 16-bit numbers
+def gigabytes(layers, kv_heads, head_size, tokens, bytes_per_number=2):
+    return 2 * layers * kv_heads * head_size * tokens * bytes_per_number / 1e9
 
-keys, values, steps_slow, steps_fast, same = [], [], 0, 0, True
-for n in range(1, 201):
-    x = words[n - 1]
-    keys.append(x @ K); values.append(x @ V)               # only the new word
-    fast = softmax(x @ Q @ np.array(keys).T / np.sqrt(d)) @ np.array(values)
-    same &= np.allclose(fast, slow(words[:n]))
-    steps_slow += n; steps_fast += 1
-print("same result:", same, "| words processed:", steps_slow, "without cache,", steps_fast, "with")
-
-def gigabytes(layers, kv_heads, head, n, bytes_=2): return 2 * layers * kv_heads * head * n * bytes_ / 1e9
-for name, h in (("multi-head", 64), ("grouped", 8), ("multi-query", 1)):
-    print(f"{name:11}: {gigabytes(80, h, 128, 128_000):.0f} GB for 128,000 words")
+for name, g in (("multi-head", 64), ("grouped-query", 8), ("multi-query", 1)):
+    print(f"{name:13}: {gigabytes(80, g, 128, 8000):6.2f} GB for 8,000 tokens, "
+          f"{gigabytes(80, g, 128, 128000):6.1f} GB for 128,000")
 ```
 
 ```text
-same result: True | words processed: 20100 without cache, 200 with
-multi-head : 336 GB for 128,000 words
-grouped    : 42 GB for 128,000 words
-multi-query: 5 GB for 128,000 words
+weights of token 3: [0.248 0.248 0.503] | output: [0.752 0.752]
+multi-head   : same output True, keys calculated 5050 and 100, numbers stored 12800
+grouped-query: same output True, keys calculated 5050 and 100, numbers stored 3200
+multi-query  : same output True, keys calculated 5050 and 100, numbers stored 1600
+multi-head   :  20.97 GB for 8,000 tokens,  335.5 GB for 128,000
+grouped-query:   2.62 GB for 8,000 tokens,   41.9 GB for 128,000
+multi-query  :   0.33 GB for 8,000 tokens,    5.2 GB for 128,000
 ```
 
-</Recipe>
+The outputs with and without a cache are equal for each model. The three models are different from each other, because they have different matrices.
+
+## Common mistakes
+
+- **Counting the query heads in the memory formula.** Only key-value heads are stored.
+- **Forgetting the factor 2** for keys and values.
+- **Confusing the cache with an approximation.** The cache itself does not change the result. MQA and GQA are different models with fewer parameters.
+- **Ignoring positions.** With [RoPE](/topics/positional-encoding/), a stored key is already rotated by its position. The new token must use its true position, not position 0.
+- **Planning the memory from the weights alone.** With many users or long texts, the cache can need more memory than the model.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model writes 1,000 tokens. How many keys does one head calculate without and with a cache?</summary>
+
+Without a cache, $1000 \times 1001 / 2 = 500{,}500$. With a cache, 1,000.
+
+</details>
+
+<details class="check">
+<summary>2. A model has 32 layers, 8 key-value heads of size 128 and 16-bit numbers. How large is the cache for 4,096 tokens?</summary>
+
+$2 \times 32 \times 8 \times 128 \times 4096 \times 2 = 268{,}435{,}456$ bytes, about 0.27 GB.
+
+</details>
+
+<details class="check">
+<summary>3. DeepSeek-V2 has 128 heads of size 128 and stores 576 numbers per token and layer. How much would multi-head attention store?</summary>
+
+It would store $2 \times 128 \times 128 = 32{,}768$ numbers. This is about 57 times as many.
+
+</details>
+
+<details class="check">
+<summary>4. A layer has d = 4,096, 32 query heads of size 128 and 8 key-value heads. How many weights do its four matrices have?</summary>
+
+$W^Q$ and $W^O$ have $4096^2 = 16.8$ million each. $W^K$ and $W^V$ have $4096 \times 1024 = 4.2$ million each. The total is about 41.9 million instead of 67.1 million.
+
+</details>
+
+## Further reading
+
+- **Shazeer**, "Fast Transformer Decoding: One Write-Head is All You Need", 2019. Multi-query attention.
+- **Ainslie and others**, "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints", 2023.
+- **DeepSeek-AI**, "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", 2024. Latent attention.
+- **Dao and others**, "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", 2022.
+- **Kwon and others**, "Efficient Memory Management for Large Language Model Serving with PagedAttention", 2023.
+
+Next lesson: [Sparse attention](/topics/sparse-attention/).

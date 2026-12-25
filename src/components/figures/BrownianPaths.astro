@@ -1,0 +1,29 @@
+---
+// Simulated paths of Brownian motion with drift, and the band that contains about 95% of them.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="brownianpaths" title="Simulated paths of Brownian motion" box="0 0 600 400" alt="Many random paths, the average line and a band that widens with the square root of time">
+  <Fragment slot="controls">
+    <Slide k="m" label="Paths" min={1} max={100} value={40} />
+    <Slide k="mu" label="Drift μ" min={-1} max={1} step={0.1} value={0} dp={1} />
+    <Slide k="s" label="Volatility σ" min={0.2} max={1.2} step={0.1} value={1} dp={1} />
+    <button class="btn plain" type="button" data-new>New paths</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, seg, plot, trace, C } from '../../lib/fig.js';
+  import { rng, gauss } from '../../lib/models.js';
+  figure('brownianpaths', (el, $) => {
+    let seed = 7; legend(el, [['Simulated path', C.main, 'line'], ['Mean, μt', C.ink, 'line'], ['Mean ± 2σ√t', C.gold, 'dash']]);
+    const [v] = controls(el, () => draw()), c = chart({ h: 400, x: [0, 1], y: [-3.5, 3.5], xl: 'Time t', yl: 'Position', xt: [0, 0.25, 0.5, 0.75, 1], yt: [-3, -2, -1, 0, 1, 2, 3], fy: (q) => String(q).replace('-', '−') });
+    function draw() {
+      const r = rng(seed), n = 200; let s = '', inside = 0; const lim = (y) => Math.max(-3.5, Math.min(3.5, y));
+      for (let j = 0; j < v.m; j++) { let x = 0; const P = [[c.X(0), c.Y(0)]]; for (let i = 1; i <= n; i++) { x += v.mu / n + (v.s * gauss(r)) / Math.sqrt(n); P.push([c.X(i / n), c.Y(lim(x))]); } if (Math.abs(x - v.mu) <= 2 * v.s) inside++; s += trace(P, C.main, v.m > 5 ? 1.2 : 2.2, `opacity="${v.m > 5 ? 0.45 : 1}"`); }
+      s = c.base + s + plot(c, (t) => v.mu * t, 0, 1, C.ink, 3) + [1, -1].map((k) => plot(c, (t) => lim(v.mu * t + 2 * k * v.s * Math.sqrt(t)), 0, 1, C.gold, 3, 'stroke-dasharray="7 5"')).join('');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `At t = 1, the mean is ${v.mu.toFixed(1).replace('-', '−')} and the standard deviation is ${v.s.toFixed(1)}. ${inside} of the ${v.m} simulated path${v.m > 1 ? 's' : ''} end inside the band. For a large number of paths, about 95% do. At t = 0.25 the standard deviation is ${(v.s / 2).toFixed(2)}: half as large after a quarter of the time.`;
+    }
+    $('[data-new]').addEventListener('click', () => { seed++; draw(); }); draw();
+  });
+</script>

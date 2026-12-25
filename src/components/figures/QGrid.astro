@@ -1,0 +1,49 @@
+---
+// Q-learning on the grid world of the MDP lesson: four action values in every field, and the arithmetic of the latest update.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="qgrid" title="An agent learns the action values by trying" box="0 0 600 404" alt="A grid world in which each field is divided into four triangles, one for the value of each direction, and the position of the agent">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-n="step">One step</button>
+    <button class="btn" type="button" data-n="1">One episode</button>
+    <button class="btn" type="button" data-n="200">200 episodes</button>
+    <button class="btn plain" type="button" data-n="0">Start over</button>
+    <Slide k="e" label="Random actions ε" min={0} max={1} step={0.05} value={0.3} dp={2} />
+    <Slide k="a" label="Learning rate α" min={0.05} max={1} step={0.05} value={0.5} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, dot, C } from '../../lib/fig.js';
+  figure('qgrid', (el, $) => {
+    const H = 4, W = 6, goal = 5, pit = 11, start = 18, g = 0.9, walls = [8, 14, 15], M = [[0, 1], [1, 0], [0, -1], [-1, 0]], A = ['right', 'down', 'left', 'up'], f = (q) => (Math.abs(q) < 0.005 ? 0 : q).toFixed(2).replace('-', '−');
+    legend(el, [['Agent', C.gold], ['Positive action value', C.main, 'box'], ['Negative action value', C.red, 'box'], ['Wall', C.grey, 'box']]);
+    let Q, pos, eps, steps, last;
+    const [v] = controls(el, () => {});
+    const at = (i) => `row ${Math.floor(i / W) + 1}, column ${(i % W) + 1}`;
+    const reset = () => { Q = Array.from({ length: H * W }, () => [0, 0, 0, 0]); pos = start; eps = steps = 0; last = null; draw(); };
+    function step() {
+      const q = Q[pos], m = Math.max(...q), ties = [0, 1, 2, 3].filter((k) => q[k] === m), a = Math.random() < v.e ? Math.floor(4 * Math.random()) : ties[Math.floor(Math.random() * ties.length)];
+      const r = Math.floor(pos / W) + M[a][0], c = (pos % W) + M[a][1], j = r * W + c, to = r < 0 || r >= H || c < 0 || c >= W || walls.includes(j) ? pos : j, R = to === goal ? 1 : to === pit ? -1 : 0, end = R !== 0, next = end ? 0 : Math.max(...Q[to]), old = q[a];
+      q[a] += v.a * (R + g * next - old); last = { from: pos, a, R, next, old, now: q[a], end, to }; steps++;
+      if (end || steps >= 300) { eps++; steps = 0; pos = start; return true; } pos = to; return false;
+    }
+    function draw() {
+      const S = 98, O = 6, w = S - 4, tri = [[w, 0, w, w], [0, w, w, w], [0, 0, 0, w], [0, 0, w, 0]]; let s = '';
+      for (let i = 0; i < H * W; i++) {
+        const x = O + (i % W) * S, y = O + Math.floor(i / W) * S;
+        if (walls.includes(i)) { s += rect(x, y, w, w, C.grey, 'rx="6"'); continue; }
+        if (i === goal || i === pit) { s += rect(x, y, w, w, i === goal ? C.main : C.red, 'rx="6"') + label(x + 47, y + 44, i === goal ? 'Goal' : 'Pit', '#fff', 17, 'font-weight="600"') + label(x + 47, y + 70, i === goal ? '+1' : '−1', '#fff', 17); continue; }
+        s += tri.map(([a, b, c, d], k) => { const q = Q[i][k]; return `<polygon points="${x + 47},${y + 47} ${x + a},${y + b} ${x + c},${y + d}" fill="${q >= 0 ? C.main : C.red}" fill-opacity="${(Math.min(1, Math.abs(q)) * 0.75).toFixed(3)}" stroke="${C.pale}" stroke-width="1"/>`; }).join('');
+        const m = Math.max(...Q[i]); if (m !== 0 || Q[i].some((q) => q)) s += rect(x + 22, y + 34, 50, 26, C.panel, 'rx="5" opacity=".88"') + label(x + 47, y + 53, f(m), C.ink, 16, 'font-weight="600"');
+        if (i === pos) s += dot(x + 47, y + 20, 11, C.gold, 'stroke="#fff" stroke-width="2.5"');
+      }
+      $('[data-main]').innerHTML = s;
+      if (!last) { $('[data-says]').textContent = 'All action values are 0, so the agent moves at random. The number in a field will show its largest action value.'; return; }
+      const { from, a, R, next, old, now, end } = last, p = (q) => (q < 0 ? `(${f(q)})` : f(q));
+      $('[data-says]').textContent = `Finished episodes: ${eps}. Latest step: ${A[a]} from ${at(from)}. Target = ${R ? f(R) : '0'}${end ? ', because the episode ends' : ` + 0.9 × ${p(next)} = ${f(R + g * next)}`}. Update: ${f(old)} + ${v.a.toFixed(2)} × (${f(R + (end ? 0 : g * next))} − ${p(old)}) = ${f(now)}.`;
+    }
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const n = b.dataset.n; if (n === '0') return reset(); if (n === 'step') step(); else for (let i = 0; i < +n; i++) while (!step()); draw(); }));
+    reset();
+  });
+</script>

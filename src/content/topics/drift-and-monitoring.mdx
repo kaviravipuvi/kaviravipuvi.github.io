@@ -1,131 +1,322 @@
 ---
 title: "Drift and monitoring"
-ask: "Your model was 89% right. A year later it is 41%. Nobody touched it."
-summary: "Exactly. The world moved, and the model stayed."
-date: 2026-12-23
+summary: "A trained model stays the same while the world changes. Learn to notice this in time and to react."
+notes: true
+date: 2026-12-24
 remember:
-  - "Data drift changes the inputs, concept drift changes the rules."
-  - "Input alarms cannot see concept drift. You need true results."
-  - "Release step by step, and keep a way back."
-example: "When the rules change, accuracy falls from 89% to 41% while the inputs look completely normal."
+  - "**Data drift:** the inputs $P(x)$ change. **Concept drift:** the relation $P(y \\mid x)$ changes."
+  - "Input checks cannot see concept drift. For that, you need true results."
+  - "$\\text{PSI} = \\sum_i (q_i - p_i)\\ln\\frac{q_i}{p_i}$ compares two distributions bin by bin."
+  - "Release a new model step by step, and keep a way back to the old one."
+example: "When the behaviour of customers changes, the accuracy falls from 77% to 52%, although the inputs look completely normal (simulated data)."
 questions:
   - q: "What is the difference between data drift and concept drift?"
-    a: "In data drift the inputs change but the relation to the target stays. In concept drift the same input now leads to a different result."
-  - q: "What do you monitor if the true labels come only after 90 days?"
-    a: "Data quality and input drift, the distribution of predictions, early proxies such as late first payments, and a small sample that is labelled quickly by people."
+    a: "In data drift, the inputs change but the relation to the target stays the same. In concept drift, the same input now leads to a different result."
+  - q: "What do you monitor if the true labels arrive only after 90 days?"
+    a: "The quality of the data, the distributions of inputs and predictions, early signs such as late first payments, and a small sample that people label quickly."
+  - q: "Does every drift reduce the quality of the model?"
+    a: "No. If the inputs move to a region where the model is reliable, the quality can even rise. Drift is a reason to look closer, not proof of an error."
+  - q: "Why are significance tests such as Kolmogorov-Smirnov a problem with large data?"
+    a: "With a million rows, even a tiny and unimportant difference is statistically significant. Use a measure of the size of the change as well."
+  - q: "What is shadow mode?"
+    a: "The new model runs on real requests, but its answers are only stored and not used. So it can be compared with the old model without any risk."
 tough:
   - kind: Case
-    q: "At 9:00 the fraud model suddenly flags **0.1%** of payments instead of 1%. All servers are green. The data team says: \"No drift alarm. PSI of all columns is below 0.05.\"\n\nWhat are your first three checks? How can the PSI be fine?"
+    q: "At 9:00, the fraud model suddenly flags **0.1%** of the payments instead of 1%. All servers work normally. The data team reports: \"No drift alarm. The PSI of all columns is below 0.05.\"\n\nWhat are your first three checks? How can the PSI be so low?"
     hints:
-      - "What changed at 9:00? Models do not change by themselves."
-      - "How is PSI computed when a column is missing for a few rows, or when the *relation between* columns changes?"
-      - "Over which window is PSI computed?"
-    a: "A sudden jump is hardly ever the world. It is a **release or a broken pipe**.\n\n**Checks:**\n1. *What was deployed* between 8:30 and 9:00: model, features, threshold, a service upstream?\n2. *Take 20 payments* from 8:50 and 9:10 and recompute the score by hand from the stored inputs. Same model, same input, other result?\n3. *Look at the most important features* as they arrive at the model, not as they are in the warehouse. Is one stuck at 0 or at a default value?\n\n**Why PSI is fine:** it is computed once a night over 24 hours, so an hour hardly shows. Or it looks at the warehouse while the live path is broken. Or each column alone is normal, but they no longer belong together: the amount in rupees, the average of the customer in paise.\n\n**First of all:** switch back to the last version, then search. Payments are running unprotected.\n\n**What a strong candidate adds:** set an alarm on the **rate of the output** itself, minute by minute. It is the cheapest and best alarm, and it would have rung at 9:01. And find the payments between 9:00 and the fix, and score them again."
+      - "What changed at 9:00? A model does not change by itself."
+      - "What does the PSI of single columns say about the *relation between* columns?"
+      - "Over which period is the PSI calculated?"
+    a: "A sudden jump is rarely caused by the world. It is usually a **new release or an error in the data path**.\n\n**Checks:**\n\n- *What was released* between 8:30 and 9:00? It could be the model, the features, the threshold or another service that delivers data.\n- *Take 20 payments* from 8:50 and 20 from 9:10, and calculate the score again from the stored inputs. Does the same model with the same input give another result?\n- *Look at the most important features* as they arrive at the model, not as they are stored in the data warehouse. Is one of them always 0 or always the default value?\n\n**Why the PSI is low:** it may be calculated once a night over 24 hours, so one hour hardly matters. Or it uses the data warehouse, while the live path is broken. Or each column looks normal alone, but the columns no longer fit together. For example, the amount is in rupees and the average of the customer in paise.\n\n**Before anything else:** go back to the last version that worked, and then search for the cause. In the meantime, payments are not protected.\n\n**A further point:** set an alarm on the **share of flagged payments** itself, minute by minute. It is cheap, and it would have reacted at 9:01. Then find all payments between 9:00 and the correction, and score them again."
 ---
 
-<Story fig="llm/drift">
+## Definition
 
-<Step do={{"m": 0, "k": "the customers"}}>
+<Definition>
 
-### On launch day
+**Drift** means that the data in use change compared with the data on which a model was trained. **Monitoring** means checking a running model regularly: its inputs, its predictions and, as soon as they are known, the true results.
 
-Grey: the customers in the training data. The model is right in 89% of cases.
+</Definition>
 
-</Step>
+A model is a fixed function. It learned the relations in its training data, and it does not notice when the world changes. Prices rise, new customers arrive, a sensor is replaced, or a competitor offers something new. So the quality of a model can fall with time, even if nobody changes the code.
 
-<Step do={{"m": 12, "k": "the customers", "ms": 2000}}>
+## Kinds of drift
 
-### Other customers
+Let $x$ be the inputs and $y$ the result.
 
-Younger people arrive. The model has seen few of them. Accuracy falls to 74%, and the **alarm on the inputs** goes off.
-
-</Step>
-
-<Step do={{"m": 12, "k": "the rules", "ms": 2000}}>
-
-### Other behaviour
-
-Now the *same* customers behave differently. The red curve has moved away from the dashed one. Accuracy 41%, and **no input alarm**.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Which of the two would your current dashboard catch?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Watching the inputs is easy, and it catches the *less* dangerous half. The dangerous half, a changed relation between input and result, shows only when you **compare predictions with the truth**. So the most important question of monitoring is: how soon do we learn what really happened, and can we learn it sooner?
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-| Name | What changes | Seen by |
+| Kind | What changes | How to notice it |
 |---|---|---|
-| Data drift (covariate shift) | $P(x)$ | Comparing inputs |
-| Concept drift | $P(y \mid x)$ | Only with true results |
-| Label shift | $P(y)$ | Share of predictions |
-| Broken pipe | A unit, a missing column | Simple checks |
+| **Data drift** (covariate shift) | $P(x)$, the distribution of the inputs | Compare the inputs with a reference period |
+| **Concept drift** | $P(y \mid x)$, the relation between inputs and result | Only with true results |
+| **Label shift** | $P(y)$, the share of each result | Shares of the predictions, later the true results |
+| **Broken data** | A unit, a format, a missing column | Simple rules for ranges and missing values |
 
-- **PSI** $= \sum (p_i - q_i)\ln\dfrac{p_i}{q_i}$. Above 0.1 look, above 0.25 act.
-- **KS test** for single columns. With a million rows *everything* is significant, so use the size of the change.
-- **A model as detector:** train one to tell old from new rows. AUC near 0.5 means no drift.
+In the figure, a model predicts "yes" for people above 45 years. This was the best rule at the launch. Move the mean age, and then move the true rule instead.
 
-**Watch, from bottom to top:** servers, data quality, inputs, predictions, results, money.
+<DriftKinds />
 
-- **Retrain** on a schedule, on an alarm, or continuously. Always compare the new model with the old one **before** switching.
-- **Release:** shadow mode, then 1%, 10%, 100%. With a button to go back.
+When the ages change, the PSI rises, and an alarm can react. When the true rule changes, the accuracy falls much further, but the ages look the same as before. This is the more dangerous case. Concept drift becomes visible only when predictions are compared with true results.
 
-</Tools>
+## Measuring data drift: the population stability index
 
-<Terms>
+Divide the values of a feature into bins, for example ten bins with 10% of the reference data each. Then compare the shares.
 
-<Note term="Reference window">The period you compare with.</Note>
-<Note term="Proxy metric">Something you know sooner than the truth.</Note>
-<Note term="Shadow mode">The new model runs along, but nobody uses its answers.</Note>
+<Key>
 
-</Terms>
+$$
+\text{PSI} = \sum_{i=1}^{B}(q_i - p_i)\ln\frac{q_i}{p_i}
+$$
 
-</Below>
+| Symbol | Meaning |
+|---|---|
+| $B$ | Number of bins |
+| $p_i$ | Share of the reference data in bin $i$ |
+| $q_i$ | Share of the current data in bin $i$ |
 
-<Recipe steps={["Store a reference: inputs, predictions and results of a good period", "Every day: check for missing values, ranges and units", "Compare inputs and predictions with the reference", "?PSI above 0.25? | Yes: find out why before you retrain", "As soon as true results arrive: compare with the forecast quality", "?Clearly worse? | Yes: retrain on recent data and test against the old model", "Release step by step"]}>
+</Key>
+
+Each term is positive or zero: if $q_i > p_i$, both factors are positive, and if $q_i < p_i$, both are negative. The index is 0 only if all shares are equal.
+
+<PsiBins />
+
+A common rule from credit scoring is:
+
+- below 0.1: no important change
+- from 0.1 to 0.25: look at the reason
+- above 0.25: a large change
+
+These limits are only a rule of thumb. Without any drift, the PSI is still positive, because samples differ by chance. Its average is then about
+
+$$
+(B - 1)\left(\frac{1}{n} + \frac{1}{m}\right)
+$$
+
+for $n$ rows in the reference and $m$ rows now. With 10 bins and only 100 new rows, this is already 0.09. So use enough rows, and do not apply the same limits to samples of every size.
+
+### Other methods
+
+- **Kolmogorov-Smirnov test:** the largest distance between two cumulative distributions. With very many rows, every tiny difference is [significant](/topics/p-values/), so also look at the size of the distance.
+- **A classifier as a detector:** train a model to distinguish old rows from new rows. If its [AUC](/topics/roc-auc/) is close to 0.5, it finds no difference. This method also sees changes in the relation between columns.
+
+## Assumptions
+
+- **The reference period was normal.** If it contains errors, the comparison is wrong.
+- **Seasonal changes are considered.** December differs from July every year. Compare with the same season if possible.
+- **The rows are independent.** Many rows of the same customer make the shares less certain.
+- **PSI looks at one column at a time.** It does not see that two columns no longer fit together.
+
+## Solved example
+
+**Problem.** A shop divides its customers into four age groups, which had 25% each at the launch. Now the shares are 10%, 20%, 30% and 40%. The numbers are invented. Calculate the PSI and interpret it.
+
+<Solve>
+
+<Do title="First group">
+
+$$
+(0.10 - 0.25)\ln\frac{0.10}{0.25} = -0.15 \times (-0.916) = 0.1374
+$$
+
+</Do>
+
+<Do title="Second group">
+
+$$
+(0.20 - 0.25)\ln\frac{0.20}{0.25} = -0.05 \times (-0.223) = 0.0112
+$$
+
+</Do>
+
+<Do title="Third and fourth group">
+
+$$
+\begin{aligned}
+0.05 \times \ln 1.2 &= 0.0091 \\
+0.15 \times \ln 1.6 &= 0.0705
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Add the terms">
+
+$$
+\text{PSI} = 0.1374 + 0.0112 + 0.0091 + 0.0705 = 0.228
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The value lies between 0.1 and 0.25, so we look for the reason. The largest term comes from the youngest group, which has become much smaller. Perhaps an advertising campaign has ended, or a form no longer works on phones. Only after this do we decide about a new training.
+
+</Do>
+
+</Solve>
+
+## What to monitor
+
+| Level | Examples | How soon known |
+|---|---|---|
+| Service | Errors, time for an answer | Seconds |
+| Data quality | Missing values, ranges, units | Minutes |
+| Predictions | Share of "yes", mean score | Minutes |
+| Inputs | PSI of the most important features | Hours to a day |
+| Results | Accuracy, precision, [calibration](/topics/calibration-and-imbalance/) | When the truth is known |
+| Benefit | Money, time, complaints | Weeks |
+
+The share of each prediction is one of the cheapest and most useful signals. If a model suddenly answers "yes" half as often as yesterday, something is wrong.
+
+If the true results come late, look for an early sign. For loans, a missed first payment is known after a month, long before the final default.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Bins with equal shares of the reference">
+
+```python
+edges = np.quantile(reference, np.linspace(0, 1, bins + 1)[1:-1])
+```
+
+</Line>
+
+<Line title="Shares of both periods">
+
+```python
+p = np.bincount(np.searchsorted(edges, reference), minlength=bins) / len(reference)
+q = np.bincount(np.searchsorted(edges, current), minlength=bins) / len(current)
+```
+
+</Line>
+
+<Line title="Avoid empty bins">
+
+The logarithm of 0 does not exist, so use a small minimum.
+
+```python
+p, q = np.maximum(p, 1e-4), np.maximum(q, 1e-4)
+```
+
+</Line>
+
+<Line title="Add the terms">
+
+$$
+\sum_i (q_i - p_i)\ln\frac{q_i}{p_i}
+$$
+
+```python
+return np.sum((q - p) * np.log(q / p))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
+def psi_from_shares(p, q):
+    return np.sum((q - p) * np.log(q / p))
+
+def psi(reference, current, bins=10):
+    edges = np.quantile(reference, np.linspace(0, 1, bins + 1)[1:-1])
+    p = np.bincount(np.searchsorted(edges, reference), minlength=bins) / len(reference)
+    q = np.bincount(np.searchsorted(edges, current), minlength=bins) / len(current)
+    p, q = np.maximum(p, 1e-4), np.maximum(q, 1e-4)
+    return psi_from_shares(p, q)
+
+# Part 1: the solved example
+p, q = np.array([0.25, 0.25, 0.25, 0.25]), np.array([0.10, 0.20, 0.30, 0.40])
+print("terms:", ((q - p) * np.log(q / p)).round(4), "| PSI:", psi_from_shares(p, q).round(3))
+
+# Part 2: simulated customers. The chance of "yes" rises with age around a border.
 rng = np.random.default_rng(0)
 def customers(mean, border, n=20000):
     age = rng.normal(mean, 8, n)
-    return age[:, None], rng.random(n) < 1 / (1 + np.exp(-(age - border) / 5))
+    yes = rng.random(n) < 1 / (1 + np.exp(-(age - border) / 5))
+    return age[:, None], yes
 
-def psi(a, b, bins=10):
-    edges = np.quantile(a, np.linspace(0, 1, bins + 1)); edges[[0, -1]] = -np.inf, np.inf
-    p, q = (np.maximum(np.histogram(v, edges)[0] / len(v), 1e-4) for v in (a, b))
-    return ((p - q) * np.log(p / q)).sum()
+X, y = customers(50, 45)
+model = LogisticRegression().fit(X, y)
+for name, mean, border in (("launch", 50, 45), ("younger customers", 42, 45), ("new behaviour", 50, 57)):
+    X_new, y_new = customers(mean, border)
+    print(f"{name}: accuracy {model.score(X_new, y_new):.3f}, PSI of age {psi(X[:, 0], X_new[:, 0]):.3f}, "
+          f"predicted yes {model.predict(X_new).mean():.2f}, true yes {y_new.mean():.2f}")
 
-X, y = customers(54, 40); model = LogisticRegression().fit(X, y)
-for name, mean, border in (("launch", 54, 40), ("younger customers", 39, 40), ("new habits", 54, 58)):
-    Z, t = customers(mean, border)
-    print(f"{name:18}: right {model.score(Z, t):.0%} | PSI of age {psi(X[:, 0], Z[:, 0]):.2f}"
-          f" | share predicted yes {model.predict(Z).mean():.0%}")
+# Part 3: PSI without any drift. Small samples give large values by chance.
+for n in (100, 500, 5000):
+    values = [psi(rng.normal(size=5000), rng.normal(size=n)) for _ in range(300)]
+    print(f"{n} new rows, no drift: mean PSI {np.mean(values):.3f}, formula {9 * (1 / n + 1 / 5000):.3f}")
 ```
 
 ```text
-launch            : right 90% | PSI of age 0.00 | share predicted yes 96%
-younger customers : right 75% | PSI of age 3.00 | share predicted yes 46%
-new habits        : right 40% | PSI of age 0.00 | share predicted yes 96%
+terms: [0.1374 0.0112 0.0091 0.0705] | PSI: 0.228
+launch: accuracy 0.774, PSI of age 0.001, predicted yes 0.73, true yes 0.67
+younger customers: accuracy 0.754, PSI of age 0.948, predicted yes 0.36, true yes 0.40
+new behaviour: accuracy 0.520, PSI of age 0.002, predicted yes 0.73, true yes 0.27
+100 new rows, no drift: mean PSI 0.099, formula 0.092
+500 new rows, no drift: mean PSI 0.021, formula 0.020
+5000 new rows, no drift: mean PSI 0.004, formula 0.004
 ```
 
-</Recipe>
+With younger customers, the PSI is 0.948, a very large change, but the accuracy falls only from 77.4% to 75.4%. The learned rule is still correct. With the new behaviour, the PSI is 0.002, but the accuracy falls to 52.0%. So a drift alarm is neither necessary nor sufficient for a loss of quality.
+
+The last part shows the PSI without any drift. With 100 new rows, it is about 0.1 only by chance.
+
+## How to react
+
+1. **Check for errors first.** A sudden jump usually comes from a new release or broken data, not from the world. Go back to the last working version if necessary.
+2. **Find the cause.** Which feature, which region, which group of customers?
+3. **Decide about a new training.** Use recent data. If the relation has changed, old data can do harm.
+4. **Compare old and new model** on the same recent data before you switch.
+5. **Release step by step:** first in **shadow mode**, where the answers are stored but not used. Then for 1%, 10% and 100% of the requests, with the possibility to go back at any time.
+
+## Common mistakes
+
+- **Retraining automatically on broken data.** The new model then learns the error.
+- **Setting an alarm on every column.** With 200 columns, some alarm goes off every day, and nobody looks any more. Start with the most important features and the predictions.
+- **Monitoring the data warehouse instead of the live inputs.** The error may lie between the two.
+- **Never collecting true results.** Then concept drift stays invisible. Label at least a small random sample.
+- **Learning only from accepted cases.** If a bank rejects a loan, it never learns whether it would have been repaid. The data for the next training are then incomplete.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A feature has two bins with the shares 50% and 50%. Now they are 60% and 40%. What is the PSI?</summary>
+
+$0.1 \times \ln 1.2 + (-0.1) \times \ln 0.8 = 0.0182 + 0.0223 = 0.041$. This is below 0.1.
+
+</details>
+
+<details class="check">
+<summary>2. After a tax change, customers with the same income buy less than before. The incomes are the same. What kind of drift is this, and does the PSI of the income show it?</summary>
+
+It is concept drift, because the relation between income and purchase changed. The PSI of the income stays near 0.
+
+</details>
+
+<details class="check">
+<summary>3. The PSI of a feature is 0.09, calculated from 10 bins, a reference with 5,000 rows and 100 new rows. Is this a sign of drift?</summary>
+
+No. Without drift, the expected value is $9 \times (0.01 + 0.0002) = 0.092$. The result is completely normal for such a small sample.
+
+</details>
+
+<details class="check">
+<summary>4. A temperature column jumps from about 20 to about 68 overnight. What do you suspect?</summary>
+
+A change of units: 20 °C are 68 °F. This is broken data and not drift. Correct the data path, and do not train the model again.
+
+</details>
+
+## Further reading
+
+- **Gama, Žliobaitė, Bifet, Pechenizkiy and Bouchachia**, "A Survey on Concept Drift Adaptation", *ACM Computing Surveys*, 2014.
+- **Breck and others**, "The ML Test Score", 2017. Includes tests for monitoring.
+
+Next lesson: [Distributed training](/topics/distributed-training/).

@@ -1,0 +1,34 @@
+---
+// TransE: one step r must lead from every head to its tail. It works for some kinds of relations and fails for others.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="translatestep" title="A relation as a step from head to tail" box="0 0 600 400" alt="Points for the entities. The same arrow starts at every head, and dashed lines show the distance from its end to the true tail">
+  <Fragment slot="controls">
+    <label>Relation <select data-k="m"><option value="cap">has capital</option><option value="sib">is a sibling of</option><option value="par">is a parent of</option></select></label>
+    <Slide k="x" label="r₁" min={-3} max={3} step={0.1} value={1} dp={1} />
+    <Slide k="y" label="r₂" min={-3} max={3} step={0.1} value={0} dp={1} />
+    <button class="btn plain" type="button" data-best>Best step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, arrow, seg, dot, label, C } from '../../lib/fig.js';
+  figure('translatestep', (el, $) => {
+    const R = {
+      cap: { p: { France: [1, 1], Paris: [3, 2], Japan: [0.2, 3.4], Tokyo: [2.2, 4.3], Kenya: [4.4, 0.4], Nairobi: [6.3, 1.5], Peru: [4.4, 3], Lima: [6.5, 4] }, f: [['France', 'Paris'], ['Japan', 'Tokyo'], ['Kenya', 'Nairobi'], ['Peru', 'Lima']], n: 'One step fits all four facts closely.' },
+      sib: { p: { Ana: [1.5, 1.2], Ben: [3.5, 2], Cleo: [4.6, 3.6], Dan: [6.2, 2.6] }, f: [['Ana', 'Ben'], ['Ben', 'Ana'], ['Cleo', 'Dan'], ['Dan', 'Cleo']], n: 'The relation is symmetric. The step from Ana to Ben cannot also lead from Ben to Ana. The best step is zero, and it does not fit.' },
+      par: { p: { Eva: [1.2, 2.4], Finn: [4, 4], Gia: [4.6, 2.5], Hugo: [3.9, 0.9] }, f: [['Eva', 'Finn'], ['Eva', 'Gia'], ['Eva', 'Hugo']], n: 'One head has three tails, but the step ends at one place. The best step is a compromise.' },
+    };
+    legend(el, [['Head', C.main], ['Tail only', C.gold], ['Step r', C.ink, 'line'], ['Remaining distance', C.red, 'dash']]);
+    const [v, set] = controls(el, (k) => { if (k === 'm') { set('x', 1); set('y', 0); } draw(); }), X = (q) => 30 + q * 78, Y = (q) => 365 - q * 70;
+    const best = () => { const g = R[v.m], m = (i) => g.f.reduce((s, [a, b]) => s + g.p[b][i] - g.p[a][i], 0) / g.f.length; return [m(0), m(1)]; };
+    function draw() {
+      const g = R[v.m], heads = new Set(g.f.map((q) => q[0])); let T = 0, s = '';
+      g.f.forEach(([a, b]) => { const p = g.p[a], q = g.p[b], e = [p[0] + v.x, p[1] + v.y], d = Math.hypot(e[0] - q[0], e[1] - q[1]); T += d * d; s += seg(X(e[0]), Y(e[1]), X(q[0]), Y(q[1]), C.red, 3, 'stroke-dasharray="6 5"') + arrow(X(p[0]), Y(p[1]), X(e[0]), Y(e[1]), C.ink, 3); });
+      s += Object.entries(g.p).map(([n, [x, y]]) => dot(X(x), Y(y), 9, heads.has(n) ? C.main : C.gold, 'stroke="#fff" stroke-width="2"') + label(X(x), Y(y) + (heads.has(n) || y < 1 ? 27 : -15), n, C.ink, 15)).join('');
+      $('[data-main]').innerHTML = s; const [bx, by] = best(), at = Math.abs(bx - v.x) < 0.06 && Math.abs(by - v.y) < 0.06;
+      $('[data-says]').textContent = `Sum of the squared distances: ${T.toFixed(2)}. ` + (at ? `This is the best step for these points. ${g.n}` : 'Change the step until the arrows end at the true tails.');
+    }
+    $('[data-best]').addEventListener('click', () => { const [x, y] = best(); set('x', x.toFixed(1)); set('y', y.toFixed(1)); draw(); }); draw();
+  });
+</script>

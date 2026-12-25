@@ -1,141 +1,339 @@
 ---
 title: "GraphRAG"
-ask: "In which city did Marie Curie's husband teach?"
-summary: "No page says it. Three separate facts do. A graph can walk from one to the next."
-date: 2026-12-23
+summary: "Store the facts of a text collection as a graph, and give a language model connected facts instead of single text passages."
+notes: true
+date: 2026-12-24
 remember:
-  - "GraphRAG retrieves connected facts, not similar text."
-  - "It helps with multi-step questions and with questions about the whole collection."
-  - "Quality depends on extraction: one wrong or duplicate name breaks the path."
-example: "Marie Curie, married to Pierre Curie, who taught at the Sorbonne, which is in Paris."
-source: "GraphRAG (Edge and others, 2024) and GNN-RAG (Mavromatis and Karypis, 2024). Section follows Stanford CS224W, lecture 17."
+  - "Text search finds passages that resemble the question. Graph search follows edges from one fact to the next."
+  - "GraphRAG helps with questions that need several facts, and with questions about a whole collection."
+  - "If a share $p$ of the facts is extracted correctly, a path of $k$ facts is complete with probability about $p^k$."
+  - "One entity stored under two names breaks every path through it."
+example: "In an invented factory, text search returns the hall where a person works. Following three facts gives the hall that was asked for."
 questions:
   - q: "When is GraphRAG better than ordinary RAG?"
-    a: "When the answer joins several facts from different documents, or needs an overview of the whole collection. For single facts, vector search is simpler and cheaper."
+    a: "When the answer joins several facts from different documents, or when the question asks for an overview of a whole collection. For single facts, text search is simpler and cheaper."
   - q: "What usually goes wrong in GraphRAG?"
-    a: "Building the graph: missed facts, wrong facts, and the same thing stored under several names, so paths are broken."
+    a: "The construction of the graph: facts are missed or wrong, and the same entity is stored under several names, so that paths are broken."
+  - q: "What is entity linking?"
+    a: "Finding the node of the graph that a name in the question refers to. The search starts at this node."
+  - q: "What are community summaries?"
+    a: "The graph is divided into groups of closely connected entities, and a language model writes a summary of each group in advance. Questions about the whole collection are answered from these summaries."
 tough:
   - kind: Case
-    q: "A company has **200,000 maintenance reports**. The team built GraphRAG with a language model. It cost a lot, takes a week to update, and is wrong as often as the old text search.\n\nHow do you find out what is broken, and when would you give up on the graph?"
+    q: "A company has **200,000 maintenance reports**. A team built a GraphRAG system with a language model. It was expensive, an update takes a week, and it is wrong as often as the old text search.\n\nHow do you find the fault, and when would you give up the graph?"
     hints:
-      - "Split the pipeline: extraction, linking, retrieval, answer. Which can you test alone?"
-      - "Sort the real questions by type. How many need more than one step?"
+      - "Divide the system into extraction, entity matching, retrieval and answer. Which of them can you test alone?"
+      - "Sort the real questions by type. How many need more than one fact?"
       - "How often is one pump stored under different names?"
-    a: "**Find the fault, stage by stage,** with 100 real questions and hand-checked answers:\n1. *Extraction:* read 50 reports. What share of the facts is in the graph? What share is wrong?\n2. *Names:* is \"pump P-101\", \"P101\" and \"main pump\" one node? This is the usual culprit: broken names break paths.\n3. *Retrieval:* is the right path among the ones retrieved?\n4. *Answer:* with the right path given by hand, does the model answer correctly?\n\n**Give up on the graph if** fewer than, say, one question in five needs several steps. Then a good hybrid text search with a re-ranker is cheaper and updates in minutes.\n\n**A middle way:** do not extract what you **already have**. The equipment register and the parts list are clean tables: use them as the graph. Let the language model only link each report to an equipment number.\n\n**What a strong candidate adds:** update only the changed reports, store the source sentence with every fact so that engineers can check it, and send each question to the cheapest method that can answer it."
+    a: "**Test each stage** with 100 real questions and answers that were checked by hand:\n1. *Extraction:* read 50 reports. What share of the facts is in the graph, and what share is wrong?\n2. *Names:* are \"pump P-101\", \"P101\" and \"main pump\" one node? This is a common cause of failure, because every duplicate breaks paths.\n3. *Retrieval:* is the correct path among the retrieved ones?\n4. *Answer:* is the model correct if you give it the right path by hand?\n\n**Give up the graph** if only a small share of the questions, for example less than one in five, needs several facts. A good text search with a second ranking step is then cheaper and can be updated in minutes.\n\n**A middle way:** do not extract what **already exists** in tables. The register of machines and the list of parts are clean data and can serve as the graph. The language model only has to link each report to the number of a machine.\n\n**A further point:** update only the changed reports, store the source sentence with every fact so that engineers can check it, and send each question to the cheapest method that can answer it."
 ---
 
-<Story fig="graphs/askgraph">
+## Definition
 
-<Step do={{"k": 0}}>
+<Definition>
 
-### Find a starting point
+**GraphRAG** is retrieval-augmented generation with a graph. Facts from a text collection are stored as a [knowledge graph](/topics/knowledge-graphs/). For each question, connected facts or summaries are retrieved from the graph and given to a language model, which writes the answer.
 
-Look for names from the question in the graph: *Marie Curie*. This is **entity linking**.
+</Definition>
 
-</Step>
+Ordinary [retrieval (RAG)](/topics/rag/) searches for passages that are similar to the question. This works if one passage contains the answer. It fails if the answer must be put together from several passages, and some of them do not resemble the question at all. Such questions are called **multi-hop** questions.
 
-<Step do={{"k": 1}}>
+## Text search and graph search
 
-### First step
+The figure uses eight facts about an invented factory. Go through the steps of the graph search. Then select the text search and look at its first three results.
 
-The question says "husband", so follow *married*. Ordinary search looks for text that resembles the question, and would mostly return pages about her radium.
+<GraphRetrieval />
 
-</Step>
+The sentence "Pump P7 is a part of Press 4" is necessary for the answer, but it has almost no words in common with the question. No list of the most similar sentences is likely to start with it. The graph search finds it, because it is connected with the pump.
 
-<Step do={{"k": 2}}>
+## The four stages
 
-### Second step
+1. **Extract.** A language model reads the documents and writes down triples (head, relation, tail), together with the source sentence.
+2. **Match the entities.** "P7", "pump P7" and "pump no. 7" must become one node. This is called **entity resolution**.
+3. **Retrieve.** Find the entities of the question in the graph (**entity linking**), and collect connected facts.
+4. **Answer.** The language model receives the facts as text and writes an answer that names them.
 
-"Teach": follow *taught at*.
+A simple rule for the third stage scores each path by its relation to the question:
 
-</Step>
+<Key>
 
-<Step do={{"k": 3}}>
+$$
+\text{score}(\pi) = \left|\{r \in \pi : r \text{ matches the question}\}\right| - \lambda\,|\pi|
+$$
 
-### Third step
+$$
+P(\text{path complete}) = p^k
+$$
 
-"City": follow *is in*. Paris. Only this **path** goes to the language model, a few words instead of ten pages.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Everything grey was left out. In a real graph that is millions of facts.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Ordinary RAG finds text that **sounds like the question**. That fails when the answer needs a fact that sounds nothing like it, such as "Pierre Curie taught at the Sorbonne". A graph follows links, not sound. So use it when questions need **several steps**, or a view of the whole collection. For simple lookups, plain RAG is cheaper and just as good.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Build:** a language model reads the documents and writes down triples. Merge names that mean the same thing.
-
-**Retrieve,** in one of these ways:
-
-| Way | Good for |
+| Symbol | Meaning |
 |---|---|
-| Follow links from the named things | Questions with several steps |
-| A GNN scores which nodes answer it (GNN-RAG) | The same, on a fixed graph with training data |
-| An agent with graph tools (BYOKG-RAG) | A graph it has never seen |
-| Summaries of communities (Microsoft GraphRAG) | "What are the main themes?" |
+| $\pi$ | A path of facts that starts at an entity of the question |
+| $\lvert\pi\rvert$ | Number of facts on the path |
+| $\lambda$ | Small penalty that prefers short paths |
+| $p$ | Share of the facts that were extracted correctly |
+| $k$ | Number of facts that the answer needs |
 
-**Answer:** give the model the paths as text, and ask it to name the facts it used.
+</Key>
 
-</Tools>
+The second formula assumes that the errors are independent. It shows why the quality of the extraction is so important.
 
-<Terms>
+<PathReliability />
 
-<Note term="Entity linking">Matching a name in the text to a node.</Note>
-<Note term="Multi-hop question">Needs several facts in a row.</Note>
-<Note term="Entity resolution">Noticing that "M. Curie" and "Marie Curie" are one person.</Note>
+## Ways to retrieve
 
-</Terms>
+| Method | Idea | Suitable for |
+|---|---|---|
+| Follow edges | Collect paths around the entities of the question | Questions with several steps |
+| **GNN-RAG** | A trained [graph neural network](/topics/graph-neural-networks/) selects likely answers. The shortest paths to them are given to the language model | A fixed graph with many example questions |
+| Several tools | The language model suggests entities, paths and database queries, and tools look them up. **BYOKG-RAG** is an example | Different graphs without training |
+| **Community summaries** | Summaries of groups of entities are written in advance | Questions about the whole collection |
 
-</Below>
+### Questions about a whole collection
 
-<Recipe steps={["Let a language model pull out triples from the documents", "Merge names that mean the same thing", "Find the names from the question in the graph", "Collect paths of a few steps around them, and score them against the question", "?Do the paths contain an answer? | No: go one step further, or fall back to text search", "Give the best paths to the model and ask for an answer with its facts"]}>
+"What are the main problems in these reports?" has no starting entity. No single passage contains the answer. The method published by Microsoft in 2024 under the name GraphRAG was made for this case:
+
+1. Build the graph and divide it into communities with a clustering algorithm (Leiden), on several levels.
+2. Let a language model write a summary of each community.
+3. For a question, let the model write a partial answer from each summary.
+4. Combine the partial answers.
+
+In the authors' tests, the answers were more comprehensive and more varied than those of ordinary RAG. The answers of ordinary RAG were more direct. Many calls of a language model are needed to build the index, so the method is expensive for large collections.
+
+## Assumptions
+
+- **The answer consists of facts** that can be written as triples. Reasons, conditions and uncertainty are difficult to store in this form.
+- **The entities can be identified.** In texts with many abbreviations, this is the hardest part.
+- **The documents change slowly,** or only the changed ones are processed again.
+- **Real questions need connections.** Look at a sample of them before you build a graph.
+
+## Solved example
+
+**Problem.** The graph contains the facts in the figure. The question is: "In which hall does the machine stand that contains the part repaired by Lena Vogt?" The matching relations are "repaired", "part of" (from "contains the part"), "stands in" (from "hall" and "stand") and "works in" (from "hall"). Use $\lambda = 0.1$. (a) Score the two paths that end at a hall. (b) How likely is it that the correct path is complete if 80% of the facts were extracted correctly?
+
+<Solve>
+
+<Do title="Link the entity">
+
+"Lena Vogt" is a node of the graph. The search starts there.
+
+</Do>
+
+<Do title="The short path">
+
+Lena Vogt – works in – Hall C. One relation matches, and the path has one fact:
+
+$$
+1 - 0.1 \times 1 = 0.9
+$$
+
+</Do>
+
+<Do title="The long path">
+
+Lena Vogt – repaired – pump P7 – part of – Press 4 – stands in – Hall B. Three relations match, and the path has three facts:
+
+$$
+3 - 0.1 \times 3 = 2.7
+$$
+
+This is the higher score, so the answer is Hall B.
+
+</Do>
+
+<Do title="Probability of a complete path">
+
+$$
+0.8^3 = 0.512
+$$
+
+Almost half of such questions would fail because of the extraction alone. With 95% it would be $0.95^3 = 0.857$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the start in the question">
 
 ```python
-from collections import deque
+start = next(h for h, _, _ in facts if h.lower() in question.lower())     # entity linking
+```
 
-facts = [("Marie Curie", "married", "Pierre Curie"), ("Marie Curie", "discovered", "Radium"),
-         ("Marie Curie", "born in", "Warsaw"), ("Pierre Curie", "taught at", "Sorbonne"),
-         ("Sorbonne", "is in", "Paris"), ("Warsaw", "is in", "Poland")]
-meaning = {"married": {"husband", "wife"}, "taught at": {"teach", "taught"},
-           "is in": {"city", "country", "where"}, "born in": {"born"}, "discovered": {"discover"}}
+</Line>
 
-def retrieve(question, max_steps=3):
-    words = set(question.lower().replace("?", "").replace("'s", "").split())
-    start = [h for h, _, _ in facts if h.lower() in question.lower()][0]
-    best, queue = (0, []), deque([(start, [])])
-    while queue:
-        node, path = queue.popleft()
-        score = len({r for _, r, _ in path if words & meaning[r]})
-        if score > best[0]: best = (score, path)
-        if len(path) < max_steps:
-            queue += [(t, path + [(h, r, t)]) for h, r, t in facts if h == node]
-    return best[1]
+<Line title="Extend the paths step by step">
 
-for h, r, t in retrieve("In which city did Marie Curie's husband teach?"):
-    print(h, "->", r, "->", t)
+A path is continued with every fact whose head is its last tail.
+
+```python
+front = [p + [f] for p in front if len(p) < steps for f in facts if f[0] == p[-1][2]]
+```
+
+</Line>
+
+<Line title="Score the paths">
+
+$$
+\text{matches} - 0.1 \times \text{length}
+$$
+
+```python
+used = [r for _, r, _ in path if words & clues[r]]
+return len(set(used)) - 0.1 * len(path)
+```
+
+</Line>
+
+<Line title="Compare with text search">
+
+TF-IDF gives rare words a high weight and compares the sentences with the question.
+
+```python
+similarity = (tfidf.transform([question]) @ tfidf.transform(texts).T).toarray()[0]
+```
+
+</Line>
+
+<Line title="Divide the graph into communities">
+
+```python
+groups = nx.community.greedy_modularity_communities(G)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The facts are written by hand, and the words that match a relation are given in a table. In a real system, a language model does both. The program uses another clustering algorithm than Leiden, because networkx contains it.
+
+```python
+import networkx as nx
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+# Invented factory: sentences from reports, and the triple found in each of them
+notes = [
+    ("Lena Vogt repaired pump P7 in March.", ("Lena Vogt", "repaired", "pump P7")),
+    ("Pump P7 is a part of Press 4.", ("pump P7", "part of", "Press 4")),
+    ("Press 4 stands in Hall B.", ("Press 4", "stands in", "Hall B")),
+    ("Lena Vogt works in Hall C.", ("Lena Vogt", "works in", "Hall C")),
+    ("The machine Lathe 2 stands in Hall A.", ("Lathe 2", "stands in", "Hall A")),
+    ("Omar Reyes repaired the machine Lathe 2.", ("Omar Reyes", "repaired", "Lathe 2")),
+    ("Lathe 2 needs oil L20.", ("Lathe 2", "needs", "oil L20")),
+    ("Omar Reyes works in Hall A.", ("Omar Reyes", "works in", "Hall A")),
+]
+question = "In which hall does the machine stand that contains the part repaired by Lena Vogt?"
+clues = {"repaired": {"repaired"}, "part of": {"part", "contains"}, "stands in": {"stand", "hall"},
+         "works in": {"works", "hall"}, "needs": {"needs"}}
+
+# Ordinary retrieval: sentences that resemble the question
+texts = [text for text, _ in notes]
+tfidf = TfidfVectorizer(stop_words="english").fit(texts)
+similarity = (tfidf.transform([question]) @ tfidf.transform(texts).T).toarray()[0]
+print("text search:")
+for i in sorted(range(len(texts)), key=lambda i: -similarity[i])[:3]:
+    print(f"  {similarity[i]:.2f}  {texts[i]}")
+
+def find_paths(facts, start, steps):
+    paths, front = [], [[f] for f in facts if f[0] == start]
+    while front:
+        paths += front
+        front = [p + [f] for p in front if len(p) < steps for f in facts if f[0] == p[-1][2]]
+    return paths
+
+def retrieve(facts, question, steps=3):
+    words = set(question.lower().replace("?", "").split())
+    start = next(h for h, _, _ in facts if h.lower() in question.lower())     # entity linking
+    def score(path):
+        used = [r for _, r, _ in path if words & clues[r]]
+        return len(set(used)) - 0.1 * len(path)
+    return max(find_paths(facts, start, steps), key=score)
+
+facts = [triple for _, triple in notes]
+print("graph search:")
+for h, r, t in retrieve(facts, question):
+    print(f"  {h} | {r} | {t}")
+
+# One entity under two names breaks the path
+broken = [("Pump no. 7", r, t) if h == "pump P7" else (h, r, t) for h, r, t in facts]
+print("with a duplicate name, the answer becomes:", retrieve(broken, question)[-1][2])
+
+for p in (0.95, 0.8):
+    print(f"share of facts found {p}: complete path of 3 facts {p ** 3:.2f}")
+
+# Groups of closely connected entities, for questions about the whole collection
+G = nx.Graph([(h, t) for h, _, t in facts])
+groups = nx.community.greedy_modularity_communities(G)
+for g in groups:
+    print("group:", sorted(g))
 ```
 
 ```text
-Marie Curie -> married -> Pierre Curie
-Pierre Curie -> taught at -> Sorbonne
-Sorbonne -> is in -> Paris
+text search:
+  0.64  Lena Vogt works in Hall C.
+  0.55  Lena Vogt repaired pump P7 in March.
+  0.43  Omar Reyes repaired the machine Lathe 2.
+graph search:
+  Lena Vogt | repaired | pump P7
+  pump P7 | part of | Press 4
+  Press 4 | stands in | Hall B
+with a duplicate name, the answer becomes: pump P7
+share of facts found 0.95: complete path of 3 facts 0.86
+share of facts found 0.8: complete path of 3 facts 0.51
+group: ['Hall B', 'Hall C', 'Lena Vogt', 'Press 4', 'pump P7']
+group: ['Hall A', 'Lathe 2', 'Omar Reyes', 'oil L20']
 ```
 
-</Recipe>
+- The best result of the text search names Hall C, which is wrong. A language model that sees only these three sentences may give this answer.
+- If the pump is stored under a second name in one fact, the path ends at the pump and the hall is not found.
+- The two communities correspond to the work of the two people. For a question about the whole factory, one would summarise each of them.
+
+## Common mistakes
+
+- **Building a graph for simple questions.** Text search is cheaper and easier to update.
+- **Skipping the entity resolution.** Look at the nodes that have similar names.
+- **Retrieving everything within three steps.** At a node with many edges this gives thousands of facts. Score them and keep only a few.
+- **Letting the model answer without sources.** Store the source sentence with each fact and show it.
+- **Judging only the final answer.** Test each stage separately, so that you know where the error arises.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A question needs 4 facts. Which share of facts must be extracted correctly so that the path is complete in 80% of cases?</summary>
+
+$p^4 = 0.8$ gives $p = 0.8^{1/4} = 0.946$. About 95% of the facts must be correct.
+
+</details>
+
+<details class="check">
+<summary>2. Every node of a graph has 20 edges. How many facts can lie within three steps of a node at most, if no node is reached twice?</summary>
+
+Counting outgoing edges only: $20 + 20^2 + 20^3 = 8{,}420$ facts. This is far too much text for one question.
+
+</details>
+
+<details class="check">
+<summary>3. Which method would you choose for "When was pump P7 last repaired?" and which for "Which suppliers are behind the most frequent faults?"</summary>
+
+For the first question, text search or a simple database query is enough, because one fact contains the answer. The second one connects suppliers, parts, machines and faults over all reports. A graph or a query over linked tables is suitable.
+
+</details>
+
+<details class="check">
+<summary>4. Two different pumps in two factories are both called "P7", and the system merges them into one node. What happens?</summary>
+
+Paths pass from one factory to the other, and answers mix facts about both pumps. This error is worse than a duplicate, because the system gives a wrong answer instead of none. Use a unique identifier, such as the factory together with the number.
+
+</details>
+
+## Further reading
+
+- **Edge and others**, "From Local to Global: A GraphRAG Approach to Query-Focused Summarization", 2024.
+- **Mavromatis and Karypis**, "GNN-RAG: Graph Neural Retrieval for Efficient Large Language Model Reasoning on Knowledge Graphs", Findings of ACL 2025.
+- **Mavromatis and others**, "BYOKG-RAG: Multi-Strategy Graph Retrieval for Knowledge Graph Question Answering", EMNLP 2025.
+
+Next lesson: [Generating graphs](/topics/graph-generation/).

@@ -1,128 +1,357 @@
 ---
 title: "Positions in a graph"
-ask: "How does a node know where it is?"
-summary: "Pluck the graph like a string. Its vibrations give every node an address."
-date: 2026-12-23
+summary: "Give every node a few numbers that say where it is, calculated from the eigenvectors of the graph Laplacian or from random walks."
+notes: true
+date: 2026-12-24
 remember:
-  - "Nodes with equal surroundings need extra information to be told apart."
-  - "Laplacian eigenvectors are the sine waves of a graph."
-  - "Their sign is arbitrary, so the model must not depend on it."
-example: "The slowest vibration of the karate club nearly separates the two groups, with no training at all."
-source: "Position-aware GNNs: You and others (2019). Section follows Stanford CS224W, lecture 7."
+  - "The graph Laplacian is $L = D - A$, and $x^TLx$ adds up $(x_u - x_v)^2$ over all edges."
+  - "Eigenvectors with small eigenvalues change slowly along the edges. Their entries are used as coordinates of the nodes."
+  - "The sign of an eigenvector is arbitrary, so a model must not depend on it."
+  - "Positional encodings say where a node is. Structural encodings say what its surroundings look like."
+example: "The signs of the second Laplacian eigenvector give the correct group for 32 of the 34 members of the karate club, without any training."
 questions:
   - q: "What does the Fiedler vector tell you?"
-    a: "It is the slowest non-constant vibration. Its signs split the graph into two parts with few links between them, which is the basis of spectral clustering."
+    a: "It is the eigenvector of the second-smallest eigenvalue of the Laplacian. Its signs often split the graph into two parts with few edges between them, which is the basis of spectral clustering."
   - q: "What is the difference between positional and structural encodings?"
-    a: "Positional ones say where a node is, so near nodes get similar values. Structural ones say what its surroundings look like, so two distant nodes with the same role get similar values."
+    a: "Positional encodings say where a node is, so nodes that are close get similar values. Structural encodings describe the surroundings, so two distant nodes with the same role get the same values."
+  - q: "Why is the sign of a Laplacian eigenvector a problem?"
+    a: "If v is an eigenvector, then minus v is one too. Two programs can return opposite signs for the same graph. The model should be trained with random sign flips or built so that the sign has no effect."
+  - q: "What does the number of zero eigenvalues of the Laplacian mean?"
+    a: "It is the number of connected components of the graph."
 tough:
   - kind: Maths
-    q: "Prove that the Laplacian never has a negative eigenvalue. Then show that a graph in **3 separate pieces** has exactly three zero eigenvalues."
+    q: "Prove that the graph Laplacian $L = D - A$ never has a negative eigenvalue. Then show that a graph with **3 connected components** has exactly three zero eigenvalues."
     hints:
-      - "Use $x^\\top L x = \\sum (x_u - x_v)^2$."
+      - "Use $x^\\top L x = \\sum_{(u,v) \\in E} (x_u - x_v)^2$."
       - "If $Lx = \\lambda x$, what is $x^\\top L x$?"
-      - "When is a sum of squares zero? What does that say about nodes that are linked?"
-    a: "If $Lx = \\lambda x$ with $\\lVert x\\rVert = 1$, then $\\lambda = x^\\top L x = \\sum_{(u,v)}(x_u - x_v)^2 \\ge 0$. A sum of squares is never negative.\n\n$\\lambda = 0$ needs $x_u = x_v$ on **every edge**, so $x$ is constant on each connected piece. With 3 pieces you can choose 3 constants freely. That is a 3-dimensional space, so there are exactly three zero eigenvalues.\n\n**What a strong candidate adds:** an eigenvalue just **above** zero means the graph is almost in two pieces: a bottleneck. That second eigenvalue also sets how fast information spreads, so it warns you about over-squashing in a GNN."
+      - "When is a sum of squares zero? What does this say about two nodes that are linked?"
+    a: "If $Lx = \\lambda x$ with $\\lVert x\\rVert = 1$, then $\\lambda = x^\\top L x = \\sum_{(u,v) \\in E}(x_u - x_v)^2 \\ge 0$, because a sum of squares is never negative.\n\n$\\lambda = 0$ requires $x_u = x_v$ on **every edge**, so $x$ is constant on each connected component. With 3 components, three constants can be chosen freely. These vectors form a space of dimension 3, so there are exactly three zero eigenvalues.\n\n**A further point:** if the second eigenvalue is only slightly **above** zero, the graph is almost split into two parts. There is a bottleneck between them. The same eigenvalue describes how quickly information spreads, so a small value is a warning of over-squashing in a GNN."
 ---
 
-<Story fig="graphs/waves">
+## Definition
 
-<Step do={{"k": 1}}>
+<Definition>
 
-### Two corners of the same street
+A **positional encoding** of a graph gives every node a short vector that describes its position. A **structural encoding** describes the surroundings of the node. Both are added to the node features before training.
 
-Two nodes can have exactly the same surroundings and still be in **different places**. An ordinary GNN gives both the same numbers.
+</Definition>
 
-</Step>
+A [message passing network](/topics/gnn-theory/) gives two nodes the same vector if their surroundings look the same, even if they lie in different parts of the graph. For the network, the two ends of a symmetric chain are one and the same. If the task depends on the place, the network needs additional information.
 
-<Step do={{"k": 1}}>
+In a sentence, the position is simply 1, 2, 3 and so on. A graph has no such order, because the numbers of the nodes are arbitrary. So the position must be calculated from the edges.
 
-### The slowest vibration
+## The graph Laplacian
 
-Imagine the links are springs. In the slowest vibration, one half of the club goes up while the other goes down. **It finds the two groups.**
-
-</Step>
-
-<Step do={{"k": 2}}>
-
-### A bit faster
-
-The next one splits it differently. Together, the two numbers are like latitude and longitude.
-
-</Step>
-
-<Step do={{"k": 8}}>
-
-### Fast and fine
-
-Fast vibrations change sign between close friends. They show details.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-More red lines means a higher eigenvalue. They count the same thing: how often friends disagree.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Sine waves of increasing speed give each word its position in a transformer. The eigenvectors of the Laplacian are **the sine waves of a graph**. On a simple line of nodes they really are sines. So this is the same idea, on any shape.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Graph Laplacian:** $L = D - A$, where $D$ holds the degrees. For any numbers $x$ on the nodes:
+<Key>
 
 $$
-x^\top L x = \sum_{(u,v) \in E} (x_u - x_v)^2
+L = D - A
 $$
 
-- Small eigenvalue: smooth, the big picture. Large: jumpy, details.
-- The number of zero eigenvalues is the number of **separate pieces** of the graph.
-- Trouble: if $v$ is an eigenvector, so is $-v$. The sign is random. Use sign flips in training or a sign-invariant network.
+$$
+x^T L\, x = \sum_{(u,v) \in E}(x_u - x_v)^2
+$$
 
-**Other clues to add:** cycle counts, random-walk return chances (the diagonal of $A^k$ after normalising), or the distance to a few random **anchor** nodes (P-GNN).
+| Symbol | Meaning |
+|---|---|
+| $A$ | [Adjacency matrix](/topics/graphs/) |
+| $D$ | Diagonal matrix with the degrees |
+| $L$ | **Graph Laplacian**: degrees on the diagonal, $-1$ for every edge, 0 elsewhere |
+| $x$ | A vector with one number for each node |
+| $x^TLx$ | Total squared difference along the edges. It is small if linked nodes have similar values |
 
-</Tools>
+</Key>
 
-<Terms>
+In the figure, four nodes form a path. Each edge has a square whose side is the difference between the two values. Drag the points, or select one of the four patterns.
 
-<Note term="Positional encoding">Extra numbers that say where a node is.</Note>
-<Note term="Structural encoding">Extra numbers that say what its surroundings look like.</Note>
-<Note term="Fiedler vector">The eigenvector of the second-smallest eigenvalue. It splits the graph.</Note>
+<LaplacianEnergy />
 
-</Terms>
+## Eigenvectors as coordinates
 
-</Below>
+The [eigenvectors](/topics/eigenvectors/) of $L$ are the patterns that the figure calls waves. They are ordered by how much they change along the edges.
 
-<Recipe steps={["Build the degree matrix D and L = D − A", "Find the eigenvectors with the smallest eigenvalues", "Skip the first one. It is constant.", "Give each node its entry in the next k vectors", "Flip the signs at random in each training step", "Add them to the node features and train as usual"]}>
+<Key>
+
+$$
+L\,v_k = \lambda_k v_k, \qquad 0 = \lambda_1 \le \lambda_2 \le \dots \le \lambda_n
+$$
+
+$$
+\lambda_k = v_k^T L\,v_k = \sum_{(a,b) \in E}(v_{k,a} - v_{k,b})^2 \quad \text{for } \lVert v_k\rVert = 1
+$$
+
+$$
+\text{position of node } i = (v_{2,i},\; v_{3,i},\; \dots,\; v_{k+1,i})
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $v_1$ | Constant vector with the eigenvalue 0. It carries no information and is skipped |
+| $v_2$ | **Fiedler vector**: the slowest pattern that is not constant (for a connected graph) |
+| $v_{k,i}$ | Entry of the $k$-th eigenvector at node $i$ |
+
+</Key>
+
+$v_2$ is the vector with length 1 and mean 0 that has the smallest total difference along the edges. Linked nodes therefore get similar values, and distant parts of the graph get different ones.
+
+Select the path first. Its eigenvectors are cosine waves. The [positional encoding](/topics/positional-encoding/) of a transformer also uses waves of different speed, so the Laplacian eigenvectors extend the same idea to any graph. Then look at the karate club.
+
+<GraphWaves />
+
+### The sign problem
+
+If $Lv = \lambda v$, then also $L(-v) = \lambda(-v)$. Which of the two a program returns is arbitrary. With $k$ eigenvectors there are $2^k$ equally valid encodings. Three remedies are common:
+
+- Flip the signs at random in every training step, so that the model learns to ignore them.
+- Use a network that is **sign invariant**, such as $\phi(v) + \phi(-v)$ with a learned function $\phi$. SignNet works in this way.
+- Use an encoding without signs, such as the random walk encoding below.
+
+If two eigenvalues are equal, any rotation of the two eigenvectors is valid too.
+
+## Structural encodings
+
+A random walk that starts at node $i$ returns to $i$ with a certain probability. These probabilities describe the surroundings:
+
+<Key>
+
+$$
+s_i = \left((P)_{ii},\; (P^2)_{ii},\; \dots,\; (P^K)_{ii}\right), \qquad P = D^{-1}A
+$$
+
+$(P^k)_{ii}$ is the probability that a walk from $i$ is back at $i$ after $k$ steps.
+
+</Key>
+
+The value for $k = 3$ is positive only if the node lies on a triangle. This encoding separates the ring of six nodes from two triangles, which message passing alone cannot do.
+
+| Encoding | Kind | Same value for |
+|---|---|---|
+| Laplacian eigenvectors | Mainly positional | Nodes that are close, approximately |
+| Distance to a few random **anchor** nodes | Positional | Nodes with equal distances to all anchors |
+| Random walk return probabilities | Structural | Nodes with the same role |
+| Degree, cycle counts | Structural | Nodes with the same counts |
+
+## Assumptions
+
+- **The graph is connected.** Otherwise there are several zero eigenvalues, and the first vectors only say which component a node belongs to. Treat each component separately.
+- **The graph is undirected.** Otherwise $L$ is not symmetric and the eigenvectors can be complex.
+- **The position matters for the task.** If only the local surroundings matter, a positional encoding can lead to overfitting.
+- **The eigenvectors can be calculated.** For a large graph, use an iterative method that finds only the first few.
+
+## Solved example
+
+**Problem.** Four nodes form the path 1–2–3–4. (a) Write down $L$. (b) Calculate $x^TLx$ for $x = (1, 1, -1, -1)$. (c) Show that $v = (1, -1, -1, 1)$ is an eigenvector. (d) Find the return probabilities after two steps for nodes 1 and 2.
+
+<Solve>
+
+<Do title="The Laplacian">
+
+The degrees are 1, 2, 2 and 1:
+
+$$
+L = \begin{pmatrix} 1&-1&0&0 \\ -1&2&-1&0 \\ 0&-1&2&-1 \\ 0&0&-1&1 \end{pmatrix}
+$$
+
+Every row adds up to 0.
+
+</Do>
+
+<Do title="Squared differences">
+
+Only the middle edge joins different values:
+
+$$
+x^TLx = 0^2 + 2^2 + 0^2 = 4
+$$
+
+</Do>
+
+<Do title="Check the eigenvector">
+
+$$
+Lv = \begin{pmatrix} 1 + 1 \\ -1 - 2 + 1 \\ 1 - 2 - 1 \\ 1 + 1 \end{pmatrix} = \begin{pmatrix} 2 \\ -2 \\ -2 \\ 2 \end{pmatrix} = 2v
+$$
+
+So $v$ is an eigenvector with the eigenvalue 2. As a check, $v^TLv/v^Tv = (4 + 0 + 4)/4 = 2$.
+
+</Do>
+
+<Do title="Return probabilities">
+
+From node 1, the walk must go to node 2. It returns with probability $1/2$. From node 2, it goes to node 1 with probability $1/2$ and then certainly returns, or to node 3 with probability $1/2$ and returns with probability $1/2$:
+
+$$
+(P^2)_{11} = \tfrac{1}{2}, \qquad (P^2)_{22} = \tfrac{1}{2} + \tfrac{1}{2}\cdot\tfrac{1}{2} = \tfrac{3}{4}
+$$
+
+Nodes 1 and 4 get the same value, because they have the same role. The second Laplacian eigenvector gives them opposite signs, because they are in different places.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Build the Laplacian">
+
+$$
+L = D - A
+$$
 
 ```python
-import numpy as np, networkx as nx
+A = nx.to_numpy_array(G, weight=None)
+return np.diag(A.sum(axis=1)) - A
+```
 
+</Line>
+
+<Line title="Find the slowest patterns">
+
+`eigh` returns the eigenvalues in increasing order. Skip the first vector.
+
+$$
+Lv_k = \lambda_kv_k
+$$
+
+```python
+values, vectors = np.linalg.eigh(laplacian(G))
+return values[1:k + 1], vectors[:, 1:k + 1]        # skip the constant vector
+```
+
+</Line>
+
+<Line title="Random walk return probabilities">
+
+$$
+s_{ik} = (P^k)_{ii}
+$$
+
+```python
+P = A / A.sum(axis=1, keepdims=True)
+return np.array([np.diag(np.linalg.matrix_power(P, s)) for s in range(1, steps + 1)]).T
+```
+
+</Line>
+
+<Line title="The sign is arbitrary">
+
+$$
+L(-v) = \lambda(-v)
+$$
+
+```python
+flipped = -Z[:, 0]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import networkx as nx
+import numpy as np
+
+def laplacian(G):
+    A = nx.to_numpy_array(G, weight=None)
+    return np.diag(A.sum(axis=1)) - A
+
+def laplacian_encoding(G, k):
+    values, vectors = np.linalg.eigh(laplacian(G))
+    return values[1:k + 1], vectors[:, 1:k + 1]        # skip the constant vector
+
+def return_probabilities(G, steps):
+    A = nx.to_numpy_array(G, weight=None)
+    P = A / A.sum(axis=1, keepdims=True)
+    return np.array([np.diag(np.linalg.matrix_power(P, s)) for s in range(1, steps + 1)]).T
+
+# Solved example: a path with four nodes
+path = nx.path_graph(4)
+L = laplacian(path)
+x = np.array([1, 1, -1, -1])
+v = np.array([1, -1, -1, 1])
+print("x' L x =", x @ L @ x, "| L v =", (L @ v).tolist())
+print("eigenvalues:", np.linalg.eigvalsh(L).round(3) + 0.0)
+print("formula:    ", (2 - 2 * np.cos(np.pi * np.arange(4) / 4)).round(3))
+print("return probabilities after 2 steps:", return_probabilities(path, 2)[:, 1].tolist())
+
+# A structural encoding separates the ring from two triangles
+ring, triangles = nx.cycle_graph(6), nx.disjoint_union(nx.cycle_graph(3), nx.cycle_graph(3))
+for name, G in [("ring", ring), ("triangles", triangles)]:
+    zeros = int((np.linalg.eigvalsh(laplacian(G)) < 1e-9).sum())
+    print(f"{name}: return after 3 steps {return_probabilities(G, 3)[0, 2]:.2f}, zero eigenvalues {zeros}")
+
+# Karate club: the signs of the second eigenvector
 G = nx.karate_club_graph()
-L = nx.laplacian_matrix(G, weight=None).toarray().astype(float)
-values, vectors = np.linalg.eigh(L)
-print("eigenvalues:", values[:4].round(2))
-
-slow = vectors[:, 1]
-club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(34)])
-agree = ((slow > 0) == club).mean()
-print(f"sign matches the real split for {max(agree, 1 - agree):.0%} of people")
+values, Z = laplacian_encoding(G, 3)
+print("karate eigenvalues 2 to 4:", values.round(2))
+club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in G])
+agree = ((Z[:, 0] > 0) == club).sum()
+print(f"sign matches the group for {max(agree, 34 - agree)} of 34 people")
+flipped = -Z[:, 0]
+print("the flipped vector is also a solution:", np.allclose(laplacian(G) @ flipped, values[0] * flipped))
 ```
 
 ```text
-eigenvalues: [-0.    0.47  0.91  1.13]
-sign matches the real split for 94% of people
+x' L x = 4.0 | L v = [2.0, -2.0, -2.0, 2.0]
+eigenvalues: [0.    0.586 2.    3.414]
+formula:     [0.    0.586 2.    3.414]
+return probabilities after 2 steps: [0.5, 0.75, 0.75, 0.5]
+ring: return after 3 steps 0.00, zero eigenvalues 1
+triangles: return after 3 steps 0.25, zero eigenvalues 2
+karate eigenvalues 2 to 4: [0.47 0.91 1.13]
+sign matches the group for 32 of 34 people
+the flipped vector is also a solution: True
 ```
 
-</Recipe>
+The eigenvalues of a path with $n$ nodes have the formula $2 - 2\cos(\pi k/n)$ for $k = 0, \dots, n - 1$. The program confirms it. The two triangles have two zero eigenvalues, because they are two components.
+
+## Common mistakes
+
+- **Using the first eigenvector.** It is constant and says nothing about the position.
+- **Ignoring the sign.** A model trained with one choice of signs can fail when the library returns the other.
+- **Comparing coordinates between graphs.** The value 0.3 in one graph has no fixed relation to 0.3 in another.
+- **Mixing up the order.** For the Laplacian, the **smallest** eigenvalues belong to the smooth patterns. In [PCA](/topics/pca/), the largest eigenvalues are the important ones.
+- **Using the node number as position.** It is arbitrary.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A graph has the Laplacian eigenvalues 0, 0, 1, 3 and 4. How many components does it have? How many edges?</summary>
+
+There are two zeros, so it has two components. The sum of the eigenvalues equals the sum of the diagonal, which is the sum of the degrees: 8. So the graph has 4 edges.
+
+</details>
+
+<details class="check">
+<summary>2. Show that the constant vector is always an eigenvector of L.</summary>
+
+Every row of $L$ contains the degree $d_i$ and exactly $d_i$ entries $-1$. So each row adds up to 0, and $L\mathbf{1} = 0 = 0 \cdot \mathbf{1}$.
+
+</details>
+
+<details class="check">
+<summary>3. A triangle has the nodes 1, 2 and 3. Is (1, −1, 0) an eigenvector of its Laplacian?</summary>
+
+The first row gives $2 \times 1 - (-1) - 0 = 3$, the second gives $-1 - 2 - 0 = -3$, and the third gives $-1 + 1 + 0 = 0$. So $Lv = 3v$. The vector $(1, 1, -2)$ has the same eigenvalue 3, so any combination of the two is also an eigenvector.
+
+</details>
+
+<details class="check">
+<summary>4. Which encoding would you choose to recognise nodes that lie on a triangle, and which to find communities?</summary>
+
+For triangles, use a structural encoding, such as the return probability after 3 steps or the triangle count. For communities, use a positional encoding, such as the Laplacian eigenvectors with the smallest eigenvalues above zero.
+
+</details>
+
+## Further reading
+
+- **Fiedler**, "Algebraic Connectivity of Graphs", *Czechoslovak Mathematical Journal*, 1973.
+- **You, Ying and Leskovec**, "Position-aware Graph Neural Networks", ICML 2019. It uses distances to random sets of anchor nodes.
+- **Dwivedi and others**, "Graph Neural Networks with Learnable Structural and Positional Representations", ICLR 2022. It uses random walk return probabilities.
+- **Lim and others**, "Sign and Basis Invariant Networks for Spectral Graph Representation Learning", ICLR 2023.
+
+Next lesson: [Graph transformers](/topics/graph-transformers/).

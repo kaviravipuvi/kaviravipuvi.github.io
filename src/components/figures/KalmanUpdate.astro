@@ -1,0 +1,32 @@
+---
+// One cycle of the Kalman filter for a position: old estimate, prediction, measurement, corrected estimate.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="kalmanupdate" title="Predict and correct" box="0 0 600 380" alt="Bell curves of the old estimate, the prediction, the measurement and the corrected estimate">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-next>Next: predict</button>
+    <Slide k="q" label="Model noise Q" min={0} max={40} value={7} />
+    <Slide k="r" label="Sensor noise R" min={2} max={80} value={16} />
+    <Slide k="z" label="Measurement z" min={10} max={40} value={30} unit=" m" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, plot, label, C } from '../../lib/fig.js';
+  import { normPdf, area } from '../../lib/dist.js';
+  figure('kalmanupdate', (el, $) => {
+    const btn = $('[data-next]'), names = ['Next: predict', 'Next: measure', 'Next: correct', 'Start again'], c = chart({ h: 380, x: [0, 45], y: [0, 0.2], xl: 'Position (m)', yl: 'Probability density', xt: [0, 10, 20, 30, 40], l: 20 });
+    legend(el, [['Old estimate', C.grey, 'line'], ['Prediction', C.blue, 'line'], ['Measurement', C.gold, 'line'], ['Corrected estimate', C.main, 'line']]);
+    let stage = 0;
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const x0 = 10, P0 = 9, xp = 22, Pp = P0 + v.q, K = Pp / (Pp + v.r), x = xp + K * (v.z - xp), P = (1 - K) * Pp;
+      const bell = (m, V, col, w, fill, name) => { const f = (t) => normPdf(t, m, Math.sqrt(V)), y = Math.min(0.2, f(m)); return (fill ? area(c, f, 0, 45, col, 0.25) : '') + plot(c, f, 0, 45, col, w) + seg(c.X(m), c.Y(0), c.X(m), c.Y(y), col, 1.5, 'stroke-dasharray="4 4"') + (name ? label(c.X(m), c.Y(y) - 9, name, col, 15, 'font-weight="600"') : ''); };
+      let s = c.base + bell(x0, P0, C.grey, 3, stage === 0, stage === 0 && 'old estimate'); if (stage >= 1) s += bell(xp, Pp, C.blue, 3, stage === 1, stage === 1 && 'prediction'); if (stage >= 2) s += bell(v.z, v.r, C.gold, 3, stage === 2, stage === 2 && 'measurement'); if (stage >= 3) s += bell(x, P, C.main, 4, true, 'corrected');
+      $('[data-main]').innerHTML = s; btn.textContent = names[stage];
+      $('[data-says]').textContent = [`The last estimate is 10 m with variance P = 9.`, `Predict: the car moves about 12 m, so the prediction is 22 m. The variance grows: 9 + ${v.q} = ${Pp}.`, `The sensor reads z = ${v.z} m with variance R = ${v.r}. The difference from the prediction is ${String(v.z - 22).replace('-', '−')} m.`, `Correct: K = ${Pp}/(${Pp} + ${v.r}) = ${K.toFixed(2)}. The new estimate is 22 + ${K.toFixed(2)} × (${String(v.z - 22).replace('-', '−')}) = ${x.toFixed(1)} m. Its variance is ${P.toFixed(1)}, smaller than both ${Pp} and ${v.r}.`][stage];
+    }
+    btn.addEventListener('click', () => { stage = (stage + 1) % 4; draw(); });
+    draw();
+  });
+</script>

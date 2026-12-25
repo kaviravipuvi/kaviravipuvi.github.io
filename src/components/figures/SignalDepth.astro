@@ -1,0 +1,40 @@
+---
+// Size of the signal in each of 30 ReLU layers, for a chosen variance of the weights.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="signaldepth" title="The size of the signal in 30 layers with ReLU" box="0 0 600 370" alt="Size of the signal on a logarithmic scale against the layer">
+  <Fragment slot="controls">
+    <Slide k="c" label="Variance × n" min={0.5} max={4} step={0.1} value={1} dp={1} />
+    <label><input type="checkbox" data-k="norm" /> Layer norm</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, seg, dot, C } from '../../lib/fig.js';
+  figure('signaldepth', (el, $) => {
+    // Fixed random numbers, so that the picture only changes with the settings
+    let seed = 7; const u = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, rn = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(6.283185 * u());
+    const n = 40, B = 24, L = 30, W = Array.from({ length: L }, () => Float64Array.from({ length: n * n }, rn)), X0 = Array.from({ length: B }, () => Float64Array.from({ length: n }, rn));
+    const [v] = controls(el, () => draw()), sup = (q) => (q === 0 ? '1' : '10' + String(q).replace(/[-0-9]/g, (k) => (k === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[k])));
+    legend(el, [['Simulated network', C.main], ['Formula (c/2) to the power layer/2', C.gold, 'dash']]);
+    function run() {
+      const f = Math.sqrt(v.c / n), out = [0]; let X = X0;
+      for (let l = 0; l < L; l++) {
+        X = X.map((x) => { const y = new Float64Array(n); for (let j = 0; j < n; j++) { let s = 0; for (let i = 0; i < n; i++) s += x[i] * W[l][i * n + j]; y[j] = Math.max(0, s * f); }
+          if (v.norm) { const m = y.reduce((a, b) => a + b) / n, sd = Math.sqrt(y.reduce((a, b) => a + (b - m) ** 2, 0) / n) + 1e-300; return y.map((q) => (q - m) / sd); } return y; });
+        out.push(Math.log10(Math.sqrt(X.reduce((a, x) => a + x.reduce((p, q) => p + q * q, 0), 0) / (n * B))));
+      }
+      return out;
+    }
+    function draw() {
+      const c = chart({ x: [0, 30], y: [-10, 6], xl: 'Layer', yl: 'Size of the signal', xt: [0, 10, 20, 30], yt: [-10, -5, 0, 5], fy: sup, l: 70 }), r = run(), g = Math.log10(v.c / 2) / 2;
+      let s = c.base + seg(c.X(0), c.Y(0), c.X(30), c.Y(0), C.grey, 1.5);
+      if (!v.norm) s += trace([[c.X(0), c.Y(0)], [c.X(30), c.Y(30 * g)]], C.gold, 3, 'stroke-dasharray="7 5"');
+      s += trace(r.map((q, i) => [c.X(i), c.Y(q)]), C.main, 2) + r.map((q, i) => dot(c.X(i), c.Y(q), 4, C.main)).join('');
+      $('[data-main]').innerHTML = s;
+      const f = Math.sqrt(v.c / 2), t = f ** 30;
+      $('[data-says]').textContent = v.norm ? 'Layer norm brings the signal back to size 1 in every layer, whatever the variance of the weights is.' : `Each layer multiplies the signal by about √(${v.c.toFixed(1)}/2) = ${f.toFixed(2)}. After 30 layers, this is a factor of ${t < 0.01 || t > 100 ? t.toExponential(1).replace(/e([-+]\d+)/, (_, e) => ' × ' + sup(+e)) : t.toFixed(2)}.` + (Math.abs(v.c - 2) < 0.05 ? ' This is He initialisation: the size stays the same on average.' : '');
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,27 @@
+---
+// The Black-Scholes value of a call for every share price, with delta as the slope of the tangent.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="callcurve" title="The value of a call before the last day" box="0 0 600 400" alt="The value of a call option as a curve above its payoff, with a tangent">
+  <Fragment slot="controls">
+    <Slide k="S" label="Share price" min={70} max={130} value={100} />
+    <Slide k="v" label="Volatility" min={5} max={60} step={5} value={20} unit="%" />
+    <Slide k="T" label="Years left" min={0.05} max={2} step={0.05} value={1} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, C } from '../../lib/fig.js';
+  import { normCdf } from '../../lib/dist.js';
+  figure('callcurve', (el, $) => {
+const bs = (S, s, T, K = 100, r = 0.05) => { if (s * Math.sqrt(T) < 1e-6) return [Math.max(S - K * Math.exp(-r * T), 0), S > K ? 1 : 0]; const d = (Math.log(S / K) + (r + (s * s) / 2) * T) / (s * Math.sqrt(T)); return [S * normCdf(d) - K * Math.exp(-r * T) * normCdf(d - s * Math.sqrt(T)), normCdf(d)]; }
+    legend(el, [['Value now', C.main, 'line'], ['Payoff on the last day', C.ink, 'dash'], ['Tangent, slope = delta', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), c = chart({ h: 400, x: [60, 140], y: [-4, 62], xl: 'Share price', yl: 'Value of the call, strike 100', xt: [60, 80, 100, 120, 140], yt: [0, 20, 40, 60] });
+    function draw() {
+      const s = v.v / 100, [P, D] = bs(v.S, s, v.T), line = (x) => P + D * (x - v.S), a = Math.max(60, v.S - 22, D > 0 ? v.S - (P + 4) / D : 60), b = Math.min(140, v.S + 22), d1 = (Math.log(v.S / 100) + (0.05 + s * s / 2) * v.T) / (s * Math.sqrt(v.T));
+      $('[data-main]').innerHTML = c.base + plot(c, (x) => Math.max(x - 100, 0), 60, 140, C.ink, 2.5, 'stroke-dasharray="6 5"') + plot(c, (x) => bs(x, s, v.T)[0], 60, 140, C.main, 4) + seg(c.X(a), c.Y(line(a)), c.X(b), c.Y(line(b)), C.gold, 3.5) + dot(c.X(v.S), c.Y(P), 8.5, C.main, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `d₁ = ${d1.toFixed(2).replace('-', '−')}, d₂ = ${(d1 - s * Math.sqrt(v.T)).toFixed(2).replace('-', '−')}. The call is worth ${P.toFixed(2)}, and used today it would give ${Math.max(v.S - 100, 0)}. Delta is ${D.toFixed(2)}: if the share rises by 1, the call gains about ${D.toFixed(2)}. Interest rate 5%.`;
+    }
+    draw();
+  });
+</script>

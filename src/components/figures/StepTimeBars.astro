@@ -1,0 +1,25 @@
+---
+// Computing and communicating in one training step, for different numbers of GPUs.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="steptimebars" title="The time for one training step" box="0 0 600 380" alt="Bars with the computing time and the communication time for 1 to 64 GPUs">
+  <Fragment slot="controls">
+    <Slide k="s" label="Gradient" min={0.1} max={8} step={0.1} value={2} dp={1} unit=" GB" />
+    <Slide k="b" label="Link speed" min={5} max={100} step={5} value={10} unit=" GB/s" />
+    <label><input type="checkbox" data-k="grow" /> Batch grows with the GPUs</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, label, text, C } from '../../lib/fig.js';
+  figure('steptimebars', (el, $) => {
+    const [v] = controls(el, () => draw()), T = 2; legend(el, [['Computing', C.main, 'box'], ['Communicating', C.gold, 'box']]);
+    function draw() {
+      const G = [1, 2, 4, 8, 16, 32, 64], D = G.map((g) => { const w = v.grow ? T : T / g, c = (2 * (g - 1) / g) * v.s / v.b; return { g, w, c, e: v.grow ? T / (w + c) : T / (w + c) / g }; }), top = Math.max(2.2, ...D.map((d) => d.w + d.c)) * 1.02, Y = (q) => 290 - (q / top) * 220; let s = text(4, 20, 'Seconds per step, and efficiency', 'class="axis"') + seg(20, 290, 590, 290, C.grey, 1.5);
+      D.forEach((d, i) => { const x = 32 + i * 80; s += rect(x, Y(d.w), 56, 290 - Y(d.w), C.main) + rect(x, Y(d.w + d.c), 56, Y(d.w) - Y(d.w + d.c), C.gold) + label(x + 28, Y(d.w + d.c) - 8, `${(100 * d.e).toFixed(0)}%`, C.ink, 16) + label(x + 28, 316, d.g, C.ink, 16); }); s += label(300, 356, 'Number of GPUs', C.ink, 16);
+      $('[data-main]').innerHTML = s; const d = D[6];
+      $('[data-says]').textContent = `64 GPUs: ${d.w.toFixed(3)} s computing and ${d.c.toFixed(3)} s communicating. ` + (v.grow ? `They process 64 times the batch in ${((d.w + d.c) / T).toFixed(2)} times the time, so they work ${(64 * d.e).toFixed(0)} times faster.` : `The same batch is finished ${(T / (d.w + d.c)).toFixed(1)} times faster than with one GPU, not 64 times.`);
+    }
+    draw();
+  });
+</script>

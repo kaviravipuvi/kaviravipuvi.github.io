@@ -1,132 +1,351 @@
 ---
 title: "Positional encoding and RoPE"
-ask: "\"Dog bites man\" or \"man bites dog\"?"
-summary: "For attention both are the same bag of words. So each word must carry its place with it."
-date: 2026-12-23
+summary: "Attention ignores the order of the tokens, so their positions must be put into the calculation."
+notes: true
+date: 2026-12-24
 remember:
-  - "Attention alone does not know the order."
-  - "RoPE rotates queries and keys, so scores depend on the distance."
-  - "Several speeds cover near and far."
-example: "Shift two words together by 20 places, and every angle between them stays the same."
-source: "Sinusoidal: Vaswani and others (2017). RoPE: Su and others (2021). ALiBi: Press and others (2021)."
+  - "Attention without positional information treats a text as a set of tokens."
+  - "Sinusoidal encoding adds sine and cosine values of the position to each token vector."
+  - "RoPE rotates pairs of query and key entries by the angle $p\\,\\theta$. The score then depends on the distance $p - s$ only."
+  - "Fast rotations distinguish near positions, and slow rotations distinguish far positions."
+example: "With θ = 30°, a query at position 3 and a key at position 1 have an angle of 60° between them. At positions 5 and 3 it is again 60°."
 questions:
   - q: "Why does attention need positional information?"
-    a: "Without it, attention treats the input as a set. Shuffling the words only shuffles the outputs, so word order would carry no meaning."
+    a: "Without it, changing the order of the tokens only changes the order of the outputs. The sentences dog bites man and man bites dog would contain the same information."
+  - q: "What is the difference between absolute and relative position?"
+    a: "An absolute position counts from the start of the text. A relative position is the distance between two tokens. It stays the same when the whole passage moves."
   - q: "Why does RoPE act on queries and keys but not on values?"
-    a: "Position should influence who attends to whom. The content that is passed on should stay the same wherever it stands."
+    a: "The position should influence which tokens attend to each other, and this is decided by queries and keys. The values carry the content that is passed on."
+  - q: "Why does RoPE use many different angles?"
+    a: "A fast rotation repeats after a few positions, so it cannot tell far positions apart. A slow rotation hardly changes between neighbours. Together they cover all distances."
 tough:
   - kind: Why
-    q: "A model was trained on texts of up to **8,000 tokens**. You give it 32,000. With RoPE there is no table that ends, so the formula works. Yet the output turns to nonsense.\n\nWhy? Why does \"slowing the clocks by 4\" help, and what does it cost?"
+    q: "A model was trained on texts of up to **8,000 tokens** and now receives 32,000. RoPE is a formula without a table, so it can be calculated for any position. The output is nevertheless poor.\n\nExplain why. Why does it help to divide all positions by 4, and what is the disadvantage?"
     hints:
-      - "Look at the slowest clocks. Which angles have they ever shown in training?"
-      - "How far does a clock with $\\theta = 1/10000$ turn in 8,000 steps?"
-      - "If you slow all clocks by 4, what happens to neighbouring words?"
-    a: "Fast clocks have gone round many times, so they have shown every angle. **Slow clocks have not:** with $\\theta = 10^{-4}$ the hand turned only 0.8 radians in 8,000 steps. At 32,000 it stands at 3.2, a region never seen, where the cosine even changes sign. Attention scores become arbitrary.\n\n**Slowing by 4** maps 32,000 to the known range 0 to 8,000. All angles are familiar again.\n\n**The cost:** neighbours are now only a quarter step apart on the fast clocks. \"The word before\" and \"two words before\" become hard to tell apart, so the text gets slightly sloppy.\n\n**What a strong candidate adds:** so YaRN and similar methods slow *only the slow clocks* and leave the fast ones. A short training on long texts repairs the rest. And check that the model really *uses* the length: test facts hidden in the middle, not only at the start and the end."
+      - "Consider the slowest rotations. Which angles occurred during training?"
+      - "How far does a pair with $\\theta = 1/10000$ rotate in 8,000 positions?"
+      - "What happens to the angle between neighbouring tokens if all positions are divided by 4?"
+    a: "The fast pairs completed many full turns during training, so the model has seen all their angles. **The slow pairs have not completed one.** With $\\theta = 10^{-4}$, the angle reaches only 0.8 radians after 8,000 positions. At 32,000 it is 3.2 radians. The model never saw such angles, and the cosine even changes its sign, so the attention scores are unreliable.\n\n**Dividing the positions by 4** maps 32,000 to 8,000. All angles are then in the range that the model knows.\n\n**The disadvantage:** the angle between neighbouring tokens is also divided by 4. The model finds it harder to distinguish the previous token from the one before it.\n\n**Further points:** YaRN and similar methods therefore slow down mainly the *slow* pairs and leave the fast ones nearly unchanged. A short additional training on long texts improves the result. Test whether the model really *uses* the longer text, for example with facts placed in the middle of it."
 ---
 
-<Story fig="llm/rope">
+## Definition
 
-<Step do={{"p": 3, "g": 4}}>
+<Definition>
 
-### Four clocks
+**Positional encoding** is any method that gives a transformer information about the order of its tokens. It is needed because [attention](/topics/attention/) itself gives the same result for every order.
 
-Each word turns the hands of several clocks. One runs fast, one slow. Together they tell the position, like hours, minutes and seconds.
+</Definition>
 
-</Step>
+The sentences *dog bites man* and *man bites dog* contain the same words. The dot product of a query and a key depends only on the two tokens, not on where they stand. The output for *dog* would therefore be the same in both sentences.
 
-<Step do={{"p": 25, "g": 4, "ms": 1500}}>
+There are two main ideas:
 
-### Move both
+- **Absolute position:** add information about the position $p$ to each token vector.
+- **Relative position:** let the attention score depend on the distance between two tokens.
 
-Both words slide 22 places on. The hands turn, but the **angles between them stay the same**. The model feels only the distance.
+## Sinusoidal encoding
 
-</Step>
+The original transformer adds a vector $PE_p$ to the embedding of the token at position $p$. Its entries are sine and cosine values.
 
-<Step do={{"p": 25, "g": 16, "ms": 1200}}>
-
-### Further apart
-
-Now the angles change. Fast clocks tell near distances apart, slow ones far distances.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-When does the fast clock show the same angle again?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-The dot product of two arrows depends only on the **angle between** them. So if you turn the query by its position and the key by its position, the score depends on the *difference*. No extra numbers to learn, nothing added to the words. Nearly all open language models use this.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Sine and cosine (2017), added to the word:** $\;PE_{p,2i} = \sin\bigl(p/10000^{2i/d}\bigr)$
-
-**RoPE (rotary):** turn each pair of numbers by an angle that grows with position:
+<Key>
 
 $$
-\begin{pmatrix} x'_1 \\ x'_2 \end{pmatrix} = \begin{pmatrix} \cos p\theta & -\sin p\theta \\ \sin p\theta & \cos p\theta \end{pmatrix}\begin{pmatrix} x_1 \\ x_2 \end{pmatrix}, \qquad \langle R_p q, R_s k\rangle = \langle q, R_{s-p}k\rangle
+\begin{aligned}
+PE_{p,\,2i} &= \sin(p\,\theta_i) \\
+PE_{p,\,2i+1} &= \cos(p\,\theta_i)
+\end{aligned}
 $$
 
-| Way | Note |
+$$
+\theta_i = 10000^{-2i/d}, \qquad i = 0, \dots, \tfrac{d}{2} - 1
+$$
+
+| Symbol | Meaning |
 |---|---|
-| Learned table | Cannot go beyond the trained length |
-| Sine and cosine | Fixed, added to the input |
-| RoPE | Relative, in queries and keys only |
-| ALiBi | Subtract a penalty for distance |
+| $p$ | The position of the token |
+| $d$ | The length of the token vector |
+| $i$ | The number of the pair. Each pair has one sine and one cosine |
+| $\theta_i$ | The angle per position, in radians. It is 1 for the first pair and becomes smaller for each further pair |
 
-- **Longer texts than trained:** slow the clocks down (position interpolation, NTK scaling, YaRN) and train a little more.
+</Key>
 
-</Tools>
+The figure shows the four pairs for $d = 8$. Move the position and read the eight values.
 
-<Terms>
+<PositionWaves />
 
-<Note term="Absolute position">Counted from the start.</Note>
-<Note term="Relative position">Counted from the other word.</Note>
-<Note term="Permutation equivariant">Shuffle the input, and the output is shuffled the same way.</Note>
+The pairs work like the hands of a clock. The second hand distinguishes neighbouring moments, and the hour hand distinguishes times that are far apart.
 
-</Terms>
+## Rotary position embedding (RoPE)
 
-</Below>
+RoPE does not add anything to the token vector. It splits each query and each key into pairs of entries and *rotates* each pair by an angle that is proportional to the position.
 
-<Recipe steps={["For each pair of numbers in query and key choose a speed θ", "Angle = position × θ", "Rotate the pair by that angle", "Compute the attention scores as usual", "?Is the text longer than in training? | Yes: slow down the speeds"]}>
+<Key>
+
+$$
+\begin{pmatrix} x'_1 \\ x'_2 \end{pmatrix} =
+\begin{pmatrix} \cos p\theta & -\sin p\theta \\ \sin p\theta & \cos p\theta \end{pmatrix}
+\begin{pmatrix} x_1 \\ x_2 \end{pmatrix}
+$$
+
+$$
+(R_p\,\mathbf{q}) \cdot (R_s\,\mathbf{k}) = \mathbf{q} \cdot (R_{s-p}\,\mathbf{k})
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $(x_1, x_2)$ | One pair of entries of a query or key |
+| $\theta$ | The angle per position of this pair. The angles $\theta_i$ are the same as above |
+| $R_p$ | The rotation by the angle $p\theta$ |
+| $p$, $s$ | The positions of the query and the key |
+
+</Key>
+
+The second equation is the important property: **the score depends only on the distance** $s - p$. The figure shows one pair. Move the query position and keep the distance.
+
+<RopeRotation />
+
+### Why only the distance remains
+
+A dot product depends on the lengths of two vectors and the angle between them. A rotation does not change the lengths. If the query is rotated by $p\theta$ and the key by $s\theta$, the angle between them changes by $(p - s)\theta$. The absolute positions cancel.
+
+## Comparison of methods
+
+| Method | How it works | Remark |
+|---|---|---|
+| Learned table | One learned vector per position | Has no entry beyond the trained length |
+| Sinusoidal | Fixed vector added to the embedding | No weights to learn |
+| RoPE | Rotates queries and keys | Uses relative positions. Common in open language models, such as Llama |
+| ALiBi | Subtracts a penalty from the score, proportional to the distance | Uses relative positions. Designed for texts longer than in training |
+
+### Texts longer than in training
+
+RoPE can be calculated for any position, but a model has only learned the angles that occurred in its training. **Position interpolation** divides all positions by a factor, so that the angles stay in the known range. **YaRN** treats fast and slow pairs differently. Both methods use a short additional training.
+
+## Assumptions
+
+- **The width is even,** because the entries are used in pairs.
+- **The training texts are long enough.** Positions beyond the trained length are unreliable without further measures.
+- **Queries and keys use the same angles.** Otherwise the absolute positions do not cancel.
+
+## Solved example 1: sinusoidal encoding
+
+**Problem.** Calculate the encoding of position $p = 2$ for $d = 4$.
+
+<Solve>
+
+<Do title="Angles per position">
+
+$$
+\theta_0 = 10000^0 = 1, \qquad \theta_1 = 10000^{-2/4} = 0.01
+$$
+
+</Do>
+
+<Do title="Sine and cosine of each pair">
+
+$$
+\begin{aligned}
+\sin 2 &= 0.909, & \cos 2 &= -0.416 \\
+\sin 0.02 &= 0.020, & \cos 0.02 &= 1.000
+\end{aligned}
+$$
+
+The angles are in radians.
+
+</Do>
+
+<Do title="Result">
+
+$PE_2 = (0.909, -0.416, 0.020, 1.000)$. This vector is added to the embedding of the token at position 2.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: RoPE
+
+**Problem.** A query and a key both have the pair $(1, 0)$, and $\theta = 30°$. Calculate the score for the positions $p = 3$, $s = 1$ and for $p = 5$, $s = 3$.
+
+<Solve>
+
+<Do title="First case: rotate">
+
+The query is rotated by $3 \times 30° = 90°$ and becomes $(0, 1)$. The key is rotated by 30° and becomes $(0.866, 0.5)$.
+
+</Do>
+
+<Do title="First case: score">
+
+$$
+0 \times 0.866 + 1 \times 0.5 = 0.5
+$$
+
+</Do>
+
+<Do title="Second case">
+
+The query is rotated by 150° and becomes $(-0.866, 0.5)$. The key is rotated by 90° and becomes $(0, 1)$. The score is $-0.866 \times 0 + 0.5 \times 1 = 0.5$.
+
+</Do>
+
+<Do title="Interpret">
+
+Both scores are $\cos 60° = 0.5$, because the distance is 2 in both cases. For $p = 5$ and $s = 1$, the angle is 120° and the score is $-0.5$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Choose one angle per pair">
+
+$$
+\theta_i = 10000^{-2i/d}
+$$
+
+```python
+theta = 10000.0 ** (-np.arange(0, d, 2) / d)
+```
+
+</Line>
+
+<Line title="Sine and cosine of the position">
+
+```python
+c, s = np.cos(p * theta), np.sin(p * theta)
+```
+
+</Line>
+
+<Line title="Rotate each pair">
+
+$$
+\begin{aligned}
+x'_1 &= x_1\cos p\theta - x_2\sin p\theta \\
+x'_2 &= x_1\sin p\theta + x_2\cos p\theta
+\end{aligned}
+$$
+
+```python
+out[0::2] = c * x[0::2] - s * x[1::2]
+out[1::2] = s * x[0::2] + c * x[1::2]
+```
+
+</Line>
+
+<Line title="Calculate the score as usual">
+
+```python
+print(f"positions {p:3} and {s:3}: score {rope(q, p, theta) @ rope(k, s, theta):.4f}")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-def rope(x, pos, base=10000):
-    d = x.shape[-1]
-    angle = pos * base ** (-np.arange(0, d, 2) / d)
-    c, s = np.cos(angle), np.sin(angle)
-    out = np.empty_like(x)
-    out[0::2] = x[0::2] * c - x[1::2] * s
-    out[1::2] = x[0::2] * s + x[1::2] * c
+def sinusoid(p, d, base=10000):
+    theta = base ** (-np.arange(0, d, 2) / d)
+    out = np.empty(d)
+    out[0::2] = np.sin(p * theta)
+    out[1::2] = np.cos(p * theta)
     return out
 
+def rope(x, p, theta):
+    c, s = np.cos(p * theta), np.sin(p * theta)
+    out = np.empty_like(x)
+    out[0::2] = c * x[0::2] - s * x[1::2]
+    out[1::2] = s * x[0::2] + c * x[1::2]
+    return out
+
+# Part 1: the solved examples
+print("sinusoidal, p = 2, d = 4:", sinusoid(2, 4).round(3))
+q = k = np.array([1.0, 0.0])
+theta = np.array([np.pi / 6])
+for p, s in ((3, 1), (5, 3), (5, 1)):
+    a, b = rope(q, p, theta), rope(k, s, theta)
+    print(f"p = {p}, s = {s}: q {a.round(3)}, k {b.round(3)}, score {a @ b:.3f}")
+
+# Part 2: vectors with 64 numbers and 32 different speeds
 rng = np.random.default_rng(0)
-q, k = rng.normal(size=(2, 64))
-for a, b in ((3, 7), (103, 107), (3, 23)):
-    print(f"positions {a:>3} and {b:>3}: score {rope(q, a) @ rope(k, b):.4f}")
-print("length unchanged:", np.isclose(np.linalg.norm(rope(q, 999)), np.linalg.norm(q)))
+d = 64
+theta = 10000.0 ** (-np.arange(0, d, 2) / d)
+q, k = rng.normal(size=(2, d))
+for p, s in ((7, 3), (107, 103), (23, 3)):
+    print(f"positions {p:3} and {s:3}: score {rope(q, p, theta) @ rope(k, s, theta):.4f}")
+print("length unchanged:", np.isclose(np.linalg.norm(rope(q, 999, theta)), np.linalg.norm(q)))
+
+# Part 3: the angles at the end of a longer text, and position interpolation
+slowest = theta[-1]
+print(f"slowest pair: {8000 * slowest:.2f} rad at 8,000, {32000 * slowest:.2f} rad at 32,000")
+print(f"with positions divided by 4: {32000 / 4 * slowest:.2f} rad at 32,000")
 ```
 
 ```text
-positions   3 and   7: score -12.2146
-positions 103 and 107: score -12.2146
-positions   3 and  23: score -10.3747
+sinusoidal, p = 2, d = 4: [ 0.909 -0.416  0.02   1.   ]
+p = 3, s = 1: q [0. 1.], k [0.866 0.5  ], score 0.500
+p = 5, s = 3: q [-0.866  0.5  ], k [0. 1.], score 0.500
+p = 5, s = 1: q [-0.866  0.5  ], k [0.866 0.5  ], score -0.500
+positions   7 and   3: score -9.1879
+positions 107 and 103: score -9.1879
+positions  23 and   3: score -9.2241
 length unchanged: True
+slowest pair: 1.07 rad at 8,000, 4.27 rad at 32,000
+with positions divided by 4: 1.07 rad at 32,000
 ```
 
-</Recipe>
+The positions 7 and 3 give the same score as 107 and 103. In part 3, the slowest pair reaches the angle 4.27 at position 32,000. During training on 8,000 tokens it never exceeded 1.07.
+
+## Common mistakes
+
+- **Using degrees in the formula for $\theta_i$.** The angles are in radians.
+- **Rotating the values as well.** RoPE acts on queries and keys only.
+- **Rotating the token vector once at the input.** RoPE is applied to the queries and keys in every attention layer.
+- **Mixing two conventions.** Some programs pair neighbouring entries, others pair entry $i$ with entry $i + d/2$. Weights from one version give wrong results in the other.
+- **Assuming that a formula for all positions means that the model works for all positions.**
+
+## Practice problems
+
+<details class="check">
+<summary>1. What is the sinusoidal encoding of position 0 for d = 4?</summary>
+
+$\sin 0 = 0$ and $\cos 0 = 1$ for every pair, so $PE_0 = (0, 1, 0, 1)$.
+
+</details>
+
+<details class="check">
+<summary>2. With θ = 45°, rotate the pair (2, 0) of a token at position 2.</summary>
+
+The angle is 90°, so the pair becomes $(0, 2)$. The length is still 2.
+
+</details>
+
+<details class="check">
+<summary>3. A pair rotates by θ = 90° per position. Which distances can it not distinguish from distance 1?</summary>
+
+A full turn takes 4 positions. The distances 5, 9, 13 and so on give the same angle. Slower pairs are needed to distinguish them.
+
+</details>
+
+<details class="check">
+<summary>4. A pair has θ = 0.001. After how many positions does it complete one full turn?</summary>
+
+After $2\pi / 0.001 \approx 6{,}283$ positions.
+
+</details>
+
+## Further reading
+
+- **Vaswani and others**, "Attention Is All You Need", 2017. Section 3.5 describes the sinusoidal encoding.
+- **Su and others**, "RoFormer: Enhanced Transformer with Rotary Position Embedding", 2021.
+- **Press, Smith and Lewis**, "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation", 2021. The ALiBi paper.
+- **Chen and others**, "Extending Context Window of Large Language Models via Positional Interpolation", 2023, and **Peng and others**, "YaRN: Efficient Context Window Extension of Large Language Models", 2023.
+
+Next lesson: [The transformer](/topics/transformers/).

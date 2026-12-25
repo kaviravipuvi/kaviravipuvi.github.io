@@ -1,0 +1,26 @@
+---
+// The DPO loss -ln sigma(beta * margin) for one pair of a preferred and a rejected answer.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dpoloss" title="The DPO loss for one pair of answers" box="0 0 600 360" alt="The loss as a falling curve of the margin, with the current pair marked">
+  <Fragment slot="controls">
+    <Slide k="w" label="Preferred: π / π_ref" min={0.2} max={5} step={0.1} value={1.5} dp={1} />
+    <Slide k="l" label="Rejected: π / π_ref" min={0.2} max={5} step={0.1} value={0.5} dp={1} />
+    <Slide k="b" label="β" min={0.1} max={2} step={0.1} value={1} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, C } from '../../lib/fig.js';
+  figure('dpoloss', (el, $) => {
+    legend(el, [['Loss −ln σ(m)', C.main, 'line'], ['This pair', C.gold], ['Size of the push, 1 − σ(m)', C.red, 'line']]);
+    const [v] = controls(el, () => draw()), sig = (x) => 1 / (1 + Math.exp(-x)), f = (q, n = 2) => q.toFixed(n).replace('-', '−');
+    function draw() {
+      const c = chart({ w: 600, h: 360, x: [-6.5, 6.5], y: [0, 6.6], xl: 'margin m', yl: 'loss', xt: [-6, -4, -2, 0, 2, 4, 6], yt: [0, 2, 4, 6], fx: (q) => String(q).replace('-', '−') }), m = v.b * (Math.log(v.w) - Math.log(v.l)), L = Math.log(1 + Math.exp(-m)), x = Math.max(-6.5, Math.min(6.5, m)), g = 1 - sig(m);
+      const t = Math.min(1.6, x + 6.5, (6.6 - L) / Math.max(1e-6, g)), y0 = L + g * t, y1 = Math.max(0, L - g * 1.6);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(0), c.X(0), c.Y(6.6), C.line, 1.5) + plot(c, (q) => Math.log(1 + Math.exp(-q)), -6.5, 6.5, C.main, 4) + seg(c.X(x - t).toFixed(1), c.Y(y0).toFixed(1), c.X(g > 0 ? x + (L - y1) / g : x).toFixed(1), c.Y(y1).toFixed(1), C.red, 3) + dot(c.X(x), c.Y(L), 9, C.gold, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `m = ${f(v.b, 1)} × (ln ${f(v.w, 1)} − ln ${f(v.l, 1)}) = ${f(m)}. The loss is ${f(L, 3)}, and the slope of the curve is −${f(g)}. ` + (Math.abs(m) < 0.02 ? 'At the start of the training, π equals π_ref, so m = 0 and the loss is ln 2 = 0.693.' : m > 0 ? 'The model already favours the preferred answer more than the original did. The larger the margin, the weaker the push.' : 'The model moved in the wrong direction, so the push is strong.');
+    }
+    draw();
+  });
+</script>

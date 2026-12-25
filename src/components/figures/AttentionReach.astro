@@ -1,0 +1,29 @@
+---
+// Karate club: how far the attention of one person reaches, for a chosen distance bias.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="attentionreach" title="How far does the attention reach?" box="0 0 600 470" alt="The karate club network. The area of each node shows the attention it receives from the chosen person, with a bar of the shares by distance">
+  <Fragment slot="controls">
+    <label>Bias <select data-k="m"><option value="step">−b for every step</option><option value="far">−b beyond direct friends</option></select></label>
+    <Slide k="b" label="b" min={0} max={6} step={0.5} value={1} dp={1} />
+    <Slide k="i" label="Person" min={1} max={34} value={17} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, rect, label, C } from '../../lib/fig.js';
+  import K from '../../data/karate.json';
+  figure('attentionreach', (el, $) => {
+    const P = K.pos.map(([x, y]) => [30 + 540 * x, 24 + 350 * y]), nb = P.map((_, i) => K.edges.filter((e) => e.includes(i)).map((e) => (e[0] === i ? e[1] : e[0]))), COL = [C.ink, C.main, C.gold, C.red, C.purple, C.blue];
+    legend(el, ['The person', '1 step', '2 steps', '3 steps', '4 steps', '5 steps'].map((t, i) => [t, COL[i]]));
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const c = v.i - 1, d = Array(34).fill(-1); d[c] = 0; for (const q = [c]; q.length;) { const i = q.shift(); nb[i].forEach((j) => { if (d[j] < 0) { d[j] = d[i] + 1; q.push(j); } }); }
+      const e = d.map((q) => Math.exp(-v.b * (v.m === 'step' ? q : q > 1 ? 1 : 0))), T = e.reduce((a, b) => a + b), w = e.map((q) => q / T), sh = [0, 1, 2, 3, 4, 5].map((k) => w.reduce((s, q, i) => s + (d[i] === k ? q : 0), 0)); let x = 20;
+      $('[data-main]').innerHTML = K.edges.map(([a, b]) => seg(...P[a], ...P[b], C.pale, 1.3)).join('') + P.map(([a, b], i) => dot(a, b, Math.max(2.5, 46 * Math.sqrt(w[i])), COL[d[i]], 'opacity=".85" stroke="#fff"')).join('') + sh.map((q, k) => { const W = 560 * q, r = rect(x, 415, W, 30, COL[k]) + (q > 0.09 ? label(x + W / 2, 436, `${(100 * q).toFixed(0)}%`, '#fff', 16, 'font-weight="600"') : ''); x += W; return r; }).join('') + label(300, 466, 'attention by distance', C.muted, 14);
+      const far = 1 - sh[0] - sh[1];
+      $('[data-says]').textContent = v.b === 0 ? 'With b = 0, all 34 people get the same weight. The layer does not know the graph.' : `Person ${v.i} gives ${(100 * (sh[0] + sh[1])).toFixed(0)}% of the attention to themselves and their direct friends, and ${(100 * far).toFixed(0)}% to all others.` + (v.m === 'far' && far < 0.1 ? ' This is almost the average of a GNN layer.' : v.m === 'step' && sh[0] > 0.8 ? ' The person mostly attends to themselves.' : '');
+    }
+    draw();
+  });
+</script>

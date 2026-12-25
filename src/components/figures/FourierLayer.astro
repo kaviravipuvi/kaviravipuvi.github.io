@@ -1,0 +1,31 @@
+---
+// A Fourier layer: split the input into waves, multiply the low ones by factors, add them up again.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="fourierlayer" title="A Fourier layer that lets heat spread">
+  <Fragment slot="controls">
+    <Slide k="m" label="Waves kept" min={0} max={8} value={6} />
+    <Slide k="t" label="Time" min={0} max={0.03} step={0.001} value={0.005} dp={3} />
+    <label>Points <select data-k="n"><option value="16">16</option><option value="32" selected>32</option><option value="128">128</option></select></label>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Input field and output field on a ring"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Strength of each wave before and after the layer"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, rect, C } from '../../lib/fig.js';
+  figure('fourierlayer', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Input', C.grey, 'line'], ['Output', C.main, 'line']]);
+    const A = [0.6, 0.8, -0.5, 0.45, 0.3, -0.25, 0.2], B = [0, 0.5, 0.6, -0.3, 0.35, 0.2, -0.2], w = 2 * Math.PI, u = (x) => A.reduce((s, a, k) => s + a * Math.cos(w * k * x) + B[k] * Math.sin(w * k * x), 0), R = (k) => (k <= v.m ? Math.exp(-((w * k) ** 2) * v.t) : 0), out = (x) => A.reduce((s, a, k) => s + R(k) * (a * Math.cos(w * k * x) + B[k] * Math.sin(w * k * x)), 0);
+    function draw() {
+      const n = +v.n, a = chart({ w: 400, h: 330, x: [0, 1], y: [-2, 3], xl: 'Position on the ring', yl: 'Temperature', xt: [0, 0.5, 1], yt: [-2, 0, 2], l: 42, b: 54, fy: (q) => String(q).replace('-', '−') });
+      $('[data-a]').innerHTML = a.base + plot(a, u, 0, 1, C.grey, 2.5) + plot(a, out, 0, 1, C.main, 3) + Array.from({ length: n }, (_, i) => dot(a.X(i / n), a.Y(out(i / n)), n > 40 ? 2.5 : 4, C.main)).join('');
+      const b = chart({ w: 400, h: 330, x: [-0.6, 8.6], y: [0, 1.1], xl: 'Wave k', yl: 'Strength', xt: [0, 2, 4, 6, 8], yt: [0, 0.5, 1], l: 42, b: 54 });
+      $('[data-b]').innerHTML = b.base + Array.from({ length: 9 }, (_, k) => { const s = Math.hypot(A[k] || 0, B[k] || 0), g = b.X(1) - b.X(0); return rect(b.X(k) - g * 0.38, b.Y(s), g * 0.36, b.Y(0) - b.Y(s), C.grey) + rect(b.X(k) + g * 0.02, b.Y(s * R(k)), g * 0.36, b.Y(0) - b.Y(s * R(k)), C.main); }).join('');
+      $('[data-says]').textContent = `Wave k is multiplied by R = exp(−(2πk)² × ${v.t.toFixed(3)}): ${[1, 2, 3].map((k) => `${R(k).toFixed(2)} for k = ${k}`).join(', ')}. The factors do not depend on the ${n} points.` + (v.m < 6 ? ` The layer drops all waves above ${v.m}.` : '');
+    }
+    draw();
+  });
+</script>

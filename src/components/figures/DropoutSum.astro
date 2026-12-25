@@ -1,0 +1,25 @@
+---
+// All 16 masks of four units: the mean of the next input does not change, but its variance does.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dropoutsum" title="The input of the next unit, for all 16 masks" box="0 0 600 360" alt="Probability of each possible sum, with the mean marked">
+  <Fragment slot="controls"><Slide k="p" label="p" min={0.05} max={0.5} step={0.05} value={0.25} dp={2} /></Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, seg, rect, dot, C } from '../../lib/fig.js';
+  figure('dropoutsum', (el, $) => {
+    const a = [2, -1, 6, 2], [v] = controls(el, () => draw()); legend(el, [['Probability of a sum', C.main, 'box'], ['Mean', C.gold, 'line'], ['Mean ± one standard deviation', C.gold, 'dash']]);
+    function draw() {
+      const p = v.p, P = new Map();
+      for (let m = 0; m < 16; m++) { let s = 0, q = 1; a.forEach((x, i) => { if ((m >> i) & 1) { s += x; q *= 1 - p; } else q *= p; }); s = s / (1 - p); const k = s.toFixed(4); P.set(k, (P.get(k) || 0) + q); }
+      const E = [...P].map(([k, q]) => [+k, q]), mean = E.reduce((t, [k, q]) => t + k * q, 0), sd = Math.sqrt(E.reduce((t, [k, q]) => t + q * (k - mean) ** 2, 0));
+      const c = chart({ x: [-3, 21], y: [0, 0.85], xl: 'Weighted sum after dropout', yl: 'Probability', xt: [0, 5, 10, 15, 20], yt: [0, 0.2, 0.4, 0.6, 0.8], fy: (q) => q.toFixed(1) });
+      let s = c.base + E.map(([k, q]) => rect(c.X(k) - 6, c.Y(q), 12, c.Y(0) - c.Y(q), C.main, 'opacity=".85"')).join('');
+      s += seg(c.X(mean), c.Y(0.84), c.X(mean), c.Y(0), C.gold, 3.5) + seg(c.X(mean - sd), c.Y(0.76), c.X(mean + sd), c.Y(0.76), C.gold, 3, 'stroke-dasharray="6 4"') + dot(c.X(mean - sd), c.Y(0.76), 5, C.gold) + dot(c.X(mean + sd), c.Y(0.76), 5, C.gold);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `With p = ${p.toFixed(2)}, the mean is ${mean.toFixed(2)}, the same as without dropout. The variance is ${(sd * sd).toFixed(1)}, so the standard deviation is ${sd.toFixed(2)}. Without dropout, the sum is always 9.`;
+    }
+    draw();
+  });
+</script>

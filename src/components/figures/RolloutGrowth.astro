@@ -1,0 +1,24 @@
+---
+// The error of a rollout: every step multiplies the old error by a factor and adds a new one.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="rolloutgrowth" title="How errors grow when the output is fed back in" box="0 0 600 360" alt="Relative error against the number of steps">
+  <Fragment slot="controls">
+    <Slide k="g" label="Growth factor g" min={0.8} max={1.2} step={0.01} value={1.1} dp={2} />
+    <Slide k="e" label="New error per step" min={0.1} max={3} step={0.1} value={1} dp={1} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, seg, C } from '../../lib/fig.js';
+  figure('rolloutgrowth', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Error of the rollout', C.main], ['If errors were only added', C.gold, 'dash'], ['100%: useless', C.red, 'line']]);
+    function draw() {
+      const c = chart({ x: [0, 50], y: [0, 150], xl: 'Steps', yl: 'Relative error', xt: [0, 10, 20, 30, 40, 50], yt: [0, 50, 100, 150], fy: (q) => q + '%', l: 66 }), E = [0]; for (let i = 1; i <= 50; i++) E.push(v.g * E[i - 1] + v.e);
+      const bad = E.findIndex((q) => q >= 100);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(100), c.X(50), c.Y(100), C.red, 2) + plot(c, (x) => Math.min(150, v.e * x), 0, 50, C.gold, 3, 'stroke-dasharray="7 5"') + E.map((q, i) => (q <= 150 ? dot(c.X(i), c.Y(q), 4, C.main) : '')).join('');
+      $('[data-says]').textContent = `Each step: new error = ${v.g.toFixed(2)} × old error + ${v.e.toFixed(1)}%. After 20 steps, it is ${E[20].toFixed(0)}%. ` + (bad > 0 ? `It passes 100% at step ${bad}.` : v.g < 0.995 ? `It can never exceed ${(v.e / (1 - v.g)).toFixed(0)}%, because old errors die out.` : 'It stays below 100% for 50 steps.');
+    }
+    draw();
+  });
+</script>

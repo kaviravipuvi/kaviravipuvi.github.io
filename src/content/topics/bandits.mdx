@@ -1,134 +1,335 @@
 ---
 title: "Multi-armed bandits"
-ask: "Four adverts. Do you stick with the winner or keep trying?"
-summary: "Every try costs you clicks. Not trying can cost you more."
-date: 2026-12-23
+summary: "Choose repeatedly between options with unknown success rates, and lose as little as possible while you learn."
+notes: true
+date: 2026-12-24
 remember:
-  - "Balance trying new things with using the best one."
-  - "Thompson sampling and UCB explore less as they become sure."
-  - "Log the probability of every choice, or old data is useless."
-example: "2,000 visitors. Always taking the best so far lost 200 clicks in one run, by getting stuck on the wrong advert."
-source: "Thompson (1933), Lai and Robbins (1985), Auer and others (2002)."
+  - "A bandit problem balances exploration (learn about the options) and exploitation (use the best one so far)."
+  - "Regret is the reward lost compared with always choosing the best option."
+  - "UCB adds a bonus for uncertainty. Thompson sampling chooses by a random draw from the belief."
+  - "Store the probability of every choice, so that the data can be used for later analysis."
+example: "Four adverts, 2,000 visitors: always using the best so far loses 142 clicks on average, Thompson sampling loses 33."
 questions:
+  - q: "What is the exploration and exploitation problem?"
+    a: "Exploitation uses the option that looks best now. Exploration tries other options to learn about them. Too little exploration can miss the best option, and too much wastes rewards."
+  - q: "What is regret?"
+    a: "The expected reward of always choosing the best option, minus the expected reward of the choices that were made."
   - q: "Why does Thompson sampling work?"
-    a: "It plays each option with the probability that it is the best, given the data. Uncertain options get tried, clearly bad ones hardly ever."
+    a: "It chooses each option with the probability that it is the best one, given the data. Uncertain options are still tried, and clearly bad ones hardly ever."
   - q: "Bandit or A/B test?"
-    a: "Bandit to earn while learning, with many short-lived options. A/B test for a clean estimate of the effect, for delayed results, and for decisions you will live with for long."
+    a: "A bandit suits many short-lived options, where rewards during the learning matter. An A/B test suits decisions with a long effect, because it gives a clean estimate of the difference."
 tough:
   - kind: Case
-    q: "A news site uses Thompson sampling for headlines. At **3 a.m.** headline A leads clearly. By noon, B would be better, but the system **still shows A**.\n\nWhat is going on? Name two causes and a fix for each."
+    q: "A news site uses Thompson sampling to choose headlines. At **3 a.m.** headline A leads clearly. At noon headline B would be better, but the system **still shows A**.\n\nWhat is the reason? Name two causes and a remedy for each."
     hints:
-      - "Who reads at 3 a.m., and who at noon?"
-      - "How many successes and failures does the belief hold by the morning?"
-      - "What if clicks arrive late?"
-    a: "1. **The world changed.** The method assumes fixed rates. By morning, A has thousands of views behind it, so its belief is narrow. B's few noon clicks can hardly win a draw. *Fix:* forget. Multiply all counts by 0.99 every few minutes, or use only the last hour.\n2. **Different readers.** Night owls like A, commuters like B. That is not change over time but *context*. *Fix:* a contextual bandit with hour, device and section as inputs.\n\nAlso possible: B was shown less, so it is judged on worse positions or on delayed clicks. Compare only equal positions and wait for late clicks before updating.\n\n**What a strong candidate adds:** keep a floor of 1 to 2% for each option. It costs little, notices changes, and leaves clean random data to evaluate the next idea offline. And ask what \"better\" means: A may win clicks and lose readers after five seconds."
+      - "Who reads the site at 3 a.m., and who reads it at noon?"
+      - "How many successes and failures does the belief about A contain in the morning?"
+      - "What happens if some clicks arrive late?"
+    a: "- **The click rates changed.** The method assumes constant rates. By the morning, thousands of views are stored for A, so its belief is narrow, and a few clicks for B at noon hardly change the choice. *Remedy:* forget old data. Multiply all counts by a factor such as 0.99 every few minutes, or use only the last hour.\n- **The readers are different.** Readers at night prefer A and readers at noon prefer B. This is an effect of the *context*. *Remedy:* a contextual bandit with the hour, the device and the section as inputs.\n\nIt is also possible that B was shown in worse positions, or that its clicks are delayed. Compare only equal positions, and wait for late clicks before an update.\n\n**A further point:** give every option a minimum share of 1 to 2%. This costs little, detects changes, and gives random data for the evaluation of later ideas. Also check what \"better\" means. Headline A may get more clicks and still lose its readers after five seconds."
 ---
 
-<Story fig="ml/slots">
+## Definition
 
-<Step do={{"how": "always the best so far", "n": 2000, "seed": 5, "ms": 2000}}>
+<Definition>
 
-### Greedy
+In a **multi-armed bandit** problem, you choose one of several options again and again. Each choice gives a random reward from a distribution that you do not know. The goal is the largest total reward.
 
-Advert 3 is really the best. But it had a bad start, so it never got a second chance. **200 clicks lost.**
+</Definition>
 
-</Step>
+"One-armed bandit" is an old name for a slot machine. The problem is like a row of machines with different, unknown chances. Practical examples are the choice of an advert, a headline or a recommended product.
 
-<Step do={{"how": "explore 10%", "n": 2000, "seed": 5}}>
+Only the reward of the chosen option is observed. This creates the conflict of the topic:
 
-### Explore 10%
+- **Exploitation:** choose the option that looks best now.
+- **Exploration:** choose another option to learn more about it.
 
-One visitor in ten gets a random advert. It finds the best one, but keeps wasting 10% for ever.
+A bandit is the simplest case of reinforcement learning. The choice changes the reward but not the situation. If it also changes the situation, the problem is a [Markov decision process](/topics/markov-decision-processes/).
 
-</Step>
+## Regret
 
-<Step do={{"how": "optimism (UCB)", "n": 2000, "seed": 5}}>
+<Key>
 
-### Optimism
+$$
+R_T = T\mu^* - \sum_{t=1}^{T} \mu_{a_t}
+$$
 
-Choose by "as good as it **might** be". What you know little about gets a bonus, which melts away with every try.
+| Symbol | Meaning |
+|---|---|
+| $T$ | Number of choices so far |
+| $a_t$ | Option chosen at time $t$ |
+| $\mu_a$ | Mean reward of option $a$, which is unknown |
+| $\mu^*$ | Mean reward of the best option |
+| $R_T$ | Regret: the expected reward lost by not always choosing the best option |
 
-</Step>
+</Key>
 
-<Step do={{"how": "Thompson sampling", "n": 2000, "seed": 5}}>
+Regret can be calculated only in a simulation, because it needs the true means. It is used to compare methods.
 
-### Thompson
+## Four rules
 
-Draw a random guess from what you believe about each advert, and take the highest. Tries become rare by themselves.
+Let $n_a$ be the number of times that option $a$ was chosen, and $\bar{x}_a$ its mean reward so far.
 
-</Step>
+<Key>
 
-<Step do={{"free": 1}}>
+$$
+\text{Greedy:}\quad a = \arg\max_a\, \bar{x}_a
+$$
 
-### Your turn
+$$
+\text{UCB1:}\quad a = \arg\max_a \left(\bar{x}_a + \sqrt{\frac{2\ln t}{n_a}}\right)
+$$
 
-Try other runs. Greedy is sometimes perfect and sometimes terrible.
+$$
+\begin{aligned}
+\text{Thompson:}\quad & \theta_a \sim \text{Beta}(s_a + 1,\ f_a + 1) \\
+& a = \arg\max_a\, \theta_a
+\end{aligned}
+$$
 
-</Step>
+| Symbol | Meaning |
+|---|---|
+| $\arg\max_a$ | The option $a$ with the largest value |
+| $t$ | Number of the present choice |
+| $s_a,\ f_a$ | Successes and failures of option $a$ so far |
+| $\theta_a$ | Random draw from the belief about the success rate of $a$ |
 
-</Story>
+</Key>
 
-<Below>
+- **Greedy** always takes the best mean so far. A good option with a bad start may never be tried again.
+- **ε-greedy** is greedy most of the time, but takes a random option with probability $\varepsilon$ (epsilon).
+- **UCB1** (upper confidence bound) adds a bonus that is large for options with little data. It chooses the option that could be the best within its uncertainty.
+- **Thompson sampling** keeps a probability distribution for each success rate, draws one value from each and takes the largest. The version above is for rewards of 0 or 1.
 
-<Insight>
+The figure simulates four adverts with the click rates 0.30, 0.45, 0.60 and 0.50. These rates are invented. Change $\varepsilon$ and compare the shapes of the curves.
 
-An A/B test **first learns, then earns**. A bandit does both at once. So use it when options are many, short-lived and cheap to switch, like headlines. Use a test when you need a clean answer about *how much* better, because a bandit gives the losers too little data to say.
+<BanditRegret />
 
-</Insight>
+With a constant $\varepsilon$, the regret grows along a straight line for ever, because the random choices never stop. For UCB1 and Thompson sampling it grows only like the logarithm of $T$. Lai and Robbins showed in 1985 that no reasonable method can do better than logarithmic growth.
 
-<Tools>
+### How Thompson sampling learns
 
-## The tools you need
+Each curve is the belief about one click rate, a [beta distribution](/topics/bayesian-inference/). The circles are the random draws for the latest visitor. Start with single visitors, then add 500.
 
-- **Regret:** clicks lost compared with always choosing the best: $\;R_T = T\mu^* - \sum_t \mu_{a_t}$
-- **ε-greedy:** regret grows in a straight line. **UCB** and **Thompson:** only with $\ln T$.
-- **UCB1:** $\;\bar x_a + \sqrt{\dfrac{2\ln t}{n_a}}$
-- **Thompson** for clicks: draw from Beta(clicks + 1, misses + 1), take the largest.
-- **Contextual bandits** (LinUCB): the best choice depends on the visitor.
-- **Off-policy evaluation:** weigh old data by $1/p$, where $p$ is the logged chance of that choice.
+<BanditBeliefs />
 
-</Tools>
+The belief about the best advert becomes narrow, because it is shown often. The beliefs about the others stay wide. The method does not spend visitors on options that are almost certainly worse.
 
-<Terms>
+## Assumptions
 
-<Note term="Exploration">Trying something to learn about it.</Note>
-<Note term="Exploitation">Using what looks best now.</Note>
-<Note term="Regret">What learning has cost you.</Note>
+- **Constant rates.** The mean rewards do not change with time. If they do, old data must lose weight.
+- **Independent rewards,** which do not depend on earlier choices.
+- **Immediate feedback.** With delayed rewards, the method continues to use old information.
+- **One reward measures success.** A rule that maximises clicks does not care about satisfied readers.
+- **All visitors are alike.** If they are not, use a **contextual bandit**, which predicts the reward from features of the visitor.
 
-</Terms>
+## Solved example: one choice with UCB1
 
-</Below>
+**Problem.** Three adverts were shown 100 times in total. A has 30 clicks in 60 views, B has 12 in 30 and C has 3 in 10. Which advert does UCB1 show next?
 
-<Recipe steps={["Start with an open mind about every option", "Draw one random guess per option from your belief", "Show the option with the highest guess", "Note success or failure and update that belief", "?Another visitor? | Yes: go back to step 2", "Let old data fade if the world changes"]}>
+<Solve>
+
+<Do title="Calculate the means">
+
+$\bar{x}_A = 0.50$, $\bar{x}_B = 0.40$ and $\bar{x}_C = 0.30$.
+
+</Do>
+
+<Do title="Calculate the bonus">
+
+With $t = 100$, $2\ln t = 9.21$:
+
+$$
+\begin{aligned}
+\text{A: } & \sqrt{9.21/60} = 0.392 \\
+\text{B: } & \sqrt{9.21/30} = 0.554 \\
+\text{C: } & \sqrt{9.21/10} = 0.960
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Add them">
+
+A: 0.892, B: 0.954, C: 1.260. UCB1 shows advert C.
+
+</Do>
+
+<Do title="Interpret">
+
+C has the lowest mean, but also the least data. After more views its bonus falls. If its mean stays low, it is chosen less and less often. The greedy rule would show A.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Thompson sampling: draw from each belief">
+
+$$
+\theta_a \sim \text{Beta}(s_a + 1, f_a + 1)
+$$
+
+```python
+a = rng.beta(clicks + 1, views - clicks + 1).argmax()
+```
+
+</Line>
+
+<Line title="UCB1: mean plus bonus">
+
+$$
+\bar{x}_a + \sqrt{\frac{2\ln t}{n_a}}
+$$
+
+```python
+a = (clicks / views + np.sqrt(2 * np.log(t) / views)).argmax()
+```
+
+</Line>
+
+<Line title="ε-greedy: sometimes a random option">
+
+```python
+elif rule == "epsilon 0.1" and rng.random() < 0.1:
+    a = rng.integers(k)
+```
+
+</Line>
+
+<Line title="Update the counts with the result">
+
+```python
+clicks[a] += rng.random() < rates[a]
+views[a] += 1
+```
+
+</Line>
+
+<Line title="Add the regret">
+
+$$
+R \leftarrow R + \mu^* - \mu_a
+$$
+
+```python
+regret += rates.max() - rates[a]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(0)
+# Solved example: three adverts after 100 views, choose the next one with UCB1
+views = np.array([60, 30, 10])
+clicks = np.array([30, 12, 3])
+t = views.sum()
+mean = clicks / views
+bonus = np.sqrt(2 * np.log(t) / views)
+print("means: ", mean.round(3))
+print("bonus: ", bonus.round(3))
+print("scores:", (mean + bonus).round(3), "-> choose advert", "ABC"[(mean + bonus).argmax()])
+
+# Compare the methods. The true click rates are invented and hidden from the methods.
 rates = np.array([0.30, 0.45, 0.60, 0.50])
 
-def play(rule, T=2000):
-    win, n, lost = np.zeros(4), np.zeros(4), 0.0
+def play(rule, rng, T=2000):
+    k = len(rates)
+    clicks, views, regret = np.zeros(k), np.zeros(k), 0.0
     for t in range(1, T + 1):
-        if rule == "Thompson": a = rng.beta(win + 1, n - win + 1).argmax()
-        elif t <= 4: a = t - 1
-        elif rule == "UCB": a = (win / n + np.sqrt(2 * np.log(t) / n)).argmax()
-        elif rule == "10% random" and rng.random() < 0.1: a = rng.integers(4)
-        else: a = (win / n).argmax()
-        n[a] += 1; win[a] += rng.random() < rates[a]
-        lost += rates.max() - rates[a]
-    return lost
+        if rule == "Thompson":
+            a = rng.beta(clicks + 1, views - clicks + 1).argmax()
+        elif t <= k:
+            a = t - 1                                    # show every advert once
+        elif rule == "UCB1":
+            a = (clicks / views + np.sqrt(2 * np.log(t) / views)).argmax()
+        elif rule == "epsilon 0.1" and rng.random() < 0.1:
+            a = rng.integers(k)
+        else:
+            a = (clicks / views).argmax()
+        clicks[a] += rng.random() < rates[a]
+        views[a] += 1
+        regret += rates.max() - rates[a]
+    return regret
 
-for rule in ("greedy", "10% random", "UCB", "Thompson"):
-    r = [play(rule) for _ in range(100)]
-    print(f"{rule:10}: {np.mean(r):.0f} clicks lost on average, worst run {np.max(r):.0f}")
+rng = np.random.default_rng(0)
+for rule in ("greedy", "epsilon 0.1", "UCB1", "Thompson"):
+    r = [play(rule, rng) for _ in range(100)]
+    print(f"{rule:11}: average regret {np.mean(r):.0f}, worst of 100 runs {np.max(r):.0f}")
 ```
 
 ```text
-greedy    : 142 clicks lost on average, worst run 599
-10% random: 59 clicks lost on average, worst run 265
-UCB       : 96 clicks lost on average, worst run 131
-Thompson  : 33 clicks lost on average, worst run 218
+means:  [0.5 0.4 0.3]
+bonus:  [0.392 0.554 0.96 ]
+scores: [0.892 0.954 1.26 ] -> choose advert C
+greedy     : average regret 142, worst of 100 runs 599
+epsilon 0.1: average regret 59, worst of 100 runs 265
+UCB1       : average regret 96, worst of 100 runs 131
+Thompson   : average regret 33, worst of 100 runs 218
 ```
 
-</Recipe>
+The greedy rule is often good but sometimes stays with the worst advert, which costs about 600 clicks. UCB1 explores a lot in only 2,000 visits, so its average is higher here than that of ε-greedy, but its worst run is the best of all. Thompson sampling has the lowest average.
+
+## Bandit or A/B test?
+
+| | A/B test | Bandit |
+|---|---|---|
+| Goal | A clean estimate of the difference | A high reward while learning |
+| Shares | Fixed, for example 50/50 | Change with the data |
+| Data for the weaker option | As much as for the better one | Little |
+| Suitable for | Decisions with a long effect | Many options with a short life, such as headlines |
+
+The means from a bandit are biased estimates, because an option with a bad start gets less data. For a valid evaluation, store the probability $p$ with which each option was chosen, and weight each reward with $1/p$. See also [A/B testing](/topics/ab-testing/).
+
+## Common mistakes
+
+- **Using the greedy rule without exploration.** A few unlucky results can remove the best option for ever.
+- **Keeping $\varepsilon$ constant for a long time.** Reduce it with time, or use another rule.
+- **Applying a bandit to changing rates without forgetting.**
+- **Reading a p-value from bandit data as if it came from a random test.** The shares depend on the results, which breaks the assumptions of the usual test.
+- **Not storing the choice probabilities.** Without them, the data can hardly be used to evaluate another rule.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Two options have the success rates 0.2 and 0.5. A rule chooses the first 30 times and the second 70 times. What is the regret?</summary>
+
+$R = 100 \times 0.5 - (30 \times 0.2 + 70 \times 0.5) = 50 - 41 = 9$. Only the 30 wrong choices count, each with $0.3$.
+
+</details>
+
+<details class="check">
+<summary>2. ε-greedy with ε = 0.1 has already found the best of the four adverts in this lesson. What regret does each further visitor add on average?</summary>
+
+A random choice loses $(0.30 + 0.15 + 0 + 0.10)/4 = 0.1375$ on average. With probability 0.1 this is $0.01375$ per visitor, or 13.75 clicks per 1,000 visitors.
+
+</details>
+
+<details class="check">
+<summary>3. An option has 4 successes and 6 failures. Which distribution does Thompson sampling use, and what is its mean?</summary>
+
+Beta(5, 7), with the mean $5/12 = 0.417$. It starts from a flat belief, Beta(1, 1).
+
+</details>
+
+<details class="check">
+<summary>4. When is the UCB1 bonus of an option halved, if ln t hardly changes?</summary>
+
+The bonus is proportional to $1/\sqrt{n_a}$, so four times as many views are needed.
+
+</details>
+
+## Further reading
+
+- **Sutton and Barto**, *Reinforcement Learning: An Introduction*, second edition, chapter on multi-armed bandits.
+- **Thompson**, "On the Likelihood that One Unknown Probability Exceeds Another in View of the Evidence of Two Samples", *Biometrika*, 1933.
+- **Lai and Robbins**, "Asymptotically Efficient Adaptive Allocation Rules", 1985, and **Auer, Cesa-Bianchi and Fischer**, "Finite-time Analysis of the Multiarmed Bandit Problem", 2002, which introduces UCB1.
+
+Next lesson: [Markov decision processes](/topics/markov-decision-processes/), where a choice also changes the situation.

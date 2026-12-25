@@ -1,120 +1,360 @@
 ---
 title: "Projections and least squares"
-ask: "What if no exact answer exists?"
-summary: "Then take the closest one. It always sits at a right angle."
-date: 2026-12-23
+summary: "If a linear system has no solution, take the closest possible point. Its error is perpendicular to everything that can be reached."
+notes: true
+date: 2026-12-24
 remember:
-  - "The best approximation leaves an error at a right angle."
-  - "Least squares solves the normal equations."
-  - "Residuals are uncorrelated with every input you used."
-example: "The target (3, 3.2) cannot be reached along the line. The closest point leaves an error of 1.77."
-source: "Least squares was published by Legendre in 1805 and used by Gauss to find the lost dwarf planet Ceres."
+  - "The projection of $b$ on the line through $a$ is $p = \\frac{a^T b}{a^T a}\\,a$."
+  - "The best approximation leaves an error that is perpendicular to the subspace."
+  - "Least squares solves the normal equations $X^T X\\hat\\beta = X^T y$."
+  - "Linear regression is the projection of $y$ on the column space of $X$."
+example: "The projection of (3, 4) on the line through (2, 1) is (4, 2). The error (−1, 2) is perpendicular to the line."
 questions:
+  - q: "What is an orthogonal projection?"
+    a: "The point of a line, plane or other subspace that is closest to a given vector. The difference between the vector and its projection is perpendicular to the subspace."
   - q: "Why are residuals uncorrelated with the inputs in linear regression?"
-    a: "Least squares makes the residual orthogonal to every column. If it were correlated with one, moving that weight would still lower the error."
+    a: "Least squares makes the residual vector orthogonal to every column. If it were not orthogonal to one of them, changing that weight would still lower the error. With an intercept, the residuals also have the mean zero, so orthogonal means uncorrelated."
   - q: "What are the normal equations?"
-    a: "X transposed times X times w equals X transposed times y. They come from requiring the residual to be orthogonal to the columns of X."
+    a: "X transposed times X times beta equals X transposed times y. They come from requiring the residual to be orthogonal to the columns of X."
+  - q: "Why is a projection matrix equal to its own square?"
+    a: "After the first projection, the point already lies in the subspace. Projecting it again does not move it."
 tough:
   - kind: Maths
-    q: "You regress $y$ on $x$ and get slope **0.5**. Then you swap them and regress $x$ on $y$.\n\nIs the new slope 2? What do the two slopes multiply to?"
+    q: "You regress $y$ on $x$ and get the slope **0.5**. Then you swap the variables and regress $x$ on $y$.\n\nIs the new slope 2? What is the product of the two slopes?"
     hints:
       - "Write both slopes with the covariance."
       - "The slopes are $\\frac{\\mathrm{cov}}{\\mathrm{var}(x)}$ and $\\frac{\\mathrm{cov}}{\\mathrm{var}(y)}$. Multiply them."
       - "The product is $r^2$, the squared correlation."
-    a: "No, unless the points lie exactly on a line. The product of the slopes is\n\n$$\\frac{\\mathrm{cov}(x,y)^2}{\\mathrm{var}(x)\\,\\mathrm{var}(y)} = r^2$$\n\nIf $r = 0.7$, then $r^2 = 0.49$ and the second slope is $0.49 / 0.5 = 0.98$, not 2.\n\nThe two fits measure error in different directions: one **vertically**, one **horizontally**. Each drops its own perpendicular.\n\n**What a strong candidate adds:** this is regression to the mean. Tall parents have children who are tall, but less so, *and* tall children have parents who are less tall. Neither direction shows cause."
+    a: "No, unless all points lie exactly on a line. The product of the slopes is\n\n$$\\frac{\\mathrm{cov}(x,y)^2}{\\mathrm{var}(x)\\,\\mathrm{var}(y)} = r^2$$\n\nFor example, if $r = 0.7$, then $r^2 = 0.49$, and the second slope is $0.49 / 0.5 = 0.98$ and not 2.\n\nThe two fits measure the error in different directions. The first minimises the **vertical** distances, and the second the **horizontal** ones. They are two different projections.\n\n**A further point:** this is regression to the mean. Tall parents have, on average, children who are tall but closer to the mean. Tall children also have, on average, parents who are closer to the mean. The effect appears in both directions, so it does not show a cause."
 ---
 
-<Story fig="maths/shadow">
+## Definition
 
-<Step do={{"p": 1}}>
+<Definition>
 
-### Out of reach
+The **orthogonal projection** of a vector on a line, plane or other subspace is the point of this subspace that is closest to the vector. **Least squares** uses it to find the best approximate solution of a system that has no exact solution.
 
-You may only move along the line. The target is not on it. So some error is certain. How small can it get?
+</Definition>
 
-</Step>
+The lesson on [linear systems](/topics/linear-systems/) showed that $Ax = b$ has no solution if $b$ lies outside the column space of $A$. This is the normal case with data. A hundred measured points almost never lie exactly on one line. We then accept an error and make it as small as possible.
 
-<Step do={{"p": 3}}>
+## Projection on a line
 
-### Slide closer
+Let $a$ be a vector that gives the direction of a line through the origin. Every point on the line has the form $ca$. Which $c$ gives the point closest to $b$?
 
-The red error shrinks as you slide. Notice how it leans.
+<ProjectOnLine />
 
-</Step>
-
-<Step do={{"p": 4}}>
-
-### The right angle
-
-Here it is shortest, and it stands at a **right angle** to the line. If it leaned at all, sliding would still help.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Slide past the best point. The error leans the other way.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Fitting a line to 1,000 points is this same picture in 1,000 dimensions. The target is your $y$. The "line" is every prediction your columns can make. **Regression drops a perpendicular.** What is left over has nothing in common with your inputs.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-The error must be orthogonal to every column of $X$:
+Move the point along the line. The error is shortest exactly when it is **perpendicular** to the line. In formulas, the dot product of $a$ and the error must be zero:
 
 $$
-X^\top (y - X\hat w) = 0 \quad\Rightarrow\quad X^\top X\,\hat w = X^\top y
+a^T(b - ca) = 0
 $$
 
-- These are the **normal equations**.
-- Projection matrix: $P = X(X^\top X)^{-1}X^\top$. Doing it twice changes nothing: $P^2 = P$.
-- **QR decomposition** solves it with less rounding error.
+Solve this for $c$:
 
-</Tools>
+<Key>
 
-<Terms>
+$$
+c = \frac{a^T b}{a^T a}, \qquad p = ca, \qquad e = b - p
+$$
 
-<Note term="Residual">What the model could not explain: actual minus predicted.</Note>
-<Note term="Column space">Everything you can reach by mixing the columns.</Note>
-<Note term="Idempotent">Doing it again changes nothing.</Note>
+| Symbol | Meaning |
+|---|---|
+| $a$ | Direction of the line |
+| $b$ | The vector to approximate |
+| $p$ | The projection of $b$ on the line |
+| $e$ | The error, with $a^T e = 0$ |
 
-</Terms>
+</Key>
 
-</Below>
+### Why perpendicular?
 
-<Recipe steps={["Put the inputs in a matrix X and the target in y", "Work out XᵀX and Xᵀy", "Solve XᵀX·w = Xᵀy", "The prediction Xw is the closest reachable point", "Check: the error is at a right angle to every column"]}>
+Take any other point $q$ on the line. The vectors $b - p$ and $p - q$ are perpendicular, so the theorem of Pythagoras gives
+
+$$
+\lVert b - q\rVert^2 = \lVert b - p\rVert^2 + \lVert p - q\rVert^2
+$$
+
+The last term is positive, so $q$ is farther from $b$ than $p$ is.
+
+## Projection on a column space
+
+Now replace the line by all combinations $X\beta$ of the columns of a matrix $X$. The error must be perpendicular to **every** column:
+
+<Key>
+
+$$
+X^T(y - X\hat\beta) = 0
+$$
+
+$$
+X^TX\,\hat\beta = X^T y
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $X$ | Data matrix with $n$ rows and $k$ columns |
+| $y$ | Vector of the $n$ observed values |
+| $\hat\beta$ | The coefficients with the smallest $\lVert y - X\beta\rVert^2$ |
+| $X\hat\beta$ | The projection of $y$: the fitted values |
+
+The second line is called the **normal equations**. "Normal" here means perpendicular.
+
+</Key>
+
+This is [linear regression](/topics/linear-regression/). The figure shows one fit in two ways. On the left are three data points and a line. On the right, the three observed values form *one* vector $y$ in three-dimensional space. All predictions that a line can make form a plane in this space, spanned by the column of ones and the column $x$.
+
+<RegressionProjection />
+
+Changing the intercept or the slope moves the prediction within the plane. The sum of the squared red distances on the left is the squared length of the red arrow on the right. Press the button: at the least squares solution, the red arrow is perpendicular to the plane.
+
+With 1,000 data points, the space has 1,000 dimensions. It cannot be drawn, but the geometry is the same.
+
+### The projection matrix
+
+If $X^TX$ has an inverse, the fitted values are
+
+$$
+X\hat\beta = \underbrace{X(X^TX)^{-1}X^T}_{P}\,y
+$$
+
+$P$ is the **projection matrix**. It has two characteristic properties: $P^2 = P$, because projecting a second time changes nothing, and $P^T = P$. In statistics it is called the **hat matrix**, because it turns $y$ into $\hat{y}$.
+
+## Assumptions
+
+- **Independent columns.** Otherwise $X^TX$ has no inverse. The projection $X\hat\beta$ is still unique, but the coefficients are not. See [determinants and rank](/topics/determinants/).
+- **Squared error is the right measure.** Least squares gives large errors a large weight, so one outlier can move the solution a lot.
+- **The error is only in $y$.** Least squares measures vertical distances. If both variables should be treated alike, [PCA](/topics/pca/) uses perpendicular distances in the scatter plot instead.
+
+No normal distribution is needed for the projection. It is needed only for [tests and intervals](/topics/regression-inference/).
+
+## Solved example 1: projection on a line
+
+**Problem.** Find the point on the line through $a = (2, 1)$ that is closest to $b = (3, 4)$.
+
+<Solve>
+
+<Do title="Calculate the coefficient">
+
+$$
+c = \frac{a^T b}{a^T a} = \frac{2 \times 3 + 1 \times 4}{2^2 + 1^2} = \frac{10}{5} = 2
+$$
+
+</Do>
+
+<Do title="Find the projection and the error">
+
+$$
+\begin{aligned}
+p &= 2 \times (2, 1) = (4, 2) \\
+e &= (3, 4) - (4, 2) = (-1, 2)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Check the right angle">
+
+$a^T e = 2 \times (-1) + 1 \times 2 = 0$. The error has the length $\sqrt{5} = 2.24$, and no other point on the line is closer.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the best line through three points
+
+**Problem.** Fit $y = \beta_0 + \beta_1 x$ to the points $(0, 0)$, $(1, 6)$ and $(2, 3)$. These are the points in the second figure.
+
+<Solve>
+
+<Do title="Write the system">
+
+$$
+X = \begin{pmatrix} 1 & 0 \\ 1 & 1 \\ 1 & 2 \end{pmatrix}, \qquad y = \begin{pmatrix} 0 \\ 6 \\ 3 \end{pmatrix}
+$$
+
+The points are not on a line, so $X\beta = y$ has no solution.
+
+</Do>
+
+<Do title="Form the normal equations">
+
+$$
+\begin{pmatrix} 3 & 3 \\ 3 & 5 \end{pmatrix}\begin{pmatrix} \beta_0 \\ \beta_1 \end{pmatrix} = \begin{pmatrix} 9 \\ 12 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Solve them">
+
+Subtract the first row from the second: $2\beta_1 = 3$, so $\beta_1 = 1.5$. Then $3\beta_0 = 9 - 4.5$, so $\beta_0 = 1.5$.
+
+</Do>
+
+<Do title="Fitted values and error">
+
+$$
+\hat{y} = \begin{pmatrix} 1.5 \\ 3 \\ 4.5 \end{pmatrix}, \qquad e = \begin{pmatrix} -1.5 \\ 3 \\ -1.5 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Check">
+
+The error is perpendicular to both columns: $-1.5 + 3 - 1.5 = 0$ and $0 + 3 - 3 = 0$. Pythagoras also holds: $\lVert y\rVert^2 = 45$, and $\lVert\hat{y}\rVert^2 + \lVert e\rVert^2 = 31.5 + 13.5 = 45$.
+
+</Do>
+
+</Solve>
+
+The split of the squared length in the last step is the basis of $R^2$ and of the [analysis of variance](/topics/anova/).
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Data matrix">
+
+A column of ones for the intercept, then the inputs.
+
+```python
+X = np.column_stack([np.ones(3), x])
+```
+
+</Line>
+
+<Line title="Normal equations">
+
+$$
+X^TX\,\hat\beta = X^Ty
+$$
+
+```python
+beta = np.linalg.solve(X.T @ X, X.T @ y)
+```
+
+</Line>
+
+<Line title="Projection and error">
+
+$$
+\hat{y} = X\hat\beta, \qquad e = y - \hat{y}
+$$
+
+```python
+fitted = X @ beta
+error = y - fitted
+```
+
+</Line>
+
+<Line title="In real work">
+
+`lstsq` uses the [SVD](/topics/svd/) and also works for dependent columns.
+
+```python
+beta = np.linalg.lstsq(X, y, rcond=None)[0]      # the recommended way
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from sklearn.datasets import load_diabetes
 
-X = np.array([[1, 1], [1, 2], [1, 3], [1, 4]])   # intercept, x
-y = np.array([2, 3, 5, 6])
+# Solved example 1: project b on the line through a
+a, b = np.array([2, 1]), np.array([3, 4])
+c = (a @ b) / (a @ a)
+p = c * a
+e = b - p
+print("c =", c, "| projection:", p, "| error:", e, "| a . e =", a @ e)
 
-w = np.linalg.solve(X.T @ X, X.T @ y)
-error = y - X @ w
-print(w.round(2))
-print(np.allclose(X.T @ error, 0))
+# Solved example 2: a line through three points
+x, y = np.array([0, 1, 2]), np.array([0, 6, 3])
+X = np.column_stack([np.ones(3), x])
+beta = np.linalg.solve(X.T @ X, X.T @ y)
+fitted = X @ beta
+error = y - fitted
+print("X^T X:", (X.T @ X).tolist(), "| X^T y:", (X.T @ y).tolist())
+print("beta:", beta.round(4), "| fitted:", fitted.round(4), "| error:", error.round(4))
+print("squared lengths:", y @ y, "=", round(fitted @ fitted, 4), "+", round(error @ error, 4))
 
-# In real work use this. It is more accurate.
-print(np.linalg.lstsq(X, y, rcond=None)[0].round(2))
+# The projection matrix
+P = X @ np.linalg.inv(X.T @ X) @ X.T
+print("P y:", (P @ y).round(4), "| P P = P:", np.allclose(P @ P, P), "| trace:", round(np.trace(P), 4))
+
+# Real data: 442 diabetes patients, 10 measurements and an intercept
+X, y = load_diabetes(return_X_y=True)
+X = np.column_stack([np.ones(len(X)), X])
+beta = np.linalg.lstsq(X, y, rcond=None)[0]      # the recommended way
+error = y - X @ beta
+print("largest |X^T e|:", f"{np.abs(X.T @ error).max():.0e}", "| largest |X^T y|:", f"{np.abs(X.T @ y).max():.0f}")
+
+# Any other coefficients are worse
+rng = np.random.default_rng(0)
+others = [np.sum((y - X @ (beta + rng.normal(0, 5, 11))) ** 2) for _ in range(1000)]
+print("sum of squares:", round(error @ error), "| best of 1,000 random changes:", round(min(others)))
 ```
 
 ```text
-[0.5 1.4]
-True
-[0.5 1.4]
+c = 2.0 | projection: [4. 2.] | error: [-1.  2.] | a . e = 0.0
+X^T X: [[3.0, 3.0], [3.0, 5.0]] | X^T y: [9.0, 12.0]
+beta: [1.5 1.5] | fitted: [1.5 3.  4.5] | error: [-1.5  3.  -1.5]
+squared lengths: 45 = 31.5 + 13.5
+P y: [1.5 3.  4.5] | P P = P: True | trace: 2.0
+largest |X^T e|: 2e-12 | largest |X^T y|: 67243
+sum of squares: 1263986 | best of 1,000 random changes: 1264086
 ```
 
-</Recipe>
+The diabetes data is included with scikit-learn. The residuals are orthogonal to all 11 columns, up to rounding errors. The program also changes the coefficients at random 1,000 times, and the sum of squares is larger every time.
+
+The normal equations are good for understanding and for small problems. They square the condition number, so numerical libraries prefer the [QR decomposition](/topics/matrix-factorisations/) or the SVD.
+
+## Common mistakes
+
+- **Forgetting the denominator** $a^T a$. It is 1 only if $a$ has length 1.
+- **Forgetting the column of ones.** The line is then forced through the origin.
+- **Calculating $(X^TX)^{-1}$ explicitly.** Solve the system instead.
+- **Expecting uncorrelated residuals to prove a good model.** Least squares makes them uncorrelated with the inputs *by construction*. A curved pattern in the residuals can still be there. Plot them.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Project b = (1, 5) on the line through a = (1, 1).</summary>
+
+$c = 6/2 = 3$, so $p = (3, 3)$ and $e = (-2, 2)$. Check: $a^T e = 0$.
+
+</details>
+
+<details class="check">
+<summary>2. Project y = (2, 4, 9) on the column of ones. What do you get?</summary>
+
+$c = 15/3 = 5$. The projection is $(5, 5, 5)$: the mean of the data. The best constant prediction under squared error is always the mean.
+
+</details>
+
+<details class="check">
+<summary>3. What is the error if b already lies on the line through a?</summary>
+
+Zero. The projection is $b$ itself. This is also why $P^2 = P$.
+
+</details>
+
+<details class="check">
+<summary>4. The two columns of X are orthogonal. What happens to the normal equations?</summary>
+
+$X^TX$ is diagonal, so each coefficient can be calculated on its own: $\hat\beta_j = x_j^T y/x_j^T x_j$. This is why orthogonal inputs are popular in the [design of experiments](/topics/design-of-experiments/).
+
+</details>
+
+## Further reading
+
+- **Boyd and Vandenberghe**, *Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares*, Cambridge University Press, 2018, part on least squares. Free online from the authors.
+- **Gilbert Strang**, *Introduction to Linear Algebra*, chapter on orthogonality.
+- **Stephen Stigler**, "Gauss and the Invention of Least Squares", *Annals of Statistics*, 1981. Legendre published the method in 1805, and Gauss claimed to have used it earlier.
+
+Next lesson: [Eigenvectors and eigenvalues](/topics/eigenvectors/).

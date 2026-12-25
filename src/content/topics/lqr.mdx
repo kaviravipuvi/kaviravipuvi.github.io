@@ -1,135 +1,394 @@
 ---
-title: "LQR: the best feedback"
-ask: "How hard should you push?"
-summary: "Say what an error costs and what effort costs. The rest is solved, exactly."
-date: 2026-12-23
+title: "Linear quadratic regulator (LQR)"
+summary: "Give a price to errors and a price to effort, and calculate the feedback with the lowest total cost."
+notes: true
+date: 2026-12-24
 remember:
-  - "LQR turns prices into the best gains."
-  - "The best strategy is linear: u = −Kx."
-  - "It knows no limits. For those, use MPC."
-example: "With both prices at 1, the best gains are 1 on distance and 1.41 on speed."
-source: "Kálmán (1960). Åström and Murray, Feedback Systems. Tedrake, Underactuated Robotics (MIT, free online)."
+  - "LQR minimises $\\int (x^T Q x + u^T R u)\\,dt$ for a linear system."
+  - "The best input is a linear feedback, $u = -Kx$ with $K = R^{-1}B^T P$."
+  - "$P$ solves the Riccati equation, and $x^T P x$ is the lowest possible cost from the state $x$."
+  - "LQR has no limits on the input. Use MPC if limits matter."
+example: "For a trolley with a price of 1 on both squared distance and squared force, the best gains are 1.00 and 1.41."
 questions:
+  - q: "What problem does LQR solve?"
+    a: "It finds the feedback for a linear system that minimises the integral of a quadratic cost on the state and on the input. The solution is a constant gain matrix."
+  - q: "How do you choose Q and R?"
+    a: "Start with Bryson's rule: set each diagonal entry to 1 divided by the square of the largest acceptable value of that state or input. Then simulate and adjust. Only the ratio of Q to R affects the gains."
   - q: "What is the difference between LQR and MPC?"
-    a: "LQR solves an unlimited horizon without constraints once, and gives a fixed gain. MPC solves a finite horizon with constraints again at every step."
+    a: "LQR solves a problem with an infinite horizon and without constraints once, and gives a fixed gain. MPC solves a problem with a finite horizon and with constraints again at every step."
   - q: "How is LQR related to reinforcement learning?"
-    a: "It is the rare case with an exact answer: linear dynamics, quadratic cost, known model. The value function is quadratic and the policy linear, which makes it a good test for learning methods."
+    a: "It is a rare case with an exact answer: linear dynamics, quadratic cost and a known model. The value function is quadratic and the policy is linear, so it is a good test for learning methods."
 tough:
   - kind: Maths
-    q: "A room is $x$ degrees too warm: $\\dot x = -a x + b u$. You minimise $\\int (q x^2 + r u^2)\\,dt$.\n\nFind the best gain $k$ in $u = -kx$. What does it become when force is very cheap, and when it is very dear? What if the room is *unstable*, $a < 0$?"
+    q: "The temperature of a room is $x$ degrees above its target and follows $\\dot x = -a x + b u$. You minimise $\\int (q x^2 + r u^2)\\,dt$.\n\nFind the best gain $k$ in $u = -kx$. What does it become when effort is very cheap, and when it is very expensive? What changes if the system is *unstable*, $a < 0$?"
     hints:
-      - "The Riccati equation is one ordinary quadratic equation: $-2ap - \\frac{b^2p^2}{r} + q = 0$."
-      - "Take the positive solution. $k = bp/r$."
-      - "Let $r \\to \\infty$."
-    a: "$p = \\dfrac{r}{b^2}\\left(-a + \\sqrt{a^2 + b^2q/r}\\right)$, so\n\n$$k = \\frac{-a + \\sqrt{a^2 + b^2 q/r}}{b}, \\qquad \\text{closed loop: } \\dot x = -\\sqrt{a^2 + b^2q/r}\\;x$$\n\n**Cheap** ($r \\to 0$): $k \\to \\sqrt{q/r}$, as large as you like. **Dear** ($r \\to \\infty$), stable room: $k \\to 0$. Do nothing and let it cool by itself.\n\n**Unstable** ($a = -\\lvert a\\rvert$) and dear: $k \\to 2\\lvert a\\rvert/b$, **not** zero. The closed loop is $\\dot x = -\\lvert a\\rvert x$: the cheapest way to save an unstable system is to *mirror* its eigenvalue to the other side.\n\n**What a strong candidate adds:** so for something unstable there is a least effort that no price can push down. That tells you how strong the motor must be, before you design anything else."
+      - "The Riccati equation is an ordinary quadratic equation here: $-2ap - \\frac{b^2p^2}{r} + q = 0$."
+      - "Take the positive solution. Then $k = bp/r$."
+      - "Let $r \\to \\infty$, and take care with the sign of $a$."
+    a: "$p = \\dfrac{r}{b^2}\\left(-a + \\sqrt{a^2 + b^2q/r}\\right)$, so\n\n$$k = \\frac{-a + \\sqrt{a^2 + b^2 q/r}}{b}$$\n\nThe closed loop is $\\dot x = -\\sqrt{a^2 + b^2q/r}\\;x$.\n\n**Cheap effort** ($r \\to 0$): $k \\approx \\sqrt{q/r}$, which grows without limit. **Expensive effort** ($r \\to \\infty$) with a stable room: $k \\to 0$. The best action is almost none, because the room returns to its target by itself.\n\n**Unstable** ($a = -\\lvert a\\rvert$) with expensive effort: $k \\to 2\\lvert a\\rvert/b$, **not** zero. The closed loop is $\\dot x = -\\lvert a\\rvert x$. The cheapest way to stabilise an unstable system is to *mirror* its eigenvalue at the imaginary axis.\n\n**A further point:** an unstable system therefore needs a minimum effort that no price can remove. This number helps to choose the size of the actuator before the rest is designed."
 ---
 
-<Story fig="control/effort">
+## Definition
 
-<Step do={{"r": 0}}>
+<Definition>
 
-### A fair price
+The **linear quadratic regulator** is the feedback that brings a linear system to zero with the lowest total cost, where the cost is quadratic in the state and in the input.
 
-A trolley stands 10 metres away. Being away costs, and force costs. The best way gets there in about 3 seconds.
+</Definition>
 
-</Step>
+[Pole placement](/topics/state-space/) asks where the eigenvalues should be. This is hard to answer for a system with many states. LQR asks a different question: how undesirable is an error, compared with the effort to correct it? The gains then follow from a calculation.
 
-<Step do={{"r": -2, "ms": 1500}}>
+## The formula
 
-### Force is cheap
-
-Then push hard. Under one second, with a force of 100.
-
-</Step>
-
-<Step do={{"r": 2, "ms": 1500}}>
-
-### Force is dear
-
-Then take your time.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-The path always has the same shape, with one small overshoot. Only the clock changes.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-You no longer choose gains. You choose **prices**, and that is a question people can answer: what is a minute of delay worth, what a unit of energy? The surprise is how simple the answer is. Among all possible strategies, however clever, the best is always $u = -Kx$: a fixed matrix times the state.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\min_u \int_0^\infty \bigl(x^\top Q x + u^\top R u\bigr)dt \quad\Rightarrow\quad u = -Kx, \;\; K = R^{-1}B^\top P
+J = \int_0^\infty \left(x^T Q x + u^T R u\right) dt
 $$
 
-$P$ solves the **Riccati equation:** $\;A^\top P + PA - PBR^{-1}B^\top P + Q = 0$
+$$
+\dot{x} = Ax + Bu
+$$
 
-- $x^\top P x$ is the total cost from here on: the *value function* of reinforcement learning.
-- **Start with Bryson's rule:** $Q_{ii} = 1/(\text{largest acceptable } x_i)^2$, $\;R_{jj} = 1/(\text{largest } u_j)^2$.
-- **Only the ratio** of Q to R matters.
-- **Robust:** the gain may be halved or grow without limit and it stays stable (with full state, one input).
-- **LQG** = LQR + Kalman filter. The guarantee is then gone.
-- **MPC** = LQR with limits and a horizon.
+| Symbol | Meaning |
+|---|---|
+| $J$ | Total cost, to be minimised |
+| $x$ | State: the deviation from the target |
+| $u$ | Input |
+| $Q$ | Weights of the state errors, symmetric, with $x^T Q x \ge 0$ for every $x$ |
+| $R$ | Weights of the inputs, symmetric, with $u^T R u > 0$ for every $u \ne 0$ |
+| $A, B$ | Matrices of the [state-space model](/topics/state-space/) |
 
-</Tools>
+</Key>
 
-<Terms>
+The solution is a linear feedback with a constant matrix $K$:
 
-<Note term="Q and R">The prices of errors and of effort.</Note>
-<Note term="Riccati equation">The equation for the best cost.</Note>
-<Note term="Value function">What the future costs from here, if you do everything right.</Note>
+<Key>
 
-</Terms>
+$$
+u = -Kx, \qquad K = R^{-1}B^T P
+$$
 
-</Below>
+$$
+A^T P + PA - PBR^{-1}B^T P + Q = 0
+$$
 
-<Recipe steps={["Write the model ẋ = Ax + Bu", "Set prices: Q for errors, R for effort (Bryson's rule)", "Solve the Riccati equation for P", "K = R⁻¹BᵀP", "Simulate, with real limits", "?Too slow, or too much force? | Yes: change the ratio of Q and R and go back to step 3"]}>
+| Symbol | Meaning |
+|---|---|
+| $K$ | Gain matrix with the lowest cost |
+| $P$ | Symmetric matrix. The lowest cost from the state $x$ is $x^T P x$. |
+
+</Key>
+
+The second equation is the **algebraic Riccati equation**. It has several solutions, and the right one is the solution that makes $A - BK$ stable.
+
+### Why is the best feedback linear?
+
+Let $V(x) = x^T P x$ be the lowest cost from the state $x$. During a short time $dt$, the cost is $(x^T Q x + u^T R u)\,dt$ and $V$ changes by $\dot{V}\,dt$. For the best input the two effects cancel, and no other input does better:
+
+$$
+\min_u \left[x^T Q x + u^T R u + 2x^T P(Ax + Bu)\right] = 0
+$$
+
+Set the derivative with respect to $u$ to zero: $2Ru + 2B^T P x = 0$, so $u = -R^{-1}B^T P x$. Put this back into the equation. Since it must hold for every $x$, the Riccati equation follows.
+
+## The cost as two areas
+
+A trolley with mass 1 stands away from its target. The state is the distance $x$ and the velocity $v$, and the input is the force $u$. The cost is $\int (x^2 + r\,u^2)\,dt$, so the velocity has no price.
+
+For the gains $K = (k_1, k_2)$ and a start at distance 1 without velocity, the cost has a simple formula:
+
+$$
+J = \underbrace{\frac{k_2}{2k_1} + \frac{1}{2k_2}}_{\text{error}} + \underbrace{\frac{r\,k_1^2}{2k_2}}_{\text{effort}}
+$$
+
+The left panel shows this cost for all gains. The right panel shows the two parts as areas under curves. Move the gains to the darkest region. Then change the price of effort.
+
+<LqrCost />
+
+A high $r$ gives small gains and a slow movement. A low $r$ gives large gains and a fast movement with large forces.
+
+## Choosing the weights
+
+Only the ratio of $Q$ to $R$ matters. If both are multiplied by 10, $K$ is the same. **Bryson's rule** gives a starting point with diagonal matrices:
+
+$$
+Q_{ii} = \frac{1}{(\text{largest acceptable } x_i)^2}
+$$
+
+$$
+R_{jj} = \frac{1}{(\text{largest acceptable } u_j)^2}
+$$
+
+Each term of the cost is then about 1 at its largest acceptable value, so quantities with different units can be compared. After a simulation, raise the weight of the state that is too large.
+
+## Assumptions
+
+- **Linear system, known model.** For a nonlinear system, LQR is used with a linear approximation near the target.
+- **Quadratic cost.** A large error costs much more than several small ones.
+- **No limits.** The formula may ask for any force. If the actuator reaches its limit, the result is no longer optimal and may even be unstable.
+- **All states are known.** If they are estimated by a [Kalman filter](/topics/kalman-filter/), the combination is called **LQG** control.
+- **The system can be stabilised,** and the cost must notice every unstable part of the system. Otherwise no suitable solution $P$ exists.
+
+LQR has a useful safety property. With one input and the full state, the loop stays stable if the real gain is any value above half of the designed one, and it has a phase margin of at least 60°. The combination with a Kalman filter does not have this guarantee.
+
+## Solved example 1: one state
+
+**Problem.** The unstable system $\dot{x} = x + u$ has the cost $\int (3x^2 + u^2)\,dt$. Find the best feedback.
+
+<Solve>
+
+<Do title="Write the Riccati equation">
+
+With $A = 1$, $B = 1$, $Q = 3$ and $R = 1$:
+
+$$
+2P - P^2 + 3 = 0
+$$
+
+</Do>
+
+<Do title="Solve it">
+
+$P^2 - 2P - 3 = (P - 3)(P + 1) = 0$, so $P = 3$ or $P = -1$. A cost cannot be negative, so $P = 3$.
+
+</Do>
+
+<Do title="Find the gain">
+
+$K = R^{-1}B^T P = 3$, so $u = -3x$. The closed loop is $\dot{x} = x - 3x = -2x$, which is stable.
+
+</Do>
+
+<Do title="Find the cost">
+
+From $x(0) = 2$ the cost is $P\,x(0)^2 = 3 \times 4 = 12$. Check: with $x = 2e^{-2t}$ and $u = -3x$, the integral of $(3 + 9)\,x^2 = 48e^{-4t}$ is 12.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the trolley
+
+**Problem.** Find the LQR gains for $\ddot{x} = u$ with the cost $\int (x^2 + r\,u^2)\,dt$.
+
+<Solve>
+
+<Do title="Write the matrices">
+
+$$
+A = \begin{pmatrix} 0 & 1 \\ 0 & 0 \end{pmatrix}, \quad B = \begin{pmatrix} 0 \\ 1 \end{pmatrix}, \quad Q = \begin{pmatrix} 1 & 0 \\ 0 & 0 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Write the Riccati equation entry by entry">
+
+With $P = \begin{pmatrix} p_1 & p_2 \\ p_2 & p_3 \end{pmatrix}$ there are three equations:
+
+$$
+\begin{aligned}
+1 - p_2^2/r &= 0 \\
+p_1 - p_2 p_3/r &= 0 \\
+2p_2 - p_3^2/r &= 0
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Solve them">
+
+The first gives $p_2 = \sqrt{r}$. The third gives $p_3 = \sqrt{2}\,r^{3/4}$. The second gives $p_1 = \sqrt{2}\,r^{1/4}$.
+
+</Do>
+
+<Do title="Find the gains">
+
+$$
+K = \frac{1}{r}\begin{pmatrix} p_2 & p_3 \end{pmatrix} = \begin{pmatrix} r^{-1/2} & \sqrt{2}\,r^{-1/4} \end{pmatrix}
+$$
+
+For $r = 1$ this is $K = (1, 1.414)$.
+
+</Do>
+
+<Do title="Interpret">
+
+The closed loop has the polynomial $\lambda^2 + k_2\lambda + k_1$. Its damping ratio is $k_2/(2\sqrt{k_1}) = 0.707$ for every $r$. The price of effort changes only the speed, not the shape of the movement.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Solve the Riccati equation">
+
+$$
+A^T P + PA - PBR^{-1}B^T P + Q = 0
+$$
+
+```python
+P = solve_continuous_are(A, B, Q, R)
+```
+
+</Line>
+
+<Line title="Calculate the gain">
+
+$$
+K = R^{-1}B^T P
+$$
+
+```python
+K = np.linalg.solve(R, B.T @ P)
+```
+
+</Line>
+
+<Line title="Apply the feedback">
+
+$$
+u = -Kx
+$$
+
+```python
+u = -K @ x
+```
+
+</Line>
+
+<Line title="Discrete time: repeat until P stops changing">
+
+$$
+K = (R + B^T P B)^{-1}B^T P A
+$$
+
+$$
+P \leftarrow Q + A^T P(A - BK)
+$$
+
+```python
+K = np.linalg.solve(Rd + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+new = Qd + Ad.T @ P @ (Ad - Bd @ K)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from scipy.linalg import solve_continuous_are
+from scipy.linalg import solve_continuous_are, solve_discrete_are
 
-A, B = np.array([[0, 1], [0, 0.0]]), np.array([[0], [1.0]])
-Q = np.diag([1, 0.0])
-def lqr(r):
-    P = solve_continuous_are(A, B, Q, np.array([[r]]))
-    return (B.T @ P / r).ravel(), P
+# Solved example 1: one state, dx/dt = x + u, cost 3x^2 + u^2
+P = solve_continuous_are([[1.0]], [[1.0]], [[3.0]], [[1.0]])
+print(f"scalar example: P = {P[0, 0]:.3f}, K = {P[0, 0]:.3f}, closed loop {1 - P[0, 0]:.3f}")
 
-for r in (0.01, 1, 100):
-    K, P = lqr(r)
-    print(f"price of force {r:>6}: gains {K.round(2)}, eigenvalues {np.linalg.eigvals(A - B @ K[None]).round(2)}")
+# Solved example 2: a trolley, state = (distance, velocity), input = acceleration
+A = np.array([[0.0, 1.0], [0.0, 0.0]])
+B = np.array([[0.0], [1.0]])
+Q = np.diag([1.0, 0.0])
 
-def cost(K, r=1, dt=0.001):
-    x, c = np.array([10, 0.0]), 0
-    for _ in range(40000):
-        u = -K @ x; c += (x[0]**2 + r * u**2) * dt
-        x = x + dt * np.array([x[1], u])
-    return c
-K, P = lqr(1)
-print("cost:", round(cost(K), 1), "= value function", round(100 * P[0, 0], 1))
-print("any other gains are worse:", all(cost(K + d) > cost(K) for d in np.random.default_rng(0).normal(0, 0.2, (10, 2))))
+def lqr(A, B, Q, R):
+    P = solve_continuous_are(A, B, Q, R)
+    K = np.linalg.solve(R, B.T @ P)
+    return K, P
+
+for r in (0.01, 1.0, 100.0):
+    K, P = lqr(A, B, Q, np.array([[r]]))
+    print(f"r = {r:>6}: K = {K.ravel().round(3)}, eigenvalues {np.linalg.eigvals(A - B @ K).round(3)}")
+
+# The cost of a simulated run equals x0' P x0, and other gains cost more
+def cost(K, r=1.0, dt=0.001):
+    x, total = np.array([10.0, 0.0]), 0.0
+    for _ in range(40_000):
+        u = -K @ x
+        total += (x @ Q @ x + r * u @ u) * dt
+        x = x + dt * (A @ x + B @ u)
+    return total
+
+K, P = lqr(A, B, Q, np.array([[1.0]]))
+x0 = np.array([10.0, 0.0])
+print(f"simulated cost {cost(K):.1f}, predicted cost {x0 @ P @ x0:.1f}")
+for other in ([[1.0, 1.0]], [[2.0, 2.0]], [[0.5, 1.4]]):
+    print(f"gains {other[0]}: cost {cost(np.array(other)):.1f}")
+
+# Discrete time: repeat the Riccati step until P stops changing (samples of 0.1 s)
+dt = 0.1
+Ad = np.array([[1.0, dt], [0.0, 1.0]])
+Bd = np.array([[dt**2 / 2], [dt]])
+Qd, Rd = Q * dt, np.array([[1.0]]) * dt
+P = Qd.copy()
+for steps in range(1, 10_000):
+    K = np.linalg.solve(Rd + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+    new = Qd + Ad.T @ P @ (Ad - Bd @ K)
+    done = np.abs(new - P).max() < 1e-10
+    P = new
+    if done:
+        break
+print(f"discrete gains {K.ravel().round(3)} after {steps} steps, SciPy agrees:", np.allclose(P, solve_discrete_are(Ad, Bd, Qd, Rd)))
 ```
 
 ```text
-price of force   0.01: gains [10.    4.47], eigenvalues [-2.24+2.24j -2.24-2.24j]
-price of force      1: gains [1.   1.41], eigenvalues [-0.71+0.71j -0.71-0.71j]
-price of force    100: gains [0.1  0.45], eigenvalues [-0.22+0.22j -0.22-0.22j]
-cost: 141.5 = value function 141.4
-any other gains are worse: True
+scalar example: P = 3.000, K = 3.000, closed loop -2.000
+r =   0.01: K = [10.     4.472], eigenvalues [-2.236+2.236j -2.236-2.236j]
+r =    1.0: K = [1.    1.414], eigenvalues [-0.707+0.707j -0.707-0.707j]
+r =  100.0: K = [0.1   0.447], eigenvalues [-0.224+0.224j -0.224-0.224j]
+simulated cost 141.5, predicted cost 141.4
+gains [1.0, 1.0]: cost 150.2
+gains [2.0, 2.0]: cost 175.3
+gains [0.5, 1.4]: cost 184.7
+discrete gains [0.932 1.365] after 159 steps, SciPy agrees: True
 ```
 
-</Recipe>
+The simulated cost agrees with $x_0^T P x_0$ up to the error of the time steps. All other gains that were tested cost more. The discrete recursion is the same idea as value iteration for a [Markov decision process](/topics/markov-decision-processes/), and $x^T P x$ is the value function.
+
+## Common mistakes
+
+- **Using LQR gains with a weak actuator.** A small $R$ asks for large forces. Simulate with the real limits, or use [MPC](/topics/mpc/).
+- **Choosing weights without looking at the units.** An error of 1 radian and an error of 1 metre are not comparable. Bryson's rule corrects this.
+- **Using continuous gains in a slow digital loop.** For long sampling times, use the discrete Riccati equation. In the program the first gain is 0.932 instead of 1.
+- **Expecting zero steady error.** LQR is a proportional feedback on the state. A constant disturbance leaves an error, unless the integral of the error is added as an extra state.
+- **Reading "optimal" as "best in practice".** The result is optimal only for this model and this cost.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For dx/dt = u with the cost ∫(4x² + u²) dt, find K.</summary>
+
+$A = 0$ gives $-P^2 + 4 = 0$, so $P = 2$ and $K = 2$. The closed loop is $\dot{x} = -2x$.
+
+</details>
+
+<details class="check">
+<summary>2. An angle may reach 0.1 rad and a motor current 5 A. What are the weights by Bryson's rule?</summary>
+
+$Q = 1/0.1^2 = 100$ and $R = 1/5^2 = 0.04$.
+
+</details>
+
+<details class="check">
+<summary>3. The trolley starts 10 m away with r = 1. What is the lowest cost?</summary>
+
+$x_0^T P x_0 = 100\,p_1 = 100\sqrt{2} = 141.4$. The program confirms this value.
+
+</details>
+
+<details class="check">
+<summary>4. For the trolley, r is made 16 times larger. How do the gains change?</summary>
+
+$k_1$ is multiplied by $16^{-1/2} = 1/4$ and $k_2$ by $16^{-1/4} = 1/2$. The movement takes twice as long.
+
+</details>
+
+## Further reading
+
+- **Åström and Murray**, *Feedback Systems: An Introduction for Scientists and Engineers*, second edition, chapter on state feedback.
+- **Tedrake**, *Underactuated Robotics*, course notes at MIT, chapter on linear quadratic regulators. Free online.
+
+Next lesson: [Merit order](/topics/merit-order/), the first lesson on energy markets.

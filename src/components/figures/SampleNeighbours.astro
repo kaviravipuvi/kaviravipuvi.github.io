@@ -1,0 +1,32 @@
+---
+// Neighbour sampling: the mean of a few random neighbours is right on average, and less variable with a larger sample.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="sampleneighbours" title="Averaging a random sample of the neighbours" box="0 0 600 360" alt="Person 1 with 16 friends, of whom a few are drawn, and a histogram of the means of the samples">
+  <Fragment slot="controls">
+    <Slide k="k" label="Sample size" min={1} max={16} value={4} />
+    <button class="btn" type="button" data-n="1">Draw a sample</button>
+    <button class="btn plain" type="button" data-n="500">Draw 500</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, rect, dot, label, C } from '../../lib/fig.js';
+  import K from '../../data/karate.json';
+  figure('sampleneighbours', (el, $) => {
+    const deg = Array(34).fill(0); K.edges.forEach(([a, b]) => { deg[a]++; deg[b]++; });
+    const nb = K.edges.filter((e) => e[0] === 0).map((e) => deg[e[1]]).sort((a, b) => a - b), mean = nb.reduce((a, b) => a + b) / 16, at = nb.map((_, i) => { const t = -Math.PI / 2 + (i * Math.PI) / 8; return [150 + 118 * Math.cos(t), 180 + 135 * Math.sin(t)]; });
+    legend(el, [['Drawn friends, with their number of friends', C.gold], ['Means of the samples', C.main, 'box'], ['Mean of all 16 friends', C.red, 'dash']]);
+    let pick = [], means = [];
+    const one = () => { const a = nb.map((_, i) => i); for (let i = 0; i < v.k; i++) { const j = i + Math.floor(Math.random() * (16 - i)); [a[i], a[j]] = [a[j], a[i]]; } pick = a.slice(0, v.k); means.push(pick.reduce((s, i) => s + nb[i], 0) / v.k); };
+    const [v] = controls(el, () => { means = []; one(); draw(); });
+    function draw() {
+      const X = (q) => 325 + ((q - 1) / 9) * 260, bins = Array(27).fill(0); means.forEach((m) => bins[Math.min(26, Math.floor((m - 1) * 3 + 1e-9))]++); const top = Math.max(...bins, 4);
+      $('[data-main]').innerHTML = at.map(([x, y], i) => seg(150, 180, x, y, pick.includes(i) ? C.gold : C.pale, pick.includes(i) ? 4 : 1.5)).join('') + at.map(([x, y], i) => dot(x, y, 18, pick.includes(i) ? C.gold : '#fff', `stroke="${pick.includes(i) ? C.gold : C.grey}" stroke-width="2"`) + label(x, y + 6, nb[i], pick.includes(i) ? '#fff' : C.ink, 16)).join('') + dot(150, 180, 24, C.ink) + label(150, 186, '1', '#fff', 18, 'font-weight="600"')
+        + bins.map((q, i) => rect(X(1 + i / 3), 300 - (q / top) * 220, 260 / 27 - 1, (q / top) * 220, C.main)).join('') + seg(320, 300, 590, 300, C.grey, 1.5) + [2, 4, 6, 8, 10].map((q) => label(X(q), 322, q, C.muted, 14)).join('') + label(455, 348, 'mean of a sample', C.muted, 14) + seg(X(mean), 60, X(mean), 300, C.red, 2.5, 'stroke-dasharray="6 4"') + label(X(mean) + 4, 48, mean.toFixed(2), C.red, 16, 'font-weight="600"');
+      const m = means.reduce((a, b) => a + b, 0) / means.length, sd = Math.sqrt(means.reduce((a, b) => a + (b - m) ** 2, 0) / means.length);
+      $('[data-says]').textContent = `This sample has the mean ${means[means.length - 1].toFixed(2)}. ` + (v.k === 16 ? 'All friends are used, so every sample gives the same result.' : means.length < 20 ? 'Draw more samples to see how the means are distributed.' : `Over ${means.length} samples, the mean is ${m.toFixed(2)} and the standard deviation is ${sd.toFixed(2)}. The samples are right on average.`);
+    }
+    el.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { for (let i = 0; i < +b.dataset.n; i++) one(); draw(); })); one(); draw();
+  });
+</script>

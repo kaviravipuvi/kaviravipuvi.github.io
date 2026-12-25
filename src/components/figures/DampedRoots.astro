@@ -1,0 +1,32 @@
+---
+// The roots of the characteristic equation on the left, the motion on the right.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dampedroots" title="The damping ratio decides between swinging and creeping">
+  <Fragment slot="controls">
+    <Slide k="z" label="Damping ratio ζ" min={0} max={2} step={0.05} value={0.15} dp={2} />
+    <Slide k="w" label="Natural frequency ω" min={1} max={4} step={0.1} value={3} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="The complex plane with the two roots"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="Displacement over time"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, plot, seg, C } from '../../lib/fig.js';
+  figure('dampedroots', (el, $) => {
+    const m = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 340, l: 38, x: [-9, 3], y: [-5, 5], xl: 'Real part', yl: 'Imaginary part', xt: [-8, -4, 0], yt: [-4, -2, 0, 2, 4], fx: m, fy: m }), b = chart({ w: 400, h: 340, l: 42, x: [0, 8], y: [-10, 10], xl: 'Time (seconds)', yl: 'Displacement (cm)', xt: [0, 2, 4, 6, 8], yt: [-10, -5, 0, 5, 10], fy: m }), [v] = controls(el, () => draw());
+    legend(el, [['Roots s', C.red, 'line'], ['Displacement y(t)', C.main, 'line'], ['Envelope', C.gold, 'dash']]);
+    function draw() {
+      const { z, w } = v, D = z * z - 1, q = w * Math.sqrt(Math.abs(D)), re = -z * w, crit = Math.abs(D) < 1e-6, R = crit ? [[re, 0]] : D < 0 ? [[re, q], [re, -q]] : [[re + q, 0], [re - q, 0]];
+      const f = crit ? (t) => 10 * (1 + w * t) * Math.exp(re * t) : D < 0 ? (t) => 10 * Math.exp(re * t) * (Math.cos(q * t) + ((z * w) / q) * Math.sin(q * t)) : (t) => { const p = re + q, u = re - q; return (10 * (p * Math.exp(u * t) - u * Math.exp(p * t))) / (p - u); };
+      const x = ([r, i]) => { const X = Math.max(a.X(-9) + 9, a.X(r)), Y = a.Y(i); return seg(X - 7, Y - 7, X + 7, Y + 7, C.red, 4) + seg(X - 7, Y + 7, X + 7, Y - 7, C.red, 4); };
+      $('[data-a]').innerHTML = a.base + seg(a.X(0), a.Y(-5), a.X(0), a.Y(5), C.ink, 1.5) + seg(a.X(-9), a.Y(0), a.X(3), a.Y(0), C.ink, 1.5) + R.map(x).join('');
+      const A = 10 / Math.sqrt(Math.max(1e-9, 1 - z * z)), E = (t) => A * Math.exp(re * t), t0 = A > 10 && re ? Math.log(A / 10) / -re : 0;
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(0), b.X(8), b.Y(0), C.ink, 1.5) + (D < -1e-6 && t0 < 8 ? plot(b, E, t0, 8, C.gold, 2, 'stroke-dasharray="6 5"') + plot(b, (t) => -E(t), t0, 8, C.gold, 2, 'stroke-dasharray="6 5"') : '') + plot(b, f, 0, 8, C.main, 3.5, '', 400);
+      const s = (k) => m(k.toFixed(2)); $('[data-says]').textContent = z === 0 ? `No damping: the roots are ±${q.toFixed(2)}i, and the swing never ends. One swing takes ${((2 * Math.PI) / q).toFixed(2)} s.` : crit ? `Critical damping: one double root at ${s(re)}. This is the fastest return without a swing past zero.` : D < 0 ? `Underdamped: the roots are ${s(re)} ± ${q.toFixed(2)}i. The real part gives the decay, and the imaginary part gives the swing of ${((2 * Math.PI) / q).toFixed(2)} s.` : `Overdamped: two real roots, ${s(re + q)} and ${s(re - q)}. The root closer to zero is slow and controls the return.`;
+    }
+    draw();
+  });
+</script>

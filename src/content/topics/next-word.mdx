@@ -1,123 +1,388 @@
 ---
 title: "How an LLM picks words"
-summary: "It does one thing again and again: choose the next word."
-date: 2026-12-23
+summary: "A language model calculates a probability for every possible next token, picks one, and repeats."
+notes: true
+date: 2026-12-24
 remember:
-  - "An LLM scores every possible next token, and one is picked."
-  - "Low temperature: predictable. High temperature: varied and riskier."
-  - "Temperature 0 makes it consistent, not truthful."
-example: "\"She opened the…\" window 61%, door 27%, fridge 7%. At temperature 0.1 it is window nearly every time."
-source: "Softmax and temperature are covered in Jurafsky and Martin, Speech and Language Processing (free online). The sentence was written for this page."
+  - "A language model estimates $P(w_t \\mid w_1, \\dots, w_{t-1})$: the probability of the next token, given all tokens before it."
+  - "Softmax with temperature: $p_i = e^{z_i/T} / \\sum_j e^{z_j/T}$. A low $T$ favours the largest score, a high $T$ makes the probabilities more equal."
+  - "The training loss is the average of $-\\ln p$ of the correct tokens, and the perplexity is $e^{\\text{loss}}$."
+  - "A temperature near 0 makes the output consistent. It does not make it true."
+example: "With invented scores for \"She opened the …\", window gets 61%, door 27% and fridge 7%. At temperature 0.1, window gets more than 99.9%."
 questions:
-  - q: What does temperature do in a language model?
-    a: The scores are divided by the temperature before softmax. Low temperature makes the top choice dominate, so output is more predictable. High temperature flattens the chances, so output is more varied and more error-prone.
-  - q: Does temperature 0 make a model truthful?
-    a: No. It only makes the model pick its most likely token each time. If the most likely continuation is wrong, it will be wrong consistently.
-  - q: What is a token?
-    a: The unit of text a model reads and writes. It can be a word, part of a word or a punctuation mark. Models predict one token at a time.
+  - q: "What does temperature do in a language model?"
+    a: "The scores are divided by the temperature before softmax. A low temperature increases the differences, so the most likely token is chosen more often. A high temperature reduces the differences, so the output is more varied and contains more errors."
+  - q: "Does temperature 0 make a model truthful?"
+    a: "No. The model then picks its most likely token each time. If the most likely continuation is wrong, the answer is wrong consistently."
+  - q: "What is a token?"
+    a: "The unit of text that a model reads and writes. It can be a word, a part of a word, a punctuation mark or a single byte."
+  - q: "What is perplexity?"
+    a: "The exponential of the average negative log-probability of the correct tokens. A perplexity of 5 means that the model is as uncertain as if it had to choose between 5 equally likely tokens at each step."
+  - q: "What does autoregressive mean?"
+    a: "Each token that the model writes becomes part of the input for the next step."
 tough:
   - kind: Maths
-    q: "A model gives the four words of a sentence the chances 1/2, 1/4, 1/8 and 1/8. What is its perplexity?\n\nA second model is better at three words but gives the last one a chance of **zero**. Which one is better? What does that teach you about training?"
+    q: "A model gives the four words of a sentence the probabilities 1/2, 1/4, 1/8 and 1/8. Calculate its perplexity.\n\nA second model gives higher probabilities to three of the words but a probability of **zero** to the last one. Which model has the lower loss, and what does this imply for training?"
     hints:
-      - "Take logs to base 2: 1, 2, 3, 3 bits."
-      - "Perplexity $= 2^{\\text{average}}$."
-      - "What is $\\log 0$?"
-    a: "$(1 + 2 + 3 + 3)/4 = 2.25$ bits, so $2^{2.25} =$ **4.76**. On average it hesitates between about five words.\n\nThe second one has an **infinite** loss: it called something impossible that happened. A single such word outweighs a whole library of good guesses.\n\nSo the loss forces the model to be **honest about its doubt**. It must never be absolutely sure. The best possible guess is the true distribution, and any other costs exactly the KL divergence on top.\n\n**What a strong candidate adds:** that is why counting models need smoothing. And perplexities of two models are comparable only with the *same* tokeniser: if one cuts words into smaller pieces, each piece is easier to guess. Compare bits per character instead. A low perplexity also does not mean good answers: it measures how well it imitates text, not whether the text is right."
+      - "The logarithms to base 2 give 1, 2, 3 and 3 bits."
+      - "Perplexity $= 2^{\\text{average number of bits}}$."
+      - "What is the limit of $-\\log p$ as $p$ approaches 0?"
+    a: "The average is $(1 + 2 + 3 + 3)/4 = 2.25$ bits, so the perplexity is $2^{2.25} =$ **4.76**. The model is as uncertain as if it chose between about five equally likely words.\n\nThe second model has an **infinite** loss, because it gave probability zero to a word that occurred. Its better predictions for the other words cannot compensate for this. The first model has the lower loss.\n\nThe loss therefore penalises unjustified certainty. The expected loss is smallest when the model predicts the true distribution. Any other prediction adds the KL divergence between the two distributions.\n\n**Further points:** this is why models based on counts need smoothing. Perplexities can be compared only between models with the *same* tokeniser, because shorter pieces are easier to predict. Use bits per character otherwise. A low perplexity shows that a model imitates text well. It does not show that its statements are correct."
 ---
 
-A language model has written *"The room was too hot, so she opened the …"*. It gives every possible next word a chance. Then one word is **picked at random**, but the likely ones are picked more often.
+## Definition
+
+<Definition>
+
+A **language model** calculates a probability for every possible next token of a text, given the tokens before it. A **large language model** (LLM) is a neural network with a very large number of parameters that does this. It writes text by picking one token, appending it and repeating the calculation.
+
+</Definition>
+
+A **token** is a word, a part of a word or a punctuation mark. The [next lesson](/topics/tokenisation/) explains how tokens are chosen. In this lesson, every word is one token. The set of all tokens is the **vocabulary**. It often contains between 30,000 and 200,000 tokens.
+
+## The probability of a text
+
+By the rule for [conditional probabilities](/topics/probability/), the probability of a whole text is a product with one factor for each token:
+
+<Key>
+
+$$
+P(w_1, \dots, w_n) = \prod_{t=1}^{n} P(w_t \mid w_1, \dots, w_{t-1})
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $w_t$ | The token at position $t$ |
+| $w_1, \dots, w_{t-1}$ | The **context**: all tokens before position $t$ |
+| $P(w_t \mid \dots)$ | The probability that the model gives to $w_t$ after this context |
+
+</Key>
+
+This equation is exact. The approximation is in the model that estimates the factors. The longest context that a model can process is its **context window**.
+
+## From scores to probabilities
+
+The network calculates one real number for each token of the vocabulary, called a **score** or **logit**. The **softmax** function converts the scores into probabilities.
+
+<Key>
+
+$$
+p_i = \frac{e^{z_i / T}}{\sum_{j} e^{z_j / T}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $z_i$ | The score of token $i$. It can be any real number |
+| $T$ | The **temperature**, a positive number chosen by the user. $T = 1$ leaves the scores unchanged |
+| $e^{z_i/T}$ | Makes every score positive |
+| $p_i$ | The probability of token $i$. All probabilities add up to 1 |
+
+</Key>
+
+The figure shows each step of the formula for three tokens. Change the scores and the temperature.
+
+<SoftmaxTemperature />
+
+- As $T$ approaches 0, the token with the largest score gets a probability close to 1. This is called **greedy** choice.
+- As $T$ grows, all probabilities approach the same value.
+- Only the *differences* between scores matter. Adding the same number to every score changes nothing.
+
+## Picking a token
+
+The next token is drawn at random with these probabilities. The same context can therefore lead to different texts. The figure uses invented scores for six words.
 
 <NextWord />
 
-## Try this
+After the choice, the token is appended to the text and the calculation starts again. A model that uses its own output as input in this way is called **autoregressive**. Other rules for picking a token, such as top-k and top-p, are in the lesson on [decoding](/topics/decoding/).
 
-1. Press **Pick a word** a few times. The same sentence can end in different ways.
-2. Set the temperature to **0.1**. It says "window" almost every time.
-3. Set it to **3** and pick 100 times. Umbrellas appear.
+## Training: loss and perplexity
 
-## What is going on
+During training, the model sees real text, so the correct next token is known. The loss is the average negative logarithm of the probability that the model gave to it.
 
-The picked word joins the sentence, and the whole thing starts again for the next one. That is how a full answer is written, one piece at a time.
-
-**Temperature** controls how daring the choice is. Low is good for facts and code. Higher is good for ideas. Low temperature makes a model consistent, **not** truthful.
-
-The chances here are made up for the example. A real model scores tens of thousands of possible pieces of text at each step.
-
-<Maths>
-
-The model gives each word a score $z_i$. **Softmax** turns scores into chances, and temperature $T$ stretches or flattens them:
+<Key>
 
 $$
-p_i = \frac{e^{z_i / T}}{\sum_j e^{z_j / T}}
+L = -\frac{1}{n}\sum_{t=1}^{n} \ln P(w_t \mid w_1, \dots, w_{t-1})
 $$
 
-As $T \to 0$, the top word gets everything. As $T \to \infty$, all words become equally likely.
-
-</Maths>
-
-<Below>
-
-<Insight>
-
-"It only predicts the next word" is true, and it sounds smaller than it is. To predict the last word of a detective story, you must know **who did it**. Grammar, facts and reasoning all help to guess the next word, so a model that trains on it long enough picks up some of each.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
 $$
-P(w_1 \dots w_n) = \prod_t P(w_t \mid w_{<t}), \qquad \text{loss} = -\frac1n\sum_t\ln P(w_t \mid w_{<t})
+\text{perplexity} = e^{L}
 $$
 
-- **Perplexity** $= e^{\text{loss}}$: among how many equally likely words it hesitates.
-- **Temperature:** $p_i \propto e^{z_i/T}$
-- **N-grams:** just count. Works for 2 or 3 words, then nearly every sequence is new.
-- **Why it makes things up:** the training rewards a *plausible* next word, not the sentence "I do not know".
+</Key>
 
-</Tools>
+This is the [cross-entropy loss](/topics/neural-networks/) of a classifier whose classes are the tokens. A perplexity of 10 means that the model is as uncertain as if it chose between 10 equally likely tokens at each step.
 
-<Terms>
+To predict the next word well, a model must use grammar, facts and the meaning of the text before it. This is why a simple training goal leads to a model with many abilities. The loss rewards a *likely* continuation, not a true one, so a model can write a plausible sentence that is false.
 
-<Note term="Context window">How much text it can see at once.</Note>
-<Note term="Autoregressive">Each output becomes input for the next step.</Note>
+## Assumptions
 
-</Terms>
+- **The context contains what is needed.** Anything outside the context window has no influence on the prediction.
+- **The training text resembles the text that the model will see.** Predictions are less reliable for rare languages and topics.
+- **The probabilities describe the text, not the world.** A probability of 0.9 for a word means that it is a likely continuation. It is not the probability that a statement is true.
 
-</Below>
+## Solved example 1: softmax by hand
 
-<Recipe steps={["Cut the text into tokens", "Read all earlier tokens", "Give every token in the vocabulary a chance", "Pick one with the temperature", "Append it", "?Finished? | No: go back to step 2"]}>
+**Problem.** Three tokens have the scores $z = (2, 1, 0)$. Calculate the probabilities for $T = 1$ and for $T = 0.5$.
+
+<Solve>
+
+<Do title="Exponentials for T = 1">
+
+$$
+e^2 = 7.389, \quad e^1 = 2.718, \quad e^0 = 1
+$$
+
+The sum is 11.107.
+
+</Do>
+
+<Do title="Divide by the sum">
+
+$$
+\begin{aligned}
+p_1 &= 7.389 / 11.107 = 0.665 \\
+p_2 &= 2.718 / 11.107 = 0.245 \\
+p_3 &= 1 / 11.107 = 0.090
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Repeat for T = 0.5">
+
+The scores divided by 0.5 are $(4, 2, 0)$. The exponentials are 54.598, 7.389 and 1, with the sum 62.987:
+
+$$
+p = (0.867,\ 0.117,\ 0.016)
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The order of the tokens is the same. The lower temperature moved probability from the second and third token to the first.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: a model made of counts
+
+A **bigram model** uses only one word of context. It estimates each probability by counting.
+
+**Problem.** The invented training text has five sentences:
+
+*she opened the window . she opened the door . he closed the window . she closed the door . he opened the window .*
+
+Find the perplexity of the new sentence *she closed the window .* after its first word.
+
+<Solve>
+
+<Do title="Count what follows each word">
+
+| Word | Followed by |
+|---|---|
+| she | opened 2, closed 1 |
+| closed | the 2 |
+| the | window 3, door 2 |
+| window | . 3 |
+
+</Do>
+
+<Do title="Estimate the probabilities">
+
+$$
+\begin{aligned}
+P(\text{closed} \mid \text{she}) &= 1/3 \\
+P(\text{the} \mid \text{closed}) &= 1 \\
+P(\text{window} \mid \text{the}) &= 3/5 \\
+P(\text{.} \mid \text{window}) &= 1
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Multiply">
+
+The probability of the four tokens is $\frac{1}{3} \times 1 \times \frac{3}{5} \times 1 = 0.2$.
+
+</Do>
+
+<Do title="Loss and perplexity">
+
+$$
+\begin{aligned}
+L &= -\tfrac{1}{4}\ln 0.2 = 0.402 \\
+e^{L} &= 0.2^{-1/4} = 1.495
+\end{aligned}
+$$
+
+The model hesitates between about 1.5 words per step. The value is small because the training text contains only a few different words.
+
+</Do>
+
+</Solve>
+
+Counting works for a context of one or two words. With longer contexts, almost every sequence of words is new and has a count of zero. A neural network avoids this problem, because similar contexts lead to similar scores.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Softmax with temperature">
+
+Subtracting the maximum does not change the result. It prevents very large numbers.
+
+$$
+p_i = \frac{e^{(z_i - \max z)/T}}{\sum_j e^{(z_j - \max z)/T}}
+$$
+
+```python
+e = np.exp((z - np.max(z)) / T)
+return e / e.sum()
+```
+
+</Line>
+
+<Line title="Learn the counts">
+
+```python
+for previous, following in zip(text, text[1:]):
+    table[previous][following] += 1
+```
+
+</Line>
+
+<Line title="Loss and perplexity">
+
+$$
+L = -\frac{1}{n}\sum_t \ln p_t
+$$
+
+```python
+loss = -np.log(p).mean()
+```
+
+</Line>
+
+<Line title="Pick a token and append it">
+
+The scores of this model are the logarithms of the counts.
+
+```python
+out.append(str(rng.choice(options, p=softmax(scores, T))))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 from collections import Counter, defaultdict
 
-text = ("she opened the window and looked at the garden . she opened the door and walked into the garden . "
-        "he opened the window and looked at the rain . the rain fell on the garden . ").split()
-def learn(n):                                                  # count what follows each group of n words
-    t = defaultdict(Counter)
-    for i in range(len(text) - n): t[tuple(text[i:i + n])][text[i + n]] += 1
-    return t
+def softmax(z, T=1.0):
+    e = np.exp((z - np.max(z)) / T)
+    return e / e.sum()
 
-two = learn(2)
-c = two["opened", "the"]; print("after 'opened the':", {w: round(k / sum(c.values()), 2) for w, k in c.items()})
+# Part 1: the solved example with three scores
+z = np.array([2.0, 1.0, 0.0])
+for T in (0.5, 1.0, 2.0):
+    print(f"T = {T}: probabilities {softmax(z, T).round(3)}")
 
-def write(table, start, T, rng, n=2):
-    out = list(start)
-    while out[-1] != "." and len(out) < 14:
-        c = table[tuple(out[-n:])]; w = np.array(list(c.values())) ** (1 / T)
-        out.append(str(rng.choice(list(c), p=w / w.sum())))
+# Part 2: a model that counts which word follows which (invented text)
+text = ("she opened the window . she opened the door . he closed the window . "
+        "she closed the door . he opened the window .").split()
+table = defaultdict(Counter)
+for previous, following in zip(text, text[1:]):
+    table[previous][following] += 1
+
+def prob(word, previous):
+    return table[previous][word] / sum(table[previous].values())
+
+print("after 'the':", dict(table["the"]))
+print("P(window | the) =", prob("window", "the"))
+
+# Loss and perplexity of a sentence that is not in the text
+sentence = "she closed the window .".split()
+p = np.array([prob(w, prev) for prev, w in zip(sentence, sentence[1:])])
+loss = -np.log(p).mean()
+print("probabilities:", p.round(3))
+print(f"product {p.prod():.3f}, loss {loss:.3f}, perplexity {np.exp(loss):.3f}")
+
+# Part 3: write text one word at a time
+def write(T, rng):
+    out = ["she"]
+    while out[-1] != "." and len(out) < 12:
+        options = list(table[out[-1]])
+        scores = np.log([table[out[-1]][w] for w in options])
+        out.append(str(rng.choice(options, p=softmax(scores, T))))
     return " ".join(out)
-for T in (0.1, 1.5):
-    texts = {write(two, ("she", "opened"), T, np.random.default_rng(i)) for i in range(50)}
-    print(f"T = {T}: {len(texts)} different texts in 50 tries, such as: {sorted(texts)[0]}")
+
+for T in (0.1, 1.0):
+    rng = np.random.default_rng(0)
+    texts = Counter(write(T, rng) for _ in range(1000))
+    print(f"T = {T}:", texts.most_common(4))
 ```
 
 ```text
-after 'opened the': {'window': 0.67, 'door': 0.33}
-T = 0.1: 3 different texts in 50 tries, such as: she opened the window and looked at the garden .
-T = 1.5: 4 different texts in 50 tries, such as: she opened the door and walked into the garden .
+T = 0.5: probabilities [0.867 0.117 0.016]
+T = 1.0: probabilities [0.665 0.245 0.09 ]
+T = 2.0: probabilities [0.506 0.307 0.186]
+after 'the': {'window': 3, 'door': 2}
+P(window | the) = 0.6
+probabilities: [0.333 1.    0.6   1.   ]
+product 0.200, loss 0.402, perplexity 1.495
+T = 0.1: [('she opened the window .', 982), ('she opened the door .', 17), ('she closed the window .', 1)]
+T = 1.0: [('she opened the window .', 421), ('she opened the door .', 236), ('she closed the window .', 204), ('she closed the door .', 139)]
 ```
 
-</Recipe>
+At $T = 0.1$, the model writes the most common sentence nearly every time. At $T = 1$, the frequencies follow the counts.
+
+## Common mistakes
+
+- **Believing that temperature 0 gives correct answers.** It gives the most likely answer of the model, which may be wrong.
+- **Dividing the probabilities by $T$.** The temperature divides the scores, before the softmax.
+- **Comparing the perplexity of models with different tokenisers.** Shorter tokens are easier to predict, so the values have different units.
+- **Calculating $e^{z}$ for large scores directly.** The result can overflow. Subtract the largest score first.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Two tokens have the scores 3 and 1. Calculate the probability of the first one for T = 1 and T = 2.</summary>
+
+Only the difference matters. For $T = 1$: $1/(1 + e^{-2}) = 0.881$. For $T = 2$: $1/(1 + e^{-1}) = 0.731$.
+
+</details>
+
+<details class="check">
+<summary>2. All scores of a vocabulary with 50,000 tokens are equal. What are the loss and the perplexity?</summary>
+
+Each token has the probability $1/50{,}000$. The loss is $\ln 50{,}000 = 10.82$, and the perplexity is 50,000. An untrained network starts near this value.
+
+</details>
+
+<details class="check">
+<summary>3. A model gives the correct tokens the probabilities 0.5, 0.25, 0.5 and 0.25. What is the perplexity?</summary>
+
+The product is $1/64$. The perplexity is $64^{1/4} = 2.83$.
+
+</details>
+
+<details class="check">
+<summary>4. In solved example 2, what is the perplexity of the sentence "he opened the garden ."?</summary>
+
+The word "garden" never follows "the" in the training text, so its probability is 0 and the perplexity is infinite. Practical count models add a small number to every count. This is called smoothing.
+
+</details>
+
+## Further reading
+
+- **Shannon**, "Prediction and Entropy of Printed English", *Bell System Technical Journal*, 1951. An early study of how well the next letter of a text can be predicted.
+- **Bengio, Ducharme, Vincent and Jauvin**, "A Neural Probabilistic Language Model", *Journal of Machine Learning Research*, 2003.
+- **Jurafsky and Martin**, *Speech and Language Processing*. The chapters on n-gram models and on neural networks. Free online.
+
+Next lesson: [Tokenisation](/topics/tokenisation/).

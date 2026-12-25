@@ -1,0 +1,33 @@
+---
+// The drone of the lesson with P, then PD, then PID: height on the left, the three contributions to the thrust on the right.
+import Fig from '../Fig.astro';
+---
+<Fig name="pidterms" title="Add the terms one at a time">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-g="4,0,0">P only</button>
+    <button class="btn" type="button" data-g="8,0,4">P and D</button>
+    <button class="btn" type="button" data-g="8,4,4">P, I and D</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Height of the drone over time"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Contribution of each term to the thrust over time"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, chart, legend, seg, trace, clamp, C } from '../../lib/fig.js';
+  figure('pidterms', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 330, x: [0, 12], y: [0, 8], xl: 'Time (s)', yl: 'Height (m)', xt: [0, 3, 6, 9, 12], yt: [0, 2, 4, 6, 8], l: 30 }), b = chart({ w: 400, h: 330, x: [0, 12], y: [-25, 50], xl: 'Time (s)', yl: 'Part of the thrust (N)', xt: [0, 3, 6, 9, 12], yt: [-20, 0, 20, 40], l: 40, fy: mi });
+    legend(el, [['Height', C.main, 'line'], ['Target 6 m', C.gold, 'dash'], ['P term', C.main, 'line'], ['I term', C.blue, 'line'], ['D term', C.purple, 'line'], ['Weight 9.8 N', C.ink, 'dash']]);
+    const fly = (p, i, d) => { let h = 0, w = 0, I = 0; const out = []; for (let n = 0; n <= 1200; n++) { const e = 6 - h, P = p * e, D = -d * w, u = P + I + D, th = clamp(u, 0, 30); if (n % 5 === 0) out.push([n / 100, h, P, I, D]); if (u === th) I += i * e * 0.01; w += (th - 9.8 - 0.3 * w) * 0.01; h = Math.max(h + w * 0.01, 0); if (h === 0) w = Math.max(w, 0); } return out; };
+    const says = { '4,0,0': 'P only: the drone oscillates around 3.55 m. There, 4 × 2.45 = 9.8 N balances the weight. P gives this thrust only because an error of 2.45 m remains.', '8,0,4': 'With D the oscillation is gone. A gap of 9.8/8 = 1.22 m remains, because D is zero when nothing moves.', '8,4,4': 'With I the gap closes. At the end the P term and the D term are zero, and the I term carries the whole weight of 9.8 N.' };
+    function draw(key) {
+      const [p, i, d] = key.split(',').map(Number), o = fly(p, i, d), line = (k, col, w) => trace(o.map((r) => [b.X(r[0]), b.Y(clamp(r[k], -25, 50))]), col, w);
+      $('[data-a]').innerHTML = a.base + seg(a.X(0), a.Y(6), a.X(12), a.Y(6), C.gold, 2.5, 'stroke-dasharray="7 5"') + trace(o.map((r) => [a.X(r[0]), a.Y(r[1])]), C.main, 3.5);
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(9.8), b.X(12), b.Y(9.8), C.ink, 1.5, 'stroke-dasharray="4 5"') + line(2, C.main, 3) + (d ? line(4, C.purple, 3) : '') + (i ? line(3, C.blue, 3.5) : '');
+      $('[data-says]').textContent = says[key];
+      el.querySelectorAll('[data-g]').forEach((q) => q.classList.toggle('plain', q.dataset.g !== key));
+    }
+    el.querySelectorAll('[data-g]').forEach((q) => q.addEventListener('click', () => draw(q.dataset.g)));
+    draw('4,0,0');
+  });
+</script>

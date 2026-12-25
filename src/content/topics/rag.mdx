@@ -1,132 +1,367 @@
 ---
 title: "Retrieval (RAG)"
-summary: "Let the model look it up before it answers."
-date: 2026-12-23
+summary: "Find the relevant passages first, and let the language model answer from them."
+notes: true
+date: 2026-12-24
 remember:
-  - "Retrieve the closest documents, add them to the prompt, then generate."
-  - "Good for private or changing facts, and answers can show their source."
-  - "If retrieval fetches the wrong text, the answer is wrong too. Test it separately."
-example: "Without documents the bot guesses \"two weeks\". With the parental leave policy in its prompt, it says 20 days and names the section."
-source: "The method was named by Lewis and others, Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (2020). The company and its policy are invented."
+  - "Retrieval-augmented generation fetches relevant passages, adds them to the prompt and then generates the answer."
+  - "Keyword search (BM25) finds exact words. Vector search finds similar meaning. Many systems merge both."
+  - "It suits facts that are private or change often, and the answer can name its source."
+  - "Share of correct answers: found × reader + missed × answers without the passage. Measure the parts separately."
+example: "A handbook says that each parent may take 20 days of paid leave. With this passage in the prompt, the model can answer correctly and name the section."
 questions:
-  - q: "What is RAG and why use it?"
-    a: "Retrieval-augmented generation fetches relevant documents and gives them to the model with the question. It lets a model use private or recent facts without retraining, and answers can cite sources."
-  - q: "When would you choose fine-tuning over RAG?"
-    a: "Fine-tuning suits changing style, format or a skill. RAG suits facts that are private, large or change often. They can be combined."
-  - q: "How do you evaluate a RAG system?"
-    a: "Test the two parts separately. For retrieval: is the right passage in the top k? For generation: is the answer supported by the retrieved text, and does it answer the question?"
-  - q: "Why does chunk size matter?"
-    a: "Chunks that are too large mix topics and waste space in the prompt. Chunks that are too small lose the context needed to understand them. Overlap between chunks helps."
+  - q: "What is retrieval-augmented generation, and why is it used?"
+    a: "The system searches a collection of documents for passages that fit the question and gives them to the model together with the question. The model can then use private or recent facts without new training, and the answer can cite its source."
+  - q: "When would you choose fine-tuning instead of retrieval?"
+    a: "Fine-tuning suits a change of style, format or skill. Retrieval suits facts that are private, numerous or change often. Both can be combined."
+  - q: "How do you evaluate a retrieval system?"
+    a: "Test the two parts separately. For the search, measure how often the correct passage is among the first k results. For the answer, check whether it is supported by the passages and whether it answers the question."
+  - q: "Why does the size of the passages matter?"
+    a: "Passages that are too long mix several topics and fill the prompt. Passages that are too short lose the context that is needed to understand them. A small overlap between neighbouring passages can help."
+  - q: "What is the difference between BM25 and vector search?"
+    a: "BM25 compares words and works well for names, codes and rare terms. Vector search compares embeddings and also finds passages that use other words for the same meaning."
 tough:
   - kind: Maths
-    q: "Your bot finds the right passage in **80%** of cases. With it, 95% of the answers are right, without it 10%.\n\nHow good is the bot? You have money for one improvement: a perfect reader (100% with the right passage), or a search that finds 95%. Which one? How do you find out where your own bot stands?"
+    q: "A question-answering system finds the correct passage in **80%** of cases. With the passage, 95% of the answers are correct. Without it, 10% are correct.\n\nWhat share of all answers is correct? You can pay for one improvement: a perfect reader (100% correct with the passage) or a search that finds 95%. Which one is better? How can you measure the parts of your own system?"
     hints:
-      - "Add up the two cases."
-      - "Change one number at a time."
-      - "How can you test the reader without the search?"
-    a: "Now: $0.8 \\times 0.95 + 0.2 \\times 0.10 =$ **78%**.\n\nPerfect reader: $0.8 + 0.02 =$ **82%**. Better search: $0.95 \\times 0.95 + 0.05 \\times 0.10 =$ **90.75%**.\n\nThe search, clearly. Yet most teams change the language model first, because that is one line of code.\n\n**Find out:** take 200 real questions and note the right passage for each. Then measure (1) how often the search finds it, (2) how good the answers are if you hand over the **right passage by hand**. If (2) is excellent, the reader is not your problem.\n\n**What a strong candidate adds:** the 10% \"right without a passage\" are dangerous: the model answered from memory, and nobody can check it. Better to have it say \"not found\". So look at a third number: when the passage is missing, how often does it *refuse*? And questions that need several documents (\"which contracts expire this year?\") are not a search problem at all. Those need a table and a query."
+      - "Add the two cases, each weighted by its probability."
+      - "Change only one number at a time."
+      - "How can the reader be tested without the search?"
+    a: "At present: $0.8 \\times 0.95 + 0.2 \\times 0.10 =$ **78%**.\n\nPerfect reader: $0.8 \\times 1 + 0.2 \\times 0.10 =$ **82%**. Better search: $0.95 \\times 0.95 + 0.05 \\times 0.10 =$ **90.75%**.\n\nThe better search brings more, because most errors occur when the passage is missing.\n\n**Measurement:** collect about 200 real questions and note the correct passage for each. Then measure (1) how often the search finds this passage, and (2) how good the answers are if you give the **correct passage by hand**. If the second value is high, the reader is not the main problem.\n\n**Further points:** the 10% that are correct without a passage are a risk, because the model answered from memory and the user cannot check the source. It is safer if the system says that it found nothing. Measure how often it does this when the passage is missing. Questions that need many documents, such as \"which contracts end this year?\", are better answered with a database query."
 ---
 
-A new employee asks the company chatbot: *how many days of paternity leave do I get?* The model has read half the internet, but **never your company's policy**. What will it say?
+## Definition
+
+<Definition>
+
+**Retrieval-augmented generation** (RAG) combines a search with a language model. The system first retrieves passages that fit the question. It then gives the question and the passages to the model, which writes the answer.
+
+</Definition>
+
+A language model knows only what was in its training data. It does not know private documents or recent changes, and it may give a plausible but wrong answer. With RAG, the knowledge stays in the documents. If a document changes, the next answer can use the new version without any training.
+
+In this figure, an invented company has eight documents. Similar topics are placed close together. Change the number of documents that are fetched.
 
 <Rag />
 
-## Try this
+The question uses the word *paternity*, and the document uses *parental*. A search by meaning still finds it.
 
-1. At **0** documents, read the answer. It sounds sure, and it is a guess.
-2. Move to **1**. The closest document has the answer, and it can be checked.
-3. Move to **4**. More text is not always better.
+## The steps
 
-## What is going on
+1. **Prepare:** cut the documents into passages, also called **chunks**, of a few hundred tokens. Calculate an [embedding](/topics/embeddings/) for each one and store it.
+2. **Search:** compare the question with all passages and take the best $k$.
+3. **Re-rank** (optional): a second, slower model reads the question together with each of the best passages and sorts them again.
+4. **Generate:** give the model the question and the passages, with the instruction to use only these passages, to name the source, and to say so if the answer is missing.
 
-1. **Before:** turn every document into a point on a map of meaning. Similar topics sit close together. These points are called **embeddings**.
-2. **When asked:** put the question on the same map and fetch the nearest documents.
-3. **Then:** give the model the question **and** those pages, and ask it to answer from them.
+## Search by words: BM25
 
-Notice that the question said *paternity* and the document says *parental*. Matching by meaning still finds it.
+**BM25** adds one term for each word of the question.
 
-<Maths>
-
-Closeness is usually measured by **cosine similarity**, the angle between two embedding vectors:
+<Key>
 
 $$
-\cos(q, d) = \frac{q \cdot d}{\lVert q \rVert\,\lVert d \rVert}
+\text{score}(D) = \sum_{t} \text{idf}(t) \cdot \frac{f_t\,(k_1 + 1)}{f_t + k_1\left(1 - b + b\,\frac{|D|}{\bar{L}}\right)}
 $$
 
-Real embeddings have hundreds or thousands of dimensions. The two here are only for drawing.
+$$
+\text{idf}(t) = \ln\left(1 + \frac{N - n_t + 0.5}{n_t + 0.5}\right)
+$$
 
-Long documents are first cut into **chunks** of a few hundred words, so that the right paragraph can be found, not just the right file.
+| Symbol | Meaning |
+|---|---|
+| $t$ | A word of the question |
+| $f_t$ | How often the word occurs in passage $D$ |
+| $\lvert D\rvert$, $\bar{L}$ | The length of the passage, and the average length of all passages |
+| $N$, $n_t$ | The number of passages, and the number that contain $t$ |
+| idf | The inverse document frequency: it is large for rare words |
+| $k_1$, $b$ | Settings. This lesson uses $k_1 = 1.5$ and $b = 0.75$ |
 
-</Maths>
+</Key>
 
-<Below>
+The formula contains three ideas: rare words count more, repeated words count less and less, and long passages get a correction. Move the sliders to see each effect.
 
-<Insight>
+<Bm25Term />
 
-Do not teach the model your handbook. **Open it at the right page** and let it read. Then the answer can be checked, corrected and updated without any training. But everything stands or falls with the page: a brilliant reader with the wrong page gives a brilliant wrong answer.
+## Search by meaning
 
-</Insight>
+The question and the passages are represented by embedding vectors. The similarity is the cosine of the angle between them:
 
-<Tools>
+$$
+\cos(\mathbf{q}, \mathbf{d}) = \frac{\mathbf{q} \cdot \mathbf{d}}{\|\mathbf{q}\|\,\|\mathbf{d}\|}
+$$
 
-## The tools you need
+Vector search finds synonyms. It is less reliable for codes, names and negations. Keyword search has the opposite strengths, so many systems use both and merge the two lists. **Reciprocal rank fusion** uses only the places in the lists:
 
-**Parts to tune, in this order**
+<Key>
 
-1. **Cutting:** by headings, 200 to 500 tokens, with the title of the document in every piece.
-2. **Search:** words (BM25) and meaning (vectors), merged.
-3. **Re-rank** the best 50 with a cross-encoder.
-4. **Prompt:** only from these passages, with source, otherwise "I do not know".
+$$
+\text{RRF}(D) = \sum_{\text{lists}} \frac{1}{k + \text{rank}(D)}
+$$
 
-**Measure separately**
+The constant $k = 60$ is the value from the original paper by Cormack and others (2009).
 
-- **Search:** is the right passage among the top 5? (recall@5)
-- **Answer:** supported by the passages? Does it answer the question?
+</Key>
 
-</Tools>
+## Where the errors come from
 
-<Terms>
+Let $r$ be the share of questions for which the correct passage is found, $a$ the share of correct answers with the passage, and $g$ the share of correct answers without it. Then
 
-<Note term="Chunk">One passage that is stored and fetched.</Note>
-<Note term="Grounded">Every claim stands in a passage.</Note>
+$$
+P(\text{correct}) = r\,a + (1 - r)\,g
+$$
 
-</Terms>
+<RagErrors />
 
-</Below>
+## Assumptions
 
-<Recipe steps={["Cut the documents into passages", "Turn each passage into a vector and store it", "Question comes in: turn it into a vector too", "Fetch the closest passages, by words and by meaning", "?Is anything close enough? | No: say \"I do not know\"", "Put passages and question into the prompt: \"answer only from this, with the source\"", "Check that the answer is supported by the passages"]}>
+- **The answer is in the documents.** RAG cannot supply facts that nobody wrote down.
+- **One or a few passages are enough.** Questions about all documents, such as totals, need a database.
+- **The documents are correct and current.** The model repeats their errors.
+- **The model uses the passages.** Liu and others (2023) found that models often use information in the middle of a long prompt less well than information at the beginning or the end.
+
+## Solved example 1: BM25 by hand
+
+**Problem.** A handbook has four short passages with 10, 5, 9 and 5 words. Passage 1 contains both *parental* and *leave* once. Passage 2 contains *leave* once. The other two contain neither word. Calculate the scores for the question *parental leave*.
+
+<Solve>
+
+<Do title="Inverse document frequencies">
+
+*Parental* occurs in 1 of 4 passages and *leave* in 2 of 4:
+
+$$
+\begin{aligned}
+\text{idf(parental)} &= \ln\left(1 + \frac{3.5}{1.5}\right) = 1.204 \\
+\text{idf(leave)} &= \ln\left(1 + \frac{2.5}{2.5}\right) = 0.693
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Count factors">
+
+The average length is $29/4 = 7.25$. For passage 1 with 10 words:
+
+$$
+\frac{1 \times 2.5}{1 + 1.5\,(0.25 + 0.75 \times 10/7.25)} = \frac{2.5}{2.927} = 0.854
+$$
+
+For passage 2 with 5 words, the factor is $2.5/2.151 = 1.162$.
+
+</Do>
+
+<Do title="Scores">
+
+Passage 1: $(1.204 + 0.693) \times 0.854 = 1.62$. Passage 2: $0.693 \times 1.162 = 0.81$. The other passages have the score 0.
+
+</Do>
+
+<Do title="Interpret">
+
+Passage 1 is first. If the question contains only the word *paternity*, all scores are 0, because no passage contains this word. This is the weakness of a search by words.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: merge two lists
+
+**Problem.** Passage A has rank 1 in the keyword search and rank 3 in the vector search. Passage B has the ranks 2 and 1. Which one is first after reciprocal rank fusion with $k = 60$?
+
+<Solve>
+
+<Do title="Passage A">
+
+$1/61 + 1/63 = 0.01639 + 0.01587 = 0.03227$
+
+</Do>
+
+<Do title="Passage B">
+
+$1/62 + 1/61 = 0.01613 + 0.01639 = 0.03252$
+
+</Do>
+
+<Do title="Compare">
+
+Passage B is first, because it is near the top of both lists.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Weight of a word">
+
+$$
+\text{idf}(t) = \ln\left(1 + \frac{N - n_t + 0.5}{n_t + 0.5}\right)
+$$
+
+```python
+idf = np.log(1 + (len(words) - n + 0.5) / (n + 0.5))
+```
+
+</Line>
+
+<Line title="BM25 score of each passage">
+
+```python
+scores[i] += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(w) / average))
+```
+
+</Line>
+
+<Line title="Cosine similarity of the vectors">
+
+```python
+return vectors @ q / (np.linalg.norm(vectors, axis=1) * np.linalg.norm(q))
+```
+
+</Line>
+
+<Line title="Merge the lists by rank">
+
+$$
+\text{RRF}(D) = \sum \frac{1}{k + \text{rank}(D)}
+$$
+
+```python
+rank[np.argsort(-scores, kind="stable")] = np.arange(1, len(scores) + 1)
+total += 1 / (k + rank)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The passages and their three-dimensional vectors are invented. A real system calculates the vectors with an embedding model.
 
 ```python
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
+from collections import Counter
 
-docs = {"Leave 4.2": "Parental leave: each parent may take 20 days of paid leave within the first year.",
-        "Leave 2.1": "Annual leave is 24 days. Unused days expire at the end of March.",
-        "Travel 1.3": "Flights under 4 hours are booked in economy class.",
-        "IT 7.0": "Passwords must have 12 characters and are changed once a year."}
-vec = TfidfVectorizer(stop_words="english").fit(docs.values())
-store = vec.transform(docs.values()).toarray()
+# Four invented passages of a company handbook, and invented vectors for their meaning:
+# (absence from work, money, computers)
+passages = {
+    "Leave 4.2": ("each parent may take 20 days of paid parental leave", [0.9, 0.2, 0.0]),
+    "Leave 2.1": ("annual leave is 24 days", [0.8, 0.1, 0.1]),
+    "Travel 1.3": ("flights under four hours are booked in economy class", [0.2, 0.9, 0.0]),
+    "IT 7.0": ("passwords must have 12 characters", [0.0, 0.1, 0.9])}
+names = list(passages)
+words = [text.split() for text, _ in passages.values()]
+vectors = np.array([v for _, v in passages.values()])
 
-def search(question, k=2, floor=0.15):
-    s = store @ vec.transform([question]).toarray()[0]
-    return [(list(docs)[i], round(float(s[i]), 2)) for i in np.argsort(-s)[:k] if s[i] > floor]
+def bm25(question, k1=1.5, b=0.75):
+    average = np.mean([len(w) for w in words])
+    scores = np.zeros(len(words))
+    for term in question.lower().split():
+        n = sum(term in w for w in words)
+        idf = np.log(1 + (len(words) - n + 0.5) / (n + 0.5))
+        for i, w in enumerate(words):
+            f = Counter(w)[term]
+            scores[i] += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(w) / average))
+    return scores
 
-for q in ("How much parental leave do I get?", "Can I bring my dog to the office?"):
-    hits = search(q)
-    print(q, "->", hits or "nothing found, so answer: I do not know")
-hits = search("How much parental leave do I get?")
-print("\nPrompt:\nAnswer only from these passages and name the section.")
-for name, _ in hits: print(f"[{name}] {docs[name]}")
+def cosine(q):
+    return vectors @ q / (np.linalg.norm(vectors, axis=1) * np.linalg.norm(q))
+
+def fuse(*lists, k=60):
+    total = np.zeros(len(words))
+    for scores in lists:
+        rank = np.empty(len(scores))
+        rank[np.argsort(-scores, kind="stable")] = np.arange(1, len(scores) + 1)
+        total += 1 / (k + rank)
+    return total
+
+# Part 1: search by words
+print("average length:", np.mean([len(w) for w in words]))
+print("BM25 for 'parental leave':", dict(zip(names, bm25("parental leave").round(3).tolist())))
+print("BM25 for 'paternity':     ", dict(zip(names, bm25("paternity").round(3).tolist())))
+
+# Part 2: search by meaning. The vector of the question is invented, too
+q = np.array([0.8, 0.3, 0.0])
+print("cosine similarity:        ", dict(zip(names, cosine(q).round(3).tolist())))
+
+# Part 3: merge both lists and build the prompt
+total = fuse(bm25("paid paternity leave"), cosine(q))
+print("merged:                   ", dict(zip(names, total.round(4).tolist())))
+best = np.argsort(-total)[:2]
+print("\nAnswer only from these passages and name the section.")
+for i in best:
+    print(f"[{names[i]}] {passages[names[i]][0]}")
+
+# Part 4: correct answers of the whole system
+def system(found, reader, without):
+    return found * reader + (1 - found) * without
+
+print(f"\nnow {system(0.8, 0.9, 0.2):.2f}, better reader {system(0.8, 0.95, 0.2):.2f}, better search {system(0.9, 0.9, 0.2):.2f}")
 ```
 
 ```text
-How much parental leave do I get? -> [('Leave 4.2', 0.63), ('Leave 2.1', 0.16)]
-Can I bring my dog to the office? -> nothing found, so answer: I do not know
+average length: 7.25
+BM25 for 'parental leave': {'Leave 4.2': 1.621, 'Leave 2.1': 0.806, 'Travel 1.3': 0.0, 'IT 7.0': 0.0}
+BM25 for 'paternity':      {'Leave 4.2': 0.0, 'Leave 2.1': 0.0, 'Travel 1.3': 0.0, 'IT 7.0': 0.0}
+cosine similarity:         {'Leave 4.2': 0.99, 'Leave 2.1': 0.965, 'Travel 1.3': 0.546, 'IT 7.0': 0.039}
+merged:                    {'Leave 4.2': 0.0328, 'Leave 2.1': 0.0323, 'Travel 1.3': 0.0317, 'IT 7.0': 0.0312}
 
-Prompt:
 Answer only from these passages and name the section.
-[Leave 4.2] Parental leave: each parent may take 20 days of paid leave within the first year.
-[Leave 2.1] Annual leave is 24 days. Unused days expire at the end of March.
+[Leave 4.2] each parent may take 20 days of paid parental leave
+[Leave 2.1] annual leave is 24 days
+
+now 0.76, better reader 0.80, better search 0.83
 ```
 
-</Recipe>
+The word *paternity* has no match in the keyword search, but the vector search finds the correct section. The last line uses invented shares: finding more passages helps more here than a better reader.
+
+## Common mistakes
+
+- **Changing the language model first.** If the correct passage is not found, a better model cannot use it. Measure the search first.
+- **Cutting the documents at fixed positions.** Cut at headings or paragraphs, and keep the title of the document with each passage.
+- **Fetching too many passages.** Irrelevant text costs money and can distract the model.
+- **Not allowing the answer "not found".** The model then fills the gap with an invention.
+- **Ignoring access rights.** The search must return only passages that the user is allowed to read.
+- **Trusting instructions inside documents.** A document can contain text that tries to change the behaviour of the model. The lesson on [agents](/topics/agents/) explains this problem.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The search finds the correct passage in 70% of cases. With it, 90% of the answers are correct, and without it 5%. What share is correct?</summary>
+
+$0.7 \times 0.9 + 0.3 \times 0.05 = 0.645$, or 64.5%.
+
+</details>
+
+<details class="check">
+<summary>2. A word occurs in all of 100 passages. What is its idf, and what does this mean?</summary>
+
+$\ln(1 + 0.5/100.5) = 0.005$. The word contributes almost nothing, because it does not distinguish the passages.
+
+</details>
+
+<details class="check">
+<summary>3. A question has the vector (1, 0). Which passage is closer by cosine similarity: (3, 4) or (0.5, 0.1)?</summary>
+
+The similarities are $3/5 = 0.6$ and $0.5/\sqrt{0.26} = 0.981$. The second one is closer. The length of the vectors has no influence.
+
+</details>
+
+<details class="check">
+<summary>4. For 5 test questions, the correct passage has the ranks 1, 3, 7, 2 and 12. Calculate recall@5.</summary>
+
+Three of the five ranks are at most 5, so recall@5 is $3/5 = 60\%$.
+
+</details>
+
+## Further reading
+
+- **Lewis and others**, "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks", 2020. The paper that named the method.
+- **Karpukhin and others**, "Dense Passage Retrieval for Open-Domain Question Answering", 2020.
+- **Cormack, Clarke and Büttcher**, "Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods", SIGIR 2009.
+- **Liu and others**, "Lost in the Middle: How Language Models Use Long Contexts", 2023.
+
+Next lesson: [Agents and tools](/topics/agents/).

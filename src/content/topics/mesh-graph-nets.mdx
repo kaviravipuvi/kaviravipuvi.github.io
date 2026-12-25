@@ -1,147 +1,332 @@
 ---
 title: "MeshGraphNets"
-ask: "Can a network learn to be a wind tunnel?"
-summary: "Every point of the mesh talks to its neighbours. Fifteen rounds of talk, and out comes the flow."
-date: 2026-12-23
+summary: "Treat the mesh of a simulation as a graph, and let neighbouring nodes exchange messages to predict the next time step."
+notes: true
+date: 2026-12-24
 remember:
-  - "Mesh corners become nodes, mesh edges become links."
-  - "Encode, 15 rounds of messages, decode the change."
-  - "Relative positions make it work on new shapes and sizes."
-example: "A cylinder in the wind. After 3 rounds 52 of 92 points know about it, after 8 all of them."
-source: "Pfaff, Fortunato, Sanchez-Gonzalez and Battaglia, Learning Mesh-Based Simulation with Graph Networks (ICLR 2021)."
+  - "The nodes of the mesh become nodes of a graph, and the mesh edges become graph edges."
+  - "Three stages: encode, pass messages (15 rounds in the paper), decode the change of each node."
+  - "One round carries information one edge further. So the number of rounds limits the reach."
+  - "Relative positions on the edges make the model independent of where the object is."
+example: "On a square mesh of 20 × 20 nodes, 15 rounds from a corner reach 136 of 400 nodes. The whole mesh needs 38 rounds."
 questions:
   - q: "Why use relative positions on the edges instead of absolute positions on the nodes?"
-    a: "Physics does not depend on where the origin is. Relative positions make the model independent of shifts, so it generalises to new shapes."
+    a: "Physics does not depend on where the origin of the coordinates is. Relative positions make the model independent of shifts, so it generalises better to new shapes."
   - q: "What are world edges for?"
-    a: "To let parts that touch in space, but are far apart along the mesh, influence each other, as in collisions and folding cloth."
+    a: "They connect nodes that are close in space but far apart along the mesh. So parts that touch can influence each other, as in collisions and folding cloth."
+  - q: "Why is noise added to the inputs in training?"
+    a: "In a long prediction, the model gets its own slightly wrong outputs as inputs. Training with noise teaches it to correct such errors instead of increasing them."
+  - q: "Why does the model predict the change and not the new state?"
+    a: "The state changes only a little in one time step. The change is the interesting part, and it is easier to learn than a copy of the state plus a small correction."
+  - q: "What happens on a mesh with ten times as many nodes along each side?"
+    a: "The edges are ten times shorter, so the same number of rounds covers only a tenth of the distance. The model may miss effects from far away."
 tough:
   - kind: Case
-    q: "You train a MeshGraphNet on 1,000 simulations of a **car's outside mirror** with 20,000 nodes. It is excellent. Now you want to use it for the **whole car**: 3 million nodes, 100 times longer.\n\nThe drag comes out wrong by 25%. Why? What do you change?"
+    q: "You train a MeshGraphNet on 1,000 simulations of the **outside mirror of a car** with 20,000 nodes. It works very well. Now you use it for the **whole car**, with 3 million nodes.\n\nThe drag is wrong by 25%. Why? What do you change?"
     hints:
-      - "How far does information travel in 15 rounds on the fine mesh?"
-      - "What does the pressure at the front have to do with the wake behind the car?"
-      - "What about memory for 3 million nodes?"
-    a: "**Reach.** 15 rounds are 15 edges. With 5 mm cells that is 7.5 cm. On the mirror that nearly covered everything. On a car of 4.5 m, the front cannot influence the wake. But in this flow, pressure acts over the **whole body**. The model cannot know what it needs.\n\n**Memory.** 3 million nodes with about 20 million edges and 15 layers do not fit on one GPU for training.\n\n**Change:**\n- **Several scales:** pass messages on a coarse mesh too, so that news crosses the car in a few steps.\n- **A global path:** a few summary tokens that every point can read and write, as in Transolver.\n- **Partition** the mesh with overlapping edges (halo) and add up the gradients.\n- If you only need the averaged flow, predict that directly instead of a film.\n\n**What a strong candidate adds:** the data also changed: other speeds, a moving floor, turning wheels. Even a perfect architecture cannot learn that from mirrors. Public car datasets such as DrivAerNet can be used for pretraining. And drag is a *small difference* of large pressures, so train on the integral directly as well: 1% error in pressure may be 10% in drag."
+      - "How far does information travel in 15 rounds on a fine mesh?"
+      - "How does the pressure at the front affect the wake behind the car?"
+      - "How much memory do 3 million nodes need?"
+    a: "**Reach.** 15 rounds are 15 edges. If an edge is 5 mm long, that is 7.5 cm. On the mirror, this covered a large part of the flow. On a car with a length of 4.5 m, the front cannot influence the wake. But in this flow, the pressure acts over the **whole body**. The model cannot get the information that it needs.\n\n**Memory.** 3 million nodes with about 20 million edges and 15 rounds do not easily fit on one GPU for training.\n\n**What to change:**\n\n- **Several scales:** also pass messages on a coarse mesh, so that information crosses the car in a few steps.\n- **A global path:** a few summary vectors that every node can read and write, as in Transolver.\n- **Partition** the mesh into overlapping parts and add up the gradients.\n- If you only need the averaged flow, predict it directly instead of a sequence of time steps.\n\n**A further point:** the data are different too: the shape, the speeds, the moving road and the turning wheels. Even a perfect architecture cannot learn these from mirrors. Public car datasets such as DrivAerNet can be used for pretraining. In addition, drag is a *small difference* of large pressure forces, so a 1% error in the pressure may become 10% in the drag. Include the drag itself in the loss."
 ---
 
-<Story fig="deep/meshes">
+## Definition
 
-<Step do={{"k": 0, "v": "who has heard"}}>
+<Definition>
 
-### The mesh is a graph
+A **MeshGraphNet** is a [graph neural network](/topics/graph-neural-networks/) that learns to imitate a simulation on a mesh. In each time step, neighbouring nodes exchange **messages** along the edges of the mesh, and each node uses them to predict its own change.
 
-Engineers cut space into small cells, fine where it matters. Corners are nodes, edges are links. At first only the points at the cylinder know about it.
+</Definition>
 
-</Step>
+Engineers simulate air flow, heat and deformation by dividing space into small cells, called a **mesh**. A numerical solver calculates the change in every cell for every small time step. This can take hours. A MeshGraphNet learns from many finished simulations and then predicts new cases much faster. It was introduced by Pfaff, Fortunato, Sanchez-Gonzalez and Battaglia (2021).
 
-<Step do={{"k": 3, "v": "who has heard"}}>
+The approach fits physics well. In a short time, a point is only influenced by its surroundings. A graph network has the same structure. Because it learns what happens **between neighbours**, it can be used on meshes with other shapes and sizes.
 
-### Three rounds
+## One message by hand
 
-In each round every point sends a message to its neighbours. The news travels **one edge per round**.
+Take heat flow as the simplest example. A node has a temperature of 20 °C and three neighbours at different distances. Each neighbour sends the temperature difference divided by the distance. The node adds the messages and changes its temperature.
 
-</Step>
+<MessageUpdate />
 
-<Step do={{"k": 8, "v": "who has heard", "ms": 1800}}>
+The sum does not depend on the order of the neighbours, and it works for any number of neighbours. In a MeshGraphNet, the message is not a fixed formula. A small neural network learns it.
 
-### Everybody knows
+## The model
 
-Now each point can react.
+**Encode.** Two small networks turn the features of nodes and edges into vectors.
 
-</Step>
+- Node features: physical quantities such as the velocity, and the type of the node, for example wall, inlet or inside.
+- Edge features: the **relative position** of the two nodes and their distance.
 
-<Step do={{"k": 15, "v": "the flow it predicts"}}>
+**Process.** Then several rounds of message passing follow, each with its own weights.
 
-### The prediction
-
-Fast above and below, slow behind. From this, the next moment. Then feed it back in and repeat: a **film**.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-How many rounds would a mesh with a million points need?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Physics is local: air at one point only feels the air next to it. A graph network has the **same structure**, so it needs far less data than a network that knows nothing. And because it learns what happens *between neighbours*, it can be used on a mesh with a different shape and more points than any it was trained on.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Encode, process, decode:**
-
-1. **Encode** nodes (speed, pressure, type: wall, inflow, fluid) and edges (relative position, distance).
-2. **Process**, 15 times, each with its own weights:
+<Key>
 
 $$
-e'_{ij} = e_{ij} + f_E(e_{ij}, v_i, v_j), \qquad v'_i = v_i + f_V\Bigl(v_i, \sum_j e'_{ij}\Bigr)
+\begin{aligned}
+e_{ij}' &= e_{ij} + f_E(e_{ij}, v_i, v_j) \\[4pt]
+v_i' &= v_i + f_V\Big(v_i, \sum_{j} e_{ij}'\Big)
+\end{aligned}
 $$
 
-3. **Decode** the *change* of each node, and take one time step.
+| Symbol | Meaning |
+|---|---|
+| $v_i$ | Vector of node $i$ |
+| $e_{ij}$ | Vector of the edge between node $j$ and node $i$ |
+| $f_E$, $f_V$ | Two small neural networks, the same for all edges and all nodes |
+| $\sum_j$ | Sum over all neighbours of node $i$ |
+| $e_{ij}'$, $v_i'$ | New vectors after the round |
 
-- **World edges:** link points that are close in space but far apart in the mesh, such as two folds of cloth. That is how it learns contact.
-- **Noise** on the inputs in training keeps long runs stable.
-- The paper reports 10 to 100 times faster than the simulator it learned from.
-- **Large meshes:** messages take too long to cross. Use several scales (MultiScale MeshGraphNets, X-MeshGraphNet) or partition the mesh.
+</Key>
 
-</Tools>
+The old vector is added each time, as in a [residual network](/topics/residual-networks/).
 
-<Terms>
+**Decode.** A last network turns each node vector into the **change** of the physical quantities. Adding the change gives the next time step. This is repeated to get a whole simulation.
 
-<Note term="Mesh edge">A link that belongs to the mesh.</Note>
-<Note term="World edge">A link between points that happen to be close in space.</Note>
-<Note term="Rollout">Feeding the output back in, step by step.</Note>
+## How far does information travel?
 
-</Terms>
+In each round, information moves one edge further. The mesh in the figure is uneven, as in practice.
 
-</Below>
+<MessageRounds />
 
-<Recipe steps={["Run the solver for many cases and store every time step", "Turn mesh corners into nodes, edges into links, and add world edges", "Add a little noise to the inputs", "Encode, pass messages 15 times, decode the change per node", "Compare with the solver's next step, and train", "Use: add the change to the state", "?End of the film? | No: go back to step 4 with the new state"]}>
+After 15 rounds, a node knows nothing about nodes that are more than 15 edges away. The authors found that 15 rounds are a good compromise between accuracy and cost for their examples. On a finer mesh, the same number of rounds covers a shorter distance.
+
+An additional edge shortens the way. MeshGraphNets add **world edges** between nodes that are close in space but far apart along the mesh, for example in two folds of a cloth. This is how the model learns contact. For large meshes, later methods also pass messages on a coarser mesh.
+
+## Assumptions
+
+- **Local physics:** what a node needs for one step is within the reach of the rounds. In incompressible flow, the pressure acts over the whole region at once, so this is only an approximation.
+- **The training simulations are correct and similar** to the later use: the same kind of material, speed range and boundary conditions.
+- **The time step is fixed.** The model learns the change for the time step of the training data.
+- **Errors stay small in a rollout.** For this, normal random noise is added to the inputs in training.
+
+## Solved example
+
+**Problem.** Node $i$ has a temperature of 20 °C. Its neighbours have the temperatures 30, 10 and 50 °C and the distances 1, 2 and 2. The message is $m_{ij} = \frac{T_j - T_i}{d_{ij}}$, and the update is $T_i' = T_i + 0.1\sum_j m_{ij}$. Find the new temperature.
+
+<Solve>
+
+<Do title="Calculate the messages">
+
+$$
+\begin{aligned}
+m_1 &= \frac{30 - 20}{1} = 10 \\[3pt]
+m_2 &= \frac{10 - 20}{2} = -5 \\[3pt]
+m_3 &= \frac{50 - 20}{2} = 15
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Add them">
+
+$$
+10 - 5 + 15 = 20
+$$
+
+</Do>
+
+<Do title="Update the node">
+
+$$
+T_i' = 20 + 0.1 \times 20 = 22 \text{ °C}
+$$
+
+</Do>
+
+<Do title="Check the relative positions">
+
+If all nodes are moved by the same distance, all $d_{ij}$ stay the same. So the result does not change. This is the reason for using relative positions.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The third part of the program learns heat flow in a rod. For this equation, the correct message is known up to one constant, so the "network" has a single weight $w$.
+
+<Algo>
+
+<Line title="Each edge sends a message in both directions">
+
+$$
+m_{ij} = \frac{T_j - T_i}{d_{ij}}
+$$
+
+```python
+m = (T[send] - T[receive]) / np.abs(x[send] - x[receive])
+```
+
+</Line>
+
+<Line title="Each node adds its messages">
+
+$$
+\sum_j m_{ij}
+$$
+
+```python
+total = np.zeros_like(T)
+np.add.at(total, receive, m)
+```
+
+</Line>
+
+<Line title="Learn from the changes of the solver">
+
+$$
+w = \frac{\sum s\,\Delta T}{\sum s^2}
+$$
+
+Here $s$ is the sum of the messages divided by the size of the cell.
+
+```python
+S.append(message_sum(T, x))
+change.append(solver_step(T, x) - T)
+w = S @ change / (S @ S)
+```
+
+</Line>
+
+<Line title="Rollout: feed the prediction back in">
+
+```python
+P = P + w * message_sum(P, x)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+# Part 1: the solved example, one node with three neighbours
+T_i, T_j, distance = 20.0, np.array([30.0, 10.0, 50.0]), np.array([1.0, 2.0, 2.0])
+message = (T_j - T_i) / distance
+print("messages:", message, "| sum:", message.sum(), "| new temperature:", T_i + 0.1 * message.sum())
+
+# Part 2: how far does information travel? A square mesh with 20 x 20 nodes
+def neighbours(n):
+    index = np.arange(n * n).reshape(n, n)
+    a = np.concatenate([index[:, :-1].ravel(), index[:-1].ravel()])
+    b = np.concatenate([index[:, 1:].ravel(), index[1:].ravel()])
+    return np.concatenate([a, b]), np.concatenate([b, a])
+
+send, receive = neighbours(20)
+knows = np.zeros(400, bool)
+knows[0] = True                                  # start in one corner
+for rounds in range(1, 39):
+    heard = np.zeros(400, bool)
+    np.logical_or.at(heard, receive, knows[send])
+    knows = knows | heard
+    if rounds in (1, 5, 15, 38):
+        print(f"after round {rounds}: {knows.sum()} of 400 nodes")
+
+# Part 3: learn one time step of heat flow on small uneven meshes, then use a larger mesh
 rng = np.random.default_rng(0)
-def mesh(n):                                               # an uneven 1D mesh of a rod
-    return np.linspace(0, 1, n) + np.r_[0, rng.uniform(-0.3, 0.3, n - 2), 0] / n
 
-def solver_step(T, x, dt=1e-5):                            # finite volumes: the trusted simulator
+def mesh(n):                                     # an uneven mesh of a rod with length 1
+    x = np.linspace(0, 1, n)
+    x[1:-1] += rng.uniform(-0.3, 0.3, n - 2) / n
+    return x
+
+def solver_step(T, x, dt=1e-5):                  # finite volumes, the simulator we learn from
     flux = np.diff(T) / np.diff(x)
-    dT = np.zeros_like(T); vol = (x[2:] - x[:-2]) / 2
-    dT[1:-1] = (flux[1:] - flux[:-1]) / vol
-    return T + dt * dT
+    change = np.zeros_like(T)
+    change[1:-1] = dt * np.diff(flux) / ((x[2:] - x[:-2]) / 2)
+    return T + change
 
-def messages(T, x):                                        # what each edge can say: ΔT / distance
-    m = np.diff(T) / np.diff(x); vol = np.r_[1, (x[2:] - x[:-2]) / 2, 1]
-    inn = np.zeros_like(T); inn[1:] -= m; inn[:-1] += m
-    inside = np.r_[0, np.ones(len(T) - 2), 0]              # node type: ends are fixed
-    return inn / vol * inside
+def message_sum(T, x):                           # each edge sends (T_j - T_i) / distance
+    i = np.arange(len(x) - 1)
+    send, receive = np.concatenate([i, i + 1]), np.concatenate([i + 1, i])
+    m = (T[send] - T[receive]) / np.abs(x[send] - x[receive])
+    total = np.zeros_like(T)
+    np.add.at(total, receive, m)
+    total[1:-1] /= (x[2:] - x[:-2]) / 2
+    total[[0, -1]] = 0                           # node type "fixed": the ends never change
+    return total
 
-X, Y = [], []                                              # learn on small meshes
+S, change = [], []
 for _ in range(50):
-    x = mesh(20); T = np.interp(x, np.linspace(0, 1, 6), rng.uniform(0, 100, 6))
-    X.append(messages(T, x)); Y.append(solver_step(T, x) - T)
-w = np.concatenate(X) @ np.concatenate(Y) / (np.concatenate(X) ** 2).sum()
+    x = mesh(20)
+    T = np.interp(x, np.linspace(0, 1, 6), rng.uniform(0, 100, 6))
+    S.append(message_sum(T, x))
+    change.append(solver_step(T, x) - T)
+S, change = np.concatenate(S), np.concatenate(change)
+w = S @ change / (S @ S)
+print(f"learned weight: {w:.3e}")
 
-x = mesh(60); T = 100 * np.exp(-((x - 0.5) / 0.1) ** 2); P = T.copy()       # a larger, unseen mesh
-for _ in range(3000): T, P = solver_step(T, x), P + w * messages(P, x)
-print(f"learned weight {w:.2e} | 60 points, 3,000 steps: error {abs(T - P).max():.1e} °C (peak now {T.max():.0f} °C)")
+x = mesh(60)
+T = 100 * np.exp(-((x - 0.5) / 0.1) ** 2)
+P = T.copy()
+for step in range(3000):
+    T = solver_step(T, x)
+    P = P + w * message_sum(P, x)
+print(f"60 nodes, 3000 steps: peak {T.max():.1f}, largest error {np.abs(T - P).max():.0e}")
 ```
 
 ```text
-learned weight 1.00e-05 | 60 points, 3,000 steps: error 1.1e-13 °C (peak now 28 °C)
+messages: [10. -5. 15.] | sum: 20.0 | new temperature: 22.0
+after round 1: 3 of 400 nodes
+after round 5: 21 of 400 nodes
+after round 15: 136 of 400 nodes
+after round 38: 400 of 400 nodes
+learned weight: 1.000e-05
+60 nodes, 3000 steps: peak 27.7, largest error 8e-14
 ```
 
-</Recipe>
+In the square mesh, 15 rounds from a corner reach only 136 of 400 nodes. The opposite corner is 38 edges away.
+
+In the third part, the model was trained on meshes with 20 nodes. It then follows the solver on a mesh with 60 nodes over 3,000 steps, practically without error. This perfect result is possible only because the form of the message is exactly right for this equation. A real MeshGraphNet has to learn the messages, and its errors grow over a rollout.
+
+## Results of the paper
+
+The authors tested the method on the flow around a cylinder, on the air flow around the cross-section of a wing, on a deforming plate and on cloth. They report that it runs one to two orders of magnitude faster than the solvers that created the training data. The largest gains need a GPU.
+
+## Common mistakes
+
+- **Using absolute positions as node features.** The model then learns where things were in the training, and fails for shifted objects.
+- **Judging the error of one step only.** Test complete rollouts.
+- **Training without noise.** The model then never sees slightly wrong inputs, and long predictions become unstable.
+- **Using a much finer mesh than in training.** The reach in metres becomes shorter, and the lengths of the edges are outside the training range.
+- **Forgetting the node type.** A wall and the free flow follow different rules. The model must know which node is which.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A mesh has edges of 2 cm. How far does information travel in 15 rounds?</summary>
+
+At most $15 \times 2 = 30$ cm along the edges.
+
+</details>
+
+<details class="check">
+<summary>2. In the solved example, the neighbour with 10 °C is removed. What is the new temperature?</summary>
+
+The sum is $10 + 15 = 25$, so $T_i' = 20 + 2.5 = 22.5$ °C.
+
+</details>
+
+<details class="check">
+<summary>3. The neighbours of a node all have the same temperature as the node. What does the update give, and does this make sense?</summary>
+
+All messages are 0, so nothing changes. This is correct: without a temperature difference, no heat flows.
+
+</details>
+
+<details class="check">
+<summary>4. On a grid of 100 × 100 nodes with horizontal and vertical edges, how many rounds are needed from one corner to the opposite one?</summary>
+
+$99 + 99 = 198$ rounds. This is why large meshes need several scales or a global path.
+
+</details>
+
+## Further reading
+
+- **Pfaff, Fortunato, Sanchez-Gonzalez and Battaglia**, "Learning Mesh-Based Simulation with Graph Networks", 2021.
+- **Elrefaie, Dai and Ahmed**, "DrivAerNet: A Parametric Car Dataset for Data-Driven Aerodynamic Design and Graph-Based Drag Prediction", 2024.
+
+Next lesson: [Transolver](/topics/transolver/).

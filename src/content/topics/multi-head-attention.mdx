@@ -1,149 +1,344 @@
 ---
 title: "Types of attention: self, cross, causal, multi-head"
-ask: "What do you look at when you read \"it\"?"
-summary: "Something different than when you read a verb. So give the model several pairs of eyes."
-date: 2026-12-23
+summary: "Several attention heads work side by side, and a mask or a second source decides what each token may see."
+notes: true
+date: 2026-12-24
 remember:
-  - "Several heads look for different things at once."
-  - "Causal attention hides later words. Cross-attention looks at another source."
-  - "Dividing by √d keeps the softmax soft."
-example: "One head links \"it\" to \"cat\". Another always looks at the word before. Each does one job."
-source: "Vaswani and others, Attention Is All You Need (2017)."
+  - "Multi-head attention runs $h$ attention calculations side by side, each with $d/h$ numbers per token."
+  - "Self-attention uses one sequence. Cross-attention takes the queries from one sequence and the keys and values from another."
+  - "A causal mask sets the scores of later tokens to $-\\infty$, so their weights are 0."
+  - "The number of weights is $4d^2$, whatever the number of heads."
+example: "With d = 512 and 8 heads, each head works with 64 numbers per token, and the four matrices have 1,048,576 weights."
 questions:
-  - q: "What is the difference between self- and cross-attention?"
-    a: "In self-attention queries, keys and values come from the same sequence. In cross-attention the queries come from one sequence and keys and values from another."
-  - q: "Does multi-head attention cost more than single-head?"
-    a: "Hardly. Each head works in d/h dimensions, so the total work is about the same."
+  - q: "What is the difference between self-attention and cross-attention?"
+    a: "In self-attention, queries, keys and values come from the same sequence. In cross-attention, the queries come from one sequence and the keys and values from another."
+  - q: "Why do transformers use several attention heads?"
+    a: "One head calculates only one weighted average per token. Several heads can collect different kinds of information and keep them separate until the last matrix combines them."
+  - q: "Does multi-head attention cost more than single-head attention?"
+    a: "The number of weights is the same and the work is almost the same, because each head works with only d/h numbers per token."
+  - q: "What does a causal mask do?"
+    a: "It sets the scores of all later tokens to minus infinity before the softmax. Their weights become exactly 0, so a prediction cannot use tokens that come after it."
+  - q: "Why must the mask be applied before the softmax?"
+    a: "Then the remaining weights still add up to 1. If weights are set to 0 after the softmax, the rows no longer add up to 1, and the hidden tokens have already influenced the other weights."
 tough:
   - kind: Maths
-    q: "Query and key each have $d$ independent entries with mean 0 and variance 1.\n\nWhat are the mean and variance of $q \\cdot k$? With $d = 4096$ and no scaling, how sure is the softmax between two words? Why is that bad for learning?"
+    q: "A query and a key each have $d$ independent entries with mean 0 and variance 1.\n\nWhat are the mean and the variance of $q \\cdot k$? With $d = 4096$ and no scaling, how strongly does softmax prefer the larger of two scores? Why is this bad for training?"
     hints:
       - "Each product $q_ik_i$ has mean 0 and variance 1."
       - "The variance of the sum is $d$."
-      - "Two scores then typically differ by about $\\sqrt{2d}$."
-    a: "Mean 0, variance $d$, so a spread of $\\sqrt d = 64$.\n\nTwo scores differ by about $\\sqrt{2 \\times 4096} = 90$. So the softmax gives the larger one $1 - e^{-90}$: practically 1. It is a hard choice, made by random starting weights.\n\nThe slope of softmax is $p(1 - p) \\approx e^{-90}$: **zero**. The model can never learn that it chose wrongly. After dividing by $\\sqrt d$ the difference is about 1.4, and learning works.\n\n**What a strong candidate adds:** after training the vectors are no longer random and the scores can grow again. Some large models therefore normalise queries and keys as well (QK-norm). And at 16-bit precision, large scores are a common cause of NaN: subtract the maximum before the exponential."
+      - "The difference of two scores has a standard deviation of about $\\sqrt{2d}$."
+    a: "The mean is 0 and the variance is $d$, so the standard deviation is $\\sqrt{4096} = 64$.\n\nThe difference of two scores is typically about $\\sqrt{2 \\times 4096} = 90$. Softmax then gives the larger one the weight $1/(1 + e^{-90})$, which is 1 for all practical purposes. The random starting weights have made a hard choice.\n\nThe slope of softmax is $p(1 - p) \\approx e^{-90}$, which is practically **zero**. Training gets no signal to correct a wrong choice. After the division by $\\sqrt d$, the typical difference is about 1.4, and training works.\n\n**Further points:** after training, the entries are no longer random and the scores can grow again. Some models therefore also normalise the queries and keys, which is called QK-norm. In code, subtract the largest score before the exponential, so that the numbers do not overflow."
 ---
 
-<Story fig="llm/heads">
+## Definition
 
-<Step do={{"h": "who is “it”?", "i": 4, "mask": "no (GPT)"}}>
+<Definition>
 
-### A head for "it"
+**Multi-head attention** performs several [attention](/topics/attention/) calculations side by side, called **heads**. Each head has its own queries, keys and values. The results are joined and combined by one more matrix.
 
-"The cat sat because it was very tired." This head has learned to look for **who is meant**.
+</Definition>
 
-</Step>
+One head calculates one weighted average for each token. If a token needs two different things, such as its subject and the previous word, a single average mixes them. Two heads can collect them separately.
 
-<Step do={{"h": "verb looks for its subject", "i": 5, "mask": "no (GPT)"}}>
+## The formula
 
-### A head for grammar
+The vectors of all $n$ tokens are the rows of the $n \times d$ matrix $X$.
 
-Another head: the verb looks for its subject.
-
-</Step>
-
-<Step do={{"h": "previous word", "i": 5, "mask": "no (GPT)"}}>
-
-### A simple head
-
-This one always looks at the word before. Boring, and very useful.
-
-</Step>
-
-<Step do={{"h": "everything evenly", "i": 4, "mask": "yes (BERT)"}}>
-
-### May it look ahead?
-
-A model that **understands** text may see the whole sentence. A model that **writes** must not see the future.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Choose a word and a head.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-One head can only make **one** weighted average. If it looks at two words at once, it mixes them up. Several heads can fetch several things and keep them apart. In real models a few heads have clear jobs, many have none that we can name, and you can often remove a third without harm.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-\mathrm{head}_i = \mathrm{softmax}\!\left(\frac{Q_i K_i^\top}{\sqrt{d_k}} + M\right)V_i, \qquad \text{out} = [\mathrm{head}_1; \dots; \mathrm{head}_h]\,W^O
+Q = XW^Q, \quad K = XW^K, \quad V = XW^V
 $$
 
-| Kind | Query from | Key, value from | Used in |
+$$
+\text{head}_i = \text{softmax}\!\left(\frac{Q_i K_i^T}{\sqrt{d_k}} + M\right)V_i
+$$
+
+$$
+\text{output} = [\text{head}_1, \dots, \text{head}_h]\,W^O
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $d$ | The **width** of the model: the length of each token vector |
+| $h$ | The number of heads |
+| $d_k = d/h$ | The number of entries that each head uses |
+| $Q_i, K_i, V_i$ | The columns of $Q$, $K$ and $V$ that belong to head $i$ |
+| $M$ | The **mask**: 0 where a token may look, $-\infty$ where it may not |
+| $W^Q, W^K, W^V, W^O$ | Four learned $d \times d$ matrices |
+
+</Key>
+
+The figure follows one token with $d = 12$. Choose the number of heads.
+
+<HeadSplit />
+
+The matrix $W^O$ is needed because each head writes only into its own part of the joined vector. $W^O$ allows information from different heads to be combined.
+
+## What different heads can learn
+
+The next figure shows three heads for one sentence. The scores are invented, but heads with similar patterns have been found in trained models. Select a row to see its scores and weights, and switch the mask on and off.
+
+<HeadMatrices />
+
+In a trained model, a few heads have a role that can be described, and many do not. Michel, Levy and Neubig (2019) found that a large share of the heads can often be removed after training with little loss of quality. Olsson and others (2022) described **induction heads**. They find an earlier occurrence of the current token and copy the token that followed it.
+
+## Masks: causal and bidirectional attention
+
+A model that *writes* text must predict each token from the earlier ones only. During training, the whole text is known, so later tokens must be hidden. The **causal mask** does this:
+
+$$
+M_{ij} = \begin{cases} 0 & \text{if } j \le i \\ -\infty & \text{if } j > i \end{cases}
+$$
+
+Because $e^{-\infty} = 0$, the hidden tokens get the weight 0, and the other weights in the row still add up to 1. Without a mask, every token can use the whole sequence. This is **bidirectional** attention. It is suitable for models that analyse a complete text.
+
+## Types of attention
+
+| Type | Queries from | Keys and values from | Example |
 |---|---|---|---|
-| Self-attention | The text | The same text | Everywhere |
-| Causal (masked) | The text | Only earlier words | GPT, all writers |
-| Bidirectional | The text | The whole text | BERT, search |
-| Cross-attention | The text being written | Another source | Translation, text to image |
-| Multi-head | Split into $h$ parts of size $d/h$ | | Same cost as one big head |
+| Self-attention, bidirectional | The text | The whole text | BERT |
+| Self-attention, causal | The text | The same and earlier positions | GPT-2 |
+| Cross-attention | The text that is written | Another source | Translation: the source sentence |
 
-- **Mask $M$:** $-\infty$ where looking is forbidden, 0 elsewhere.
-- **Why $\sqrt{d_k}$:** dot products grow with the size. Without the division, softmax becomes nearly 0 or 1 and gradients vanish.
-- **Induction heads:** find where the current word appeared before, and copy what followed. A base of in-context learning.
+Each of these types can have one or several heads. In cross-attention, the number of queries can differ from the number of keys, so the attention matrix is $n \times m$.
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **The width is divisible by the number of heads.** Otherwise the vector cannot be split evenly.
+- **Different heads learn different things.** Nothing in the formula forces this. It results from different random starting values and from training.
+- **The mask matches the task.** A causal model must never see the token that it has to predict.
 
-<Note term="Head">One independent attention pattern.</Note>
-<Note term="Causal mask">Hides the future.</Note>
-<Note term="Query, key, value">What I look for, what I offer, what I pass on.</Note>
+## Solved example 1: two heads by hand
 
-</Terms>
+**Problem.** Two tokens have the vectors $\mathbf{x}_1 = (1, 0, 1, 0)$ and $\mathbf{x}_2 = (0, 1, 1, 0)$. There are two heads, no mask, and all four matrices are the identity, so $Q = K = V = X$. Calculate the output for token 1.
 
-</Below>
+<Solve>
 
-<Recipe steps={["Make a query, a key and a value for every word", "Cut each into h parts, one per head", "Scores = query · key / √d", "?Must the model not see the future? | Yes: set later words to −∞", "Softmax over each row, then the weighted sum of values", "Join the heads and mix them with one last matrix"]}>
+<Do title="Split the vectors">
+
+With $d = 4$ and $h = 2$, each head gets $d_k = 2$ numbers.
+
+| Token | Head 1 | Head 2 |
+|---|---|---|
+| 1 | $(1, 0)$ | $(1, 0)$ |
+| 2 | $(0, 1)$ | $(1, 0)$ |
+
+</Do>
+
+<Do title="Head 1">
+
+The scores of token 1 are 1 and 0. Divided by $\sqrt{2}$, they are 0.707 and 0. The softmax gives
+
+$$
+\frac{e^{0.707}}{e^{0.707} + 1} = \frac{2.028}{3.028} = 0.670
+$$
+
+The weights are $(0.670, 0.330)$, and the output of the head is $0.670\,(1, 0) + 0.330\,(0, 1) = (0.670, 0.330)$.
+
+</Do>
+
+<Do title="Head 2">
+
+Both tokens look the same to this head. The two scores are equal, so the weights are $(0.5, 0.5)$. The output is $(1, 0)$.
+
+</Do>
+
+<Do title="Join the heads">
+
+The joined vector is $(0.670, 0.330, 1, 0)$. With $W^O$ equal to the identity, this is also the output.
+
+</Do>
+
+</Solve>
+
+The two heads use different weights for the same token. A single head would have to use one compromise for all four numbers.
+
+## Solved example 2: a causal mask
+
+**Problem.** The second of three tokens has the scaled scores $(2, 1, 0)$. Calculate its weights with a causal mask.
+
+<Solve>
+
+<Do title="Add the mask">
+
+Token 2 may see tokens 1 and 2. The scores become $(2, 1, -\infty)$.
+
+</Do>
+
+<Do title="Softmax">
+
+$$
+\begin{aligned}
+e^2 + e^1 + 0 &= 7.389 + 2.718 = 10.107 \\
+A_2 &= (0.731,\ 0.269,\ 0)
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Compare">
+
+Without the mask, the weights are $(0.665, 0.245, 0.090)$. The mask divides the share of the hidden token among the visible ones, in proportion to their weights.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Split the width into heads">
+
+The shape changes from $(n, d)$ to $(h, n, d/h)$.
+
+```python
+return M.reshape(n, h, d // h).transpose(1, 0, 2)
+```
+
+</Line>
+
+<Line title="Scores of all heads at once">
+
+$$
+S_i = \frac{Q_i K_i^T}{\sqrt{d_k}}
+$$
+
+```python
+scores = q @ k.transpose(0, 2, 1) / np.sqrt(q.shape[-1])
+```
+
+</Line>
+
+<Line title="Add the causal mask">
+
+`np.triu(..., 1)` keeps the entries above the diagonal, which belong to later tokens.
+
+```python
+scores = scores + np.triu(np.full(scores.shape[1:], -np.inf), 1)
+```
+
+</Line>
+
+<Line title="Average the values, join the heads, mix">
+
+```python
+joined = (weights @ v).transpose(1, 0, 2).reshape(len(x), -1)
+return joined @ WO, weights
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The function covers self-attention and cross-attention: `x` gives the queries, and `source` gives the keys and values.
 
 ```python
 import numpy as np
 
+def softmax(a):
+    e = np.exp(a - a.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+def split(M, h):
+    n, d = M.shape
+    return M.reshape(n, h, d // h).transpose(1, 0, 2)
+
+def multi_head(x, source, W, h, causal=False):
+    WQ, WK, WV, WO = W
+    q, k, v = split(x @ WQ, h), split(source @ WK, h), split(source @ WV, h)
+    scores = q @ k.transpose(0, 2, 1) / np.sqrt(q.shape[-1])
+    if causal:
+        scores = scores + np.triu(np.full(scores.shape[1:], -np.inf), 1)
+    weights = softmax(scores)
+    joined = (weights @ v).transpose(1, 0, 2).reshape(len(x), -1)
+    return joined @ WO, weights
+
+# Part 1: the solved example, two tokens, d = 4, two heads, all matrices equal to the identity
+x = np.array([[1, 0, 1, 0], [0, 1, 1, 0]], dtype=float)
+W = [np.eye(4)] * 4
+out, weights = multi_head(x, x, W, h=2)
+print("head 1:", weights[0].round(3).tolist())
+print("head 2:", weights[1].round(3).tolist())
+print("output:", out.round(3).tolist())
+
+# Part 2: the causal mask on a single row of scores
+row = np.array([2.0, 1.0, 0.0])
+print("all tokens:", softmax(row).round(3), "| last one hidden:", softmax(row + [0, 0, -np.inf]).round(3))
+
+# Part 3: random matrices, d = 64, 8 heads, 6 tokens
 rng = np.random.default_rng(0)
-def softmax(a): e = np.exp(a - a.max(-1, keepdims=True)); return e / e.sum(-1, keepdims=True)
-
-class Attention:
-    def __init__(self, d, heads):
-        self.h, self.k = heads, d // heads
-        self.Q, self.K, self.V, self.O = rng.normal(0, d ** -0.5, (4, d, d))
-    def __call__(self, x, source=None, causal=False):
-        s = x if source is None else source                        # cross-attention if given
-        cut = lambda m: m.reshape(len(m), self.h, self.k).transpose(1, 0, 2)
-        q, k, v = cut(x @ self.Q), cut(s @ self.K), cut(s @ self.V)
-        a = q @ k.transpose(0, 2, 1) / np.sqrt(self.k)
-        if causal: a += np.triu(np.full((len(x), len(x)), -np.inf), 1)
-        return (softmax(a) @ v).transpose(1, 0, 2).reshape(len(x), -1) @ self.O
-
-att, x = Attention(64, 8), rng.normal(size=(6, 64))
-y = att(x, causal=True)
-x2 = x.copy(); x2[4:] = 0                                          # change the future
-print("words 1 to 4 do not notice:", np.allclose(y[:4], att(x2, causal=True)[:4]))
-print("cross-attention:", att(x, source=rng.normal(size=(10, 64))).shape)
-
-for d in (16, 1024):
-    s = rng.normal(size=(2000, d)) @ rng.normal(size=(d, 8))
-    print(f"size {d:>4}: largest weight without √d {softmax(s).max(1).mean():.2f}, with {softmax(s / d**.5).max(1).mean():.2f}")
+d, h = 64, 8
+W = rng.normal(0, d ** -0.5, (4, d, d))
+x = rng.normal(size=(6, d))
+before, _ = multi_head(x, x, W, h, causal=True)
+changed = x.copy()
+changed[4:] = 0
+after, _ = multi_head(changed, changed, W, h, causal=True)
+print("tokens 1 to 4 unchanged when 5 and 6 change:", np.allclose(before[:4], after[:4]))
+other = rng.normal(size=(10, d))
+out, weights = multi_head(x, other, W, h)
+print("cross-attention: weights", weights.shape, "output", out.shape)
+print("number of weights:", W.size)
 ```
 
 ```text
-words 1 to 4 do not notice: True
-cross-attention: (6, 64)
-size   16: largest weight without √d 0.75, with 0.36
-size 1024: largest weight without √d 0.97, with 0.36
+head 1: [[0.67, 0.33], [0.33, 0.67]]
+head 2: [[0.5, 0.5], [0.5, 0.5]]
+output: [[0.67, 0.33, 1.0, 0.0], [0.33, 0.67, 1.0, 0.0]]
+all tokens: [0.665 0.245 0.09 ] | last one hidden: [0.731 0.269 0.   ]
+tokens 1 to 4 unchanged when 5 and 6 change: True
+cross-attention: weights (8, 6, 10) output (6, 64)
+number of weights: 16384
 ```
 
-</Recipe>
+The third part changes tokens 5 and 6. The outputs of tokens 1 to 4 stay the same, which confirms that the causal mask works.
+
+## Common mistakes
+
+- **Applying the mask after the softmax.** The rows then no longer add up to 1.
+- **Hiding the diagonal.** A token may use its own position. It must not see the *next* token, which is the one to predict.
+- **Reshaping in the wrong order.** Reshape to $(n, h, d/h)$ first and then exchange the first two axes. A direct reshape to $(h, n, d/h)$ mixes the tokens.
+- **Scaling with $\sqrt{d}$ instead of $\sqrt{d_k}$.** Each head has only $d/h$ entries.
+- **Believing that more heads mean more weights.** The four matrices have the same size for any number of heads.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A layer has d = 512 and h = 8. Find the size of each head and the number of weights without bias terms.</summary>
+
+$d_k = 512/8 = 64$. The four matrices have $4 \times 512^2 = 1{,}048{,}576$ weights.
+
+</details>
+
+<details class="check">
+<summary>2. A causal mask is used for 5 tokens. How many entries of the attention matrix can be different from 0?</summary>
+
+The rows have 1, 2, 3, 4 and 5 visible entries, which gives 15 of 25.
+
+</details>
+
+<details class="check">
+<summary>3. In translation, the source sentence has 12 tokens and 7 tokens have been written. What is the shape of the cross-attention matrix, and does it need a causal mask?</summary>
+
+It is $7 \times 12$ for each head. It needs no causal mask, because the whole source sentence is known.
+
+</details>
+
+<details class="check">
+<summary>4. What are the weights in the first row of any causal attention matrix?</summary>
+
+The first token sees only itself, so its weight is 1 and all others are 0. Its scores have no influence.
+
+</details>
+
+## Further reading
+
+- **Vaswani and others**, "Attention Is All You Need", 2017. Section 3.2 describes multi-head attention and its three uses.
+- **Michel, Levy and Neubig**, "Are Sixteen Heads Really Better than One?", 2019.
+- **Olsson and others**, "In-context Learning and Induction Heads", 2022.
+
+Next lesson: [Positional encoding](/topics/positional-encoding/).

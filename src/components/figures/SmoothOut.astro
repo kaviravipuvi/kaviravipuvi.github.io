@@ -1,0 +1,29 @@
+---
+// Over-smoothing on the karate club: repeated averaging makes all nodes alike, unless each layer keeps a part of the start.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="smoothout" title="Averaging over the neighbours, again and again" box="0 0 600 500" alt="The karate club network with coloured nodes, and a line below that shows all 34 values">
+  <Fragment slot="controls">
+    <Slide k="k" label="Layers" min={0} max={30} value={3} />
+    <Slide k="s" label="Share of the start kept" min={0} max={0.5} step={0.05} value={0} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, label, C } from '../../lib/fig.js';
+  import K from '../../data/karate.json';
+  figure('smoothout', (el, $) => {
+    const P = K.pos.map(([x, y]) => [28 + 544 * x, 24 + 345 * y]), nb = P.map((_, i) => [i, ...K.edges.filter((e) => e.includes(i)).map((e) => (e[0] === i ? e[1] : e[0]))]), x0 = P.map((_, i) => (i === 0 ? 1 : i === 33 ? -1 : 0));
+    legend(el, [['Value above 0', C.main], ['Value below 0', C.gold], ['Close to 0', C.grey, 'ring'], ['Edge between the two real groups', C.red, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      let x = x0; for (let q = 0; q < v.k; q++) x = nb.map((l, i) => (1 - v.s) * (l.reduce((a, j) => a + x[j], 0) / l.length) + v.s * x0[i]);
+      const X = (q) => 300 + 265 * q, one = (px, py, i, r) => dot(px, py, r, '#fff', `stroke="${C.grey}" stroke-width="1.5"`) + dot(px, py, r, x[i] > 0 ? C.main : C.gold, `opacity="${Math.min(1, Math.sqrt(Math.abs(x[i])) * 1.3).toFixed(2)}"`);
+      const gap = Math.max(...x) - Math.min(...x), ok = x.filter((q, i) => (q > 0 && !K.club[i]) || (q < 0 && K.club[i])).length;
+      $('[data-main]').innerHTML = K.edges.map(([a, b]) => seg(...P[a], ...P[b], K.club[a] !== K.club[b] ? C.red : C.pale, 1.4, K.club[a] !== K.club[b] ? 'stroke-dasharray="4 4"' : '')).join('') + P.map(([a, b], i) => one(a, b, i, i === 0 || i === 33 ? 17 : 12)).join('') + label(P[0][0], P[0][1] - 23, 'person 1', C.ink, 14) + label(P[33][0] + 14, P[33][1] - 23, 'person 34', C.ink, 14)
+        + seg(35, 440, 565, 440, C.grey, 2) + [-1, 0, 1].map((q) => seg(X(q), 432, X(q), 448, C.grey, 2) + label(X(q), 472, String(q).replace('-', '−'), C.muted, 14)).join('') + x.map((q, i) => dot(X(q), 440, 7, q > 0 ? C.main : q < 0 ? C.gold : C.grey, 'opacity=".55"')).join('') + label(300, 494, 'all 34 values', C.muted, 14);
+      $('[data-says]').textContent = v.k === 0 ? 'Only persons 1 and 34 have a value: +1 and −1. All others start at 0.' : `After ${v.k} layer${v.k === 1 ? '' : 's'}, the values lie within a range of ${gap.toFixed(3)}. ${ok} of the 34 people have the sign of their real group.` + (gap < 0.06 ? ' All nodes are almost the same: this is over-smoothing.' : '');
+    }
+    draw();
+  });
+</script>

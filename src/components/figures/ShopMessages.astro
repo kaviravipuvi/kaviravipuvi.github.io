@@ -1,0 +1,30 @@
+---
+// A small heterogeneous graph: messages to one product, with one weight for all edges or one weight per relation.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="shopmessages" title="One weight for each relation" box="0 0 600 380" alt="Two customers, two products and one brand, joined by three kinds of edges. Coloured arrows show the messages to one product">
+  <Fragment slot="controls">
+    <label>Update product <select data-k="t"><option value="P">P</option><option value="Q">Q</option></select></label>
+    <label>Weights <select data-k="m"><option value="rel">one per relation</option><option value="one">one for all edges</option></select></label>
+    <Slide k="b" label="Weight for “bought by”" min={-1} max={1} step={0.1} value={0.5} dp={1} />
+    <Slide k="w" label="Weight for “made by”" min={-1} max={1} step={0.1} value={-0.2} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, arrow, label, C } from '../../lib/fig.js';
+  figure('shopmessages', (el, $) => {
+    const N = { A: [75, 85, 2, C.blue], B: [75, 265, 4, C.blue], P: [310, 85, 1, C.main], Q: [310, 265, 3, C.main], X: [530, 175, 5, C.purple] }, E = [['A', 'P', 'b'], ['B', 'P', 'b'], ['B', 'Q', 'b'], ['X', 'P', 'w'], ['X', 'Q', 'w'], ['A', 'B', 'f']], f = (q) => String(+q.toFixed(2)).replace('-', '−');
+    legend(el, [['Customer', C.blue], ['Product', C.main], ['Brand', C.purple], ['bought by', C.gold, 'line'], ['made by', C.red, 'line'], ['is friends with', C.grey, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const T = v.t, one = v.m === 'one', inn = E.filter((e) => e[1] === T), g = (r) => inn.filter((e) => e[2] === r).map((e) => N[e[0]][2]), mean = (l) => l.reduce((a, b) => a + b) / l.length, B = g('b'), W = g('w'), wb = v.b, ww = one ? v.b : v.w, all = [...B, ...W];
+      const own = N[T][2], z = one ? wb * mean(all) + own : wb * mean(B) + ww * mean(W) + own, out = Math.max(0, z); el.querySelector('[data-k="w"]').disabled = one;
+      let s = E.map(([a, b, r]) => { const [x1, y1] = N[a], [x2, y2] = N[b], L = Math.hypot(x2 - x1, y2 - y1), u = [(x2 - x1) / L, (y2 - y1) / L], col = r === 'f' ? C.grey : one ? C.ink : r === 'b' ? C.gold : C.red; return b === T ? arrow(x1 + u[0] * 36, y1 + u[1] * 36, x2 - u[0] * 40, y2 - u[1] * 40, col, 4) : seg(x1, y1, x2, y2, r === 'f' ? C.grey : C.pale, 2.5, r === 'f' ? 'stroke-dasharray="6 5"' : ''); }).join('');
+      s += Object.entries(N).map(([k, [x, y, h, c]]) => `<circle cx="${x}" cy="${y}" r="33" fill="${c}" ${k === T ? `stroke="${C.ink}" stroke-width="5"` : ''}/>` + label(x, y + 8, h, '#fff', 22, 'font-weight="600"') + label(x, y < 170 ? y - 44 : y + 56, { A: 'customer A', B: 'customer B', P: 'product P', Q: 'product Q', X: 'brand X' }[k], C.ink, 15)).join('') + label(300, 364, `new value of ${T}: ${f(out)}`, C.ink, 19, 'font-weight="600"');
+      $('[data-main]').innerHTML = s; const m = (l) => (l.length > 1 ? `mean of ${l.map(f).join(' and ')}` : f(l[0])), p = (q) => (q < 0 ? `(${f(q)})` : f(q));
+      $('[data-says]').textContent = (one ? `All neighbours are mixed: ${p(wb)} × the mean of ${all.map(f).join(', ')}, plus the own value ${own}, gives ${f(z)}. A customer and a brand are treated alike.` : `${p(wb)} × ${m(B)}, plus ${p(ww)} × ${m(W)}, plus the own value ${own}, gives ${f(z)}.`) + (z < 0 ? ' ReLU changes the negative value to 0.' : '');
+    }
+    draw();
+  });
+</script>

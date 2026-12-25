@@ -1,0 +1,29 @@
+---
+// Share of the work per expert, before and after a bias per expert is adjusted. Simulated scores.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="expertload" title="Balancing the load of the experts" box="0 0 600 340" alt="Bars with the share of tokens that each of eight experts receives, and the equal share as a line">
+  <Fragment slot="controls">
+    <Slide k="n" label="Balancing steps" min={0} max={40} value={0} />
+    <button class="btn" type="button" data-step>One step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, rect, seg, label, C } from '../../lib/fig.js';
+  figure('expertload', (el, $) => {
+    legend(el, [['Share of the work', C.main, 'box'], ['Equal share, 12.5%', C.gold, 'dash']]);
+    let q = 7; const u = () => (q = (q * 16807) % 2147483647) / 2147483647, z = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+    const mean = [1.1, 0, -0.5, 0.3, 0.1, -0.7, 0.2, 0], X = Array.from({ length: 1500 }, () => mean.map((m) => m + z()));
+    const load = (b) => { const c = Array(8).fill(0); X.forEach((g) => { const o = g.map((s, i) => [s + b[i], i]).sort((a, d) => d[0] - a[0]); c[o[0][1]]++; c[o[1][1]]++; }); return c.map((a) => a / 3000); };
+    const runs = []; let b = Array(8).fill(0); for (let t = 0; t <= 40; t++) { const l = load(b); runs.push([l, b]); b = b.map((s, i) => s - 0.8 * (l[i] - 0.125)); }
+    const [v, set] = controls(el, () => draw()), m = (a) => a.toFixed(2).replace('-', '−');
+    function draw() {
+      const [l, bias] = runs[v.n], c = chart({ w: 600, h: 340, x: [0, 8], y: [0, 0.4], xl: 'expert', yl: 'share of the work', yt: [0, 0.1, 0.2, 0.3, 0.4], fy: (a) => `${Math.round(a * 100)}%`, l: 64 });
+      $('[data-main]').innerHTML = c.base + l.map((a, i) => rect(c.X(i) + 8, c.Y(a), c.X(1) - c.X(0) - 16, c.Y(0) - c.Y(a), C.main) + label(c.X(i + 0.5), c.Y(0) - 6, `${Math.round(a * 100)}%`, '#fff', 15) + label(c.X(i + 0.5), 303, i + 1, C.muted, 14)).join('') + seg(c.X(0), c.Y(0.125), c.X(8), c.Y(0.125), C.gold, 3, 'stroke-dasharray="8 5"');
+      const hi = Math.max(...l);
+      $('[data-says]').textContent = `The busiest expert does ${(100 * hi).toFixed(1)}% of the work, ${(hi / 0.125).toFixed(2)} times its equal share. The bias of expert 1 is ${m(bias[0])}. ` + (v.n ? 'In each step, the bias of a busy expert is lowered and the bias of an idle one is raised.' : 'Without balancing, the router prefers expert 1.') + ' The scores are simulated for 1,500 tokens and k = 2.';
+    }
+    $('[data-step]').addEventListener('click', () => { set('n', (v.n + 1) % 41); draw(); }); draw();
+  });
+</script>

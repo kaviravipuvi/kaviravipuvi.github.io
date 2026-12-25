@@ -1,141 +1,439 @@
 ---
-title: "Actor-critic, PPO and SAC"
-ask: "Why have two networks when one can act?"
-summary: "One acts. The other says how it went. And someone holds the reins."
-date: 2026-12-23
+title: "Actor-critic methods, PPO and SAC"
+summary: "Train a policy together with a value estimate that judges its actions, and limit the size of each update."
+notes: true
+date: 2026-12-24
 remember:
-  - "The critic reduces noise, the actor chooses."
-  - "PPO limits how far the policy moves on the same data."
-  - "SAC reuses old data and rewards keeping options open."
-example: "PPO with a limit of 0.2: an action may become at most 20% more likely before the reward for going further stops."
-source: "PPO: Schulman and others (2017). SAC: Haarnoja and others (2018)."
+  - "The actor chooses actions. The critic estimates $V(s)$ and so reduces the noise of the policy gradient."
+  - "TD error: $\\delta = r + \\gamma V(s') - V(s)$. It is an estimate of the advantage of the action."
+  - "PPO clips the probability ratio, so that one batch of data cannot change the policy too much."
+  - "SAC reuses old data and maximises the reward plus the entropy of the policy."
+example: "With ε = 0.2, PPO gives no further reward once a good action has become 20% more likely."
 questions:
+  - q: "What are the roles of the actor and the critic?"
+    a: "The actor is the policy and chooses the actions. The critic estimates the value of the states. The difference between the result and this value tells the actor whether an action was better than usual."
+  - q: "What does the parameter λ in generalised advantage estimation do?"
+    a: "It mixes estimates that rely on the critic with the real returns. λ = 0 uses one step and the critic, with little noise but possible bias. λ = 1 uses all real rewards, with little bias but much noise."
   - q: "Why does PPO clip the ratio?"
-    a: "The data was collected by the old policy. If the new one moves too far, the estimate is unreliable, and a bad update can destroy the policy."
-  - q: "Why does SAC maximise entropy?"
-    a: "It keeps exploring, does not commit early to one of several good solutions, and becomes more robust to disturbances."
+    a: "The data was collected by the old policy. If the new policy moves too far away, the estimate is unreliable, and a bad update can destroy the policy."
+  - q: "Why does SAC maximise the entropy?"
+    a: "The policy keeps exploring, does not settle early on one of several good solutions, and reacts better to disturbances."
+  - q: "When would you use PPO and when SAC?"
+    a: "PPO suits fast simulations and any kind of action, because it needs much new data. SAC reuses old data and suits continuous control where each sample is expensive, such as robots."
 tough:
   - kind: Case
-    q: "You train SAC to control the **heating of a building**. The reward is −(energy cost) − (degrees too cold). It finds a clever policy: at 5:55 every morning it heats at full power, because comfort is only measured **from 6:00**.\n\nIs this a bug or a success? What else will it exploit, and how do you design the reward?"
+    q: "You train SAC to control the **heating of a building**. The reward is −(energy cost) − (degrees below the comfort limit). The agent finds this policy: at 5:55 every morning it heats with full power, because comfort is measured only **from 6:00**.\n\nIs this an error or a success? What else may the agent exploit, and how do you design the reward?"
     hints:
-      - "Did it do what you asked?"
-      - "What costs of full power are missing from the reward?"
-      - "Which parts belong in the reward, and which should be hard limits?"
-    a: "It is a **success of the optimiser and a failure of the reward**. You said that 5:55 does not count and that a power peak is free.\n\n**What it will exploit next:** measuring points (heat the room with the sensor), gaps in the simulator, times nobody checks, wear of the pump, the peak charge on the monthly bill, noise at night.\n\n**Design:**\n- Put the **real bill** in: energy at the hourly price *and* the peak charge. Then 5:55 at full power is expensive.\n- Comfort for all rooms, smooth in time, with a soft edge.\n- Wear: a cost for each start.\n- **Safety is not a reward.** Water temperature and minimum run time are hard limits outside the agent, which it cannot trade away.\n- Test against a simple rule and an MPC on the same weather.\n\n**What a strong candidate adds:** before you train, ask: \"what is the *silliest* policy with a high score?\" and compute its reward by hand. Then watch the first weeks with the agent only advising, while the old controller stays in charge."
+      - "Did the agent do what the reward asked for?"
+      - "Which costs of full power are missing in the reward?"
+      - "Which requirements belong in the reward, and which should be fixed limits?"
+    a: "The **optimisation was successful and the reward was wrong**. The reward said that comfort before 6:00 does not count and that a peak of power costs nothing.\n\n**What the agent may exploit next:** the positions of the sensors (it heats only the room with the sensor), errors of the simulator, times without measurement, wear of the pump, the charge for the monthly peak load, and noise at night.\n\n**Design:**\n\n- Use the **real bill**: energy at the hourly price *and* the charge for the peak load. Then full power at 5:55 is expensive.\n- Measure comfort in all rooms, with a gradual change over time instead of a sharp start.\n- Add a cost for each start of the equipment.\n- **Safety is not a part of the reward.** Limits for the water temperature and the minimum running time belong outside the agent, so that it cannot trade them for a lower cost.\n- Compare the agent with a simple rule and with MPC for the same weather.\n\n**A further point:** before the training, ask which *undesired* policy would get a high score, and calculate its reward by hand. In the first weeks, let the agent only make suggestions while the old controller stays active."
 ---
 
-<Story fig="ml/critic">
+## Definition
 
-<Step do={{"adv": "yes", "e": 0.2, "r": 1}}>
+<Definition>
 
-### The action was good
+An **actor-critic method** trains two functions together. The **actor** is the policy, which chooses the actions. The **critic** estimates the value of the states and judges the actions of the actor.
 
-The **critic** says: better than expected. The **actor** should do this more often. We start at ratio 1: old and new policy are the same.
+</Definition>
 
-</Step>
+The [policy gradient](/topics/policy-gradients/) needs the advantage of each action. REINFORCE waits until the end of the episode and uses the whole return, which is very noisy. A critic predicts the return, so an action can be judged after one or a few steps.
 
-<Step do={{"adv": "yes", "e": 0.2, "r": 1.2}}>
+Barto, Sutton and Anderson described a system of this kind in 1983. It learned to balance a pole on a cart.
 
-### A step
+## The formula
 
-The action is now 20% more likely. That is the edge of the gold zone.
-
-</Step>
-
-<Step do={{"adv": "yes", "e": 0.2, "r": 1.6}}>
-
-### Greedy step
-
-Further out the line is **flat**. No more reward for going on, because the data came from the *old* policy and says little about a very different one.
-
-</Step>
-
-<Step do={{"adv": "no", "e": 0.2, "r": 0.7}}>
-
-### The action was bad
-
-The same, mirrored. Make it rarer, but not too fast.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-A wide limit learns fast and can fall off a cliff. A narrow one is slow and safe.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-In supervised learning, a bad step gives a bad model, and the data stays good. Here a bad step gives a **bad actor, who then collects bad data**, and may never recover. That is why the best-known methods are all about *not changing too much at once*.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**PPO** (on-policy, simple, robust):
+<Key>
 
 $$
-L = \mathbb{E}\bigl[\min\bigl(r_t A_t,\; \mathrm{clip}(r_t, 1 - \epsilon, 1 + \epsilon)\,A_t\bigr)\bigr], \qquad r_t = \frac{\pi_{\text{new}}(a \mid s)}{\pi_{\text{old}}(a \mid s)}
+\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)
 $$
 
-**GAE:** $A_t = \sum_l (\gamma\lambda)^l\,\delta_{t+l}$ with $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$. $\lambda$ mixes the critic's guess (0) and the real result (1).
+$$
+\text{actor:}\quad \theta \leftarrow \theta + \alpha\,\delta_t\,\nabla_\theta \ln \pi_\theta(a_t \mid s_t)
+$$
 
-**SAC** (off-policy, needs fewer samples): maximise reward **plus entropy**, $\;\sum r + \alpha H(\pi)$. Two critics, take the lower one. $\alpha$ tunes itself.
+$$
+\text{critic:}\quad V(s_t) \leftarrow V(s_t) + \beta\,\delta_t
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\delta_t$ | TD error at step $t$ |
+| $r_t$ | Reward at step $t$ |
+| $V(s)$ | Critic: estimated value of state $s$ |
+| $\pi_\theta(a \mid s)$ | Actor: probability of action $a$ in state $s$ |
+| $\gamma$ | Discount factor |
+| $\alpha,\ \beta$ | Learning rates of the actor and the critic |
+
+</Key>
+
+The critic expected the value $V(s_t)$. After one step, the better informed estimate is $r_t + \gamma V(s_{t+1})$. If $\delta_t$ is positive, the action was better than expected and becomes more likely. The same error corrects the critic. In practice both functions are [neural networks](/topics/neural-networks/).
+
+## Generalised advantage estimation
+
+One TD error has little noise, but it is wrong if the critic is wrong. The whole return does not depend on the critic's later estimates, but it has much noise. **Generalised advantage estimation** (GAE) mixes both with a parameter $\lambda$ between 0 and 1:
+
+<Key>
+
+$$
+A_t = \sum_{l=0}^{\infty} (\gamma\lambda)^l\,\delta_{t+l}
+$$
+
+</Key>
+
+The figure shows invented TD errors of ten steps. Move $\lambda$ from 0 to 1.
+
+<GaeLambda />
+
+A common choice is $\lambda = 0.95$. The sum is calculated backwards with $A_t = \delta_t + \gamma\lambda A_{t+1}$.
+
+## Proximal policy optimisation (PPO)
+
+In supervised learning, a bad step gives a bad model, but the data stays good. In reinforcement learning, a bad step gives a bad policy, and this policy then collects bad data. It may never recover. PPO therefore limits the change of the policy for one batch of data.
+
+<Key>
+
+$$
+r_t = \frac{\pi_{\text{new}}(a_t \mid s_t)}{\pi_{\text{old}}(a_t \mid s_t)}
+$$
+
+$$
+\begin{aligned}
+L = E\big[\min\big(& r_t A_t, \\
+& \text{clip}(r_t,\ 1 - \epsilon,\ 1 + \epsilon)\,A_t\big)\big]
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $r_t$ | Probability ratio. In PPO, this letter is not the reward. |
+| $A_t$ | Advantage of the action |
+| $\epsilon$ | Clip range, for example 0.2 |
+| $\text{clip}(r, a, b)$ | $r$, limited to the interval from $a$ to $b$ |
+| $L$ | Objective, to be maximised |
+
+</Key>
+
+In the figure, the agent took the action $a = 1$. Move the mean of the new policy towards this action. The ratio compares the two densities at this point. Beyond $1 + \epsilon$ the objective is flat, so nothing is gained by a larger change.
+
+<PpoClip />
+
+The limit makes it possible to use the same batch for several updates. Then the data is discarded, because PPO is an on-policy method. Clipping does not forbid a large change, since other samples also move the policy. It only removes the incentive.
+
+## Soft actor-critic (SAC)
+
+SAC adds the **entropy** $H$ of the policy to the reward. The entropy measures how random the choice of the action is:
+
+$$
+J = E\Big[\sum_t \gamma^t \big(r_t + \alpha\,H(\pi(\cdot \mid s_t))\big)\Big]
+$$
+
+Here $r_t$ is again the reward, and $\alpha$ is the price of randomness. A high $\alpha$ gives more exploration. In common versions, $\alpha$ is adjusted automatically.
+
+SAC is **off-policy**. It stores all steps in a replay buffer, as in [DQN](/topics/deep-q-networks/), and reuses them. Common versions train two critics and use the lower of their values against overestimation.
 
 | | PPO | SAC |
 |---|---|---|
-| Data | Used once, many simulators | Replay buffer |
-| Actions | Any | Continuous |
-| Use for | Games, language models | Robots, heating, energy |
+| Data | New data for each round, a few updates | Replay buffer, reused many times |
+| Actions | Discrete or continuous | Mainly continuous |
+| Needs | Many parallel simulations | Fewer samples, more computing per sample |
+| Typical use | Games, training of language models | Robots, control of energy systems |
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **The state has the Markov property,** as in all methods of this section.
+- **The critic is good enough.** If it is very wrong, a small $\lambda$ gives a wrong direction.
+- **The data matches the policy.** On-policy methods need data from the present policy. The ratio in PPO corrects only small differences.
+- **The reward describes the goal.** The agent optimises exactly what is written, including its gaps.
+- **Many trials are possible,** usually in a simulation.
 
-<Note term="Actor">The policy network. It decides.</Note>
-<Note term="Critic">The value network. It judges.</Note>
-<Note term="Entropy">How undecided the policy is.</Note>
+## Solved example 1: TD errors and GAE
 
-</Terms>
+**Problem.** An episode has the rewards $1, 0, 2$. The critic estimates the values $2.0,\ 1.5,\ 1.0$ for the three states. Use $\gamma = 0.9$ and $\lambda = 0.5$ to find the advantages.
 
-</Below>
+<Solve>
 
-<Recipe steps={["The actor plays for a while. Store everything, with the chance of each action.", "The critic judges every state", "Advantage = what really happened − what the critic expected", "Move the actor towards good actions, clipped at ±20%", "Move the critic towards the real returns", "?Used this data about 10 times? | No: go back to step 4", "Throw it away and go back to step 1"]}>
+<Do title="Calculate the TD errors">
+
+The value after the end of the episode is 0.
+
+$$
+\begin{aligned}
+\delta_0 &= 1 + 0.9 \times 1.5 - 2.0 = 0.35 \\
+\delta_1 &= 0 + 0.9 \times 1.0 - 1.5 = -0.6 \\
+\delta_2 &= 2 + 0 - 1.0 = 1.0
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Add them backwards">
+
+With $\gamma\lambda = 0.45$:
+
+$$
+\begin{aligned}
+A_2 &= 1.0 \\
+A_1 &= -0.6 + 0.45 \times 1.0 = -0.15 \\
+A_0 &= 0.35 + 0.45 \times (-0.15) = 0.2825
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Compare with the real return">
+
+For $\lambda = 1$ the first advantage is the return minus the value: $1 + 0 + 0.81 \times 2 - 2.0 = 0.62$. The program confirms it.
+
+</Do>
+
+<Do title="Interpret">
+
+The second action has a negative TD error, but a good reward follows. With $\lambda = 1$ its advantage is $+0.3$, and with $\lambda = 0.5$ it is $-0.15$. The parameter decides how much of the later reward is credited to the action.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: the clipped objective
+
+**Problem.** Find the PPO objective with $\epsilon = 0.2$ for three samples.
+
+<Solve>
+
+<Do title="Good action, ratio 1.5, advantage 2">
+
+The plain value is 3.0, and the clipped value is $1.2 \times 2 = 2.4$. The minimum is 2.4. This part is flat, so there is no gradient.
+
+</Do>
+
+<Do title="Bad action, ratio 0.6, advantage −1">
+
+The plain value is $-0.6$, and the clipped value is $-0.8$. The minimum is $-0.8$. The action is already 40% less likely, so there is again no gradient.
+
+</Do>
+
+<Do title="Bad action, ratio 1.5, advantage −1">
+
+The plain value is $-1.5$, and the clipped value is $-1.2$. The minimum is $-1.5$, which is not clipped. The policy moved in the wrong direction, and the gradient corrects this with full strength.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains a small PPO agent with NumPy. A trolley must return to the position 0, and the force is continuous. The policy is a normal distribution. Its mean is a linear function of the state, and the critic is a quadratic function. For this problem the exact answer is known from [LQR](/topics/lqr/), so the result can be checked.
+
+<Algo>
+
+<Line title="Collect data with the present policy">
+
+```python
+S, U, R, last = rollout(K, np.exp(log_s))
+```
+
+</Line>
+
+<Line title="Let the critic judge every step">
+
+$$
+\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)
+$$
+
+```python
+delta = R + gamma * V[1:] - V[:-1]                 # the critic judges every step
+```
+
+</Line>
+
+<Line title="Add the TD errors backwards (GAE)">
+
+$$
+A_t = \delta_t + \gamma\lambda A_{t+1}
+$$
+
+```python
+running = delta[t] + gamma * lam * running
+A[t] = running
+```
+
+</Line>
+
+<Line title="Probability ratio">
+
+$$
+r_t = e^{\ln\pi_{\text{new}} - \ln\pi_{\text{old}}}
+$$
+
+```python
+ratio = np.exp(log_pi(S, U, K, log_s) - old)
+```
+
+</Line>
+
+<Line title="No gradient outside the clip range">
+
+```python
+active = np.where(A > 0, ratio < 1 + eps, ratio > 1 - eps)       # no gradient outside the clip range
+```
+
+</Line>
+
+<Line title="Fit the critic to the returns">
+
+```python
+w = np.linalg.lstsq(quadratic(S).reshape(-1, 4), returns.ravel(), rcond=None)[0]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(0)
-mu, log_s, v = 2.0, 0.0, 0.0                              # actor (mean, spread) and critic
-reward = lambda a: 10 - (a - 7) ** 2 / 2.5
-logp = lambda a, m, ls: -0.5 * ((a - m) / np.exp(ls)) ** 2 - ls
+# Solved example 1: TD errors and generalised advantage estimates
+rewards = np.array([1.0, 0.0, 2.0])
+values = np.array([2.0, 1.5, 1.0, 0.0])                # the last value belongs to the end of the episode
+gamma = 0.9
 
-for it in range(1, 41):
-    a = mu + np.exp(log_s) * rng.normal(size=256)         # play with the current policy
-    R = reward(a); old = logp(a, mu, log_s)
-    A = R - v; A = (A - A.mean()) / (A.std() + 1e-8)
-    for _ in range(10):                                   # reuse the data ten times
-        ratio = np.exp(logp(a, mu, log_s) - old)
-        active = np.where(A > 0, ratio < 1.2, ratio > 0.8)   # flat outside the clip
-        s = np.exp(log_s); g = active * ratio * A
-        mu += 0.1 * (g * (a - mu)).mean()
-        log_s += 0.02 * ((g * (((a - mu) / s) ** 2 - 1)).mean() + 0.3)   # entropy bonus
-        v += 0.1 * (R.mean() - v)
-    if it in (1, 10, 40): print(f"round {it:>2}: aims at {mu:.2f} ± {np.exp(log_s):.2f}, reward {R.mean():.1f}")
+def gae(rewards, values, gamma, lam):
+    delta = rewards + gamma * values[1:] - values[:-1]
+    advantage, running = np.zeros(len(rewards)), 0.0
+    for t in reversed(range(len(rewards))):
+        running = delta[t] + gamma * lam * running
+        advantage[t] = running
+    return delta, advantage
+
+for lam in (0.0, 0.5, 1.0):
+    delta, advantage = gae(rewards, values, gamma, lam)
+    print(f"lambda {lam}: TD errors {delta.round(3)}, advantages {advantage.round(3)}")
+
+# Solved example 2: the clipped PPO objective
+def clipped(ratio, A, eps=0.2):
+    return np.minimum(ratio * A, np.clip(ratio, 1 - eps, 1 + eps) * A)
+
+for ratio, A in ((1.1, 2.0), (1.5, 2.0), (0.6, -1.0), (1.5, -1.0)):
+    print(f"ratio {ratio}, advantage {A:+.0f}: plain {ratio * A:+.2f}, clipped {clipped(ratio, A):+.2f}")
+
+# PPO for a trolley: state (position, velocity), continuous force, reward -(x^2 + 0.1 u^2)
+rng = np.random.default_rng(0)
+quadratic = lambda s: np.stack([np.ones(s.shape[:-1]), s[..., 0] ** 2, s[..., 0] * s[..., 1], s[..., 1] ** 2], axis=-1)
+
+def rollout(K, sigma, n=64, T=60):
+    s = np.stack([rng.uniform(-1, 1, n), rng.uniform(-1, 1, n)], axis=-1)
+    S, U, R = [], [], []
+    for _ in range(T):
+        u = s @ K + sigma * rng.normal(size=n)
+        S.append(s)
+        U.append(u)
+        R.append(-(s[:, 0] ** 2 + 0.1 * u ** 2))
+        s = np.stack([s[:, 0] + 0.1 * s[:, 1], s[:, 1] + 0.1 * u], axis=-1)
+    return np.array(S), np.array(U), np.array(R), s
+
+log_pi = lambda s, u, K, log_s: -0.5 * ((u - s @ K) / np.exp(log_s)) ** 2 - log_s
+
+K, log_s, w = np.zeros(2), 0.0, np.zeros(4)            # actor: linear mean and spread. Critic: weights w
+gamma, lam, eps = 0.97, 0.95, 0.2
+m, v, k = np.zeros(3), np.zeros(3), 0
+for iteration in range(1, 101):
+    S, U, R, last = rollout(K, np.exp(log_s))
+    V = np.concatenate([quadratic(S), quadratic(last)[None]]) @ w
+    delta = R + gamma * V[1:] - V[:-1]                 # the critic judges every step
+    A, running = np.zeros_like(R), 0.0
+    for t in reversed(range(len(R))):
+        running = delta[t] + gamma * lam * running
+        A[t] = running
+    returns = A + V[:-1]
+    A = (A - A.mean()) / A.std()
+    old = log_pi(S, U, K, log_s)
+    for _ in range(10):                                # use the same data ten times
+        ratio = np.exp(log_pi(S, U, K, log_s) - old)
+        active = np.where(A > 0, ratio < 1 + eps, ratio > 1 - eps)       # no gradient outside the clip range
+        z = (U - S @ K) / np.exp(log_s)
+        g = (active * ratio * A)[..., None]
+        grad = np.append((g * z[..., None] * S / np.exp(log_s)).mean((0, 1)), (g[..., 0] * (z ** 2 - 1)).mean())
+        k += 1
+        m, v = 0.9 * m + 0.1 * grad, 0.999 * v + 0.001 * grad ** 2
+        step = 0.02 * (m / (1 - 0.9 ** k)) / (np.sqrt(v / (1 - 0.999 ** k)) + 1e-8)
+        K, log_s = K + step[:2], max(log_s + step[2], np.log(0.1))     # keep some exploration
+    w = np.linalg.lstsq(quadratic(S).reshape(-1, 4), returns.ravel(), rcond=None)[0]
+    if iteration in (1, 20, 50, 100):
+        print(f"iteration {iteration:>3}: mean reward per step {R.mean():.3f}, gains {-K.round(2) + 0.0}, sigma {np.exp(log_s):.2f}")
+
+# The exact answer for this problem comes from the discrete Riccati equation with discount
+Ad, Bd = np.array([[1, 0.1], [0, 1]]) * np.sqrt(gamma), np.array([[0], [0.1]]) * np.sqrt(gamma)
+P = np.eye(2)
+for _ in range(2000):
+    gain = np.linalg.solve(0.1 + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+    P = np.diag([1.0, 0.0]) + Ad.T @ P @ (Ad - Bd @ gain)
+print("exact gains (LQR):", gain.ravel().round(2))
 ```
 
 ```text
-round  1: aims at 2.28 ± 1.03, reward -0.4
-round 10: aims at 5.00 ± 1.19, reward 7.1
-round 40: aims at 7.00 ± 0.13, reward 10.0
+lambda 0.0: TD errors [ 0.35 -0.6   1.  ], advantages [ 0.35 -0.6   1.  ]
+lambda 0.5: TD errors [ 0.35 -0.6   1.  ], advantages [ 0.283 -0.15   1.   ]
+lambda 1.0: TD errors [ 0.35 -0.6   1.  ], advantages [0.62 0.3  1.  ]
+ratio 1.1, advantage +2: plain +2.20, clipped +2.20
+ratio 1.5, advantage +2: plain +3.00, clipped +2.40
+ratio 0.6, advantage -1: plain -0.60, clipped -0.80
+ratio 1.5, advantage -1: plain -1.50, clipped -1.50
+iteration   1: mean reward per step -8.101, gains [0.   0.06], sigma 1.02
+iteration  20: mean reward per step -0.087, gains [1.85 1.84], sigma 0.16
+iteration  50: mean reward per step -0.059, gains [2.45 2.21], sigma 0.10
+iteration 100: mean reward per step -0.071, gains [2.47 2.22], sigma 0.10
+exact gains (LQR): [2.47 2.22]
 ```
 
-</Recipe>
+The gains move from 0 to the exact LQR gains, although the agent never sees the model. LQR calculates them directly from the model, while PPO needed about 380,000 simulated steps. If a good model exists, it is usually better to use it.
+
+## Common mistakes
+
+- **Forgetting to store the old probabilities.** The ratio needs the probability at the time when the data was collected.
+- **Using too many updates on one batch.** The policy moves too far from the data, even with clipping. Watch the mean ratio or the divergence between the policies.
+- **Not normalising the advantages.** Their size then depends on the scale of the rewards, and so does the size of the update.
+- **Sending the gradient of the actor through the advantage.** For the actor, the advantage is a fixed number.
+- **Using one training run as proof.** Repeat the training with several random seeds.
+
+## Practice problems
+
+<details class="check">
+<summary>1. V(s) = 4, r = 1, V(s′) = 5 and γ = 0.9. Find the TD error. Does the action become more likely?</summary>
+
+$\delta = 1 + 4.5 - 4 = 1.5$. It is positive, so the action becomes more likely.
+
+</details>
+
+<details class="check">
+<summary>2. The old policy gave an action the probability 0.25, and the new one gives 0.35. The advantage is 1 and ε = 0.2. Find the PPO objective.</summary>
+
+The ratio is $0.35/0.25 = 1.4$. It is clipped to 1.2, so the objective is 1.2.
+
+</details>
+
+<details class="check">
+<summary>3. γ = 0.99 and λ = 0.95. How many steps does GAE take into account, roughly?</summary>
+
+$\gamma\lambda = 0.9405$, so about $1/(1 - 0.9405) \approx 17$ steps.
+
+</details>
+
+<details class="check">
+<summary>4. Why can SAC use data from yesterday, while PPO cannot?</summary>
+
+SAC learns action values $Q(s, a)$ with an off-policy update, as in Q-learning. It is valid for steps from any policy. The policy gradient of PPO is valid only for data from a policy that is close to the present one.
+
+</details>
+
+## Further reading
+
+- **Schulman and others**, "Proximal Policy Optimization Algorithms", 2017, and "High-Dimensional Continuous Control Using Generalized Advantage Estimation", ICLR 2016.
+- **Haarnoja, Zhou, Abbeel and Levine**, "Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor", ICML 2018.
+- **Barto, Sutton and Anderson**, "Neuronlike Adaptive Elements That Can Solve Difficult Learning Control Problems", 1983.
+
+Next lesson: [Neural networks](/topics/neural-networks/), the first lesson on deep learning.

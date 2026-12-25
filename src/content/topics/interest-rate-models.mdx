@@ -1,134 +1,385 @@
 ---
 title: "Interest rate models"
-ask: "How do you price something that depends on every future rate?"
-summary: "Let the rate wander, but tie it to a rubber band, and match today's curve."
-date: 2026-12-23
+summary: "Interest rates move at random but are pulled back to a normal level. Models of this kind price bonds and interest rate options."
+notes: true
+date: 2026-12-24
 remember:
-  - "Rates are pulled back to normal, unlike share prices."
-  - "A useful model must first reproduce today's curve."
-  - "In HJM the volatilities fix the drift."
-example: "From 2% today, with a normal level of 6% and a pull of 0.5, the average after 10 years is 6.0%, give or take 1.0."
-source: "Vašíček (1977), Hull and White (1990), Heath, Jarrow and Morton (1992)."
+  - "The Vašíček model is $dr = \\kappa(\\theta - r)\\,dt + \\sigma\\,dW$: a pull towards $\\theta$ plus noise."
+  - "Half of the distance to $\\theta$ is gone, on average, after $\\ln 2/\\kappa$ years."
+  - "A price is the risk-neutral average of the payoff times the discount factor $e^{-\\int r\\,dt}$."
+  - "A model used for pricing should first reproduce today's yield curve. This alone does not show that it is right."
+example: "A rate starts at 2% and is pulled towards 6% with the strength 0.5. After 5 years, its mean is 5.67% and its standard deviation 1.00%."
 questions:
+  - q: "Why is geometric Brownian motion not used for interest rates?"
+    a: "Rates do not grow without limit like share prices. They tend to return to a normal range, which is called mean reversion, and they can become negative."
+  - q: "What is mean reversion?"
+    a: "The tendency of a quantity to return to a long-run level. In the model, the drift points towards this level and is stronger when the distance is larger."
   - q: "Why is Hull-White preferred to Vašíček in practice?"
-    a: "Vašíček has too few settings to match today's yield curve, so even plain bonds get wrong prices. Hull-White lets the normal level change with time and fits the curve exactly."
+    a: "Vašíček has too few parameters to match today's yield curve, so even plain bonds get wrong prices. Hull-White lets the long-run level change with time and fits the curve exactly."
   - q: "How do you price a cap?"
-    a: "It is a string of calls on the interest rate, one for each period (caplets). Each is priced with Black's formula or by simulation, and they are added up."
+    a: "It is a series of calls on the interest rate, one for each period, called caplets. Each is priced with a formula such as Black's or by simulation, and the prices are added up."
 tough:
   - kind: Why
-    q: "Your model fits today's yield curve **perfectly**. A trader says: \"Then it is right, so use it for this 10-year option on a swap.\"\n\nWhy is a perfect fit to the curve no evidence at all? What must be checked?"
+    q: "Your model fits today's yield curve **perfectly**. A trader says: \"Then it is right, so use it for this 10-year option on a swap.\"\n\nWhy is a perfect fit to the curve no evidence for this? What must be checked?"
     hints:
-      - "How many free settings did the fit use?"
+      - "How many free parameters did the fit use?"
       - "Can two models with very different volatility give the same curve today?"
       - "What will you do every day after selling the option?"
-    a: "With a time-varying level there is one free setting for **every point of the curve**. It *always* fits, whether the model is good or nonsense. Two models with volatilities of 0.5% and 2% match the same curve and give option prices that differ several times.\n\nThe curve tells you the **average** future. The option depends on the **spread** around it.\n\n**Check:**\n- Does it also match the prices of caps and swaptions with similar dates?\n- Are the settings stable from day to day? If they jump, so do your hedges.\n- **Hedge test:** sell the option in the past, hedge as the model says, and measure the leftover result. That is the test that counts.\n- Do curve moves look real? A one-factor model moves all rates together, so it cannot price a bet on the slope.\n\n**What a strong candidate adds:** hold back a reserve for the gap between plausible models that all fit the liquid prices. That gap is the honest measure of model risk."
+    a: "If the level may change with time, there is a free parameter for **every point of the curve**. The model *always* fits, whether it is good or not. Two models with volatilities of 0.5% and 2% can match the same curve and give option prices that differ several times.\n\nThe curve contains information about the **average** future rates. The option depends on the **spread** around them.\n\n**Check:**\n- Does the model also match the prices of caps and swaptions with similar dates?\n- Are the parameters stable from day to day? If they jump, the hedges jump as well.\n- **Hedge test:** sell the option in past data, hedge as the model says, and measure the remaining result.\n- Do the simulated curve movements look realistic? In a model with one random factor, all rates move together at every moment, so it is not suited to a contract on the slope of the curve.\n\n**A further point:** keep a reserve for the difference between plausible models that all fit the prices of liquid contracts. This difference is a practical measure of the model risk."
 ---
 
-<Story fig="finance/rates">
+## Definition
 
-<Step do={{"k": 0.5, "s": 1, "r0": 2}}>
+<Definition>
 
-### Many futures
+An **interest rate model** describes how interest rates move at random over time. A **short-rate model** describes the rate $r_t$ for a very short loan and derives all other rates from it.
 
-Each line is one possible story of the central bank. They wander, but they are **pulled** towards normal.
+</Definition>
 
-</Step>
+Such models are needed for contracts whose value depends on future rates. A **cap** pays when a rate rises above a level, and protects a borrower with a floating rate. A **swaption** is the right to enter a [swap](/topics/yield-curve/).
 
-<Step do={{"k": 0.05, "s": 1, "r0": 2}}>
+Two features make rates different from share prices. They tend to return to a normal range, and there is not one rate but a whole [yield curve](/topics/yield-curve/).
 
-### Weak pull
+## The Vašíček model
 
-The band spreads out for years. Long bonds become very uncertain.
+Oldřich Vašíček published this model in 1977:
 
-</Step>
+<Key>
 
-<Step do={{"k": 2, "s": 1, "r0": 2}}>
+$$
+dr = \kappa\,(\theta - r)\,dt + \sigma\,dW
+$$
 
-### Strong pull
+| Symbol | Meaning |
+|---|---|
+| $r$ | Short rate |
+| $\theta$ | Long-run level |
+| $\kappa$ | Speed of the pull towards $\theta$ |
+| $\sigma$ | Volatility of the rate |
+| $dW$ | Step of a [Brownian motion](/topics/brownian-motion/) |
 
-The rate is soon back to normal. Now only the next year or two are interesting.
+</Key>
 
-</Step>
+If $r$ is below $\theta$, the drift is positive, and if $r$ is above, it is negative. This is called **mean reversion**. Without the random part, it would be a simple [first-order differential equation](/topics/first-order-odes/) with exponential decay of the distance to $\theta$.
 
-<Step do={{"free": 1}}>
+<VasicekPaths />
 
-### Your turn
+Compare a weak pull with a strong one. With $\kappa = 0.05$, the band widens for many years. With $\kappa = 2$, it soon has a constant width, and the starting value is forgotten after about two years.
 
-Start at 10%. Some paths go below zero. That was once called a flaw of the model. Then it happened.
+The rate at a later time is normally distributed:
 
-</Step>
+<Key>
 
-</Story>
+$$
+E[r_t] = \theta + (r_0 - \theta)\,e^{-\kappa t}
+$$
 
-<Below>
+$$
+\text{Var}(r_t) = \frac{\sigma^2}{2\kappa}\left(1 - e^{-2\kappa t}\right)
+$$
 
-<Insight>
+</Key>
 
-A share is one number. The interest rate is **a whole curve**, and all points must move so that nobody gets free money. The striking result of Heath, Jarrow and Morton: once you choose the **volatilities**, the drift is no longer yours to choose. It follows.
+For Brownian motion, the variance grows for ever. Here it approaches $\sigma^2/2\kappa$, because the pull limits the spread.
 
-</Insight>
+The normal distribution allows negative rates. This was long considered a weakness of the model. But the deposit rate of the European Central Bank, for example, was negative from June 2014 to July 2022.
 
-<Tools>
+## From the short rate to bond prices
 
-## The tools you need
+A bond that pays 1 at the time $T$ is worth the risk-neutral average of the discount factor over all paths of the rate, see [risk-neutral pricing](/topics/risk-neutral-pricing/):
 
-**Vašíček:** $dr = \kappa(\theta - r)\,dt + \sigma\,dW$. Bond prices have a formula: $P(T) = A(T)\,e^{-B(T)\,r}$, $\;B(T) = \dfrac{1 - e^{-\kappa T}}{\kappa}$
+<Key>
+
+$$
+P(T) = E\left[e^{-\int_0^T r_t\,dt}\right]
+$$
+
+In the Vašíček model, there is a formula:
+
+$$
+P(T) = A(T)\,e^{-B(T)\,r_0}, \qquad B(T) = \frac{1 - e^{-\kappa T}}{\kappa}
+$$
+
+$$
+\begin{aligned}
+\ln A(T) ={}& \left(\theta - \frac{\sigma^2}{2\kappa^2}\right)(B(T) - T) \\
+&- \frac{\sigma^2 B(T)^2}{4\kappa}
+\end{aligned}
+$$
+
+</Key>
+
+$B(T)$ plays the role of a [duration](/topics/bond-prices/): it says how strongly the bond price reacts to the short rate. Because of the pull, it is smaller than $T$. For pricing, the parameters are those of the risk-neutral world. They can differ from those estimated from past data.
+
+## Other models
 
 | Model | Idea |
 |---|---|
-| Vašíček | One pull, one volatility. Negative rates possible. |
-| CIR | Volatility $\sigma\sqrt r$. Stays positive. |
-| Hull-White | Normal level moves in time, so it **matches today's curve** |
-| HJM | Models the whole forward curve |
-| LMM, SABR | Used for caps and swaptions |
+| **Vašíček** (1977) | Constant parameters. Rates can be negative |
+| **Cox-Ingersoll-Ross** (1985) | Volatility $\sigma\sqrt r$, so the rate does not become negative |
+| **Hull-White** (1990) | The level $\theta(t)$ changes with time, so the model matches today's curve |
+| **Heath-Jarrow-Morton** (1992) | Describes the movement of the whole curve of forward rates |
 
-**HJM drift** under risk-neutral chances: $\;\mu(t,T) = \sigma(t,T)\int_t^T \sigma(t,s)\,ds$
+With only three constant parameters and the present rate, the Vašíček model cannot match every yield curve. A model that gives wrong prices for simple bonds is not useful for options on them. Hull and White solved this by letting the level change with time.
 
-- Price of anything: average of (payoff × $e^{-\int r\,dt}$) over many paths.
+The Heath-Jarrow-Morton approach starts from the forward rates $f(t, T)$. In the risk-neutral world, their drift cannot be chosen freely. It follows from the volatilities, because otherwise there would be arbitrage between bonds:
 
-</Tools>
+<Key>
 
-<Terms>
+$$
+\mu(t, T) = \sigma(t, T)\int_t^T \sigma(t, s)\,ds
+$$
 
-<Note term="Short rate">The rate for the very next moment.</Note>
-<Note term="Cap">Pays when the rate goes above a level.</Note>
-<Note term="Swaption">The right to enter a swap.</Note>
-<Note term="Calibration">Choosing the settings so that known prices come out right.</Note>
+$\mu(t, T)$ and $\sigma(t, T)$ are the drift and the volatility at time $t$ of the forward rate for the time $T$.
 
-</Terms>
+</Key>
 
-</Below>
+## Calibration
 
-<Recipe steps={["Take today's yield curve and a few option prices from the market", "Choose a model", "Set its level so that the curve comes out exactly", "Set pull and volatility so that the options come out as well as possible", "Simulate many paths of the rate", "On each path: payoff times discount. Average."]}>
+To use a model, its parameters are chosen so that known prices come out right. This is called **calibration**.
+
+1. Fit the level so that the model reproduces today's yield curve.
+2. Fit the pull and the volatility so that it reproduces the prices of common caps and swaptions as well as possible.
+3. Use the model for the contract that has no market price.
+
+The first step alone is not enough. The last two lines of the program output show two models that give (almost) the same five-year bond price. Their option prices are 0.058 and 0.506, almost nine times apart.
+
+## Assumptions
+
+- **One random factor.** All rates then move together at every moment. Real curves also change their slope and curvature, so models with two or more factors are common.
+- **Constant pull and volatility.** Real rates have long calm periods and sudden changes after decisions of the central bank.
+- **No credit risk** in the bonds.
+
+## Solved example: the rate after five years
+
+**Problem.** The rate is 2% today. The long-run level is 6%, the pull is $\kappa = 0.5$ and the volatility is $\sigma = 1\%$. (Invented parameters.) Find the mean and the standard deviation after five years, and the probability of a rate above 7%. What is a five-year bond worth that pays 100 at the end?
+
+<Solve>
+
+<Do title="Mean">
+
+$e^{-0.5 \times 5} = e^{-2.5} = 0.0821$, so
+
+$$
+E[r_5] = 6\% - 4\% \times 0.0821 = 5.67\%
+$$
+
+</Do>
+
+<Do title="Standard deviation">
+
+$$
+\begin{aligned}
+\text{Var}(r_5) &= \frac{0.01^2}{2 \times 0.5}\,(1 - e^{-5}) \\
+&= 0.0001 \times 0.9933
+\end{aligned}
+$$
+
+The square root is $0.997\%$.
+
+</Do>
+
+<Do title="Probability of more than 7%">
+
+$$
+z = \frac{7 - 5.67}{0.997} = 1.33
+$$
+
+$P(Z > 1.33) = 0.09$, so about 9%.
+
+</Do>
+
+<Do title="Price of the bond">
+
+$$
+B(5) = \frac{1 - 0.0821}{0.5} = 1.836
+$$
+
+$$
+\begin{aligned}
+\ln A(5) ={}& (0.06 - 0.0002)(1.836 - 5) \\
+&- \frac{0.0001 \times 1.836^2}{2} \\
+={}& -0.1892 - 0.0002 = -0.1894
+\end{aligned}
+$$
+
+$$
+P(5) = e^{-0.1894 - 1.836 \times 0.02} = e^{-0.2261} = 0.798
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The bond costs about 79.8, which is a continuous yield of $0.2261/5 = 4.52\%$. It lies between today's 2% and the long-run 6%, because it is roughly the average rate over the five years.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Bond formula">
+
+$$
+B(T) = \frac{1 - e^{-\kappa T}}{\kappa}
+$$
+
+```python
+B = (1 - np.exp(-kappa * T)) / kappa
+log_A = (theta - sigma**2 / (2 * kappa**2)) * (B - T) - sigma**2 * B**2 / (4 * kappa)
+return np.exp(log_A - B * r0)
+```
+
+</Line>
+
+<Line title="Simulate the rate">
+
+$$
+r \leftarrow r + \kappa(\theta - r)\,\Delta t + \sigma\sqrt{\Delta t}\,Z
+$$
+
+```python
+r = r + kappa * (theta - r) * dt + sigma * np.sqrt(dt) * rng.normal(size=paths)
+```
+
+</Line>
+
+<Line title="Discount each path">
+
+$$
+e^{-\int r\,dt} \approx e^{-\sum r\,\Delta t}
+$$
+
+```python
+area += r * dt
+```
+
+</Line>
+
+<Line title="Price of any payoff">
+
+Average of the payoff times the discount factor of the same path.
+
+```python
+payoff = 100 * np.maximum(r - 0.06, 0)
+print("pays 100 x (r - 6%) after 5 years if positive:", round((discount * payoff).mean(), 3))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
+from scipy.stats import norm
 
+kappa, theta, sigma, r0 = 0.5, 0.06, 0.01, 0.02
+
+def mean_sd(t):
+    mean = theta + (r0 - theta) * np.exp(-kappa * t)
+    sd = sigma * np.sqrt((1 - np.exp(-2 * kappa * t)) / (2 * kappa))
+    return mean, sd
+
+print(f"chance that the rate is above 7% after 5 years: {norm.sf(0.07, *mean_sd(5)):.1%}")
+for t in (1, 5, 10):
+    m, s = mean_sd(t)
+    print(f"after {t:>2} years: mean {m:.2%}, standard deviation {s:.2%}")
+
+def bond(T):                               # price of 1 paid after T years
+    B = (1 - np.exp(-kappa * T)) / kappa
+    log_A = (theta - sigma**2 / (2 * kappa**2)) * (B - T) - sigma**2 * B**2 / (4 * kappa)
+    return np.exp(log_A - B * r0)
+
+for T in (1, 5, 10):
+    print(f"{T:>2}-year bond {100 * bond(T):.2f}, yield {-np.log(bond(T)) / T:.2%}")
+
+# Simulation
 rng = np.random.default_rng(0)
-k, level, s, r0 = 0.5, 0.06, 0.01, 0.02
-
-def bond(T):                                          # the formula
-    B = (1 - np.exp(-k * T)) / k
-    A = (level - s**2 / (2 * k**2)) * (B - T) - s**2 * B**2 / (4 * k)
-    return np.exp(A - B * r0)
-
 steps, paths, T = 500, 40000, 5
 dt = T / steps
-r, total, cap = np.full(paths, r0), np.zeros(paths), np.zeros(paths)
-for i in range(steps):
-    total += r * dt
-    r = r + k * (level - r) * dt + s * np.sqrt(dt) * rng.normal(size=paths)
-discount = np.exp(-total)
+r, area = np.full(paths, r0), np.zeros(paths)
+for _ in range(steps):
+    area += r * dt
+    r = r + kappa * (theta - r) * dt + sigma * np.sqrt(dt) * rng.normal(size=paths)
+discount = np.exp(-area)
+print("5-year bond by simulation:", round(100 * discount.mean(), 2))
+payoff = 100 * np.maximum(r - 0.06, 0)
+print("pays 100 x (r - 6%) after 5 years if positive:", round((discount * payoff).mean(), 3))
 
-print("5-year bond, formula:   ", round(bond(5) * 100, 2))
-print("5-year bond, simulation:", round(discount.mean() * 100, 2))
-print("right to be paid the excess over 6% on 100, once:", round((discount * np.maximum(r - 0.06, 0)).mean() * 100, 3))
+# The same curve today, but another volatility: fit the level so that the 5-year bond stays the same
+for s in (0.005, 0.02):
+    B = (1 - np.exp(-kappa * 5)) / kappa
+    level = (np.log(bond(5)) + B * r0 + s**2 * B**2 / (4 * kappa)) / (B - 5) + s**2 / (2 * kappa**2)
+    r, area = np.full(paths, r0), np.zeros(paths)
+    for _ in range(steps):
+        area += r * dt
+        r = r + kappa * (level - r) * dt + s * np.sqrt(dt) * rng.normal(size=paths)
+    d = np.exp(-area)
+    print(f"volatility {s:.1%}: bond {100 * d.mean():.2f}, option {(d * 100 * np.maximum(r - 0.06, 0)).mean():.3f}")
 ```
 
 ```text
-5-year bond, formula:    79.76
-5-year bond, simulation: 79.77
-right to be paid the excess over 6% on 100, once: 0.201
+chance that the rate is above 7% after 5 years: 9.1%
+after  1 years: mean 3.57%, standard deviation 0.80%
+after  5 years: mean 5.67%, standard deviation 1.00%
+after 10 years: mean 5.97%, standard deviation 1.00%
+ 1-year bond 97.19, yield 2.85%
+ 5-year bond 79.76, yield 4.52%
+10-year bond 59.50, yield 5.19%
+5-year bond by simulation: 79.77
+pays 100 x (r - 6%) after 5 years if positive: 0.201
+volatility 0.5%: bond 79.77, option 0.058
+volatility 2.0%: bond 79.72, option 0.506
 ```
 
-</Recipe>
+The [Monte Carlo simulation](/topics/monte-carlo/) agrees with the bond formula up to small errors from the finite number of paths and steps. It also prices contracts for which there is no simple formula.
+
+## Common mistakes
+
+- **Discounting with the average rate.** The payoff and the discount factor depend on the same path and are related. Multiply them on each path, and then take the average.
+- **Using parameters from past data for pricing** without considering the risk premium.
+- **Taking a perfect fit to the curve as proof** that the model is right.
+- **Mixing units.** A volatility of 1% here means one percentage point per year, not 1% of the rate.
+
+## Practice problems
+
+<details class="check">
+<summary>1. After how many years is half of the distance to the long-run level gone, on average, for κ = 0.1?</summary>
+
+$\ln 2/0.1 = 6.9$ years.
+
+</details>
+
+<details class="check">
+<summary>2. What is the long-run standard deviation of the rate for κ = 0.1 and σ = 1%?</summary>
+
+$\sigma/\sqrt{2\kappa} = 1\%/\sqrt{0.2} = 2.24\%$.
+
+</details>
+
+<details class="check">
+<summary>3. The rate is 9%, the level is 5% and κ = 0.5. What is the drift, and in which direction does the rate move on average?</summary>
+
+$0.5 \times (5 - 9) = -2$ percentage points per year. The rate falls on average.
+
+</details>
+
+<details class="check">
+<summary>4. In the Heath-Jarrow-Morton approach, all forward rates have the constant volatility σ. What is the risk-neutral drift?</summary>
+
+$\sigma\int_t^T \sigma\,ds = \sigma^2(T - t)$. It is larger for more distant rates.
+
+</details>
+
+## Further reading
+
+- **Oldřich Vašíček**, "An Equilibrium Characterization of the Term Structure", *Journal of Financial Economics*, 1977.
+- **Hull and White**, "Pricing Interest-Rate-Derivative Securities", *Review of Financial Studies*, 1990.
+- **Heath, Jarrow and Morton**, "Bond Pricing and the Term Structure of Interest Rates: A New Methodology for Contingent Claims Valuation", *Econometrica*, 1992.
+
+Next lesson: [Volatility models](/topics/volatility-models/), the first lesson on risk and portfolios.

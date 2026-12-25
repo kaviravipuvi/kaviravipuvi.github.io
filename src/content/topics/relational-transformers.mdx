@@ -1,143 +1,350 @@
 ---
-title: "Advanced relational architectures"
-ask: "Why does an order need its own opinion?"
-summary: "Many tables exist only to join two others. Ordinary message passing wastes its effort there."
-date: 2026-12-23
+title: "Relational transformers"
+summary: "Shorten the paths through linking tables, and use attention on a small sample of database rows."
+notes: true
+date: 2026-12-24
 remember:
-  - "Junction tables cause echoes and waste layers."
-  - "Atomic routes jump over them in one step."
-  - "A relational token has features, type, hops, time and position."
-example: "Customer to order to product. An ordinary GNN needs two layers and hears its own echo. A direct route needs one."
-source: "RelGNN and the Relational Graph Transformer, as taught in Stanford CS224W, lecture 13."
+  - "Many tables only link other tables. Ordinary message passing needs two layers to cross such a table, and a part of the message is an echo."
+  - "An atomic route combines the linking row with the source row and sends one message directly."
+  - "A row becomes a token from five parts: features, table type, hops, time and local structure."
+  - "A fixed number of sampled past rows per example keeps the cost of attention under control."
+example: "Two ordinary layers bring 12.5% of the product's value to the customer, together with a 12.5% echo. One direct route brings 25% and no echo."
 questions:
-  - q: "What problem do atomic routes solve?"
-    a: "In a junction table, messages from one side travel back to where they came from, and two layers are needed for one real step. A route combines both and sends the result directly."
-  - q: "Why not use Laplacian encodings on a database graph?"
-    a: "The graph is huge and changes with time, so eigenvectors are too expensive and go out of date. Small, local, learned encodings are used instead."
+  - q: "Which problem do atomic routes solve?"
+    a: "In a linking table, a message from one side also travels back to where it came from, and two layers are needed for one meaningful step. A route combines both rows and delivers the result in one step."
+  - q: "Why does a relational transformer sample a fixed number of rows?"
+    a: "The cost of attention grows with the square of the number of tokens. A database can have millions of rows, so each example gets a limited sample from its neighbourhood."
+  - q: "Why does each token contain the time difference?"
+    a: "Attention has no built-in order. The difference between the time of the row and the time of the prediction tells the model how old the information is."
+  - q: "Why are Laplacian eigenvectors difficult to use on a database graph?"
+    a: "The graph is large and changes with time, so the eigenvectors would have to be calculated again and again. Local codes from the sampled neighbourhood are cheaper."
 tough:
   - kind: Why
-    q: "You sample **300 past rows** per customer. One customer placed 40,000 orders. Another placed two.\n\nWhat goes wrong for each of them, and how would you choose the 300?"
+    q: "For each customer, you sample **300 past rows**. One customer has 40,000 orders. Another has two.\n\nWhat goes wrong for each of them, and how would you choose the 300 rows?"
     hints:
-      - "For the big one: what do you keep if you take the newest 300? What if you take random ones?"
-      - "For the small one: what can fill the rest of the budget?"
-      - "Could you give the model a summary of what it did not see?"
-    a: "**The big customer:** the newest 300 may cover only the last two days, so slow changes are invisible. Random ones miss what just happened. Mix them: half the most recent, half spread over time (for example, spaced on a log scale). Add plain totals such as count and sum over 7, 30 and 365 days, so the unseen rows still count.\n\n**The small customer:** two orders say little. Spend the budget **further out**: other customers who bought the same products, and what happened to them.\n\nAlways keep the parents of a sampled row, as they are few and give it meaning.\n\n**What a strong candidate adds:** sampling makes the score **random**. The same customer may get 0.48 today and 0.55 tomorrow with no new data. Fix the seed, or average several samples, before you put a threshold on it. And check the calibration for big and small customers separately."
+      - "For the large customer: what is kept if you take the newest 300? What if you take random rows?"
+      - "For the small customer: what can fill the rest of the 300 places?"
+      - "Can you give the model a summary of the rows that it does not see?"
+    a: "**Large customer:** the newest 300 orders may cover only the last two days, so slow changes are invisible. A random sample can miss what has just happened. Combine both: half from the most recent rows, and half spread over the whole history. Also add totals, such as the count and the sum over 7, 30 and 365 days, so that the unseen rows still have an influence.\n\n**Small customer:** two orders say little. Use the remaining places for rows **further away**: other customers who bought the same products, and what they did later (before the time of the prediction).\n\nAlways keep the rows that a sampled row refers to. There are few of them, and they give it a meaning.\n\n**A further point:** sampling makes the score **random**. The same customer may get 0.48 today and 0.55 tomorrow without any new data. Fix the random seed or average several samples before you apply a threshold. Check the calibration for large and small customers separately."
 ---
 
-<Story fig="graphs/route">
+## Definition
 
-<Step do={{"v": "ordinary", "k": 0}}>
+<Definition>
 
-### A table in the middle
+**Relational architectures** are graph models that are adapted to databases. They use the foreign keys to decide who exchanges messages, and they describe each row by its content, its table, its distance and its time.
 
-An order row is mostly two foreign keys: who, and what. It is a **bridge**.
+</Definition>
 
-</Step>
+The previous lesson turned a [database into a graph](/topics/relational-deep-learning/). Such a graph has a special form. It has many node types, the rows have times, and many tables exist mainly to link others. This lesson presents two recent ideas for this form: **direct routes** and **transformers on sampled rows**. Both are research results from 2025, so expect further changes.
 
-<Step do={{"v": "ordinary", "k": 1}}>
+## Linking tables
 
-### Layer 1
+A row in the table of orders contains two foreign keys: the customer and the product. It is a bridge between them. A table with two foreign keys is called a **bridge**, and one with three or more is called a **hub**.
 
-The order hears from the product, **and** from Asha herself. It mixes both.
+Ordinary message passing sends messages between direct neighbours only. Follow the shares of the three start values in the figure. Each node keeps half of its own value and takes the other half from the mean of its neighbours.
 
-</Step>
+<AtomicRoute />
 
-<Step do={{"v": "ordinary", "k": 2}}>
+Two things are inefficient. Two layers are needed for one meaningful step. And a part of the message is an **echo**: the customer's own value, sent to the order and back.
 
-### Layer 2
+## Atomic routes
 
-Now Asha hears from the order. But part of the message is her own voice coming back. And it took two layers to look one real step away.
+**RelGNN** defines routes from the foreign keys. For a source, a row in the middle and a destination:
 
-</Step>
+<Key>
 
-<Step do={{"v": "direct route", "k": 1}}>
+$$
+\mathbf{f} = W_1\mathbf{h}_{\text{mid}} + W_2\mathbf{h}_{\text{src}}
+$$
 
-### Cut out the middle
+$$
+\mathbf{m}_{\text{dst}} = W_3\mathbf{h}_{\text{dst}} + \sum_{\text{routes}}\alpha\, W_4\mathbf{f}
+$$
 
-Combine the product with the order **on the way**, and send the result straight to Asha. One layer, no echo.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Count the layers needed to reach another customer who bought the same thing.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Databases have a shape that social networks do not have: hubs, bridges and time. Methods that ignore it work, but waste layers. A general lesson: before you add depth, **look at which nodes are only plumbing**, and shorten the pipes.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Atomic routes** (RelGNN): follow the foreign keys. If a row has two or more foreign keys, connect its neighbours **through** it in a single step, with attention.
-
-**Relational Graph Transformer:** sample a small past neighbourhood and make each row a token with **five parts**:
-
-| Part | Tells the model |
+| Symbol | Meaning |
 |---|---|
-| Features | What is in the row |
-| Table type | What kind of row it is |
-| Hops | How far from the entity |
-| Time | How long before the prediction |
-| Position | Local structure, from a small GNN |
+| $\mathbf{h}_{\text{src}}$ | Vector of the source row, for example a product |
+| $\mathbf{h}_{\text{mid}}$ | Vector of the linking row, for example an order |
+| $\mathbf{h}_{\text{dst}}$ | Vector of the destination, for example a customer |
+| $\mathbf{f}$ | Both combined into one message |
+| $\alpha$ | [Attention](/topics/attention/) weight of this message, compared with the others that arrive |
+| $W_1, \dots, W_4$ | Learned matrices, separate for each kind of route |
 
-- All tokens attend to each other **locally**. Then they attend to a few **global** centres that summarise the whole database.
-- A fixed number of tokens per example keeps the cost under control.
+If a table has only one foreign key, the route is the ordinary edge.
 
-</Tools>
+</Key>
 
-<Terms>
+The authors tested RelGNN on the 30 tasks of the benchmark RelBench. They report an improvement of up to 25% over earlier methods. "Up to" refers to the best task, not to the average.
 
-<Note term="Bridge node">A row with exactly two foreign keys.</Note>
-<Note term="Hub node">A row with three or more foreign keys.</Note>
-<Note term="Token budget">The fixed number of rows an example may use.</Note>
+## Rows as tokens
 
-</Terms>
+A [transformer](/topics/graph-transformers/) lets all tokens exchange information directly. For a database, attention over all rows is impossible. The **relational graph transformer (RelGT)** therefore samples a fixed number of past rows around each entity. In the paper it is 300 rows within two hops.
 
-</Below>
+Each row becomes a token with five parts:
 
-<Recipe steps={["Take one entity and a time", "Sample past rows around it, up to a fixed number", "Give each row five codes: features, table, hops, time, position", "Let all tokens attend to each other", "Let them attend to a few global centres", "Read the entity's token and predict"]}>
+<Key>
+
+$$
+\mathbf{x} = O\left[\,\mathbf{e}_{\text{features}} \,\|\, \mathbf{e}_{\text{type}} \,\|\, \mathbf{e}_{\text{hop}} \,\|\, \mathbf{e}_{\text{time}} \,\|\, \mathbf{e}_{\text{local}}\right]
+$$
+
+| Part | What it tells the model |
+|---|---|
+| $\mathbf{e}_{\text{features}}$ | The content of the row |
+| $\mathbf{e}_{\text{type}}$ | The table it comes from |
+| $\mathbf{e}_{\text{hop}}$ | Its distance from the entity, in edges |
+| $\mathbf{e}_{\text{time}}$ | How long before the prediction it was written |
+| $\mathbf{e}_{\text{local}}$ | Its place in the sampled graph, from a small GNN |
+
+$\|$ writes the vectors one after the other, and $O$ is a learned matrix. This is the same as multiplying each part by its own matrix and adding the results.
+
+</Key>
+
+<RowToken />
+
+The rows and codes in the figure are invented to show the principle. In a real model, the codes are learned.
+
+The model then uses attention twice. The sampled tokens attend to each other. In addition, the entity attends to a fixed set of learned vectors, called **centroids**, which summarise typical entities of the whole database. The two results are combined for the prediction.
+
+On 21 tasks of RelBench, the authors report results equal to or better than a GNN on most tasks, with gains of up to 18%. On two tasks the GNN was better.
+
+## Assumptions
+
+- **The schema is meaningful.** Routes follow the foreign keys. If a relevant connection is not stored as a key, it is not used.
+- **The answer is near the entity,** within the sampled rows. For customers with very many rows, the choice of the sample matters.
+- **All rows have reliable times.** The sample must not contain rows from after the prediction.
+- **There is enough data** to train attention. On a small database, a simple GNN or gradient boosting can be better.
+
+## Solved example
+
+**Problem.** A customer has the value 2, an order 4 and a product 10 (invented numbers). The order links the two others. In ordinary message passing, each node takes half of its own value and half of the mean of its neighbours. (a) Calculate the customer after two layers and find the echo. (b) Use a direct route: the message is half the order plus half the product, and the customer takes half of its own value and half of the message.
+
+<Solve>
+
+<Do title="First ordinary layer">
+
+$$
+\begin{aligned}
+\text{customer: } & 0.5 \times 2 + 0.5 \times 4 = 3 \\
+\text{order: } & 0.5 \times 4 + 0.5 \times \tfrac{2 + 10}{2} = 5
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Second ordinary layer">
+
+$$
+\text{customer: } 0.5 \times 3 + 0.5 \times 5 = 4
+$$
+
+</Do>
+
+<Do title="Trace the parts">
+
+Write $c$, $o$ and $p$ for the start values. After the first layer, the customer is $0.5c + 0.5o$ and the order is $0.25c + 0.5o + 0.25p$. After the second layer:
+
+$$
+\begin{aligned}
+&0.5(0.5c + 0.5o) \\
+&+ 0.5(0.25c + 0.5o + 0.25p) \\
+&= 0.375c + 0.5o + 0.125p
+\end{aligned}
+$$
+
+The second line contains $0.125c$. This is the echo, and it is as large as the share of the product.
+
+</Do>
+
+<Do title="Direct route">
+
+The message is $0.5 \times 4 + 0.5 \times 10 = 7$. The customer becomes $0.5 \times 2 + 0.5 \times 7 = 4.5$. The shares are $0.5c + 0.25o + 0.25p$. The product has twice the share of before, after one layer instead of two.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Ordinary layer">
+
+All three nodes are updated from the old values.
+
+```python
+c, o, p = 0.5 * c + 0.5 * o, 0.5 * o + 0.25 * (c + p), 0.5 * p + 0.5 * o
+```
+
+</Line>
+
+<Line title="Direct route">
+
+$$
+f = W_1h_{\text{mid}} + W_2h_{\text{src}}
+$$
+
+```python
+fused = 0.5 * o + 0.5 * p                      # combine the bridge row with the source
+return 0.5 * c + 0.5 * fused
+```
+
+</Line>
+
+<Line title="Sample rows from the past">
+
+Take near rows first, and newer ones before older ones.
+
+```python
+past = [r for r in rows if r["day"] < t]       # nothing from the future
+past.sort(key=lambda r: (r["hops"], t - r["day"]))
+return past[:budget]
+```
+
+</Line>
+
+<Line title="Add the five codes">
+
+```python
+return (features @ feature_map[table] + type_code[table] + hop_code[hops]
+        + time_code(days) + local @ local_map)
+```
+
+</Line>
+
+<Line title="Local and global attention">
+
+$$
+X' = \text{softmax}\left(\frac{XX^T}{\sqrt{d}}\right)X
+$$
+
+```python
+local = attention(X, X) @ X                        # all sampled rows with each other
+overall = attention(X[:1], centres) @ centres      # the customer with the global centres
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The first part checks the solved example. To trace the shares, it gives each node a one-hot vector. The second part builds tokens for a small sample and applies one step of attention. All weights are random, so it shows the calculation, not a trained model. For simplicity it uses the tokens themselves as queries, keys and values.
 
 ```python
 import numpy as np
 
-rng = np.random.default_rng(0)
-dim, tables, max_hops = 16, 4, 3
-table_code = rng.normal(size=(tables, dim))
-hop_code = rng.normal(size=(max_hops, dim))
-feature_map = {t: rng.normal(size=(f, dim)) for t, f in enumerate([5, 3, 7, 2])}
+# Solved example: customer - order - product. Each start value is traced with a one-hot vector.
+def ordinary(c, o, p, layers=2):
+    for _ in range(layers):
+        c, o, p = 0.5 * c + 0.5 * o, 0.5 * o + 0.25 * (c + p), 0.5 * p + 0.5 * o
+    return c
 
-def time_code(days):                              # like positions in a sentence
+def route(c, o, p):
+    fused = 0.5 * o + 0.5 * p                      # combine the bridge row with the source
+    return 0.5 * c + 0.5 * fused
+
+parts = np.eye(3)
+print("ordinary, 1 layer, shares of (customer, order, product):", ordinary(*parts, layers=1))
+print("ordinary, 2 layers:                                     ", ordinary(*parts))
+print("direct route, 1 layer:                                  ", route(*parts))
+print("with the values 2, 4, 10:", ordinary(2, 4, 10), "and", route(2, 4, 10))
+
+# A token for every sampled row: the sum of five codes
+rng = np.random.default_rng(0)
+dim = 16
+columns = {"customer": 5, "order": 3, "product": 7}
+feature_map = {t: rng.normal(size=(k, dim)) / np.sqrt(k) for t, k in columns.items()}
+type_code = {t: rng.normal(size=dim) for t in columns}
+hop_code = rng.normal(size=(3, dim))
+local_map = rng.normal(size=(2, dim))
+
+def time_code(days):
     freq = 1 / 1000 ** (np.arange(dim // 2) / (dim // 2))
     return np.r_[np.sin(days * freq), np.cos(days * freq)]
 
-def token(table, features, hops, days_ago):
-    return (features @ feature_map[table] + table_code[table]
-            + hop_code[hops] + time_code(days_ago))
+def token(table, features, hops, days, local):
+    return (features @ feature_map[table] + type_code[table] + hop_code[hops]
+            + time_code(days) + local @ local_map)
 
-context = np.array([
-    token(0, rng.normal(size=5), 0, 0),           # the customer
-    token(1, rng.normal(size=3), 1, 4),           # an order, 4 days ago
-    token(2, rng.normal(size=7), 2, 4),           # the product in it
-])
-scores = context @ context.T / np.sqrt(dim)
-a = np.exp(scores - scores.max(1, keepdims=True)); a /= a.sum(1, keepdims=True)
-print("context:", context.shape, "| customer's new vector:", (a @ context)[0].shape)
+def sample(rows, t, budget):
+    past = [r for r in rows if r["day"] < t]       # nothing from the future
+    past.sort(key=lambda r: (r["hops"], t - r["day"]))
+    return past[:budget]
+
+rows = [{"table": "customer", "day": 0, "hops": 0}]
+rows += [{"table": "order", "day": d, "hops": 1} for d in (3, 8, 25, 41)]
+rows += [{"table": "product", "day": 0, "hops": 2} for _ in range(3)]
+chosen = sample(rows, t=30, budget=6)
+print("sampled rows:", [(r["table"], r["day"]) for r in chosen])
+X = np.array([token(r["table"], rng.normal(size=columns[r["table"]]), r["hops"],
+                    30 - r["day"], rng.normal(size=2)) for r in chosen])
+
+def attention(query, keys):
+    s = query @ keys.T / np.sqrt(dim)
+    a = np.exp(s - s.max(axis=1, keepdims=True))
+    return a / a.sum(axis=1, keepdims=True)
+
+centres = rng.normal(size=(4, dim))                # stand for the whole database, learned in practice
+local = attention(X, X) @ X                        # all sampled rows with each other
+overall = attention(X[:1], centres) @ centres      # the customer with the global centres
+customer = np.r_[local[0], overall[0]]
+print("tokens:", X.shape, "| local pairs:", len(X) ** 2, "| final vector:", customer.shape)
 ```
 
 ```text
-context: (3, 16) | customer's new vector: (16,)
+ordinary, 1 layer, shares of (customer, order, product): [0.5 0.5 0. ]
+ordinary, 2 layers:                                      [0.375 0.5   0.125]
+direct route, 1 layer:                                   [0.5  0.25 0.25]
+with the values 2, 4, 10: 4.0 and 4.5
+sampled rows: [('customer', 0), ('order', 25), ('order', 8), ('order', 3), ('product', 0), ('product', 0)]
+tokens: (6, 16) | local pairs: 36 | final vector: (32,)
 ```
 
-</Recipe>
+The order from day 41 is not in the sample, because the prediction is made on day 30. With 6 tokens there are 36 pairs. With 300 there would be 90,000 per example, whatever the size of the database.
+
+## Common mistakes
+
+- **Adding layers instead of shortening the paths.** Look first at which tables only link others.
+- **Treating the newest rows as sufficient.** They can cover a very short period for active customers.
+- **Leaving out the time code.** The model cannot tell a row from yesterday from one written last year.
+- **Reading "up to 25%" as the expected gain.** Look at the results of all tasks, and test on your own data.
+- **Filtering the time only at the entity.** Every sampled row needs the filter.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A table of exam results has the foreign keys student, course and room. Is it a bridge or a hub? Between which tables does it create routes?</summary>
+
+It has three foreign keys, so it is a hub. It creates routes between student and course, student and room, and course and room, in both directions.
+
+</details>
+
+<details class="check">
+<summary>2. In the solved example, what is the share of the product at the customer after two ordinary layers if the customer has two orders for the same product?</summary>
+
+Each order contains $0.25p$ after the first layer. The customer takes half of the mean of the two orders, which is again $0.125p$. The mean does not add up equal messages.
+
+</details>
+
+<details class="check">
+<summary>3. How many pairs does attention calculate for a batch of 64 entities with 300 rows each?</summary>
+
+$64 \times 300^2 = 5{,}760{,}000$ pairs per layer and head.
+
+</details>
+
+<details class="check">
+<summary>4. Which of the five parts of a token changes if the same row is used for a prediction one week later?</summary>
+
+The time part, because the age of the row has increased by 7 days. The local structure can also change if new rows have been added in the meantime.
+
+</details>
+
+## Further reading
+
+- **Chen, Kanatsoulis and Leskovec**, "RelGNN: Composite Message Passing for Relational Deep Learning", ICML 2025.
+- **Dwivedi and others**, "Relational Graph Transformer", ICLR 2026. First published in 2025.
+
+Next lesson: [In-context learning on graphs](/topics/graph-in-context/).

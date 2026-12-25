@@ -1,134 +1,319 @@
 ---
-title: "Model predictive control"
-summary: "Plan several hours, act for one, then plan again."
-date: 2026-12-23
+title: "Model predictive control (MPC)"
+summary: "Plan several steps ahead with a model, apply only the first one, measure, and plan again."
+notes: true
+date: 2026-12-24
 remember:
-  - "Plan several steps with a model, do only the first, measure, plan again."
-  - "It handles limits and forecasts, which PID cannot."
-  - "Too short a horizon is short-sighted. Too long wastes computing."
-example: "With 3 hours of sight it pays 28. With 6 hours it sees the price rise coming, cools early and pays 20."
-source: "MPC is covered in Rawlings, Mayne and Diehl, Model Predictive Control (free online). The room is a small simulation made for this page."
+  - "MPC solves an optimisation problem over the next $N$ steps and applies only the first input."
+  - "It handles limits, several inputs and forecasts directly."
+  - "The plan is made again at every step from a new measurement. This is the feedback."
+  - "A short horizon ignores later costs. A terminal cost $V_f(x_N)$ corrects this."
+example: "With a horizon of 3 hours, a cooling system pays 28 for one day. With 6 hours it sees the price rise in time and pays 20."
 questions:
-  - q: How does model predictive control work?
-    a: At every step it uses a model to find the best sequence of actions over a limited horizon, applies only the first action, measures what really happened, and plans again.
-  - q: Why apply only the first action of the plan?
-    a: The model is never perfect and the world changes. Planning again from a fresh measurement corrects those errors, which is what makes MPC a feedback controller.
-  - q: What happens if the horizon is too short?
-    a: The controller cannot see costs or limits that lie beyond it, so it acts short-sightedly. Too long a horizon costs more computing time and relies on less certain forecasts.
-  - q: When would you choose MPC over PID, or over reinforcement learning?
-    a: Choose MPC over PID when there are limits, several inputs or useful forecasts. Choose MPC over reinforcement learning when you have a decent model and need clear limits. Reinforcement learning suits cases where a model is hard to write but simulation is cheap.
+  - q: "How does model predictive control work?"
+    a: "At every step it uses a model to find the best sequence of inputs over a limited horizon, applies only the first input, measures the result, and plans again."
+  - q: "Why apply only the first input of the plan?"
+    a: "The model is never perfect and the situation changes. A new plan from a new measurement corrects these errors, which makes MPC a feedback controller."
+  - q: "What happens if the horizon is too short?"
+    a: "The controller cannot see costs or limits beyond it, so its decisions are short-sighted. A horizon that is too long costs more computing time and relies on less certain forecasts."
+  - q: "When would you choose MPC over PID, or over reinforcement learning?"
+    a: "Choose MPC over PID when there are limits, several inputs or useful forecasts. Choose MPC over reinforcement learning when a good model exists and limits must be respected. Reinforcement learning suits cases where a model is hard to optimise but simulation is cheap."
+  - q: "What are soft constraints?"
+    a: "Limits that may be violated at a high price in the cost function. They prevent the case in which the optimisation problem has no solution at all, for example after a large disturbance."
 tough:
   - kind: Why
-    q: "An MPC runs a home battery with a horizon of **24 hours**. The bill is good, but in the *plan* the battery is always empty at the end of the 24 hours. With a horizon of 6 hours it even empties the battery every evening in reality, and pays dearly the next morning.\n\nWhy does it do that? Give two cures, and say how you would choose the number in one of them."
+    q: "An MPC controls a home battery with a horizon of **24 hours**. The electricity bill is good, but in each *plan* the battery is empty at the end of the 24 hours. With a horizon of 6 hours the real battery is also empty every evening, and the house buys expensive electricity the next morning.\n\nWhy does this happen? Give two remedies, and explain how you choose the number in one of them."
     hints:
-      - "What is energy worth *after* the last hour, in this calculation?"
-      - "With 24 hours: does the empty end of the plan ever happen?"
-      - "Put a price on what is left."
-    a: "For the optimiser the world **ends** after the horizon. Energy left over then is worth nothing, so it sells it.\n\nWith 24 hours this hardly matters: only the first hour is carried out, and by the time the \"end\" arrives, a new plan has long replaced it. With 6 hours the end is so near that it changes *today's* decision.\n\n**Cures:**\n1. **Final value:** $-V \\times$ (energy at the end). Choose $V$ = the average price at which you would otherwise buy that energy later, for example the mean of tomorrow's morning peak times the efficiency. Or learn it from history: simulate with perfect forecasts and see what a stored kWh earned on average.\n2. **Final condition:** the battery must end at least as full as it started, or at 50%. Simple, a bit rigid.\n3. A longer horizon, with coarser steps further out.\n\n**What a strong candidate adds:** the exact final value is the *value function* of the endless problem, the same thing that reinforcement learning learns. So a good combination: a short horizon with the exact model and limits, plus a learned value at the end. That is how AlphaZero plays chess, too."
+      - "What is stored energy worth *after* the last hour of this calculation?"
+      - "With 24 hours, is the end of the plan ever carried out?"
+      - "Give a price to the energy that is left at the end."
+    a: "In the optimisation, nothing exists after the horizon. Energy that is left at that time has no value, so the best plan sells or uses all of it.\n\nWith 24 hours this has little effect. Only the first hour of each plan is carried out, and new plans replace the rest. With 6 hours the end is so near that it changes the decision for *the present hour*.\n\n**Remedies:**\n\n- **Terminal value:** add $-V \\times$ (energy at the end) to the cost. Choose $V$ as the price at which you would otherwise buy this energy later, for example the expected price of the next morning times the efficiency of the battery. Past data can also give this number: simulate with perfect forecasts and find what a stored kWh earned on average.\n- **Terminal condition:** the battery must end at least as full as it started. This is simple but less flexible.\n- A longer horizon, with longer time steps for the later part.\n\n**A further point:** the exact terminal value is the *value function* of the problem with an infinite horizon. Reinforcement learning estimates the same function. The two methods can therefore be combined: a short horizon with the model and the limits, and a learned value at its end."
 ---
 
-The same room as in the Q-learning lesson. Electricity costs three times more from 17:00 to 21:00. This controller does not learn from practice. It has a **model** of the room, and uses it to plan ahead, like a chess player.
+## Definition
+
+<Definition>
+
+**Model predictive control** solves an optimisation problem at every time step. It uses a model to predict the effect of the next $N$ inputs, finds the sequence with the lowest cost within all limits, and applies only the first input.
+
+</Definition>
+
+A [PID controller](/topics/pid/) reacts to an error after it has appeared. MPC acts in advance. If the price of electricity will rise at 17:00, MPC can cool a building before that time. MPC is common in chemical plants, and it is also used for buildings, vehicles and energy systems.
+
+The method repeats four steps:
+
+1. **Measure** or estimate the present state.
+2. **Plan** the best inputs for the next $N$ steps.
+3. **Apply** the first input of the plan.
+4. **Discard** the rest, and start again at the next step.
+
+Because the window of $N$ steps moves forward with time, this is also called **receding horizon control**.
+
+## The formula
+
+<Key>
+
+$$
+\min_{u_0, \dots, u_{N-1}} \; \sum_{k=0}^{N-1} \ell(x_k, u_k) + V_f(x_N)
+$$
+
+$$
+\begin{aligned}
+\text{with}\quad & x_{k+1} = f(x_k, u_k) \\
+& x_k \in X, \quad u_k \in U
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x_0$ | Measured present state |
+| $x_k,\ u_k$ | Predicted state and planned input, $k$ steps from now |
+| $N$ | Horizon: the number of planned steps |
+| $\ell(x_k, u_k)$ | Cost of one step, for example energy and discomfort |
+| $V_f(x_N)$ | Terminal cost: an estimate of all costs after the horizon |
+| $f$ | Model of the system |
+| $X,\ U$ | Allowed states and inputs |
+
+</Key>
+
+For a linear model with a quadratic cost and linear limits, this is a **quadratic program**. For a linear cost it is a linear program. Both can be solved fast and reliably. A nonlinear model gives a harder problem, which may have several local minima.
+
+## Example: cooling a room
+
+A room must stay between 22 °C and 26 °C. Electricity costs three times more from 17:00 to 21:00. The controller has a model of the room and decides each hour between cooling and no cooling. All numbers are invented.
+
+Play the day with a horizon of 3 hours, and then with 6 hours. The dashed line is the plan. Only its first hour is carried out.
 
 <Mpc />
 
-## Try this
+With 3 hours of horizon the cost is 28. The controller sees the high price too late. With 6 hours it cools the room before 17:00 and the cost is 20, the lowest possible value.
 
-1. **Play the day** with 3 hours of sight. It sees the high price too late and pays **28**.
-2. Set it to **6 hours**. It cools the room early and pays **20**, the lowest possible.
-3. Tick **Surprise heat**. The model does not know about it, so watch the dashed plan change every hour.
+Then switch on the surprise heat, which the model does not know. The cost of the day is 44 with a horizon of 6 hours. A single plan made at midnight and followed without any measurement would cost 140. The repeated planning is therefore what makes the method robust.
 
-## What is going on
+## Limits change the best plan
 
-1. **Measure** the room.
-2. **Plan** the cheapest actions for the next few hours.
-3. **Do** only the first one.
-4. **Throw the plan away**, and start again.
+For two planned inputs, the optimisation can be drawn. The figure uses the simple system $x_{k+1} = x_k + u_k$ with the cost $x_1^2 + x_2^2 + r\,(u_0^2 + u_1^2)$. In the left panel each point is one plan. The ellipses connect plans with the same cost, and the box contains the allowed plans.
 
-Step 4 looks wasteful, but it is the strength of MPC. On the surprise day it pays 44. A plan made once at midnight and followed blindly would cost 140.
+<MpcBox />
 
-<Maths>
+The right panel shows the result over eight steps. Each dashed line is a plan that was made at one step. The plans change, because the horizon moves.
 
-At every step, solve
+If no limit is active, the best input is a linear function of the state, as in [LQR](/topics/lqr/). With a suitable terminal cost, MPC without limits gives exactly the LQR feedback.
 
-$$
-\min_{u_0, \dots, u_{H-1}} \sum_{k=0}^{H-1} \text{cost}(x_k, u_k)
-$$
+## Assumptions
 
-$$
-\text{with } x_{k+1} = f(x_k, u_k) \text{ and limits on } x_k, u_k
-$$
+- **A useful model.** It does not need to be exact, but its errors must be small over the horizon.
+- **The state is known.** If only some states are measured, a [Kalman filter](/topics/kalman-filter/) estimates the others.
+- **The solver is fast enough.** The solution must be ready before the next time step.
+- **A solution exists.** After a large disturbance, no plan may satisfy all limits. **Soft constraints** solve this: a violation is allowed, but it has a high cost.
+- **The horizon is long enough** to contain the slowest effect that matters, or a terminal cost represents the rest.
 
-then apply only $u_0$, measure again and repeat. $H$ is the **horizon**, how far it can see.
+Stability is not automatic. A short horizon without a terminal cost can give an unstable loop, although every single plan is optimal.
 
-| | Thermostat | Q-learning | MPC |
-|---|---|---|---|
-| Looks ahead | No | Yes, learned from practice | Yes, by planning |
-| Needs a model | No | No | Yes |
-| Cost in this room | 40 | 20 | 20 |
+## Solved example: a plan of two steps
 
-</Maths>
+**Problem.** The system is $x_{k+1} = x_k + u_k$ with $x_0 = 4$. Minimise $x_1^2 + x_2^2 + u_0^2 + u_1^2$, first without limits and then with $|u_k| \le 1$.
 
-<Below>
+<Solve>
 
-<Insight>
+<Do title="Write the cost with the two inputs">
 
-A chess player thinks ten moves ahead, makes **one**, looks at the board and thinks again. That is all of MPC. The plan is always wrong. What makes it work is that it is thrown away every hour.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+$x_1 = 4 + u_0$ and $x_2 = 4 + u_0 + u_1$, so
 
 $$
-\min_{u_0 \dots u_{N-1}} \sum_{k=0}^{N-1} \ell(x_k, u_k) + V_f(x_N) \quad \text{with } x_{k+1} = f(x_k, u_k),\; x \in X,\; u \in U
+J = (4 + u_0)^2 + (4 + u_0 + u_1)^2 + u_0^2 + u_1^2
 $$
 
-- **Linear model, quadratic cost:** a quadratic program, solved in milliseconds.
-- **Horizon:** longer than the slowest effect that matters.
-- **Soft limits:** allow a violation at a high price, otherwise there may be no solution at all.
-- **Final cost** $V_f$: what the state at the end is worth.
-- **Without limits** and with the right final cost it is LQR.
+</Do>
 
-</Tools>
+<Do title="Set the derivatives to zero">
 
-<Terms>
+$$
+\begin{aligned}
+3u_0 + u_1 &= -8 \\
+u_0 + 2u_1 &= -4
+\end{aligned}
+$$
 
-<Note term="Receding horizon">The window moves along with you.</Note>
-<Note term="Terminal cost">The value of everything after the horizon.</Note>
+</Do>
 
-</Terms>
+<Do title="Solve without limits">
 
-</Below>
+The solution is $u_0 = -2.4$ and $u_1 = -0.8$. The predicted states are $x_1 = 1.6$ and $x_2 = 0.8$.
 
-<Recipe steps={["Measure the state", "Get forecasts: price, weather, people", "Find the best plan for the next N hours, within all limits", "Do only the first step", "Wait one step and go back to step 1"]}>
+</Do>
+
+<Do title="Add the limit">
+
+$u_0 = -2.4$ is not allowed. The best allowed value is $u_0 = -1$. The second equation then gives $u_1 = (-4 + 1)/2 = -1.5$, which is also not allowed, so $u_1 = -1$. The plan is $(-1, -1)$.
+
+</Do>
+
+<Do title="Compare with cutting off">
+
+If the first plan is simply cut off at the limit, the result is $(-1, -0.8)$. This is a different and more expensive plan. The optimisation knows that the first input is limited and uses more of the second one.
+
+</Do>
+
+<Do title="Apply the first input">
+
+Apply $u_0 = -1$. The new state is $x = 3$. Measure it, and solve the problem again.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Predict all states from the inputs">
+
+For $x_{k+1} = x_k + u_k$, each state is $x_0$ plus the sum of the inputs so far.
+
+```python
+S = np.tril(np.ones((N, N)))                 # x1 = x0 + u0, x2 = x0 + u0 + u1
+```
+
+</Line>
+
+<Line title="Solve the optimisation with limits">
+
+The quadratic cost is a sum of squares, so it is a least-squares problem with bounds.
+
+$$
+\min_{|u_k| \le u_{\max}} \|Mu - b\|^2
+$$
+
+```python
+return lsq_linear(M, b, bounds=(-limit, limit)).x
+```
+
+</Line>
+
+<Line title="Apply only the first input and repeat">
+
+$$
+x \leftarrow x + u_0
+$$
+
+```python
+u = plan_quadratic(x, 1)
+x = x + u[0]                                 # apply only the first input
+```
+
+</Line>
+
+<Line title="Linear cost: use a linear program">
+
+```python
+result = linprog(cost, A_ub, b_ub, bounds=[(0, 1)] * n + [(0, None)] * n)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
-from scipy.optimize import linprog
+from scipy.optimize import linprog, lsq_linear
 
-price = np.array([1, 1, 1, 1, 1, 6, 6, 6, 6, 1, 1, 1.])
-out, leak, power, warm = 32, 0.1, 4, 26                        # outside °C, loss per hour, °C per hour at full power, limit
+# Solved example: x[k+1] = x[k] + u[k], horizon 2, cost x1^2 + x2^2 + u0^2 + u1^2
+def plan_quadratic(x0, limit, N=2):
+    S = np.tril(np.ones((N, N)))                 # x1 = x0 + u0, x2 = x0 + u0 + u1
+    M = np.vstack([S, np.eye(N)])
+    b = np.concatenate([-x0 * np.ones(N), np.zeros(N)])
+    return lsq_linear(M, b, bounds=(-limit, limit)).x
 
-def plan(T, h, N):                                             # u in 0..1: how hard to cool in each hour
-    p = price[h:h + N]; n = len(p); a = 1 - leak
+for limit in (10, 2, 1):
+    print(f"|u| <= {limit}: plan {plan_quadratic(4, limit).round(3)}")
+
+x, path = 4.0, [4.0]
+for k in range(6):
+    u = plan_quadratic(x, 1)
+    x = x + u[0]                                 # apply only the first input
+    path.append(round(float(x), 3))
+print("receding horizon with |u| <= 1:", path)
+
+# A room that must stay between 20 and 26 degrees. Power is expensive in hours 5 to 8. Invented numbers.
+price = np.array([1, 1, 1, 1, 1, 6, 6, 6, 6, 1, 1, 1.0])
+outside, leak, power, T_max, T_min = 32, 0.1, 4, 26, 20
+
+def plan(T, hour, N):
+    p = price[hour:hour + N]
+    n, a = len(p), 1 - leak
     M = np.array([[-power * a ** (i - j) if j <= i else 0 for j in range(n)] for i in range(n)])
-    free = np.array([a ** (i + 1) * T + out * (1 - a ** (i + 1)) for i in range(n)])
-    r = linprog(np.r_[p, np.full(n, 100)], np.block([[M, -np.eye(n)], [-M, np.zeros((n, n))]]),
-                np.r_[warm - free, free - 20], bounds=[(0, 1)] * n + [(0, None)] * n)   # never below 20 °C
-    return r.x[0]
+    free = np.array([a ** (i + 1) * T + outside * (1 - a ** (i + 1)) for i in range(n)])
+    cost = np.r_[p, np.full(n, 100.0)]           # electricity, plus a high price for every degree above the limit
+    A_ub = np.block([[M, -np.eye(n)], [-M, np.zeros((n, n))]])
+    b_ub = np.r_[T_max - free, free - T_min]
+    result = linprog(cost, A_ub, b_ub, bounds=[(0, 1)] * n + [(0, None)] * n)
+    return result.x[0]
 
 for N in (1, 3, 8):
-    T, bill, temps = 25.0, 0, []
-    for h in range(12):
-        u = plan(T, h, N); bill += u * price[h]; T += leak * (out - T) - power * u; temps.append(round(T))
-    print(f"sees {N} hours: pays {bill:.1f}, temperatures {temps}")
+    T, bill, temps = 25.0, 0.0, []
+    for hour in range(12):
+        u = plan(T, hour, N)
+        T = T + leak * (outside - T) - power * u
+        bill += u * price[hour]
+        temps.append(round(float(T), 1))
+    print(f"horizon {N}: cost {bill:.2f}, temperatures {temps}")
 ```
 
 ```text
-sees 1 hours: pays 4.6, temperatures [26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26]
-sees 3 hours: pays 3.1, temperatures [26, 26, 26, 26, 25, 25, 26, 26, 26, 26, 26, 26]
-sees 8 hours: pays 1.8, temperatures [26, 26, 26, 26, 23, 24, 25, 25, 26, 26, 26, 26]
+|u| <= 10: plan [-2.4 -0.8]
+|u| <= 2: plan [-2. -1.]
+|u| <= 1: plan [-1. -1.]
+receding horizon with |u| <= 1: [4.0, 3.0, 2.0, 1.0, 0.4, 0.16, 0.064]
+horizon 1: cost 4.58, temperatures [25.7, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0]
+horizon 3: cost 3.13, temperatures [25.7, 26.0, 26.0, 26.0, 24.6, 25.3, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0]
+horizon 8: cost 1.77, temperatures [25.7, 26.0, 26.0, 26.0, 22.9, 23.8, 24.6, 25.3, 26.0, 26.0, 26.0, 26.0]
 ```
 
-</Recipe>
+The second part is another room, with a cooling power that can take any value between 0 and 1. With a horizon of 8 hours, the controller cools the room to 22.9 °C just before the expensive hours. A small remark on the first result: once the limit is no longer active, each step multiplies the state by $1 - 0.6 = 0.4$, which is a linear feedback.
+
+## Common mistakes
+
+- **Applying the whole plan.** Without new measurements there is no feedback, and the errors of the model add up.
+- **Choosing the horizon by computing time alone.** It must be longer than the effect that you want to use, such as the time in which a building stores cold.
+- **Using only hard limits on states.** After a disturbance the problem may have no solution, and the controller then has no output.
+- **Forgetting the end of the horizon.** Without a terminal cost, stored energy at the end has no value, and the plan uses it up.
+- **Treating forecasts as certain.** Weather and price forecasts are wrong at times. Keep a margin to the limits.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, what is the plan for x₀ = 1 with |u| ≤ 1?</summary>
+
+The solution without limits is proportional to $x_0$, so it is $(-2.4, -0.8)/4 = (-0.6, -0.2)$. Both values are allowed, so the limit has no effect.
+
+</details>
+
+<details class="check">
+<summary>2. The limit in the solved example is |u| ≤ 2 and x₀ = 4. Find the plan.</summary>
+
+$u_0 = -2.4$ is not allowed, so $u_0 = -2$. Then $u_1 = (-4 + 2)/2 = -1$. The plan is $(-2, -1)$, as in the output of the program.
+
+</details>
+
+<details class="check">
+<summary>3. A building needs about 4 hours to cool down. The time step is 15 minutes. Which horizon is reasonable?</summary>
+
+At least 4 hours, that is $N = 16$ steps. If prices change once in the evening, a horizon of 8 to 24 hours is better.
+
+</details>
+
+<details class="check">
+<summary>4. Why does MPC need a model, while PID does not?</summary>
+
+MPC compares future results of different plans before it acts, and only a model can predict these results. PID reacts to the measured error only.
+
+</details>
+
+## Further reading
+
+- **Rawlings, Mayne and Diehl**, *Model Predictive Control: Theory, Computation, and Design*, second edition, 2017. The authors offer the book as a free PDF.
+
+Next lesson: [Transfer functions](/topics/transfer-functions/), which describe how a system answers to each input.

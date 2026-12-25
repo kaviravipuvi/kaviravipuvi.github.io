@@ -1,184 +1,372 @@
 ---
 title: "PID control"
-ask: "How does a drone stay still?"
-summary: "It cannot see gravity and it does not know its own weight. It only knows one number: how wrong it is."
-date: 2026-12-23
+summary: "Correct an error with three terms: its present value, its sum so far and its rate of change."
+notes: true
+date: 2026-12-24
 remember:
-  - "P pushes on the error now, I on the error so far, D on how fast it changes."
-  - "P alone leaves a gap of load ÷ Kp. I closes it. D calms the swing."
-  - "I needs protection from windup, and D needs protection from noise."
-example: "With P = 4 the drone hovers 2.45 m too low, because P needs an error to produce the 9.8 of thrust that beats gravity."
-source: "PID control is covered in Åström and Murray, Feedback Systems (free online). The drone is a simple simulation made for this page."
+  - "$u = K_p e + K_i \\int e\\,dt + K_d\\,\\dot{e}$ with the error $e$ = target − measurement."
+  - "P alone leaves a steady error under a constant load. I removes it. D adds damping."
+  - "Stop the integral while the actuator is at its limit, to prevent windup."
+  - "Take the derivative of the measurement, and filter it, because D amplifies noise."
+example: "With Kp = 4 and nothing else, a 1 kg drone hovers 2.45 m below its target, because P needs this error to produce 9.8 N of thrust."
 questions:
-  - q: What do the P, I and D terms each do?
-    a: P reacts to the error now. I adds up past error, so it removes a steady offset. D reacts to how fast the error is changing, so it damps the motion and reduces overshoot.
-  - q: Why does a P-only controller often settle away from the target?
-    a: Something constant, such as gravity or heat loss, needs a constant output to balance it. P only gives output when there is an error, so some error has to remain.
-  - q: What is integral windup, and how do you prevent it?
-    a: When the actuator is at its limit, the error keeps adding up in the I term, and the system then overshoots badly. Stop integrating while saturated, clamp the integral, or use back-calculation.
-  - q: Why is the D term often filtered?
-    a: It reacts to change, so it amplifies sensor noise. A low-pass filter keeps the damping without the jitter.
+  - q: "What do the P, I and D terms each do?"
+    a: "P reacts to the present error. I adds up the past error, so it removes a steady offset. D reacts to how fast the error changes, so it damps the motion and reduces overshoot."
+  - q: "Why does a P-only controller often settle away from the target?"
+    a: "A constant load, such as gravity or heat loss, needs a constant output to balance it. P gives output only when there is an error, so some error has to remain."
+  - q: "What is integral windup, and how do you prevent it?"
+    a: "When the actuator is at its limit, the error keeps adding up in the I term, and the system then overshoots strongly. Stop integrating while the actuator is saturated, limit the integral, or use back-calculation."
+  - q: "Why is the D term often filtered?"
+    a: "It reacts to change, so it amplifies sensor noise. A low-pass filter keeps most of the damping and removes the fast noise."
+  - q: "Does a PID controller need a model of the system?"
+    a: "No. It uses only the error. A model is still useful to choose the three gains and to check stability before a test on the real system."
 tough:
   - kind: Maths
-    q: "A 1 kg drone hovers with $K_p = 8$, $K_d = 4$ and **no I**. In mid-air it is handed a 0.5 kg parcel.\n\nHow far does it sink? What changes if you double $K_d$? What changes if you add I?"
+    q: "A 1 kg drone hovers with $K_p = 8$, $K_d = 4$ and **no I term**. In the air it receives a parcel of 0.5 kg.\n\nHow far does it sink? What changes if you double $K_d$? What changes if you add an I term?"
     hints:
-      - "When it is hanging still, which of P and D is still doing something?"
-      - "At rest, the P thrust alone must equal the weight: $K_p\\, e = mg$."
-      - "Find the gap $e$ for 1 kg and for 1.5 kg, and subtract."
-    a: "It sinks **0.61 metres**.\n\nAt rest nothing changes, so D gives nothing and $K_p\\,e = mg$.\n\n- Before: $e = 9.8/8 = 1.23$ m below the target\n- After: $e = 14.7/8 = 1.84$ m below the target\n\n**Doubling $K_d$** changes how it gets there, not where it stops: a slower, smoother sink to the same place.\n\n**Adding I** brings it all the way back. I keeps growing as long as any gap is left, until it supplies the full 14.7 N by itself and P is back to zero.\n\n**What a strong candidate adds:** this shows what I really is. It **measures the unknown load** for you."
+      - "When the drone hovers without moving, which of the terms P and D is not zero?"
+      - "At rest, the P term alone must equal the weight: $K_p\\,e = mg$."
+      - "Find the error $e$ for 1 kg and for 1.5 kg, and subtract."
+    a: "It sinks by **0.61 metres**.\n\nAt rest nothing changes, so the D term is zero and $K_p\\,e = mg$.\n\n- Before: $e = 9.8/8 = 1.23$ m below the target\n- After: $e = 14.7/8 = 1.84$ m below the target\n\nDoubling $K_d$ changes the motion but not the final position. The drone sinks more slowly to the same height.\n\n**An I term** brings it back to the target. The integral grows as long as an error is left, until it supplies the full 14.7 N and the P term is zero.\n\n**A further point:** at rest, the value of the I term is an estimate of the unknown load."
   - kind: Maths
-    q: "Ignore air resistance. A 1 kg drone uses $K_p = 8$ and $K_d = 4$. You raise $K_i$ slowly.\n\nAt which value does it start to swing out of control?"
+    q: "Ignore air resistance. A 1 kg drone uses $K_p = 8$ and $K_d = 4$. $K_i$ is raised slowly.\n\nAt which value does the drone become unstable?"
     hints:
-      - "Write the equation of motion for the error. Gravity is constant, so it only shifts the resting point and you can drop it."
-      - "Differentiate once to get rid of the integral: $\\dddot{e} + K_d\\ddot{e} + K_p\\dot{e} + K_i e = 0$."
-      - "For $s^3 + a s^2 + b s + c$ with positive numbers, the motion dies out exactly when $ab > c$ (Routh–Hurwitz)."
-    a: "At **$K_i = 32$**.\n\nWith $\\ddot{e} = -K_p e - K_i\\int e - K_d \\dot{e}$, one derivative gives the characteristic equation\n\n$$s^3 + 4s^2 + 8s + K_i = 0$$\n\nRouth–Hurwitz asks for $K_d K_p > K_i$, so $4 \\times 8 = 32$. Exactly there the drone swings forever, at $\\omega = \\sqrt{K_p} = 2.8$ radians per second, one swing every 2.2 seconds.\n\n**What a strong candidate reads from it:** the limit is $K_p K_d$. So D is not only for comfort. **It buys you room for I.** With $K_d = 0$ and no friction, any I at all is unstable."
+      - "Write the equation of motion for the error. Gravity is constant, so it only shifts the resting point and can be left out."
+      - "Differentiate once to remove the integral: $\\dddot{e} + K_d\\ddot{e} + K_p\\dot{e} + K_i e = 0$."
+      - "For $s^3 + a s^2 + b s + c$ with positive coefficients, all solutions decay exactly when $ab > c$ (Routh–Hurwitz criterion)."
+    a: "At $K_i = 32$.\n\nWith $\\ddot{e} = -K_p e - K_i\\int e - K_d \\dot{e}$, one derivative gives the characteristic equation\n\n$$s^3 + 4s^2 + 8s + K_i = 0$$\n\nThe Routh–Hurwitz criterion requires $K_d K_p > K_i$, so the limit is $4 \\times 8 = 32$. At this value the drone oscillates without decay at $\\omega = \\sqrt{K_p} = 2.8$ radians per second, one period every 2.2 seconds.\n\n**A further point:** the limit is the product $K_p K_d$. More damping therefore also allows a larger I term. With $K_d = 0$ and no air resistance, every positive $K_i$ makes the system unstable."
   - kind: Why
-    q: "A drone holds its height with a PID controller. You hold it down by hand for **10 seconds** while the controller runs. Then you let go. It shoots far past the target and takes a long time to come back.\n\nWhat happened inside the controller? Give two different fixes."
+    q: "A drone holds its height with a PID controller. You hold it down by hand for **10 seconds** while the controller runs, and then let go. It rises far above the target and takes a long time to come back.\n\nWhat happened inside the controller? Give two different remedies."
     hints:
-      - "The error was large for the whole 10 seconds. Which term remembers that?"
-      - "The motors were already at full power. Did the extra I do anything useful during that time?"
-      - "What must happen to the stored error before I becomes small again? That is why it stays above the target."
-    a: "This is **integral windup**.\n\nWhile you hold it, the error stays large and I keeps adding it up. The motors are already at their limit, so the growing I changes nothing outside. But it is stored. After release, I still demands full thrust long after the target is passed. It only shrinks once the error is **negative**, so the drone **must** spend time above the target to empty it.\n\n**Fixes:**\n\n- **Stop adding when saturated.** If the motors are at the limit and the error would push further, freeze I. The drone in the lesson does this.\n- **Back-calculation.** Feed the difference between wanted and real thrust back into I, so it drains by itself.\n- **Clamp I** to what could ever be useful, for example a little above the weight.\n\n**What a strong candidate adds:** it is not only a drone problem. A heating controller winds up every cold night when the boiler is already at full power, and then overheats the morning."
+      - "The error was large for the whole 10 seconds. Which term stores it?"
+      - "The motors were already at full power. Did the growing I term have any effect during that time?"
+      - "What must happen to the error before the stored sum becomes small again?"
+    a: "This is **integral windup**.\n\nWhile the drone is held, the error stays large and the I term keeps growing. The motors are already at their limit, so the growth has no effect outside, but it is stored. After the release, the I term still demands full thrust when the target is passed. It becomes smaller only while the error is **negative**, so the drone **must** spend time above the target.\n\n**Remedies:**\n\n- **Conditional integration.** If the motors are at the limit and the error would push them further, stop the integration.\n- **Back-calculation.** Feed the difference between the demanded and the real thrust back into the integral, so that it is reduced automatically.\n- **Limits for the I term**, for example a little above the weight.\n\n**A further point:** the effect is not special to drones. A heating controller winds up on a cold night when the boiler is already at full power, and the building is then too hot in the morning."
   - kind: Case
-    q: "A drone holds its height with a PID controller. In the lab it was fine, but outside the motors **buzz and run hot**. Lowering $K_d$ stops the buzz, but now it overshoots. It also jerks every time the pilot moves the target height.\n\nHow do you keep the damping without the buzz and the jerk?"
+    q: "A drone holds its height with a PID controller. It worked in the laboratory, but outside the motors **buzz and become hot**. Lowering $K_d$ stops the buzz, but then the drone overshoots. It also jerks each time the pilot changes the target height.\n\nHow do you keep the damping without the buzz and the jerk?"
     hints:
-      - "Two separate problems. What does taking a derivative do to a small, fast, random wobble in the height reading?"
-      - "If the noise is 1 cm and samples are 1 ms apart, what speed does D think it sees?"
-      - "For the jerk: the target jumps, so the **error** jumps, so its derivative is a spike. Does the height itself jump?"
-    a: "Both come from the **D term**, for different reasons.\n\n**Buzz: noise.** A 1 cm wobble between samples 1 ms apart looks like 10 metres per second. D reacts to that ghost.\n\n- Put a **low-pass filter** on D. Keep its cut-off well above the drone's own motion, or the delay it adds eats up the damping you wanted.\n- Better, **measure speed with another sensor**. Drones use the gyro and accelerometer, fused with the height in a Kalman filter.\n\n**Jerk: derivative kick.** Take the derivative of the **measured height**, not of the error. While the target stands still the two are the same except for the sign. When the target jumps, the height does not. Then smooth the target too, with a ramp.\n\n**What a strong candidate adds:** check the timing. If the loop time jitters, dividing by the wrong $dt$ creates noise that no filter tuning will remove."
+      - "There are two separate problems. What does a derivative do to a small, fast, random error in the height measurement?"
+      - "If the noise is 1 cm and the samples are 1 ms apart, which speed does the D term see?"
+      - "The target jumps, so the **error** jumps and its derivative is a spike. Does the measured height jump?"
+    a: "Both problems come from the **D term**, for different reasons.\n\n**The buzz is amplified noise.** A change of 1 cm between samples that are 1 ms apart looks like a speed of 10 metres per second, and the D term reacts to it.\n\n- Use a **low-pass filter** on the D term. Its cut-off frequency must be well above the drone's own motion, because the delay of the filter reduces the damping.\n- Better, **measure the speed with another sensor**. Drones combine an accelerometer with the height sensor, for example in a Kalman filter.\n\n**The jerk is the derivative kick.** Take the derivative of the **measured height**, not of the error. While the target is constant, the two differ only in sign. When the target jumps, the height does not. Also change the target gradually, with a ramp.\n\n**A further point:** check the timing of the loop. If the time between samples varies and the program divides by a fixed $dt$, this creates noise that no filter setting removes."
 ---
 
-<Story fig="Pid">
-<Step do={{ k: [0, 0, 0], wait: 1 }}>
+## Definition
 
-### On the ground
+<Definition>
 
-The controller reads one thing: the **error**, 6 metres minus the current height. From that alone it must choose the thrust.
+A **PID controller** calculates its output from the control error with three terms: one **proportional** to the error, one to its **integral** and one to its **derivative**.
 
-Nobody tells it about gravity.
+</Definition>
 
-</Step>
-<Step do={{ k: [4, 0, 0] }}>
+The **error** is the difference between the desired value and the measured value. Examples are the temperature of an oven, the speed of a car with cruise control, or the height of a drone. The controller measures, calculates the error, changes the actuator and repeats this many times per second. This is **feedback**: the result of the last action influences the next one.
 
-### P: push harder when further away
+## The formula
 
-It jumps, bounces, and settles far **below** the line. It will never get there.
-
-Why? Hovering needs 9.8 of thrust, all the time. P gives thrust only while there is an error. So an error must **stay**.
-
-</Step>
-<Step do={{ k: [8, 0, 4] }}>
-
-### D: brake before you arrive
-
-D looks at how fast the gap is closing and pushes back. The bouncing is gone.
-
-The gap is smaller because P is stronger, but it is still there. D cannot fix it: at rest, nothing changes, so D is zero.
-
-</Step>
-<Step do={{ k: [8, 4, 4] }}>
-
-### I: remember what is still wrong
-
-I adds up the leftover error, moment after moment. It grows until the gap is gone.
-
-Watch the bars. At the end P is zero, and **I carries the whole weight**.
-
-</Step>
-<Step do={{ k: [8, 4, 4], settled: 1, push: 1 }}>
-
-### A gust of wind
-
-It is hit, and it recovers. Nobody programmed "wind". It only knows that it is wrong, and by how much.
-
-</Step>
-<Step do={{ k: [8, 4, 4], free: 1 }}>
-
-### Your turn
-
-Set D to 0 and raise I. Can you make it crash?
-
-</Step>
-</Story>
-
-<Below>
-
-<Insight>
-
-At rest, the I term **is** the drone's weight. The controller was never told the weight. It **found** it by being wrong for a while.
-
-That is the deep idea: feedback lets you control something you do not understand.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
+<Key>
 
 $$
-u = K_p\,e + K_i \int e\,dt + K_d\,\frac{de}{dt}
+u(t) = K_p\,e(t) + K_i\int_0^t e(\tau)\,d\tau + K_d\,\frac{de(t)}{dt}
 $$
 
-- **At rest**, D is zero and only P and I hold the load. With no I: $K_p\,e = mg$.
-- **D amplifies noise.** Dividing a tiny wobble by a tiny time gives a large number.
-- **I has a memory.** It only shrinks when the error changes sign.
+| Symbol | Meaning |
+|---|---|
+| $e(t)$ | Error: target minus measurement |
+| $u(t)$ | Output of the controller, for example the thrust of a motor |
+| $K_p$ | Proportional gain |
+| $K_i$ | Integral gain |
+| $K_d$ | Derivative gain |
 
-<Maths title="When does it stay stable?">
+</Key>
 
-With mass 1 and no air resistance, the error follows
+Many industrial controllers use the form $u = K_p\left(e + \frac{1}{T_i}\int e\,dt + T_d\,\dot{e}\right)$ with the integral time $T_i = K_p/K_i$ and the derivative time $T_d = K_d/K_p$.
+
+The three terms are three readings of the same curve. Move the time in the figure. The arrow is the present error (P), the shaded area is the integral (I) and the straight line is the slope (D). Area below zero counts as negative.
+
+<PidAnatomy />
+
+## What each term does
+
+The example for the rest of this lesson is a drone of 1 kg that must hold a height of 6 m. The controller sets the thrust. Gravity pulls with $mg = 9.8$ N, and the controller does not know this number. The drone is a simulation with a small air resistance.
+
+<PidTerms />
+
+- **P** pushes harder when the error is larger. At rest the thrust must still be 9.8 N, and P gives thrust only if there is an error. So an error remains: $K_p\,e = mg$.
+- **D** acts against the motion while the error is shrinking. It is a brake and damps the oscillation. At rest it is zero, so it cannot remove the remaining error.
+- **I** grows as long as any error is left. It stops growing only when the error is zero. At the end the I term equals the weight.
+
+| Raise this gain | Speed | Overshoot | Steady error |
+|---|---|---|---|
+| $K_p$ | Faster | More | Smaller |
+| $K_i$ | Faster | More | Zero, if the loop is stable |
+| $K_d$ | Little effect | Less, up to a point | No effect |
+
+Try your own gains below. Push the drone down and watch the recovery. Then set D to 0 and raise I.
+
+<Pid />
+
+## A digital PID controller
+
+A computer measures at fixed times, $\Delta t$ apart. The integral becomes a sum and the derivative becomes a difference:
 
 $$
-\ddot{e} = -K_p\,e - K_i\int e\,dt - K_d\,\dot{e} + g
+u_k = K_p e_k + K_i\sum_{j \le k} e_j\,\Delta t + K_d\,\frac{e_k - e_{k-1}}{\Delta t}
 $$
 
-Differentiate once. Gravity is constant, so it disappears:
+Three changes make this formula usable in practice:
+
+- **Anti-windup:** do not add to the sum while the actuator is at its limit.
+- **Derivative of the measurement:** use $-\dfrac{y_k - y_{k-1}}{\Delta t}$ in place of the derivative of the error. A jump of the target then causes no spike.
+- **Filter for D:** smooth the measurement with a [low-pass filter](/topics/digital-filters/) before the difference is taken.
+
+## Assumptions
+
+- **The direction is right:** a larger output must move the measurement towards the target. With the wrong sign the feedback is unstable.
+- **One input and one output.** With several inputs that affect each other, [state-space](/topics/state-space/) methods or [MPC](/topics/mpc/) are better suited.
+- **The system is roughly linear** near the working point. Gains that work at one point may be wrong at another.
+- **Little delay.** With a long delay, the correction comes too late, and the gains must be small.
+
+## Solved example 1: one step by hand
+
+**Problem.** A digital controller has $K_p = 3$, $K_i = 2$, $K_d = 0.4$ and $\Delta t = 0.5$ s. The first two errors are $2.0$ and $1.5$. What is the output at the second sample?
+
+<Solve>
+
+<Do title="Proportional term">
 
 $$
-\dddot{e} + K_d\,\ddot{e} + K_p\,\dot{e} + K_i\,e = 0
+P = 3 \times 1.5 = 4.5
 $$
 
-Try $e = e^{st}$ and you get $s^3 + K_d s^2 + K_p s + K_i = 0$. The error dies out when every solution $s$ has a negative real part. For a cubic $s^3 + as^2 + bs + c$ with positive numbers, the **Routh–Hurwitz** rule says that this happens exactly when $ab > c$.
+</Do>
 
-</Maths>
+<Do title="Integral term">
 
-</Tools>
+$$
+I = 2 \times (2.0 + 1.5) \times 0.5 = 3.5
+$$
 
-<Terms>
+</Do>
 
-<Note term="Error, e">Target minus measurement.</Note>
-<Note term="Saturated">The motors are already at full power, or off.</Note>
-<Note term="Overshoot">How far it goes past the target.</Note>
+<Do title="Derivative term">
 
-</Terms>
+$$
+D = 0.4 \times \frac{1.5 - 2.0}{0.5} = -0.4
+$$
 
-</Below>
+</Do>
 
-<Recipe steps={["Measure, and compute the error e = target − measurement", "P = Kp × e", "?Is the motor at its limit? | Yes: do not add to the integral", "I = I + Ki × e × dt", "D = −Kd × change of the measurement / dt", "Send P + I + D, cut to the limits", "Wait for the next tick and go back to step 1"]}>
+<Do title="Add the terms">
+
+$u = 4.5 + 3.5 - 0.4 = 7.6$. The derivative term is negative, because the error is already shrinking.
+
+</Do>
+
+</Solve>
+
+## Solved example 2: tuning with Ziegler and Nichols
+
+The rules of Ziegler and Nichols from 1942 give a starting point for the gains. Use only the P term and raise it until the loop oscillates with constant amplitude. This gain is the **ultimate gain** $K_u$, and the period of the oscillation is $T_u$. Then set
+
+$$
+K_p = 0.6K_u, \quad T_i = \frac{T_u}{2}, \quad T_d = \frac{T_u}{8}
+$$
+
+**Problem.** Find the gains for the plant $G(s) = \dfrac{1}{(s+1)^3}$.
+
+<Solve>
+
+<Do title="Find the limit of stability">
+
+The closed loop with a gain $K$ has the equation $(s+1)^3 + K = 0$, that is
+
+$$
+s^3 + 3s^2 + 3s + 1 + K = 0
+$$
+
+By the Routh–Hurwitz criterion it is stable if $3 \times 3 > 1 + K$. So $K_u = 8$.
+
+</Do>
+
+<Do title="Find the period">
+
+At the limit, $s = i\omega$ solves the equation. The imaginary part gives $-\omega^3 + 3\omega = 0$, so $\omega = \sqrt{3}$ and $T_u = 2\pi/\sqrt{3} = 3.63$ s.
+
+</Do>
+
+<Do title="Apply the rules">
+
+$K_p = 0.6 \times 8 = 4.8$, $T_i = 1.81$ s and $T_d = 0.45$ s. This means $K_i = 4.8/1.81 = 2.65$ and $K_d = 4.8 \times 0.45 = 2.18$.
+
+</Do>
+
+<Do title="Test the result">
+
+A simulated step has an overshoot of 53%. This is too much for most uses. With half of $K_p$ and $K_i$ and the same $K_d$, the overshoot is 27%. The rules are a first guess, and the gains must then be adjusted.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Measure and find the error">
+
+$$
+e = \text{target} - h
+$$
 
 ```python
-def fly(Kp, Ki, Kd, target=6.0, limit=30, seconds=30, dt=0.01):
-    h = v = I = 0.0; top = 0
+e = target - h
+```
+
+</Line>
+
+<Line title="Add the three terms">
+
+$I$ already contains $K_i$. The D term uses the measured velocity $v$.
+
+$$
+u = K_p e + I - K_d v
+$$
+
+```python
+u = Kp * e + I - Kd * v
+```
+
+</Line>
+
+<Line title="Respect the limits of the motor">
+
+```python
+thrust = min(max(u, 0.0), limit)
+```
+
+</Line>
+
+<Line title="Integrate only if the motor is not at a limit">
+
+$$
+I \leftarrow I + K_i\,e\,\Delta t
+$$
+
+```python
+if u == thrust:
+    I += Ki * e * dt
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import numpy as np
+
+# Solved example 1: one step of a digital PID controller
+Kp, Ki, Kd, dt = 3.0, 2.0, 0.4, 0.5
+errors = [2.0, 1.5]
+P = Kp * errors[-1]
+I = Ki * sum(errors) * dt
+D = Kd * (errors[-1] - errors[-2]) / dt
+print(f"P = {P}, I = {I}, D = {D:.1f}, output = {P + I + D:.1f}")
+
+# A 1 kg drone that must hold a height of 6 m. Gravity 9.8, small air resistance.
+def fly(Kp, Ki, Kd, target=6.0, limit=30.0, seconds=30, dt=0.01):
+    h = v = I = top = 0.0
     for _ in range(int(seconds / dt)):
         e = target - h
-        u = Kp * e + I - Kd * v                               # D on the measurement: no kick
-        thrust = min(max(u, 0), limit)
-        if u == thrust: I += Ki * e * dt                       # no windup
-        v += (thrust - 9.8 - 0.3 * v) * dt; h = max(h + v * dt, 0)
-        if h == 0: v = max(v, 0)
+        u = Kp * e + I - Kd * v
+        thrust = min(max(u, 0.0), limit)
+        if u == thrust:
+            I += Ki * e * dt
+        v += (thrust - 9.8 - 0.3 * v) * dt
+        h = max(h + v * dt, 0.0)
+        if h == 0:
+            v = max(v, 0.0)
         top = max(top, h)
-    return f"ends at {h:.2f} m, highest {top:.2f} m, I carries {I:.1f}"
+    return h, top, I
 
-print("P only: ", fly(4, 0, 0))
-print("P and D:", fly(8, 0, 4))
-print("PID:    ", fly(8, 4, 4))
+for name, gains in (("P  ", (4, 0, 0)), ("PD ", (8, 0, 4)), ("PID", (8, 4, 4))):
+    h, top, I = fly(*gains)
+    print(f"{name} {gains}: final height {h:.2f} m, highest {top:.2f} m, I term {I:.2f}")
+
+# Solved example 2: Ziegler-Nichols settings for the plant 1/(s + 1)^3
+Ku, Tu = 8.0, 2 * np.pi / np.sqrt(3)
+Kp, Ti, Td = 0.6 * Ku, Tu / 2, Tu / 8
+print(f"Tu = {Tu:.3f}, Kp = {Kp:.2f}, Ki = {Kp / Ti:.3f}, Kd = {Kp * Td:.3f}")
+
+def step_response(Kp, Ki, Kd, seconds=30, dt=0.001):
+    x, I, out = np.zeros(3), 0.0, []
+    for _ in range(int(seconds / dt)):
+        e = 1 - x[2]
+        I += Ki * e * dt
+        u = Kp * e + I - Kd * (x[1] - x[2])
+        x = x + dt * (np.array([u, x[0], x[1]]) - x)
+        out.append(x[2])
+    return np.array(out)
+
+for name, g in (("Ziegler-Nichols", (Kp, Kp / Ti, Kp * Td)), ("half the Kp and Ki", (Kp / 2, Kp / Ti / 2, Kp * Td))):
+    y = step_response(*g)
+    print(f"{name}: overshoot {y.max() - 1:.0%}, final value {y[-1]:.3f}")
 ```
 
 ```text
-P only:  ends at 3.59 m, highest 6.38 m, I carries 0.0
-P and D: ends at 4.78 m, highest 4.88 m, I carries 0.0
-PID:     ends at 6.00 m, highest 6.31 m, I carries 9.8
+P = 4.5, I = 3.5, D = -0.4, output = 7.6
+P   (4, 0, 0): final height 3.59 m, highest 6.38 m, I term 0.00
+PD  (8, 0, 4): final height 4.78 m, highest 4.88 m, I term 0.00
+PID (8, 4, 4): final height 6.00 m, highest 6.31 m, I term 9.80
+Tu = 3.628, Kp = 4.80, Ki = 2.646, Kd = 2.177
+Ziegler-Nichols: overshoot 53%, final value 1.000
+half the Kp and Ki: overshoot 27%, final value 1.000
 ```
 
-</Recipe>
+With P alone, theory gives $6 - 9.8/4 = 3.55$ m. The program shows 3.59 m, because a small oscillation is still left after 30 seconds.
+
+## Common mistakes
+
+- **Trying to remove a steady error with a large $K_p$.** The error becomes smaller but never zero, and the loop starts to oscillate. Use an I term.
+- **Forgetting anti-windup.** Tests with small changes look good, and the first large change causes a large overshoot.
+- **Using D on a noisy signal without a filter.** The actuator moves constantly and wears out.
+- **Changing the sampling time without changing the gains.** If the code leaves out $\Delta t$, the effective $K_i$ and $K_d$ depend on the speed of the loop.
+- **Tuning only for a change of the target.** Also test the response to a disturbance, which is the more frequent case in many plants.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An oven loses 600 W at its working temperature. A P controller has the gain 50 W per degree. How far below the target does it settle?</summary>
+
+$K_p\,e = 600$ gives $e = 600/50 = 12$ degrees below the target. An I term would remove this error.
+
+</details>
+
+<details class="check">
+<summary>2. The error has been 0 for a long time. Can the output of a PID controller be different from 0?</summary>
+
+Yes. P and D are zero, but the I term keeps its value. This is how the drone holds its weight at zero error.
+
+</details>
+
+<details class="check">
+<summary>3. A 1 kg mass without friction has Kp = 9 and Ki = 0. Which Kd gives a damping ratio of 1?</summary>
+
+The error follows $\ddot{e} + K_d\dot{e} + 9e = 0$. So $\omega_0 = 3$ and $2\zeta\omega_0 = K_d$, which gives $K_d = 6$.
+
+</details>
+
+<details class="check">
+<summary>4. The integral gain is 0.5 per second and the error stays at 4 for 10 seconds. By how much does the I term grow?</summary>
+
+$0.5 \times 4 \times 10 = 20$. If the actuator was at its limit during this time, all of this is windup.
+
+</details>
+
+## Further reading
+
+- **Åström and Murray**, *Feedback Systems: An Introduction for Scientists and Engineers*, second edition, chapter on PID control. The authors offer the book on the web.
+- **Ziegler and Nichols**, "Optimum Settings for Automatic Controllers", *Transactions of the ASME*, 1942. The original tuning rules.
+
+Next lesson: [Model predictive control](/topics/mpc/), which plans ahead with a model.

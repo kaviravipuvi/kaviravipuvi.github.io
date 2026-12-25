@@ -1,138 +1,354 @@
 ---
 title: "Training a GNN"
-ask: "How do you test a model that can see the answers?"
-summary: "In a graph the examples are connected. Hide the wrong ones and your score is a lie."
-date: 2026-12-23
+summary: "Split connected data without leaks, prepare the graph for training, and measure the result in a way that matches the use."
+notes: true
+date: 2026-12-24
 remember:
-  - "For links, separate message edges from supervision edges."
-  - "Fix the graph first: features, virtual nodes, neighbour sampling."
-  - "The split must match how the model will be used."
-example: "78 friendships: 47 for training, 15 for validation, 16 for the test. Some training links carry messages, others must be guessed."
-source: "Section follows Stanford CS224W, lecture 5."
+  - "In a graph, the examples are connected. A careless split lets the model see the answers."
+  - "For link prediction, an edge must not carry messages while it is also the target."
+  - "Neighbour sampling uses a few random neighbours per node. The mean of a sample is right on average, with some noise."
+  - "Split in the way the model will be used: by time, by new nodes or by new graphs."
+example: "In the karate club, a link prediction score has a mean AUC of 0.91 if the hidden edges leak, and 0.72 without the leak."
 questions:
   - q: "Why do we need both message edges and supervision edges?"
-    a: "If a link carries messages while it is also the target, the model can read the answer. So the edges to be guessed are removed from message passing."
+    a: "If an edge carries messages while it is also the target, the model can read the answer from the graph. So the edges to be predicted are removed from message passing."
   - q: "What does neighbour sampling do?"
-    a: "It uses a random handful of neighbours per layer instead of all. That limits memory and time for well-connected nodes, and in expectation the result is similar."
+    a: "In each layer it uses a random handful of neighbours instead of all of them. This limits memory and time for nodes with very many neighbours. For a mean, the sample gives the right value on average."
+  - q: "What is the difference between a transductive and an inductive split?"
+    a: "In a transductive split, there is one graph and the model sees all nodes during training, but not all labels. In an inductive split, the test nodes or graphs are completely unseen."
+  - q: "What can you do if the nodes have no features?"
+    a: "Use a constant, the degree, counts of cycles or positional encodings. A learned identity per node is also possible, but then the model cannot be applied to new nodes."
+  - q: "Why can an AUC of 0.95 for link prediction be misleading?"
+    a: "The negative examples are often random pairs, which are easy to reject. In use, the model must rank many plausible candidates. Hits@K or the mean reciprocal rank on hard candidates is closer to the real task."
 tough:
   - kind: Case
-    q: "Your friend-suggestion model has an AUC of **0.97** offline. In the live app, people click on almost nothing.\n\nList the likely reasons, most likely first, and say how you would check each."
+    q: "Your model for friend suggestions has an AUC of **0.97** in the offline test. In the live app, people click on almost none of the suggestions.\n\nList the likely reasons, the most likely first, and say how you would check each of them."
     hints:
-      - "How were the \"no\" examples chosen? How hard are they?"
+      - "How were the negative examples chosen? How difficult are they?"
       - "What does the live app rank: random pairs, or 500 candidates who are all friends of friends?"
-      - "Could any hidden link have carried messages?"
-    a: "1. **Easy negatives.** Two random people out of millions share nothing, so telling them apart from friends is trivial. The live app must rank **friends of friends**, where everyone looks plausible. Check: measure Hits@10 among 2-hop candidates.\n2. **Leakage.** Hidden links carried messages, or the split was random instead of by time, so future links helped. Check: rebuild the graph as it was on the prediction day.\n3. **Wrong goal.** It suggests people you already know and chose not to add, such as an ex or an old boss. Offline they count as wrong \"no\" answers.\n4. **Popularity.** The dot product favours people with thousands of links.\n\n**What a strong candidate adds:** offline you only see links formed **with the old system**. Run a small experiment online, and count accepted requests that lead to real conversations, not clicks."
+      - "Could any hidden edge have carried messages?"
+    a: "1. **Easy negatives.** Two random people out of millions have nothing in common, so they are easy to tell apart from friends. The live app must rank **friends of friends**, who all look plausible. Check: measure Hits@10 among candidates at distance 2.\n2. **Leakage.** Hidden edges carried messages, or the split was random instead of by time, so future edges helped. Check: rebuild the graph as it was on the day of the prediction.\n3. **Wrong goal.** The app suggests people whom the user knows and decided not to add. In the offline test, they count as negative examples that were predicted wrongly.\n4. **Popularity.** The dot product favours people with thousands of links. Check: compare with a simple ranking by degree.\n\n**A further point:** the offline data only contains links that were formed **with the old system**. Run a small experiment in the live app, and count accepted requests that lead to real conversations, not clicks."
 ---
 
-<Story fig="graphs/links">
+## Definition
 
-<Step do={{"v": "the whole graph"}}>
+<Definition>
 
-### The trap
+**Training a GNN** means finding its weights by gradient descent on a loss over nodes, edges or graphs with known labels. The special difficulty is that the examples are connected, so they influence each other's predictions.
 
-You want to predict missing friendships. If the model can see a link while it guesses that very link, the test is worthless.
+</Definition>
 
-</Step>
+The basic loop is the same as for any [neural network](/topics/neural-networks/). Three things are different: how the data is split, how the graph is prepared, and how a large graph is divided into batches.
 
-<Step do={{"v": "training"}}>
+## The loss
 
-### Two jobs for a link
+<Key>
 
-Green links **carry messages**. Gold links are taken out and must be **guessed**. Red pairs are not friends: the model must learn to say no.
+$$
+L_{\text{node}} = -\frac{1}{|T|}\sum_{v \in T}\log p_v(y_v)
+$$
 
-</Step>
+$$
+L_{\text{edge}} = -\sum_{(u,v) \in E^+}\log \sigma(s_{uv}) - \sum_{(u,v) \in E^-}\log\left(1 - \sigma(s_{uv})\right)
+$$
 
-<Step do={{"v": "validation"}}>
-
-### Validation
-
-Now all training links may carry messages. Some new links are guessed.
-
-</Step>
-
-<Step do={{"v": "test"}}>
-
-### Test, once
-
-In real life you would know the older links too. So they may be used here.
-
-</Step>
-
-<Step do={{"v": "training", "free": 1}}>
-
-### Your turn
-
-Go through the stages. Ask of every line: does the model see it, or guess it?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Most surprising GNN results are **leaks**. With ordinary data a random split is usually fine. In a graph, a training node and a test node may be neighbours and hear each other. If time exists in your data, split by time. If you need new graphs, hold out whole graphs.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Change the graph the model sees (augmentation):**
-
-| Problem | Fix |
+| Symbol | Meaning |
 |---|---|
-| No node features | Constant, ID, degree, cycle counts |
-| Graph too sparse | Add 2-hop edges, or a **virtual node** joined to all |
-| A node with a million neighbours | **Sample** a few at random each time |
-| Graph too large for the GPU | Neighbour sampling, or train on clusters |
+| $T$ | Training nodes with a known label |
+| $p_v(y_v)$ | Predicted probability of the correct class $y_v$ of node $v$ |
+| $s_{uv}$ | Score of a pair, for example $\mathbf{h}_u^T\mathbf{h}_v$ |
+| $\sigma$ | Sigmoid function, which turns a score into a probability |
+| $E^+$ | Edges that the model must find: the **supervision edges** |
+| $E^-$ | **Negative examples**: pairs without an edge, usually drawn at random |
 
-- **Whole-graph prediction:** global sum, mean or max. Or cluster the graph step by step (DiffPool).
-- **Link score:** $\hat y_{uv} = z_u^\top z_v$, trained with real links and random non-links.
-- **Measures:** ROC AUC, Hits@K, mean reciprocal rank.
+</Key>
 
-</Tools>
+For whole graphs, the loss is the usual one with one prediction per graph.
 
-<Terms>
+## Splitting nodes and graphs
 
-<Note term="Transductive split">One graph. The model sees all nodes but not all labels.</Note>
-<Note term="Inductive split">Test nodes or graphs are completely unseen.</Note>
-<Note term="Negative sampling">Picking pairs without a link as "no" examples.</Note>
+| Split | What the model sees in training | Use |
+|---|---|---|
+| **Transductive** | The whole graph and all features, but only the training labels | Fill in missing labels in one fixed graph |
+| **Inductive** | Only the training nodes and the edges between them | Predict for nodes that appear later |
+| **By graph** | Some complete graphs | Predict for new graphs, such as molecules |
+| **By time** | Everything before a date | Predict the future |
 
-</Terms>
+If you will use the model on new nodes, a transductive test gives a score that is too optimistic, because the test nodes already took part in the message passing.
 
-</Below>
+## Splitting edges
 
-<Recipe steps={["Sort the links by time, or shuffle if time does not matter", "Split them: training, validation, test", "Split the training links again: some carry messages, some are guessed", "Draw equally many pairs without a link", "Train. Choose settings on validation.", "?Is a link used for messages also a target? | Yes: you have a leak. Remove it."]}>
+In link prediction, an edge has two possible roles. It can **carry messages**, or it can be a **target**. If one edge does both, the model can read the answer.
+
+<LinkSplit />
+
+The figure uses 47 edges for training, 15 for validation and 16 for the test. The later stages may use the earlier edges for messages, because these edges would also be known in practice.
+
+## Preparing the graph
+
+The graph from the data does not have to be the graph for the messages. Changing it is called **graph augmentation**.
+
+| Problem | Remedy |
+|---|---|
+| Nodes have no features | Use a constant, the degree, cycle counts or [positional encodings](/topics/graph-positions/) |
+| Too few edges, long distances | Add edges between nodes at distance 2, or a **virtual node** joined to all nodes |
+| Some nodes have very many neighbours | Sample a few neighbours |
+| The graph does not fit into memory | Neighbour sampling, or train on clusters of the graph |
+
+### Neighbour sampling
+
+With 3 layers and 100 neighbours per node, one prediction can depend on a million nodes. **Neighbour sampling** draws only $k$ random neighbours of each node in each layer:
+
+<Key>
+
+$$
+\hat{\mathbf{m}}_v = \frac{1}{k}\sum_{u \in S_v}\mathbf{h}_u, \qquad E[\hat{\mathbf{m}}_v] = \frac{1}{|N(v)|}\sum_{u \in N(v)}\mathbf{h}_u
+$$
+
+$S_v$ is a random sample of $k$ neighbours of $v$. The expected value is the mean over all neighbours $N(v)$.
+
+</Key>
+
+The figure shows person 1 of the karate club. The value of each friend is their own number of friends. Draw some samples, and then change the sample size.
+
+<SampleNeighbours />
+
+A small sample is faster but noisier. The mean itself is unbiased. After a nonlinear activation, the result of a layer is only approximately right on average.
+
+## Measuring link prediction
+
+- **[ROC AUC](/topics/roc-auc/):** the probability that a random true edge has a higher score than a random negative pair.
+- **Hits@K:** the share of true edges that are ranked among the first $K$ candidates.
+- **Mean reciprocal rank:** the mean of $1/\text{rank}$ of the true edges.
+
+If the application shows a short list, use Hits@K or the mean reciprocal rank. AUC treats the top of the list and the bottom alike.
+
+## Assumptions
+
+- **The test resembles the use.** New nodes, later dates or new graphs in use require the same kind of split.
+- **A missing edge means "no".** This is often wrong. Two people may simply not have met yet. Negative examples are therefore uncertain.
+- **The labels are a fair sample of the nodes.** If only popular nodes have labels, the score says little about the others.
+
+## Solved example: a leaking edge
+
+**Problem.** The graph has the edges 1–2, 1–3, 2–3, 3–4 and 4–5. Edge 3–4 is a test edge. A simple model gives each node a one-hot feature and averages once over the node and its neighbours. The score of a pair is the dot product. Calculate the scores of 3–4 and of the pair 1–4, which has no edge, (a) if 3–4 carries messages and (b) if it does not.
+
+<Solve>
+
+<Do title="Vectors with the leak">
+
+With one-hot features, the average is a row of $\tilde{D}^{-1}\tilde{A}$:
+
+$$
+\begin{aligned}
+\mathbf{z}_1 &= (1, 1, 1, 0, 0)/3 \\
+\mathbf{z}_3 &= (1, 1, 1, 1, 0)/4 \\
+\mathbf{z}_4 &= (0, 0, 1, 1, 1)/3
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Scores with the leak">
+
+$$
+s_{34} = \frac{1 + 1}{4 \times 3} = 0.167, \qquad s_{14} = \frac{1}{3 \times 3} = 0.111
+$$
+
+The true edge gets the higher score. The prediction looks correct.
+
+</Do>
+
+<Do title="Vectors without the leak">
+
+Remove 3–4 from the messages:
+
+$$
+\begin{aligned}
+\mathbf{z}_1 &= (1, 1, 1, 0, 0)/3 \\
+\mathbf{z}_3 &= (1, 1, 1, 0, 0)/3 \\
+\mathbf{z}_4 &= (0, 0, 0, 1, 1)/2
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Scores without the leak">
+
+Now $s_{34} = 0$ and $s_{14} = 0$. The model cannot tell the two pairs apart. The earlier success came only from the edge itself.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Choose the hidden edges">
+
+Do this before any other calculation.
 
 ```python
-import numpy as np, networkx as nx
+order = rng.permutation(len(friends))
+test, train = friends[order[:16]], friends[order[16:]]
+```
+
+</Line>
+
+<Line title="Draw the negative examples">
+
+$$
+E^- \subset \{(u, v) : (u, v) \notin E\}
+$$
+
+```python
+negative = strangers[rng.choice(len(strangers), 200, replace=False)]
+```
+
+</Line>
+
+<Line title="Pass messages along the allowed edges only">
+
+$$
+Z = P^K, \qquad s_{uv} = \mathbf{z}_u^T\mathbf{z}_v
+$$
+
+```python
+Z = np.linalg.matrix_power(P, layers)          # one-hot features, no weights
+return np.array([Z[i] @ Z[j] for i, j in pairs])
+```
+
+</Line>
+
+<Line title="Evaluate the hidden edges">
+
+`train` contains no test edge.
+
+```python
+honest.append(roc_auc_score(label, pair_scores(34, train, candidates, layers=2)))
+```
+
+</Line>
+
+<Line title="Sample neighbours">
+
+$$
+\hat{m} = \frac{1}{k}\sum_{u \in S} h_u
+$$
+
+```python
+draws = [value[rng.choice(near, 4, replace=False)].mean() for _ in range(20000)]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The model has no trained weights, so that the effect of the leak is easy to see. The karate club is small, so the program repeats the split 200 times.
+
+```python
+import networkx as nx
+import numpy as np
 from sklearn.metrics import roc_auc_score
 
+def pair_scores(n, message_edges, pairs, layers=1):
+    A = np.eye(n)
+    for i, j in message_edges:
+        A[i, j] = A[j, i] = 1
+    P = A / A.sum(axis=1, keepdims=True)
+    Z = np.linalg.matrix_power(P, layers)          # one-hot features, no weights
+    return np.array([Z[i] @ Z[j] for i, j in pairs])
+
+# Solved example: hide the edge 3-4 and compare it with two pairs without an edge
+edges = [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)]
+pairs = [(2, 3), (0, 3), (1, 4)]                   # 3-4, 1-4 and 2-5
+without = [e for e in edges if e != (2, 3)]
+print("with the leak:   ", pair_scores(5, edges, pairs).round(3))
+print("without the leak:", pair_scores(5, without, pairs).round(3))
+
+# Ranking measures: position of the true link among all candidates
+ranks = np.array([1, 3, 10])
+print(f"MRR {np.mean(1 / ranks):.3f}, Hits@3 {np.mean(ranks <= 3):.3f}")
+
+# Karate club: 200 random splits of the 78 friendships
 G = nx.karate_club_graph()
-rng = np.random.default_rng(3)
-edges = rng.permutation(np.array(G.edges()))
-seen, hidden = edges[:62], edges[62:]
-fake = np.array([e for e in nx.non_edges(G)])
-fake = fake[rng.choice(len(fake), 200, replace=False)]
+friends = np.array(G.edges())
+strangers = np.array(list(nx.non_edges(G)))
+rng = np.random.default_rng(0)
+leaky, honest = [], []
+for _ in range(200):
+    order = rng.permutation(len(friends))
+    test, train = friends[order[:16]], friends[order[16:]]
+    negative = strangers[rng.choice(len(strangers), 200, replace=False)]
+    candidates = np.vstack([test, negative])
+    label = np.r_[np.ones(len(test)), np.zeros(len(negative))]
+    leaky.append(roc_auc_score(label, pair_scores(34, friends, candidates, layers=2)))
+    honest.append(roc_auc_score(label, pair_scores(34, train, candidates, layers=2)))
+print(f"mean AUC with the leak {np.mean(leaky):.2f}, without {np.mean(honest):.2f} (sd {np.std(honest):.2f})")
 
-def score(message_edges):
-    A = np.eye(34)
-    A[message_edges[:, 0], message_edges[:, 1]] = A[message_edges[:, 1], message_edges[:, 0]] = 1
-    A /= A.sum(1, keepdims=True)
-    Z = A @ A                                    # two layers, no weights
-    s = lambda e: (Z[e[:, 0]] * Z[e[:, 1]]).sum(1)
-    return roc_auc_score([1] * len(hidden) + [0] * 200, np.r_[s(hidden), s(fake)])
-
-print("leaky AUC: ", round(score(edges), 2))     # hidden links carry messages
-print("honest AUC:", round(score(seen), 2))
+# Neighbour sampling: the mean over 4 of the 16 friends of person 1
+value = np.array([G.degree(i) for i in G], dtype=float)
+near = np.array(list(G[0]))
+draws = [value[rng.choice(near, 4, replace=False)].mean() for _ in range(20000)]
+print(f"all friends {value[near].mean():.3f}, average of the samples {np.mean(draws):.3f}, sd {np.std(draws):.2f}")
 ```
 
 ```text
-leaky AUC:  0.93
-honest AUC: 0.76
+with the leak:    [0.167 0.111 0.   ]
+without the leak: [0. 0. 0.]
+MRR 0.478, Hits@3 0.667
+mean AUC with the leak 0.91, without 0.72 (sd 0.07)
+all friends 4.312, average of the samples 4.318, sd 1.08
 ```
 
-</Recipe>
+The only difference between the two AUC values is whether the 16 hidden edges carried messages. The standard deviation of 0.07 also shows that a single split of a small graph is not reliable.
+
+## Common mistakes
+
+- **Letting a target edge carry messages.** In an undirected graph, remove both directions.
+- **Splitting at random when time matters.** Edges from the future then help to predict the past. This is a form of [leakage](/topics/leakage/).
+- **Using only easy negative examples.** Add pairs that are close in the graph.
+- **Calculating features on the full graph.** Degrees, cycle counts and embeddings must also be calculated without the test edges.
+- **Reporting one split.** The ranking of models can change with the split. Use several, as in [cross-validation](/topics/cross-validation/), and report the spread.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The true edges have the ranks 1, 3 and 10. Calculate the mean reciprocal rank and Hits@3.</summary>
+
+The mean reciprocal rank is $(1 + 1/3 + 1/10)/3 = 0.478$. Two of the three ranks are at most 3, so Hits@3 is $2/3 = 0.667$.
+
+</details>
+
+<details class="check">
+<summary>2. A model has 2 layers and samples 10 neighbours in the first step and 5 in the second. How many nodes does one prediction need at most?</summary>
+
+The node itself, 10 neighbours, and $10 \times 5 = 50$ neighbours of these: 61 nodes in total.
+
+</details>
+
+<details class="check">
+<summary>3. You predict the toxicity of molecules. Is it a problem if atoms of the same molecule are in training and test?</summary>
+
+This cannot happen if you split correctly, because the examples are whole molecules. Hold out complete graphs. It is even better to keep groups of very similar molecules together in one part.
+
+</details>
+
+<details class="check">
+<summary>4. A graph has 1,000 nodes and 5,000 undirected edges. What share of all pairs are edges? What does this mean for accuracy as a measure?</summary>
+
+There are $1{,}000 \times 999/2 = 499{,}500$ pairs, so about 1% are edges. A model that always says "no edge" is 99% accurate and useless.
+
+</details>
+
+## Further reading
+
+- **Hu and others**, "Open Graph Benchmark: Datasets for Machine Learning on Graphs", NeurIPS 2020. Datasets with realistic splits.
+- **Shchur and others**, "Pitfalls of Graph Neural Network Evaluation", 2018. It shows that different splits can change the ranking of models.
+- **Zhang and Chen**, "Link Prediction Based on Graph Neural Networks", NeurIPS 2018.
+- **Hamilton, Ying and Leskovec**, "Inductive Representation Learning on Large Graphs", 2017. It introduces neighbour sampling in GraphSAGE.
+
+Next lesson: [How powerful are GNNs?](/topics/gnn-theory/)

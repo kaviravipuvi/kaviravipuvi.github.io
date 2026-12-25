@@ -1,0 +1,34 @@
+---
+// The probability ratio of an action under a new and an old policy, and the clipped PPO objective for this ratio.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="ppoclip" title="PPO stops the reward for large changes">
+  <Fragment slot="controls">
+    <Slide k="m" label="Mean of the new policy" min={-1} max={2} step={0.05} value={0.3} dp={2} />
+    <Slide k="e" label="Clip range ε" min={0.05} max={0.5} step={0.05} value={0.2} dp={2} />
+    <label>Advantage <select data-k="A"><option value="1">+1 (better than usual)</option><option value="-1">−1 (worse than usual)</option></select></label>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="Densities of the old and the new policy, compared at the action that was taken"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="Plain and clipped objective as a function of the ratio"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, plot, C } from '../../lib/fig.js';
+  import { normPdf } from '../../lib/dist.js';
+  figure('ppoclip', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 340, x: [-3.5, 4.5], y: [0, 0.5], xl: 'Action a', yl: 'Probability density', xt: [-2, 0, 2, 4], l: 20, fx: mi });
+    legend(el, [['Old policy', C.grey, 'line'], ['New policy', C.main, 'line'], ['Action that was taken', C.ink, 'dash'], ['Plain objective r·A', C.grey, 'dash'], ['Clipped objective', C.gold, 'line'], ['Range 1 ± ε', 'rgb(201 143 18 / 0.3)', 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const A = +v.A, e = v.e, r = Math.exp(v.m - (v.m * v.m) / 2), po = normPdf(1), pn = normPdf(1, v.m), L = (q) => Math.min(q * A, Math.max(1 - e, Math.min(1 + e, q)) * A);
+      $('[data-a]').innerHTML = a.base + plot(a, (x) => normPdf(x), -3.5, 4.5, C.grey, 3) + plot(a, (x) => normPdf(x, v.m), -3.5, 4.5, C.main, 3) + seg(a.X(1), a.Y(0), a.X(1), a.Y(0.46), C.ink, 1.5, 'stroke-dasharray="5 4"') + dot(a.X(1), a.Y(po), 7, C.grey, 'stroke="#fff" stroke-width="2"') + dot(a.X(1), a.Y(pn), 7, C.main, 'stroke="#fff" stroke-width="2"');
+      const b = chart({ w: 400, h: 340, x: [0, 2], y: A > 0 ? [0, 2] : [-2, 0], xl: 'Ratio r = new density / old density', yl: 'Objective', xt: [0, 0.5, 1, 1.5, 2], yt: A > 0 ? [0, 0.5, 1, 1.5, 2] : [-2, -1.5, -1, -0.5, 0], l: 42, fy: mi }), y0 = A > 0 ? 2 : 0;
+      $('[data-b]').innerHTML = rect(b.X(1 - e), b.Y(y0), b.X(1 + e) - b.X(1 - e), b.Y(y0 - 2) - b.Y(y0), C.gold, 'opacity=".18"') + b.base + plot(b, (q) => q * A, 0, 2, C.muted, 2, 'stroke-dasharray="6 5"') + plot(b, L, 0, 2, C.gold, 4, '', 200) + dot(b.X(r), b.Y(L(r)), 8, C.main, 'stroke="#fff" stroke-width="2"');
+      const flat = A > 0 ? r > 1 + e : r < 1 - e;
+      $('[data-says]').textContent = `Ratio r = ${pn.toFixed(3)}/${po.toFixed(3)} = ${r.toFixed(2)}. Plain objective ${mi((r * A).toFixed(2))}, clipped objective ${mi(L(r).toFixed(2))}. ` + (flat ? `The point is on the flat part, so there is no gradient to make the action even ${A > 0 ? 'more' : 'less'} likely.` : (A > 0 ? r < 1 : r > 1) ? 'The policy moved in the wrong direction. There is no limit on this side, so the gradient can correct it.' : `The gradient still makes the action ${A > 0 ? 'more' : 'less'} likely.`);
+    }
+    draw();
+  });
+</script>

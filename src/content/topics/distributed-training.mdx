@@ -1,143 +1,358 @@
 ---
 title: "Distributed training"
-ask: "Do 64 GPUs train 64 times faster?"
-summary: "Not quite. They have to talk to each other, and talking takes time."
-date: 2026-12-23
+summary: "Train one model on many GPUs. The gain depends on the ratio of calculation to communication."
+notes: true
+date: 2026-12-24
 remember:
-  - "Split the data if the model fits, otherwise split the model."
-  - "Communication does not shrink with more GPUs, so gains level off."
-  - "Real runs combine several ways and save their state often."
-example: "Four GPUs reach 89% of the ideal here. Sixty-four reach only 34%, because the talking does not shrink."
-source: "ZeRO: Rajbhandari and others (2020). Megatron-LM (2019). GPipe (2019)."
+  - "Data parallelism: every GPU has the whole model and a part of the batch. Then the gradients are averaged."
+  - "In a ring all-reduce, each GPU sends $2\\frac{g-1}{g}S$ bytes. This is almost independent of the number of GPUs $g$."
+  - "For a fixed batch, the calculation shrinks with more GPUs, but the communication does not."
+  - "If the model does not fit on one GPU, split the model itself: weights, layers or matrices."
+example: "A step takes 2 seconds on one GPU. With 64 GPUs and the same batch, it takes 0.425 seconds. This is only 4.7 times faster."
 questions:
   - q: "What is the difference between data and model parallelism?"
-    a: "Data parallelism copies the model and splits the batch. Model parallelism splits the model itself, by layers (pipeline) or inside matrices (tensor)."
+    a: "Data parallelism copies the model to every GPU and splits the batch. Model parallelism splits the model itself, by layers (pipeline) or inside the matrices (tensor)."
   - q: "What does ZeRO or FSDP do?"
-    a: "It spreads weights, gradients and optimiser states over the GPUs and fetches them only when needed, so memory per GPU falls almost in proportion to the number of GPUs."
+    a: "It distributes the weights, the gradients and the state of the optimiser over the GPUs and collects them only when they are needed. So the memory for them per GPU falls almost in proportion to the number of GPUs."
+  - q: "Why does the communication not shrink with more GPUs?"
+    a: "The size of the gradient is the size of the model, not of the batch. Every GPU must receive the complete averaged gradient, however small its part of the batch is."
+  - q: "What is gradient accumulation?"
+    a: "The gradients of several small batches are added before the weights are updated once. This gives a large batch without additional memory, and the GPUs communicate less often."
+  - q: "What must you change when the batch becomes much larger?"
+    a: "The learning rate, usually together with a warm-up phase at the start. Beyond a certain batch size, more examples per step hardly help."
 tough:
   - kind: Maths
-    q: "One step takes **400 ms** on one GPU. The gradient has 7 billion numbers at 2 bytes. The links carry **50 GB a second** for each GPU.\n\nWhat speed-up do you get with 8 and with 64 GPUs, if you split a fixed batch and do not overlap computing and talking? How do you save the situation at 64?"
+    q: "One step takes **400 ms** on one GPU. The gradient has 7 billion numbers with 2 bytes each. The links carry **50 GB per second** for each GPU.\n\nWhich speed-up do you get with 8 and with 64 GPUs, if you split a fixed batch and do not overlap calculation and communication? How can 64 GPUs be used well?"
     hints:
       - "Each GPU sends about $2 \\times 14$ GB."
-      - "That takes $28/50$ seconds."
-      - "Compare with $400/g$ ms."
-    a: "Talking: $2 \\times 14\\,\\text{GB} \\times \\frac{g-1}{g} / 50$, about **490 ms** at 8 and 551 ms at 64. Alone it is longer than the whole step on one GPU!\n\n8 GPUs: $50 + 490 = 540$ ms. Slower than **one** GPU (speed-up 0.74). 64 GPUs: $6 + 551 = 557$ ms, just as bad.\n\n**Save it:**\n- **More work between talks:** a batch per GPU that takes 5 seconds (larger batches, gradient accumulation). Then 551 ms are 10%: efficiency about 90%.\n- **Overlap:** send the gradients of the last layers while the first are still computing.\n- **Faster links** inside the box (several hundred GB a second).\n- Fewer bytes: train only a LoRA (0.3% of the numbers), or compress the gradients.\n\n**What a strong candidate adds:** the real batch is now $64 \\times 5\\,\\text{s}/0.4\\,\\text{s} \\approx 800$ times larger. Does the *model* still learn as well per example? Beyond the critical batch size it does not, and then you are only heating the hall. Measure the time to a target loss, not samples per second."
+      - "This takes about $28/50$ seconds."
+      - "Compare this with $400/g$ ms."
+    a: "**Communication:** $2 \\times \\frac{g-1}{g} \\times 14\\,\\text{GB} / 50\\,\\text{GB/s}$ gives **490 ms** for 8 GPUs and 551 ms for 64 GPUs. This alone is longer than the whole step on one GPU.\n\n**8 GPUs:** $50 + 490 = 540$ ms. This is slower than **one** GPU, with a speed-up of 0.74. **64 GPUs:** $6 + 551 = 557$ ms, with a speed-up of 0.72.\n\n**How to use 64 GPUs well:**\n\n- **More calculation between two exchanges:** give each GPU a batch that needs 5 seconds, with larger batches or gradient accumulation. Then the 551 ms are about 10% of the step, and the efficiency is about 90%.\n- **Overlap:** send the gradients of the last layers while those of the first layers are still being calculated.\n- **Faster links** between the GPUs of one machine, with several hundred GB per second.\n- **Fewer bytes:** train only small additional matrices (LoRA), or compress the gradients.\n\n**A further point:** the whole batch is now $64 \\times 5\\,\\text{s} / 0.4\\,\\text{s} = 800$ times as large. Does the *model* still learn as much from each example? Beyond the critical batch size, it does not, and the additional calculation is wasted. So measure the time to reach a certain loss, and not the number of examples per second."
 ---
 
-<Story fig="llm/parallel">
+## Definition
 
-<Step do={{"g": 4, "how": "the data", "c": 0.05}}>
+<Definition>
 
-### Split the data
+**Distributed training** means that several processors, usually GPUs, train one model together. In **data parallelism**, each GPU works on a different part of the batch. In **model parallelism**, each GPU holds a different part of the model.
 
-Every GPU has the whole model and a quarter of the batch. Then they **average their gradients**. That is the gold part.
+</Definition>
 
-</Step>
+There are two reasons for it. The training on one GPU may take too long, or the model may not fit into the memory of one GPU. The GPUs must exchange numbers in every step, and this **communication** takes time. So 64 GPUs are not automatically 64 times as fast.
 
-<Step do={{"g": 64, "how": "the data", "c": 0.05, "ms": 1500}}>
+## Data parallelism
 
-### More of them
+Each of the $g$ GPUs has a complete copy of the model and gets one part of the batch. Each one calculates the gradient for its part. Then the gradients are averaged, and all GPUs make the same update.
 
-The green part shrinks, the gold does not. More GPUs now spend most of the time talking.
+<Key>
 
-</Step>
+$$
+\nabla L = \frac{1}{g}\sum_{i=1}^{g}\nabla L_i
+$$
 
-<Step do={{"g": 8, "how": "the layers", "c": 0.05}}>
+| Symbol | Meaning |
+|---|---|
+| $g$ | Number of GPUs |
+| $\nabla L_i$ | Gradient on GPU $i$, averaged over its part of the batch |
+| $\nabla L$ | Gradient of the whole batch, if all parts have the same size |
 
-### The model does not fit
+</Key>
 
-Give each GPU some layers, like an assembly line. At the start the last ones wait, at the end the first.
+This is exact and not an approximation, because the gradient of an average is the average of the gradients. An exception is batch [normalisation](/topics/normalisation/), which mixes the examples of a batch. There, each GPU uses only its own part unless the statistics are exchanged too.
 
-</Step>
+## Adding the gradients: ring all-reduce
 
-<Step do={{"g": 8, "how": "each matrix", "c": 0.05}}>
+An **all-reduce** is an operation after which every GPU has the sum of the vectors of all GPUs. If all of them sent their gradient to one GPU, this GPU would be a bottleneck. In a **ring**, each GPU sends only to its neighbour.
 
-### Not even one layer fits
+Cut the gradient into $g$ chunks. In the first $g - 1$ steps, each GPU passes on one chunk and adds what it receives. Then each GPU has the complete sum of one chunk. In another $g - 1$ steps, the complete chunks are passed around. Go through the steps in the figure.
 
-Cut every matrix. That needs constant talk, so only between GPUs in the **same box**.
+<RingReduce />
 
-</Step>
+<Key>
 
-<Step do={{"free": 1}}>
+$$
+t_{\text{comm}} = 2\,\frac{g - 1}{g}\cdot\frac{S}{B}
+$$
 
-### Your turn
+| Symbol | Meaning |
+|---|---|
+| $S$ | Size of the gradient in bytes: number of weights × bytes per number |
+| $B$ | Speed of the links in bytes per second |
+| $g$ | Number of GPUs |
+| $t_{\text{comm}}$ | Time for the exchange, without the small delay for starting each message |
 
-Make the talking slow, and see which way suffers most.
+</Key>
 
-</Step>
+Each GPU sends $2(g - 1)$ chunks with $S/g$ bytes each. For many GPUs, this is almost $2S$, whatever $g$ is. No method that gives every GPU the full sum can send fewer bytes per GPU (Patarasuk and Yuan, 2009).
 
-</Story>
+## How much faster does it get?
 
-<Below>
+Let $T$ be the time that one GPU needs for the calculation of the whole batch.
 
-<Insight>
+<Key>
 
-Large runs use **all of them at once**: matrices are cut inside a box with fast links, layers over neighbouring boxes, data over the whole hall. The art is to put the most talkative split on the fastest wire. And at the size of thousands of GPUs, the main question becomes how to go on after one has died.
+$$
+\text{speed-up} = \frac{T}{\frac{T}{g} + t_{\text{comm}}}, \qquad \text{efficiency} = \frac{\text{speed-up}}{g}
+$$
 
-</Insight>
+| Symbol | Meaning |
+|---|---|
+| $T/g$ | Calculation on each GPU for a fixed total batch |
+| speed-up | How many times faster than one GPU |
+| efficiency | Share of the ideal speed-up $g$ |
 
-<Tools>
+</Key>
 
-## The tools you need
+The figure uses $T = 2$ seconds. The numbers above the bars are the efficiencies.
 
-| Way | Split | Talks about | When |
+<StepTimeBars />
+
+If the batch stays the same, the calculation shrinks, but the communication does not. If the batch grows with the number of GPUs, each GPU always has the same amount of work, and the efficiency stays high.
+
+A larger batch has its own limit. The steps become more exact, but at some point more examples per step hardly help. The **linear scaling rule** recommends multiplying the [learning rate](/topics/optimisers/) by $k$ if the batch becomes $k$ times as large, with a short warm-up at the start. Goyal and others (2017) used it to train a ResNet-50 on 256 GPUs in one hour, with a scaling efficiency of about 90%.
+
+## When the model does not fit
+
+The weights are only a part of the memory. With the Adam optimiser and 32-bit numbers, each weight needs 4 bytes for itself, 4 for the gradient and 8 for the two averages of Adam. That is 16 bytes per weight, plus the activations.
+
+| Method | What is split | What is exchanged | Use |
 |---|---|---|---|
-| Data (DDP) | The batch | Gradients | Model fits on one GPU |
-| Sharded (FSDP, ZeRO) | Also weights and optimiser | Weights when needed | It does not fit |
-| Pipeline | Layers | Activations | Very deep models |
-| Tensor | Each matrix | Constantly | Very wide models |
-| Sequence, ring | Long texts | Keys and values | Long context |
-| Expert | Experts of an MoE | Words | MoE |
+| Data parallel | The batch | Gradients | The model fits on one GPU |
+| Sharded data parallel (ZeRO, FSDP) | Also weights, gradients and optimiser state | Weights when they are needed, and gradients | The model does not fit |
+| Pipeline parallel | The layers | Activations between layers | Many layers |
+| Tensor parallel | Each matrix | Parts of the results, in every layer | Very large layers, fast links |
 
-- **All-reduce** around a ring: each GPU sends $2\frac{g-1}{g}$ times the gradient size, whatever $g$ is.
-- **Amdahl:** with a fixed part $s$, the speed-up is at most $1/s$.
-- **Mixed precision** (BF16), **gradient accumulation** (small batches, add up, then step), **checkpointing** (recompute instead of store).
-- **Larger batch:** raise the learning rate and warm up. Beyond a certain size, more batch does not help.
+Large training runs combine these methods. The split with the most communication, tensor parallelism, is used between GPUs of the same machine, because their links are the fastest.
 
-</Tools>
+Before splitting a model, try methods that save memory on one GPU: numbers with 16 bits (**mixed precision**), recalculating activations instead of storing them (**checkpointing**), and gradient accumulation.
 
-<Terms>
+## Assumptions
 
-<Note term="All-reduce">Everybody ends up with the sum of everybody's numbers.</Note>
-<Note term="Shard">One GPU's part of the model.</Note>
-<Note term="Straggler">The slowest GPU. All others wait for it.</Note>
+- **All GPUs are equally fast.** Every step waits for the slowest one.
+- **The links are used without disturbance.** In real networks, several transfers may share a link.
+- **Calculation and communication do not overlap.** Real programs send the first gradients while others are still being calculated, so they are somewhat faster than the formula.
+- **Loading the data is fast enough.** Otherwise the GPUs wait for data.
 
-</Terms>
+## Solved example
 
-</Below>
+**Problem.** A model has 1 billion weights, and the gradients use 2 bytes per number. The links carry 10 GB per second. One GPU needs 2 seconds for the calculation of a batch. Find the time per step, the speed-up and the efficiency for 4 GPUs with the same total batch. What changes if each GPU gets a full batch?
 
-<Recipe steps={["?Do model, optimiser and activations fit on one GPU? | Yes: plain data parallelism", "Try mixed precision, checkpointing and LoRA first", "?Still too large? | Yes: shard weights and optimiser (FSDP)", "?One layer too large, or too slow? | Yes: tensor parallelism inside a box", "Add pipeline parallelism across boxes if needed", "Measure the time for computing and for talking, separately", "Save the state regularly and practise restarting"]}>
+<Solve>
+
+<Do title="Size of the gradient">
+
+$$
+S = 10^9 \times 2 = 2 \text{ GB}
+$$
+
+</Do>
+
+<Do title="Communication">
+
+$$
+t_{\text{comm}} = 2 \times \frac{3}{4} \times \frac{2}{10} = 0.3 \text{ s}
+$$
+
+</Do>
+
+<Do title="Time per step">
+
+$$
+\frac{2}{4} + 0.3 = 0.8 \text{ s}
+$$
+
+</Do>
+
+<Do title="Speed-up and efficiency">
+
+$$
+\frac{2}{0.8} = 2.5, \qquad \frac{2.5}{4} = 62.5\%
+$$
+
+</Do>
+
+<Do title="A full batch for each GPU">
+
+Now a step takes $2 + 0.3 = 2.3$ s, but it processes four batches. The efficiency is $\frac{2}{2.3} = 87\%$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program simulates the GPUs as separate arrays on one computer.
+
+<Algo>
+
+<Line title="Each worker calculates its own gradient">
+
+```python
+parts = np.split(np.arange(1024), 4)
+grads = [gradient(X[p], y[p], w) for p in parts]
+```
+
+</Line>
+
+<Line title="Cut each gradient into g chunks">
+
+```python
+chunks = [np.array_split(v.copy(), g) for v in vectors]
+```
+
+</Line>
+
+<Line title="Decide which chunk each worker sends">
+
+In each step, the chunk moves on by one place.
+
+```python
+shift = 0 if phase == "add" else 1
+messages = [(i, (i - step + shift) % g) for i in range(g)]
+```
+
+</Line>
+
+<Line title="The next worker adds or copies it">
+
+```python
+to = (i + 1) % g
+chunks[to][k] = chunks[to][k] + m if phase == "add" else m
+```
+
+</Line>
+
+<Line title="Time for one step">
+
+$$
+\frac{T}{g} + 2\,\frac{g - 1}{g}\cdot\frac{S}{B}
+$$
+
+```python
+talk = 2 * (g - 1) / g * size / speed
+work = compute / g if fixed_batch else compute
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
 rng = np.random.default_rng(0)
-X = rng.normal(size=(1024, 50)); y = X @ rng.normal(size=50)
-grad = lambda X, y, w: X.T @ (X @ w - y) / len(y)
 
-w = np.zeros(50); parts = np.array_split(np.arange(1024), 4)
-one = grad(X, y, w)
-four = np.mean([grad(X[p], y[p], w) for p in parts], 0)
-print("average of 4 GPUs = one big batch:", np.allclose(one, four))
+# Part 1: the average of the gradients of 4 workers is the gradient of the whole batch
+X = rng.normal(size=(1024, 50))
+y = X @ rng.normal(size=50)
+w = np.zeros(50)
 
-def ring_all_reduce(v):                                    # v: one gradient per GPU
-    g = len(v); c = [np.array_split(x.copy(), g) for x in v]; sent = 0
-    for phase in (0, 1):
-        for s in range(g - 1):
-            msg = [(i, (i - s + phase) % g, c[i][(i - s + phase) % g].copy()) for i in range(g)]
-            for i, k, m in msg:
-                j = (i + 1) % g; sent += m.size
-                c[j][k] = m if phase else c[j][k] + m
-    return [np.concatenate(x) for x in c], sent / g
+def gradient(X, y, w):
+    return X.T @ (X @ w - y) / len(y)
 
-grads = [rng.normal(size=1000) for _ in range(8)]
-out, sent = ring_all_reduce(grads)
-print("everyone has the sum:", all(np.allclose(o, sum(grads)) for o in out), "| each sent", int(sent), "numbers for a gradient of 1000")
+parts = np.split(np.arange(1024), 4)
+grads = [gradient(X[p], y[p], w) for p in parts]
+print("average of 4 workers = whole batch:", np.allclose(np.mean(grads, axis=0), gradient(X, y, w)))
+
+# Part 2: ring all-reduce
+def ring_all_reduce(vectors):
+    g = len(vectors)
+    chunks = [np.array_split(v.copy(), g) for v in vectors]
+    sent = 0
+    for phase in ("add", "copy"):
+        for step in range(g - 1):
+            shift = 0 if phase == "add" else 1
+            messages = [(i, (i - step + shift) % g) for i in range(g)]
+            data = [chunks[i][k].copy() for i, k in messages]
+            for (i, k), m in zip(messages, data):
+                to = (i + 1) % g
+                chunks[to][k] = chunks[to][k] + m if phase == "add" else m
+                sent += m.size
+    return [np.concatenate(c) for c in chunks], sent / g
+
+for g in (4, 8):
+    vectors = [rng.normal(size=1000) for _ in range(g)]
+    result, sent = ring_all_reduce(vectors)
+    right = all(np.allclose(r, sum(vectors)) for r in result)
+    print(f"{g} workers: all have the sum {right}, each sent {sent:.0f} numbers, formula {2 * (g - 1) / g * 1000:.0f}")
+
+# Part 3: time for one step
+def step_time(g, compute, size, speed, fixed_batch):
+    talk = 2 * (g - 1) / g * size / speed
+    work = compute / g if fixed_batch else compute
+    return work + talk
+
+compute, size, speed = 2.0, 2.0, 10.0          # seconds, gigabytes, gigabytes per second
+for g in (4, 16, 64):
+    fixed = step_time(g, compute, size, speed, True)
+    grow = step_time(g, compute, size, speed, False)
+    print(f"{g} GPUs: fixed batch {fixed:.3f} s, speed-up {compute / fixed:.1f}, efficiency {compute / fixed / g:.1%}"
+          f" | batch grows: efficiency {compute / grow:.1%}")
 ```
 
 ```text
-average of 4 GPUs = one big batch: True
-everyone has the sum: True | each sent 1750 numbers for a gradient of 1000
+average of 4 workers = whole batch: True
+4 workers: all have the sum True, each sent 1500 numbers, formula 1500
+8 workers: all have the sum True, each sent 1750 numbers, formula 1750
+4 GPUs: fixed batch 0.800 s, speed-up 2.5, efficiency 62.5% | batch grows: efficiency 87.0%
+16 GPUs: fixed batch 0.500 s, speed-up 4.0, efficiency 25.0% | batch grows: efficiency 84.2%
+64 GPUs: fixed batch 0.425 s, speed-up 4.7, efficiency 7.4% | batch grows: efficiency 83.6%
 ```
 
-</Recipe>
+The average of the four gradients equals the gradient of the whole batch. In the ring, the number of values that each worker sends agrees with the formula.
+
+The last part continues the solved example. With a fixed batch, 64 GPUs are only 4.7 times as fast as one. With growing batches, the efficiency stays at 84%.
+
+## Failures and checkpoints
+
+With thousands of GPUs, a failure during a long training run is normal. So the state of the training is saved regularly: the weights, the state of the optimiser, the step number and the position in the data. After a failure, the training continues from the last saved state. Test this before a long run, and not during it.
+
+## Common mistakes
+
+- **Measuring only examples per second.** With very large batches, each example teaches the model less. Compare the time needed to reach a certain validation loss.
+- **Giving all workers the same data.** Each needs a different part. Check the random seeds of the data loaders.
+- **Keeping the learning rate unchanged after making the batch much larger.**
+- **Forgetting the state of the optimiser in a checkpoint.** The loss then jumps after a restart.
+- **Splitting the model too early.** First check whether mixed precision, checkpointing or a smaller model is enough.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A gradient has 4 GB, and the links carry 20 GB per second. How long does a ring all-reduce take with 8 GPUs?</summary>
+
+$2 \times \frac{7}{8} \times \frac{4}{20} = 0.35$ s.
+
+</details>
+
+<details class="check">
+<summary>2. The communication always takes 0.1 s, and the calculation takes 5 s on one GPU. What is the largest possible speed-up for a fixed batch?</summary>
+
+With very many GPUs, the calculation approaches 0, but the 0.1 s remain. The speed-up cannot exceed $5 / 0.1 = 50$.
+
+</details>
+
+<details class="check">
+<summary>3. A model has 7 billion weights. How much memory do the weights, the gradients and the Adam state need with 16 bytes per weight? How much is it per GPU if everything is distributed over 8 GPUs?</summary>
+
+$7 \times 10^9 \times 16 = 112$ GB in total, and $112 / 8 = 14$ GB per GPU. The activations need additional memory.
+
+</details>
+
+<details class="check">
+<summary>4. How many steps does a ring all-reduce need with 16 GPUs?</summary>
+
+$2 \times (16 - 1) = 30$ steps. For small gradients, the delay at the start of each message can matter more than the number of bytes.
+
+</details>
+
+## Further reading
+
+- **Patarasuk and Yuan**, "Bandwidth Optimal All-Reduce Algorithms for Clusters of Workstations", 2009.
+- **Goyal and others**, "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour", 2017.
+- **McCandlish, Kaplan, Amodei and others**, "An Empirical Model of Large-Batch Training", 2018.
+- **Shoeybi and others**, "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism", 2019.
+- **Rajbhandari, Rasley, Ruwase and He**, "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models", 2020.
+
+Next lesson: [PID control](/topics/pid/).

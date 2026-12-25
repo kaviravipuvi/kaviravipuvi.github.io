@@ -1,140 +1,362 @@
 ---
 title: "Node embeddings"
-ask: "How do you turn a person into numbers?"
-summary: "Let a walker wander through the graph. People who are met on the same walks get similar numbers."
-date: 2026-12-23
+summary: "Describe each node of a graph by a short list of numbers, so that nodes that are close in the graph get similar numbers."
+notes: true
+date: 2026-12-24
 remember:
-  - "Nodes that appear on the same short walks get similar vectors."
-  - "node2vec's p and q choose between a close-up and a wide view."
-  - "Shallow embeddings cannot handle new nodes or use features."
-example: "A 60-step walk through the karate club meets 25 people. A walker who likes to stay close meets only 11."
-source: "DeepWalk (Perozzi and others, 2014) and node2vec (Grover and Leskovec, 2016). Section follows Stanford CS224W, lecture 2."
+  - "DeepWalk treats random walks as sentences. Nodes that occur close together on the walks get similar vectors."
+  - "In node2vec, a large $p$ makes it unlikely to go straight back, and a small $q$ makes the walk move outwards."
+  - "Learning from walks is equivalent to factorising a matrix that is calculated from powers of $P = D^{-1}A$."
+  - "The result is a lookup table: a new node has no vector, and node features are ignored."
+example: "Four numbers per person, calculated only from the friendships, predict the group of 97% of the karate club members."
 questions:
   - q: "What is the difference between DeepWalk and node2vec?"
-    a: "DeepWalk uses plain random walks. node2vec biases them with two parameters: p controls going back, q controls moving outwards."
+    a: "DeepWalk uses plain random walks. node2vec biases them with two parameters: p controls how likely the walk is to go back, and q controls how likely it is to move away."
   - q: "Why use negative sampling?"
-    a: "The softmax needs a sum over all nodes for every pair. Negative sampling replaces it with a few random nodes and a logistic loss."
+    a: "The softmax needs a sum over all nodes for every pair. Negative sampling replaces it with a logistic loss on the true pair and a few randomly drawn nodes."
+  - q: "What are the main limits of shallow node embeddings?"
+    a: "A new node has no vector, the features of the nodes are not used, and the number of parameters grows with the number of nodes."
+  - q: "How are random walk embeddings related to matrix factorisation?"
+    a: "For long walks, the skip-gram objective of DeepWalk factorises the logarithm of a matrix built from the powers of the transition matrix. So a truncated SVD of that matrix gives similar embeddings."
 tough:
   - kind: Case
-    q: "A payments company has embeddings from random walks on its transfer graph. They work well in tests. In production, **new accounts**, which are the riskiest, get no useful score.\n\nExplain why, and give a fix for today and one for next quarter."
+    q: "A payments company has embeddings from random walks on its transfer graph. They work well in tests. In production, **new accounts**, which carry the highest risk, get no useful score.\n\nExplain why. Give one fix that works today and one for the next quarter."
     hints:
       - "Where does the vector of a node come from in a shallow method?"
-      - "It is a row in a lookup table. A new account has no row."
-      - "Today: can you build a vector from the accounts it touches? Later: which model computes a vector instead of looking it up?"
-    a: "A shallow embedding is a **lookup table**. A new account has no row, and retraining takes hours, while fraud with new accounts is over in minutes. Your test set hid this because it was split at random, so every test account had been seen in training.\n\n- **Today:** give a new account the average vector of the accounts it has touched, plus simple features: age, device, first amounts. Fall back to rules when there are no links yet.\n- **Next quarter:** an *inductive* model such as GraphSAGE. It learns a **function** of features and neighbours, so it can score a node it has never seen.\n- **Fix the test:** split by time, and report new accounts separately.\n\n**What a strong candidate adds:** after each retraining the whole space may be rotated. Vectors from Monday and Tuesday cannot be compared, so anything downstream must be retrained, or the spaces aligned."
+      - "It is a row of a lookup table. A new account has no row."
+      - "For today: can you build a vector from the accounts that the new account has touched? For later: which model calculates a vector instead of looking it up?"
+    a: "A shallow embedding is a **lookup table**. A new account has no row in it. Retraining may take hours, and fraud with a new account can be over in minutes. The test did not show the problem because it was split at random, so every test account had been present in training.\n\n- **Today:** give a new account the average vector of the accounts it has touched, and add simple features such as age, device and first amounts. Use rules while there are no links yet.\n- **Next quarter:** use an *inductive* model such as GraphSAGE. It learns a **function** of features and neighbours, so it can score a node it has never seen.\n- **Correct the test:** split by time, and report new accounts separately.\n\n**A further point:** each retraining may rotate the whole space. Vectors from Monday and Tuesday cannot be compared, so the models that use them must be retrained, or the two spaces must be aligned."
 ---
 
-<Story fig="graphs/walk">
+## Definition
 
-<Step do={{"mood": "no preference", "n": 12}}>
+<Definition>
 
-### Let a walker loose
+A **node embedding** assigns to every node $i$ of a graph a vector $\mathbf{z}_i$ with a few numbers, so that nodes that are similar in the graph have similar vectors.
 
-At each person, pick one of their friends at random and go there. Write down the names, like words in a sentence.
+</Definition>
 
-</Step>
+Most models expect a table with a fixed number of columns. A [graph](/topics/graphs/) is not such a table. Embeddings translate it into one: each node becomes a row, and any ordinary model can use the rows. The idea is the same as for [word embeddings](/topics/embeddings/).
 
-<Step do={{"mood": "no preference", "n": 60, "ms": 2500}}>
+Two choices define a method: what "similar in the graph" means, and how the vectors are found.
 
-### A longer sentence
+## Similarity from random walks
 
-Do this many times from everywhere. People from the same circle keep turning up **near each other** in these sentences.
+A **random walk** starts at a node and moves to a random neighbour at each step. If two nodes often appear close together on such walks, they are regarded as similar. This is the idea of **DeepWalk**. A walk such as 1, 3, 4, 5 is treated like a sentence, and the nodes are its words.
 
-</Step>
+Let $T$ be the **window**: two nodes on a walk form a pair if they are at most $T$ steps apart. The model learns vectors that predict the pairs:
 
-<Step do={{"mood": "staying close", "n": 60, "ms": 1500}}>
-
-### Stay close
-
-A walker who keeps coming back paints a detailed picture of one corner.
-
-</Step>
-
-<Step do={{"mood": "moving away", "n": 60, "ms": 1500}}>
-
-### Move away
-
-A walker who avoids going back shows the wider community. **node2vec** lets you choose.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Same graph, different walkers, different idea of "similar".
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-This is **word2vec with people instead of words**. "You know a word by the company it keeps" works just as well for a customer, a protein or a shop. Whenever you have sequences of any kind, you can get embeddings.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-Learn a vector $z_u$ for every node, so that nodes seen together score high:
+<Key>
 
 $$
-\max_z \sum_{u} \sum_{v \in N_R(u)} \log \frac{\exp(z_u^\top z_v)}{\sum_{n} \exp(z_u^\top z_n)}
+P(j \mid i) = \frac{\exp(\mathbf{z}_i^T\mathbf{z}_j)}{\sum_{l=1}^{n}\exp(\mathbf{z}_i^T\mathbf{z}_l)}
 $$
 
-- The bottom sums over all nodes, which is slow. Use **negative sampling**: compare with a few random nodes.
-- **node2vec:** $p$ large means do not go straight back. $q$ small means move outwards.
-- It is the same as factorising a matrix built from walks. So it is SVD in disguise.
+$$
+\max_{\mathbf{z}} \sum_{(i,\,j)} \log P(j \mid i)
+$$
 
-**Three weak points:** a new node has no vector, the node's own features are ignored, and the number of parameters grows with the graph. Graph neural networks fix all three.
+| Symbol | Meaning |
+|---|---|
+| $\mathbf{z}_i$ | Embedding of node $i$, for example with 128 numbers |
+| $\mathbf{z}_i^T\mathbf{z}_j$ | Dot product: large if the two vectors are similar |
+| $P(j \mid i)$ | Predicted probability of meeting $j$ near $i$ |
+| $(i, j)$ | The sum runs over all pairs found on the walks |
 
-</Tools>
+</Key>
 
-<Terms>
+In practice, each node often has a second vector for its role as a neighbour, as in word2vec.
 
-<Note term="Embedding">A list of numbers that stands for a thing.</Note>
-<Note term="Shallow encoder">Just a lookup table: one learned vector per node.</Note>
-<Note term="Transductive">Only works for nodes seen in training.</Note>
+The denominator is a sum over all nodes, which is slow. **Negative sampling** avoids it. For each true pair, it draws a few random nodes and trains a [logistic regression](/topics/logistic-regression/) to separate the true pair from the random ones.
 
-</Terms>
+## node2vec: walks with a preference
 
-</Below>
+A plain walk cannot choose between exploring one corner and moving far away. **node2vec** adds two parameters. Suppose the walk has just moved from $t$ to $v$. The next node $x$ is a neighbour of $v$ and gets the weight
 
-<Recipe steps={["Start several random walks from every node", "Slide a window over each walk and collect pairs that occur close together", "For each pair, also draw a few random nodes as negatives", "Pull the pair together, push the negatives apart", "?Has the loss stopped falling? | No: go back to step 1", "Use the vectors in any model"]}>
+<Key>
+
+$$
+w(x) = \begin{cases} 1/p & \text{if } x = t \\ 1 & \text{if } x \text{ is a neighbour of } t \\ 1/q & \text{otherwise} \end{cases}
+$$
+
+The weights are divided by their sum to get probabilities. $p$ is the **return parameter** and $q$ is the **in-out parameter**.
+
+</Key>
+
+In the figure, the walker came from node 1 and is now at node 3. Change $p$ and $q$.
+
+<BiasedWalk />
+
+- A small $q$ makes the walk move outwards. The pairs then describe larger communities.
+- A large $q$ keeps it near the start. The pairs then describe the local surroundings.
+- With $p = q = 1$, node2vec is the same as DeepWalk.
+
+## The same result from a matrix
+
+You do not need to simulate walks. For very long walks, the frequency of every pair can be calculated exactly. Let $P = D^{-1}A$ be the transition matrix, where $D$ is the diagonal matrix of the degrees.
+
+<Key>
+
+$$
+R_{ij} = \frac{2m}{d_j}\cdot\frac{1}{T}\sum_{r=1}^{T}(P^r)_{ij}
+$$
+
+$$
+\mathbf{z}_i^T\mathbf{z}_j \approx \log \max(R_{ij}, 1)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $R_{ij}$ | How many times more often $i$ and $j$ form a pair than two independent random picks would |
+| $m$ | Number of edges, so $2m$ is the sum of the degrees |
+| $d_j$ | Degree of node $j$ |
+| $(P^r)_{ij}$ | Probability of being at $j$ after $r$ steps from $i$ |
+
+</Key>
+
+$R_{ij} = 1$ means that the pair is as frequent as chance. The maximum with 1 keeps the logarithm defined when a pair never occurs. A truncated [singular value decomposition](/topics/svd/) of the matrix then gives the vectors. This version is called **NetMF**. It assumes one negative sample per pair. With $b$ negative samples, $R_{ij}$ is divided by $b$.
+
+The figure shows the karate club after this calculation, with two numbers per person. Select people and compare their position in the graph with their position on the map.
+
+<EmbedMap />
+
+## Assumptions
+
+- **Closeness matters for the task.** Nodes are similar if short walks connect them. Two nodes with the same role in distant parts of the graph get different vectors.
+- **All nodes are known** when the embeddings are calculated. The method is **transductive**: it has no vector for a new node.
+- **The graph is connected.** Walks never pass from one component to another, so vectors in different components cannot be compared.
+- **Node features are not needed.** The method ignores them.
+
+[Graph neural networks](/topics/graph-neural-networks/) remove the second and the fourth restriction.
+
+## Solved example
+
+**Problem.** Take the graph with the edges 1–2, 1–3, 2–3, 3–4 and 4–5. (a) A node2vec walk came from node 1 to node 3. Find the probabilities of the next step for $p = 4$ and $q = 0.5$. (b) Calculate the score $R_{12}$ and $R_{14}$ of a plain walk with the window $T = 2$.
+
+<Solve>
+
+<Do title="Find the weights for node2vec">
+
+Node 3 has the neighbours 1, 2 and 4. Node 1 is where the walk came from, so its weight is $1/4 = 0.25$. Node 2 is a neighbour of node 1, so its weight is 1. Node 4 is not, so its weight is $1/0.5 = 2$.
+
+</Do>
+
+<Do title="Turn the weights into probabilities">
+
+The sum is 3.25. The probabilities are $0.25/3.25 = 0.077$, $1/3.25 = 0.308$ and $2/3.25 = 0.615$. The walk will probably move outwards.
+
+</Do>
+
+<Do title="One and two steps from node 1 to node 2">
+
+Node 1 has two neighbours, so $P_{12} = 1/2$. A two-step walk must go through node 3, which has three neighbours: $(P^2)_{12} = \frac{1}{2}\cdot\frac{1}{3} = \frac{1}{6}$. The average of the two is $1/3$.
+
+</Do>
+
+<Do title="Score of the pair 1 and 2">
+
+The degrees add up to $2m = 10$, and $d_2 = 2$:
+
+$$
+R_{12} = \frac{10}{2}\cdot\frac{1}{3} = 1.667, \qquad \log R_{12} = 0.511
+$$
+
+The two nodes meet 1.67 times as often as by chance.
+
+</Do>
+
+<Do title="Score of the pair 1 and 4">
+
+There is no edge, so $P_{14} = 0$, and $(P^2)_{14} = \frac{1}{2}\cdot\frac{1}{3} = \frac{1}{6}$. The average is $1/12$:
+
+$$
+R_{14} = \frac{10}{2}\cdot\frac{1}{12} = 0.417
+$$
+
+This is less than 1, so the entry is replaced by $\log 1 = 0$. Nodes 1 and 2 will get similar vectors, and nodes 1 and 4 will not.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Transition matrix">
+
+$$
+P = D^{-1}A
+$$
 
 ```python
-import numpy as np, networkx as nx
+degree = A.sum(axis=1)
+P = A / degree[:, None]
+```
 
+</Line>
+
+<Line title="Average the powers over the window">
+
+$$
+S = \frac{1}{T}\sum_{r=1}^{T}P^r
+$$
+
+```python
+S = sum(np.linalg.matrix_power(P, r) for r in range(1, window + 1)) / window
+```
+
+</Line>
+
+<Line title="Compare with chance">
+
+$$
+R_{ij} = 2m\,\frac{S_{ij}}{d_j}
+$$
+
+```python
+return degree.sum() * S / degree
+```
+
+</Line>
+
+<Line title="Factorise the logarithm">
+
+Keep the $k$ largest singular values.
+
+$$
+\log\max(R, 1) \approx U_k\Sigma_kV_k^T, \quad Z = U_k\Sigma_k^{1/2}
+$$
+
+```python
+M = np.log(np.maximum(walk_scores(A, window), 1))
+U, s, Vt = np.linalg.svd(M)
+return U[:, :size] * np.sqrt(s[:size])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program also checks the formula for $R$ by counting pairs on a simulated walk with 100,000 steps. The last part predicts the group of each person from the embedding, with [cross-validation](/topics/cross-validation/).
+
+```python
+import networkx as nx
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+
+def node2vec_step(G, previous, current, p, q):
+    weight = {}
+    for x in sorted(G[current]):
+        if x == previous:
+            weight[x] = 1 / p              # go back
+        elif G.has_edge(x, previous):
+            weight[x] = 1                  # stay close
+        else:
+            weight[x] = 1 / q              # move away
+    total = sum(weight.values())
+    return {x: round(w / total, 3) for x, w in weight.items()}
+
+def walk_scores(A, window):
+    degree = A.sum(axis=1)
+    P = A / degree[:, None]
+    S = sum(np.linalg.matrix_power(P, r) for r in range(1, window + 1)) / window
+    return degree.sum() * S / degree
+
+def embed(A, window, size):
+    M = np.log(np.maximum(walk_scores(A, window), 1))
+    U, s, Vt = np.linalg.svd(M)
+    return U[:, :size] * np.sqrt(s[:size])
+
+# Solved example
+G = nx.Graph([(1, 2), (1, 3), (2, 3), (3, 4), (4, 5)])
+print("p = 1, q = 1:  ", node2vec_step(G, 1, 3, 1, 1))
+print("p = 4, q = 0.5:", node2vec_step(G, 1, 3, 4, 0.5))
+A = nx.to_numpy_array(G, nodelist=range(1, 6))
+R = walk_scores(A, window=2)
+print("scores of node 1:", R[0].round(3))
+
+# Check the formula with one long random walk
 rng = np.random.default_rng(0)
-G = nx.karate_club_graph()
-n, dim = len(G), 8
-Z = rng.normal(0, 0.1, (n, dim))
-sigmoid = lambda x: 1 / (1 + np.exp(-x))
+walk = [0]
+for _ in range(100_000):
+    walk.append(rng.choice(np.flatnonzero(A[walk[-1]])))
+walk = np.array(walk)
+first, second = np.r_[walk[:-1], walk[:-2]], np.r_[walk[1:], walk[2:]]
+pairs = np.zeros((5, 5))
+np.add.at(pairs, (first, second), 1)
+share = pairs / pairs.sum()
+print("counted on a walk:", (share / np.outer(share.sum(1), share.sum(0)))[0].round(3))
 
-for epoch in range(60):
-    for start in range(n):
-        walk = [start]
-        for _ in range(10):
-            walk.append(rng.choice(list(G[walk[-1]])))
-        for i, u in enumerate(walk):
-            for v in walk[i + 1:i + 4]:                      # close on the walk
-                pairs = [(v, 1)] + [(k, 0) for k in rng.integers(0, n, 3)]
-                for w, target in pairs:
-                    g = 0.03 * (target - sigmoid(Z[u] @ Z[w]))
-                    Z[u], Z[w] = Z[u] + g * Z[w], Z[w] + g * Z[u]
-
-club = np.array([G.nodes[i]["club"] == "Mr. Hi" for i in range(n)])
+# Zachary's karate club
+K = nx.karate_club_graph()
+club = np.array([K.nodes[i]["club"] == "Officer" for i in K], dtype=int)
+Z = embed(nx.to_numpy_array(K, weight=None), window=4, size=4)
 unit = Z / np.linalg.norm(Z, axis=1, keepdims=True)
-near = (unit @ unit.T - 9 * np.eye(n)).argmax(1)
-print(f"nearest neighbour is in the same group: {(club == club[near]).mean():.0%}")
+similar = unit @ unit.T - 2 * np.eye(len(Z))
+nearest = similar.argmax(axis=1)
+print(f"most similar person is in the same group: {(club == club[nearest]).sum()} of 34")
+folds = StratifiedKFold(5, shuffle=True, random_state=0)
+accuracy = cross_val_score(LogisticRegression(), Z, club, cv=folds).mean()
+print(f"group predicted from the embedding: {accuracy:.2f}, always the larger group: {max(club.mean(), 1 - club.mean()):.2f}")
 ```
 
 ```text
-nearest neighbour is in the same group: 97%
+p = 1, q = 1:   {1: 0.333, 2: 0.333, 4: 0.333}
+p = 4, q = 0.5: {1: 0.077, 2: 0.308, 4: 0.615}
+scores of node 1: [1.042 1.667 1.25  0.417 0.   ]
+counted on a walk: [1.035 1.667 1.253 0.416 0.   ]
+most similar person is in the same group: 32 of 34
+group predicted from the embedding: 0.97, always the larger group: 0.50
 ```
 
-</Recipe>
+The counted values agree with the formula. For the karate club, the friendships alone are enough to predict the group of almost everyone.
+
+## Common mistakes
+
+- **Expecting a vector for a new node.** The table must be calculated again, or the node needs a substitute, such as the average vector of its neighbours.
+- **Comparing vectors from two runs.** A rotation of all vectors leaves every dot product unchanged. Two runs can therefore give completely different numbers.
+- **Mixing up the direction of q.** The weight is $1/q$, so a **small** $q$ favours moving away.
+- **Leaking links into a test.** For [link prediction](/topics/gnn-training/), remove the test links before you calculate the walks.
+- **Building the full matrix for a large graph.** It has $n^2$ entries. Use sampled walks or an approximation.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In the solved example, which probabilities does the walk have for p = 0.25 and q = 4?</summary>
+
+The weights are 4 for node 1, 1 for node 2 and 0.25 for node 4. The sum is 5.25, so the probabilities are 0.762, 0.190 and 0.048. The walk will probably go straight back.
+
+</details>
+
+<details class="check">
+<summary>2. Which pairs does the walk 1, 3, 4, 5 give with the window T = 2?</summary>
+
+With distance 1: (1, 3), (3, 4) and (4, 5). With distance 2: (1, 4) and (3, 5). Each pair is also used in the opposite direction.
+
+</details>
+
+<details class="check">
+<summary>3. A graph has 10 million nodes, and each vector has 128 numbers. How many parameters does the embedding have?</summary>
+
+$10^7 \times 128 = 1.28$ billion. With 4 bytes each this is about 5 GB. The number grows in proportion to the number of nodes.
+
+</details>
+
+<details class="check">
+<summary>4. For the window T = 1, what is R for two nodes that are linked, with degrees 2 and 3 in a graph with 5 edges?</summary>
+
+$R = \frac{10}{3}\cdot\frac{1}{2} = 1.667$. In general, $R_{ij} = \frac{2m}{d_id_j}$ for a linked pair. A link between two nodes with low degree is more surprising than one between two popular nodes.
+
+</details>
+
+## Further reading
+
+- **Perozzi, Al-Rfou and Skiena**, "DeepWalk: Online Learning of Social Representations", KDD 2014.
+- **Grover and Leskovec**, "node2vec: Scalable Feature Learning for Networks", KDD 2016.
+- **Qiu and others**, "Network Embedding as Matrix Factorization: Unifying DeepWalk, LINE, PTE, and node2vec", WSDM 2018.
+
+Next lesson: [Graph neural networks](/topics/graph-neural-networks/).

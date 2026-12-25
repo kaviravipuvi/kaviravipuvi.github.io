@@ -1,0 +1,30 @@
+---
+// A photograph rebuilt from its k largest singular values. Data: scripts output in svd_photo.json.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="svdphoto" title="Rebuild a photograph from k layers" box="0 0 600 390" alt="The original photograph, its rank k approximation and the error for each k">
+  <Fragment slot="controls">
+    <Slide k="k" label="Layers k" min={1} max={30} value={5} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, label, trace, C } from '../../lib/fig.js';
+  import D from '../../data/svd_photo.json';
+  figure('svdphoto', (el, $) => {
+    legend(el, [['Relative error for each k', C.main, 'line'], ['Your choice', C.red]]);
+    const { m, n, U, s, V, img, err } = D, cv = document.createElement('canvas'); cv.width = n; cv.height = m; const cx = cv.getContext('2d');
+    const url = (px) => { const I = cx.createImageData(n, m); for (let i = 0; i < m * n; i++) { I.data[4 * i] = I.data[4 * i + 1] = I.data[4 * i + 2] = px[i]; I.data[4 * i + 3] = 255; } cx.putImageData(I, 0, 0); return cv.toDataURL(); };
+    const first = url(Uint8Array.from(atob(img), (q) => q.charCodeAt(0))), pic = (x, h) => `<image href="${h}" x="${x}" y="30" width="294" height="196" preserveAspectRatio="none"/>`;
+    const [v] = controls(el, () => draw()), X = (k) => 60 + 17.5 * k, Y = (e) => 355 - 360 * e;
+    function draw() {
+      const px = new Float32Array(m * n); for (let r = 0; r < v.k; r++) for (let i = 0; i < m; i++) { const u = (U[r][i] * s[r]) / 1e6; for (let j = 0; j < n; j++) px[i * n + j] += u * V[r][j]; }
+      let g = pic(2, first) + pic(304, url(px.map((q) => Math.max(0, Math.min(255, q))))) + label(149, 20, 'Original', C.ink, 16) + label(451, 20, `k = ${v.k}`, C.ink, 16);
+      g += [0, 0.1, 0.2].map((e) => seg(X(0), Y(e), X(30), Y(e), e ? C.line : C.grey, 1.2) + `<text x="52" y="${Y(e) + 5}" text-anchor="end" font-size="14" fill="${C.muted}">${e * 100}%</text>`).join('') + [1, 10, 20, 30].map((k) => label(X(k), 381, k, C.muted)).join('');
+      g += trace(err.map((e, i) => [X(i + 1), Y(e)]), C.main, 3) + dot(X(v.k), Y(err[v.k - 1]), 7.5, C.red);
+      $('[data-main]').innerHTML = g; const c = v.k * (m + n + 1);
+      $('[data-says]').textContent = `${v.k} layer${v.k > 1 ? 's' : ''}: ${c.toLocaleString('en-GB')} numbers instead of ${(m * n).toLocaleString('en-GB')}, which is ${((100 * c) / (m * n)).toFixed(0)}%. The relative error is ${(100 * err[v.k - 1]).toFixed(1)}%.`;
+    }
+    draw();
+  });
+</script>

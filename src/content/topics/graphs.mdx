@@ -1,129 +1,379 @@
 ---
 title: "Graphs"
-ask: "What if the links matter more than the things?"
-summary: "Friends, molecules, roads, bank transfers. A table cannot hold who is connected to whom. A graph can."
-date: 2026-12-23
+summary: "Describe things and the links between them, and store both in a matrix."
+notes: true
+date: 2026-12-24
 remember:
-  - "A graph is nodes plus edges. Both can carry features."
-  - "Tasks come at three levels: node, edge and whole graph."
-  - "Nodes have no natural order, so models must not depend on one."
-example: "Zachary's karate club: 34 people and 78 friendships. The club broke in two, and the links almost predict who left."
-source: "Wayne Zachary (1977). The order of this section follows Stanford's course CS224W, Machine Learning with Graphs, by Jure Leskovec. The words and figures are mine."
+  - "A graph is a set of nodes and a set of edges. The adjacency matrix has $A_{ij} = 1$ if $i$ and $j$ are linked."
+  - "The row sums of $A$ are the degrees, and $(A^k)_{ij}$ counts the walks with $k$ steps from $i$ to $j$."
+  - "PageRank gives a node a high score if nodes with high scores link to it."
+  - "The numbering of the nodes is arbitrary, so a model must not depend on it."
+example: "In Zachary's karate club, 86% of the 78 friendships join two people who ended up in the same group."
 questions:
-  - q: "Why can you not feed an adjacency matrix into an ordinary neural network?"
-    a: "The size changes with the graph, and renumbering the nodes gives a different matrix for the same graph. The network would have to learn every ordering separately."
   - q: "What does the matrix A squared tell you?"
-    a: "Entry i, j is the number of two-step walks from i to j. On the diagonal it gives the degree of each node."
+    a: "Entry i, j is the number of walks with two steps from i to j. For a simple graph, the diagonal entries are the degrees, because every walk to a neighbour and back is counted."
+  - q: "Why can you not feed an adjacency matrix into an ordinary neural network?"
+    a: "Its size changes with the graph, and renumbering the nodes gives a different matrix for the same graph. The network would have to learn every numbering separately."
+  - q: "What are the three levels of prediction tasks on graphs?"
+    a: "Node level, such as whether an account is fraudulent. Edge level, such as whether two people will become friends. Graph level, such as whether a molecule is toxic."
+  - q: "Why does PageRank need a damping factor?"
+    a: "With a small probability the walker jumps to a random node. Without these jumps, the walk can be trapped in a part of a directed graph, and the ranking may not be unique."
+  - q: "How should you store a graph with a million nodes?"
+    a: "As a list of edges or a sparse matrix. The full adjacency matrix has a trillion entries, and almost all of them are zero."
 tough:
   - kind: Maths
-    q: "On average, **your friends have more friends than you do**. That sounds impossible, but it is true in nearly every network.\n\nProve it with the mean degree $\\mu$ and the variance $\\sigma^2$."
+    q: "In nearly every network, **the friends of a person have on average more friends than the person**.\n\nProve this statement for a graph with mean degree $\\mu$ and degree variance $\\sigma^2$. Choose a friend by picking a random entry from all friend lists."
     hints:
-      - "Pick a random **friend**. Is every person equally likely to be picked?"
-      - "Someone with 10 friends is on 10 lists. So the chance of picking them grows with their degree."
-      - "The average is $\\sum d_i \\cdot \\frac{d_i}{\\sum d_j}$."
-    a: "A random friend is picked with a chance in proportion to degree, so the average degree of a friend is\n\n$$\\frac{\\sum d_i^2}{\\sum d_i} = \\frac{\\mu^2 + \\sigma^2}{\\mu} = \\mu + \\frac{\\sigma^2}{\\mu}$$\n\nThat is larger than $\\mu$ unless everybody has the same number of friends.\n\n**What a strong candidate adds:** it is useful. If you have few vaccines and do not know the network, ask random people to name a friend, and vaccinate **the friend**. You reach the well-connected people without mapping anything."
+      - "Is every person equally likely to be picked in this way?"
+      - "A person with 10 friends is on 10 lists. The probability of being picked is proportional to the degree."
+      - "The mean degree of the picked person is $\\sum_i d_i \\cdot \\frac{d_i}{\\sum_j d_j}$."
+    a: "Person $i$ is on $d_i$ lists, so the probability of picking $i$ is $d_i / \\sum_j d_j$. The mean degree of a friend is therefore\n\n$$\\frac{\\sum d_i^2}{\\sum d_i} = \\frac{\\mu^2 + \\sigma^2}{\\mu} = \\mu + \\frac{\\sigma^2}{\\mu}$$\n\nThis is larger than $\\mu$ unless all people have the same number of friends.\n\n**A further point:** the result has a practical use. If there are few doses of a vaccine and the network is unknown, ask random people to name a friend, and vaccinate **the friend**. This reaches well-connected people without a map of the network."
 ---
 
-<Story fig="graphs/club">
+## Definition
 
-<Step do={{"v": "friendships"}}>
+<Definition>
 
-### Dots and lines
+A **graph** $G = (V, E)$ consists of a set of **nodes** $V$ and a set of **edges** $E$. Each edge joins two nodes.
 
-Each dot is a person, a **node**. Each line is a friendship, an **edge**. That is all a graph is.
+</Definition>
 
-</Step>
+Nodes can be people, web pages, atoms or bank accounts. Edges can be friendships, hyperlinks, chemical bonds or payments. A table with one row per person can store the properties of each person, but it does not say who is connected to whom. A graph stores both.
 
-<Step do={{"v": "number of friends"}}>
+- In an **undirected** graph an edge has no direction, as in a friendship. In a **directed** graph it has one, as in a hyperlink.
+- A **weighted** graph has a number on each edge, such as a distance or an amount of money.
+- Nodes and edges can carry **features**, such as the age of a person or the date of a payment.
 
-### Who is popular?
+## The adjacency matrix
 
-Count the lines at a node: its **degree**. The teacher has 16, the president 17. In real graphs a few nodes have most of the links.
+Number the nodes from 1 to $n$. The adjacency matrix writes the whole graph as a table of zeros and ones.
 
-</Step>
+<Key>
 
-<Step do={{"v": "the split"}}>
+$$
+A_{ij} = \begin{cases} 1 & \text{if there is an edge between } i \text{ and } j \\ 0 & \text{otherwise} \end{cases}
+$$
 
-### The club breaks up
+$$
+d_i = \sum_{j=1}^{n} A_{ij}, \qquad \sum_{i=1}^{n} d_i = 2m
+$$
 
-The two leaders argued, and people had to choose. Look at the colours: nearly everyone followed their friends.
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of nodes |
+| $m$ | Number of edges |
+| $A$ | **Adjacency matrix**, with $n$ rows and $n$ columns. It is symmetric for an undirected graph |
+| $d_i$ | **Degree** of node $i$: the number of its neighbours |
 
-</Step>
+</Key>
 
-<Step do={{"v": "distance from the teacher"}}>
+The degrees add up to $2m$ because every edge is counted once at each of its two ends.
 
-### Small world
+[Multiplying](/topics/matrices/) $A$ by itself has a useful meaning. The entry
 
-Nobody is more than 3 steps from the teacher. Real networks are nearly always this small.
+$$
+(A^2)_{ij} = \sum_{l} A_{il}A_{lj}
+$$
 
-</Step>
+counts the nodes $l$ that are neighbours of both $i$ and $j$. These are the walks with two steps from $i$ to $j$. In the same way, $(A^k)_{ij}$ is the number of **walks** with $k$ steps. A walk may visit a node more than once. Choose a start node and a number of steps in the figure.
 
-<Step do={{"v": "friendships", "free": 1}}>
+<GraphMatrix />
 
-### Your turn
+## Measures of a graph
 
-Switch between the views. Can you spot the person you would ask to calm things down?
+| Measure | Definition |
+|---|---|
+| Density | Share of all possible edges that exist: $\frac{2m}{n(n-1)}$ |
+| Distance | Number of edges on the shortest path between two nodes |
+| Diameter | The largest distance in the graph |
+| Clustering coefficient of $i$ | Share of the pairs of neighbours of $i$ that are linked to each other |
+| Homophily | The tendency of linked nodes to be alike |
 
-</Step>
+## PageRank
 
-</Story>
+The degree treats all neighbours as equal. **PageRank** also asks how important the neighbours are. Imagine a walker who follows a random edge at each step with probability $d$, and jumps to a random node with probability $1 - d$. The PageRank of a node is the share of time the walker spends there.
 
-<Below>
+<Key>
 
-<Insight>
+$$
+r_i = \frac{1-d}{n} + d\sum_{j \to i} \frac{r_j}{d_j}
+$$
 
-In a normal table, every row is on its own. In a graph, **your neighbours describe you**. A bank account that looks fine by itself looks very different when three of its neighbours are known fraud. Every method in this section is a way of using that.
+| Symbol | Meaning |
+|---|---|
+| $r_i$ | PageRank of node $i$. All values add up to 1 |
+| $d$ | **Damping factor**, usually 0.85. It is not a degree |
+| $j \to i$ | The sum runs over all nodes $j$ with an edge to $i$ |
+| $d_j$ | Number of edges that leave $j$. Each of them receives an equal part of $r_j$ |
 
-</Insight>
+</Key>
 
-<Tools>
+This is the stationary distribution of a [Markov chain](/topics/markov-chains/). To calculate it, start with equal values and apply the formula until the values stop changing.
 
-## The tools you need
+## Real data: a karate club
 
-| Task | Question | Example |
+<Source>
+
+W. W. Zachary, "An Information Flow Model for Conflict and Fission in Small Groups", *Journal of Anthropological Research*, 1977. The data is included in networkx.
+
+</Source>
+
+Zachary observed a university karate club with 34 members. An edge means that two members also met outside the club. After a conflict between the instructor (person 1) and an officer of the club (person 34), the club split into two. Compare the four views.
+
+<KarateViews />
+
+The graph was recorded without asking anyone about the conflict, but the links almost determine who went with whom. This is why links are useful for prediction.
+
+## Prediction tasks on graphs
+
+| Level | Question | Example |
 |---|---|---|
-| Node | What is this node? | Is this account a fraud? |
-| Edge | Is there a link here? | Will she like this film? |
-| Graph | What is this whole thing? | Is this molecule toxic? |
+| Node | What is the label of this node? | Is this account fraudulent? |
+| Edge | Is there a link between these two nodes? | Will this customer buy this product? |
+| Graph | What is the property of the whole graph? | Is this molecule toxic? |
 
-- **Adjacency matrix** $A$: $A_{ij} = 1$ if $i$ and $j$ are linked. Row sums give the degrees.
-- $(A^k)_{ij}$ counts the **walks** of length $k$ from $i$ to $j$.
-- Real graphs are sparse, so store the list of edges, not the matrix.
-- Nodes have **no order**. Any model must give the same answer if you renumber them.
+One rule holds for all of them. The numbers 1 to $n$ are only names. If the nodes are renumbered, $A$ becomes a different matrix, but the graph is the same. A function on graphs should therefore be **permutation invariant**: a prediction for the whole graph must not change. Predictions for nodes must be **permutation equivariant**: they are renumbered in the same way as the nodes.
 
-</Tools>
+## Assumptions
 
-<Terms>
+- **The edges mean what you think they mean.** An edge must be defined before the data is collected. "Friends" can mean one message or daily contact.
+- **Missing edges are really absent.** In practice many are simply not recorded.
+- **The graph is fixed.** If it changes over time, store the date of each edge.
+- **For PageRank,** every node has at least one outgoing edge. A node without one needs a special rule, such as a jump to a random node.
 
-<Note term="Degree">How many edges touch a node.</Note>
-<Note term="Clustering coefficient">How many of my friends are friends with each other, as a share.</Note>
-<Note term="Homophily">Linked nodes tend to be alike.</Note>
-<Note term="Permutation invariant">The answer does not change when the nodes are renumbered.</Note>
+## Solved example
 
-</Terms>
+**Problem.** A graph has the nodes 1 to 5 and the edges 1–2, 1–3, 2–3, 3–4 and 4–5. This is the graph in the first figure. Find the degrees, the number of two-step walks from node 3, the clustering coefficient of node 3, and the first step of PageRank with $d = 0.85$.
 
-</Below>
+<Solve>
 
-<Recipe steps={["List the edges as pairs", "For each pair, note each as a neighbour of the other", "Degree = number of neighbours", "For distances: start at one node, visit its neighbours, then theirs", "?Any new nodes left? | Yes: go one step further out"]}>
+<Do title="Write the adjacency matrix">
+
+$$
+A = \begin{pmatrix} 0&1&1&0&0 \\ 1&0&1&0&0 \\ 1&1&0&1&0 \\ 0&0&1&0&1 \\ 0&0&0&1&0 \end{pmatrix}
+$$
+
+</Do>
+
+<Do title="Add up the rows">
+
+The degrees are 2, 2, 3, 2 and 1. Their sum is 10, which is twice the number of edges.
+
+</Do>
+
+<Do title="Count the two-step walks from node 3">
+
+Node 3 has the neighbours 1, 2 and 4. Row 3 of $A^2$ is the sum of rows 1, 2 and 4 of $A$:
+
+$$
+\begin{aligned}
+&(0,1,1,0,0) \\
++\,&(1,0,1,0,0) \\
++\,&(0,0,1,0,1) \\
+=\,&(1,1,3,0,1)
+\end{aligned}
+$$
+
+Three walks return to node 3, one for each neighbour.
+
+</Do>
+
+<Do title="Find the clustering coefficient of node 3">
+
+The three neighbours form three pairs: 1–2, 1–4 and 2–4. Only 1–2 is an edge, so the coefficient is $1/3$.
+
+</Do>
+
+<Do title="Take one step of PageRank">
+
+Start with $r = 0.2$ for every node. The fixed part is $0.15/5 = 0.03$. Node 3 receives half of the value of nodes 1, 2 and 4, because each of them has degree 2:
+
+$$
+r_3 = 0.03 + 0.85\left(\frac{0.2}{2} + \frac{0.2}{2} + \frac{0.2}{2}\right) = 0.285
+$$
+
+Node 5 only receives half of the value of node 4: $r_5 = 0.03 + 0.85 \times 0.1 = 0.115$. After many steps, the values are 0.192, 0.192, 0.283, 0.213 and 0.120.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Build the adjacency matrix">
+
+An undirected edge fills two entries.
+
+$$
+A_{ij} = A_{ji} = 1
+$$
+
+```python
+for i, j in edges:
+    A[i, j] = A[j, i] = 1
+```
+
+</Line>
+
+<Line title="Degrees, walks and triangles">
+
+A closed walk with three steps goes round a triangle. Each triangle at $i$ is counted twice, once in each direction.
+
+$$
+d_i = \sum_j A_{ij}, \qquad t_i = \tfrac{1}{2}(A^3)_{ii}
+$$
+
+```python
+degree = A.sum(axis=1)
+walks = A @ A
+triangles = np.diag(A @ A @ A) // 2
+```
+
+</Line>
+
+<Line title="Transition matrix of the walker">
+
+Divide each row by its degree.
+
+$$
+P_{ij} = \frac{A_{ij}}{d_i}
+$$
+
+```python
+P = A / A.sum(axis=1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Repeat the PageRank formula">
+
+$$
+r \leftarrow \frac{1-d}{n} + d\,rP
+$$
+
+```python
+r = np.full(n, 1 / n)
+for _ in range(steps):
+    r = (1 - d) / n + d * r @ P
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Python counts from 0, so node 1 is stored at position 0. networkx stores weights with the karate club. The program ignores them with `weight=None`.
 
 ```python
 import networkx as nx
+import numpy as np
 
+def adjacency(n, edges):
+    A = np.zeros((n, n), dtype=int)
+    for i, j in edges:
+        A[i, j] = A[j, i] = 1
+    return A
+
+def pagerank(A, d=0.85, steps=100):
+    n = len(A)
+    P = A / A.sum(axis=1, keepdims=True)
+    r = np.full(n, 1 / n)
+    for _ in range(steps):
+        r = (1 - d) / n + d * r @ P
+    return r
+
+# Solved example: nodes 1 to 5 are stored as 0 to 4
+edges = [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)]
+A = adjacency(5, edges)
+degree = A.sum(axis=1)
+walks = A @ A
+triangles = np.diag(A @ A @ A) // 2
+print("degrees:", degree.tolist())
+print("two-step walks from node 3:", walks[2].tolist())
+print("triangles at each node:", triangles.tolist())
+print("PageRank after 1 step:", pagerank(A, steps=1).round(3).tolist())
+print("PageRank at the end:", pagerank(A).round(3).tolist())
+
+# Zachary's karate club
 G = nx.karate_club_graph()
-degree = dict(G.degree())
-print(len(G), "people,", G.number_of_edges(), "friendships")
-print("most friends:", sorted(degree, key=degree.get)[-2:])
+K = nx.to_numpy_array(G, weight=None)
+k = K.sum(axis=1)
+print(f"{len(G)} people, {G.number_of_edges()} friendships, density {nx.density(G):.3f}")
+print(f"mean degree {k.mean():.2f}, mean degree of a friend {(k ** 2).sum() / k.sum():.2f}")
+print(f"average clustering {nx.average_clustering(G):.2f}, diameter {nx.diameter(G)}")
+club = np.array([G.nodes[i]["club"] for i in G])
+same = np.mean([club[i] == club[j] for i, j in G.edges()])
+print(f"friendships inside a group: {same:.0%}")
 
-steps = nx.single_source_shortest_path_length(G, 0)
-print("furthest from the teacher:", max(steps.values()))
-print("friends who know each other:", round(nx.average_clustering(G), 2))
+r = pagerank(K)
+top = np.argsort(-r)[:3]
+print("highest PageRank:", [(int(i) + 1, round(float(r[i]), 3)) for i in top])
+library = nx.pagerank(G, alpha=0.85, weight=None, tol=1e-12, max_iter=500)
+print("same as networkx:", np.allclose(r, [library[i] for i in G], atol=1e-6))
 ```
 
 ```text
-34 people, 78 friendships
-most friends: [0, 33]
-furthest from the teacher: 3
-friends who know each other: 0.57
+degrees: [2, 2, 3, 2, 1]
+two-step walks from node 3: [1, 1, 3, 0, 1]
+triangles at each node: [1, 1, 1, 0, 0]
+PageRank after 1 step: [0.172, 0.172, 0.285, 0.257, 0.115]
+PageRank at the end: [0.192, 0.192, 0.283, 0.213, 0.12]
+34 people, 78 friendships, density 0.139
+mean degree 4.59, mean degree of a friend 7.77
+average clustering 0.57, diameter 5
+friendships inside a group: 86%
+highest PageRank: [(34, 0.101), (1, 0.097), (33, 0.072)]
+same as networkx: True
 ```
 
-</Recipe>
+The average person has 4.59 friends, but the average friend has 7.77. Well-connected people appear on many friend lists. This is known as the **friendship paradox**.
+
+## Common mistakes
+
+- **Storing a large graph as a full matrix.** Real graphs are sparse. Store the edges only. This needs memory in proportion to $m$, not to $n^2$.
+- **Entering an undirected edge only once.** The matrix is then not symmetric, and the degrees are wrong.
+- **Confusing walks with paths.** $A^k$ counts walks, which may repeat nodes. A path visits each node at most once.
+- **Reading a meaning into the node numbers.** Node 7 is not "larger" than node 3.
+- **Using the mean degree as a typical value.** Many networks have a few nodes with very high degree, so the median is often much smaller.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A graph has 6 nodes with the degrees 3, 3, 2, 2, 1 and 1. How many edges does it have?</summary>
+
+The sum of the degrees is 12, so there are 6 edges.
+
+</details>
+
+<details class="check">
+<summary>2. Can a graph have 5 nodes that all have degree 3?</summary>
+
+No. The sum would be 15, but it must be twice the number of edges, which is an even number.
+
+</details>
+
+<details class="check">
+<summary>3. A star has one centre joined to 4 other nodes. What is the diagonal of A², and how many two-step walks join two different outer nodes?</summary>
+
+The diagonal holds the degrees: 4 for the centre and 1 for each outer node. Between two different outer nodes there is exactly one walk with two steps, through the centre.
+
+</details>
+
+<details class="check">
+<summary>4. Without random jumps (d = 1), what is the long-run share of time at node 3 in the solved example?</summary>
+
+For an undirected connected graph that contains a triangle, the walk settles at shares proportional to the degree: $d_i/(2m)$. For node 3 this is $3/10 = 0.3$. With $d = 0.85$ it is 0.283, because the jumps make all nodes a little more equal.
+
+</details>
+
+## Further reading
+
+- **Hamilton**, *Graph Representation Learning*, chapters 1 and 2. Free online.
+- **Page, Brin, Motwani and Winograd**, "The PageRank Citation Ranking: Bringing Order to the Web", 1998.
+- **Feld**, "Why Your Friends Have More Friends Than You Do", *American Journal of Sociology*, 1991.
+- **Stanford CS224W**, *Machine Learning with Graphs*, by Jure Leskovec. This section of the site follows the order of its topics.
+
+Next lesson: [Node embeddings](/topics/node-embeddings/).

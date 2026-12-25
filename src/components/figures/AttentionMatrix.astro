@@ -1,0 +1,38 @@
+---
+// Scaled dot-product attention for three tokens: scores, scaled scores, weights with rows that add up to 1, outputs.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="attentionmatrix" title="The attention matrix, step by step" box="0 0 600 330" alt="A three by three matrix of scores or weights, with the sum of the selected row and the output vector">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-s="0">1. QKᵀ</button>
+    <button class="btn plain" type="button" data-s="1">2. Divide by √d</button>
+    <button class="btn plain" type="button" data-s="2">3. Softmax</button>
+    <button class="btn plain" type="button" data-s="3">4. Multiply by V</button>
+    <Slide k="r" label="Row (query)" min={1} max={3} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, arrow, C } from '../../lib/fig.js';
+  figure('attentionmatrix', (el, $) => {
+    const W = ['cat', 'slept', 'it'], Q = [[2, 2, 0, 0], [0, 2, 2, 0], [2, 4, 0, 0]], K = [[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1]], V = [[1, 0], [0, 1], [1, 1]];
+    const A = Q.map((q) => K.map((k) => q.reduce((s, a, i) => s + a * k[i], 0))), B = A.map((r) => r.map((a) => a / 2)), P = B.map((r) => { const e = r.map(Math.exp), S = e.reduce((a, b) => a + b); return e.map((a) => a / S); });
+    legend(el, [['Selected row', C.gold, 'ring'], ['Weight: darker means larger', C.main, 'box']]); let st = 0;
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const M = [A, B, P, P][st], r = v.r - 1, soft = st > 1, w = 88, h = 62, x0 = 92, y0 = 62; let s = label(x0 + 1.5 * w, 20, 'key', C.muted, 15) + text(4, 44, 'query', '');
+      W.forEach((t, i) => { s += label(x0 + (i + 0.5) * w, 48, t, C.ink, 17) + text(4, y0 + (i + 0.5) * h + 6, t, 'class="axis"'); });
+      M.forEach((row, i) => row.forEach((q, j) => { const o = soft ? 0.12 + 0.88 * q : 0.1; s += rect(x0 + j * w + 2, y0 + i * h + 2, w - 4, h - 4, C.main, `rx="6" opacity="${o.toFixed(2)}"`) + label(x0 + (j + 0.5) * w, y0 + (i + 0.5) * h + 7, soft ? q.toFixed(3) : String(q), soft && q > 0.45 ? '#fff' : C.ink, 18, 'font-weight="600"'); }));
+      s += `<rect x="${x0 - 1}" y="${y0 + r * h - 1}" width="${3 * w + 2}" height="${h + 2}" rx="8" fill="none" stroke="${C.gold}" stroke-width="4"/>`;
+      const X = 485, row = M[r], out = [0, 1].map((c) => P[r].reduce((q, p, j) => q + p * V[j][c], 0));
+      if (st < 2) s += label(X, 100, ['score', 'scaled score'][st], C.ink, 16) + label(X, 134, ['q · k', '(q · k) / 2'][st], C.ink, 18, 'font-weight="600"') + label(X, 182, 'any real number', C.muted, 15);
+      else s += label(X, 84, 'sum of the row', C.ink, 16) + label(X, 116, '1.000', C.gold, 22, 'font-weight="600"');
+      if (st === 3) s += arrow(X, 128, X, 160, C.ink, 2.5) + label(X, 184, `output for "${W[r]}"`, C.ink, 16) + rect(X - 88, 196, 84, 46, C.blue, 'rx="6"') + rect(X + 4, 196, 84, 46, C.blue, 'rx="6"') + label(X - 46, 226, out[0].toFixed(3), '#fff', 18) + label(X + 46, 226, out[1].toFixed(3), '#fff', 18);
+      s += label(300, 286, st === 3 ? 'values: cat (1, 0), slept (0, 1), it (1, 1)' : `query of "${W[r]}": (${Q[r].join(', ')})`, C.ink, 16) + (st < 3 ? label(300, 314, 'keys: (1, 1, 0, 0), (0, 1, 1, 0), (0, 0, 1, 1)', C.ink, 16) : '');
+      $('[data-main]').innerHTML = s; const f = (q) => q.toFixed(3);
+      $('[data-says]').textContent = [`Each entry is the dot product of one query with one key. The scores of "${W[r]}" are ${row.join(', ')}.`, `The vectors have d = 4 entries, so every score is divided by √4 = 2. The row of "${W[r]}" is now ${row.join(', ')}.`, `Softmax is applied to each row. The weights of "${W[r]}" are ${P[r].map(f).join(', ')}, and they add up to 1.`, `The output for "${W[r]}" is ${f(P[r][0])} × (1, 0) + ${f(P[r][1])} × (0, 1) + ${f(P[r][2])} × (1, 1) = (${out.map(f).join(', ')}).`][st];
+      el.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('plain', +b.dataset.s !== st));
+    }
+    el.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { st = +b.dataset.s; draw(); })); draw();
+  });
+</script>

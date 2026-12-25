@@ -1,0 +1,40 @@
+---
+// The LQR cost of a trolley as a function of its two gains, and the two areas that make up this cost.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="lqrcost" title="Find the gains with the lowest cost">
+  <Fragment slot="controls">
+    <Slide k="r" label="Price of effort, log₁₀ r" min={-1} max={1} step={0.1} value={0} dp={1} />
+    <Slide k="a" label="Gain k₁ on the distance" min={0.2} max={5} step={0.1} value={3} dp={1} />
+    <Slide k="b" label="Gain k₂ on the speed" min={0.2} max={4} step={0.1} value={0.8} dp={1} />
+    <button class="btn plain" type="button" data-best>Go to the LQR gains</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="Map of the cost over the two gains"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="Squared error and weighted squared effort over time"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, dot, trace, span, C } from '../../lib/fig.js';
+  figure('lqrcost', (el, $) => {
+    legend(el, [['Your gains', C.gold], ['LQR gains', C.ink, 'ring'], ['Darker: lower cost', C.main, 'box'], ['Error cost x²', C.blue, 'box'], ['Effort cost r·u²', C.gold, 'box']]);
+    const J = (a, b, r) => b / (2 * a) + 1 / (2 * b) + (r * a * a) / (2 * b);
+    let exact = false;
+    const [v, set] = controls(el, (k) => { if (k !== 'r') exact = false; draw(); });
+    const c = chart({ w: 400, h: 340, x: [0, 5], y: [0, 4], xl: 'Gain k₁', yl: 'Gain k₂', xt: [0, 1, 2, 3, 4, 5], yt: [0, 1, 2, 3, 4], l: 30 });
+    function draw() {
+      const r = 10 ** v.r, best = [r ** -0.5, Math.SQRT2 * r ** -0.25], a = exact ? best[0] : v.a, b = exact ? best[1] : v.b, m = J(...best, r), n = 50, k = 40, w = (c.X(5) - c.X(0)) / n, h = (c.Y(0) - c.Y(4)) / k; let s = '';
+      for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) { const q = J(((i + 0.5) * 5) / n, ((j + 0.5) * 4) / k, r) / m, o = q < 1.03 ? 0.75 : q < 1.1 ? 0.58 : q < 1.25 ? 0.43 : q < 1.5 ? 0.3 : q < 2 ? 0.2 : q < 3 ? 0.11 : 0.04; s += rect(c.X((i * 5) / n), c.Y(((j + 1) * 4) / k), w, h, C.main, `opacity="${o}" shape-rendering="crispEdges"`); }
+      $('[data-a]').innerHTML = c.base + s + dot(c.X(best[0]), c.Y(best[1]), 10, 'none', `stroke="${C.ink}" stroke-width="3"`) + dot(c.X(a), c.Y(b), 7, C.gold, 'stroke="#fff" stroke-width="2"');
+      let x = 1, y = 0; const dt = 0.005, X2 = [], U2 = []; for (let i = 0; i <= 2000; i++) { const u = -a * x - b * y; if (i % 10 === 0) { X2.push(x * x); U2.push(r * u * u); } const xm = x + (dt / 2) * y, ym = y + (dt / 2) * u, um = -a * xm - b * ym; x += dt * ym; y += dt * um; }
+      const top = Math.max(1, r * a * a, ...U2) * 1.05, st = [0.5, 1, 2, 5, 10, 20, 50, 100].find((q) => top / q <= 5), yt = []; for (let q = 0; q <= top; q += st) yt.push(q);
+      const d = chart({ w: 400, h: 340, x: [0, 10], y: [0, top], xl: 'Time (s)', yl: 'Cost per second', xt: [0, 2, 4, 6, 8, 10], yt, l: 38 }), T = span(0, 10, 200), area = (A, col) => { const p = A.map((q, i) => [d.X(T[i]), d.Y(q)]); return `<path d="M${d.X(0)} ${d.Y(0)}${p.map((q) => `L${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join('')}L${d.X(10)} ${d.Y(0)}Z" fill="${col}" opacity=".28"/>` + trace(p, col, 3); };
+      $('[data-b]').innerHTML = d.base + area(X2, C.blue) + area(U2, C.gold);
+      const e = b / (2 * a) + 1 / (2 * b), f = (r * a * a) / (2 * b), t = e + f;
+      $('[data-says]').textContent = `Gains (${a.toFixed(2)}, ${b.toFixed(2)}) with r = ${r.toFixed(2)}: error area ${e.toFixed(2)} + effort area ${f.toFixed(2)} = cost ${t.toFixed(2)}. ` + (exact ? 'These are the LQR gains. No other gains have a lower cost.' : `The lowest possible cost is ${m.toFixed(2)}.`);
+    }
+    $('[data-best]').addEventListener('click', () => { const r = 10 ** v.r; set('a', Math.round(10 * r ** -0.5) / 10); set('b', Math.round(10 * Math.SQRT2 * r ** -0.25) / 10); exact = true; draw(); });
+    draw();
+  });
+</script>

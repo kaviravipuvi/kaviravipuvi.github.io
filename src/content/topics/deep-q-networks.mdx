@@ -1,124 +1,396 @@
 ---
-title: "Deep Q-networks"
-ask: "What if the table would need more rows than there are atoms?"
-summary: "Let a neural network guess the table. Then stop it from chasing its own tail."
-date: 2026-12-23
+title: "Deep Q-networks (DQN)"
+summary: "Replace the table of Q-learning by a neural network, and keep the training stable."
+notes: true
+date: 2026-12-24
 remember:
-  - "A network replaces the Q table."
-  - "Replay and a target network keep it stable."
-  - "Double DQN corrects values that are too optimistic."
-example: "A maze has 24 fields. An Atari screen has more possible pictures than there are atoms in the universe."
-source: "Mnih and others, DeepMind (2015). Double DQN: van Hasselt and others (2016)."
+  - "A network $Q_\\theta(s, a)$ estimates the action values, so states that were never seen also get a value."
+  - "A replay buffer mixes old steps. A target network keeps the target fixed for many updates."
+  - "Double DQN chooses the action with one network and evaluates it with the other."
+  - "At the real end of an episode, the target is only the reward."
+example: "A small network learns to bring a trolley to the middle of its track. The mean return rises from −17.2 for random actions to −2.5."
 questions:
+  - q: "Why replace the table by a network?"
+    a: "For images or many continuous variables, a table would need far too many entries, and most of them would never be visited. A network gives similar values to similar states."
   - q: "Why does DQN need a replay buffer?"
-    a: "Consecutive steps are strongly correlated, which breaks stochastic gradient descent. Random draws from a large memory break this up and reuse each step many times."
-  - q: "Why does Q-learning overestimate?"
-    a: "It takes the maximum over noisy estimates. The maximum tends to pick values that are too high by luck, and passes them on to earlier states."
+    a: "Consecutive steps are strongly correlated, which disturbs stochastic gradient descent. Random draws from a large memory reduce this correlation and use each step many times."
+  - q: "What is the target network for?"
+    a: "The target depends on the network itself, so it would move with every update. A copy that is refreshed only from time to time keeps the target fixed in between."
+  - q: "Why does Q-learning overestimate, and what does Double DQN change?"
+    a: "The maximum over noisy estimates tends to select values that are too high by chance. Double DQN chooses the action with the current network and takes its value from the target network, which reduces the error."
 tough:
   - kind: Why
-    q: "Your DQN's average **predicted value** climbs steadily to 500. The **score** in the game stays flat at 20.\n\nWhat is happening? How do you confirm it, and what do you change first?"
+    q: "The average **predicted value** of a DQN rises steadily to 500. The **score** in the game stays at 20.\n\nWhat is happening? How do you confirm it, and what do you change first? The reward per step is at most 1 and $\\gamma = 0.99$."
     hints:
       - "What is the largest value that is possible at all?"
-      - "If the reward per step is at most 1 and $\\gamma = 0.99$, what is the upper limit?"
-      - "Where does the network take its targets from?"
-    a: "The largest possible value is $\\frac{1}{1 - 0.99} = 100$. So 500 is **impossible**. The network is feeding on its own optimism: the maximum picks values that are too high, these become targets, and round it goes.\n\n**Confirm:** play 50 games, work out the real discounted return from each state, and plot it against the prediction. A healthy agent lies on the diagonal.\n\n**Change, in this order:**\n1. **Double DQN**: one line of code.\n2. Refresh the target network less often, lower the learning rate, clip the error (Huber loss).\n3. Scale rewards to about −1 to 1.\n4. Check the end of a game: at the last step the target must be **only the reward**. Forgetting this is the most common bug.\n\n**What a strong candidate adds:** a game that stops because of a *time limit* is not a real end. If you treat it as one, the agent learns that time running out is a catastrophe. Store \"ended\" and \"cut off\" separately."
+      - "Add up the largest reward over all future steps: $1 + \\gamma + \\gamma^2 + \\dots$"
+      - "Which network produces the targets, and which operation selects the next action?"
+    a: "The largest possible value is $\\frac{1}{1 - 0.99} = 100$, so a prediction of 500 is **impossible**. The network amplifies its own errors. The maximum selects values that are too high, these values become targets, and the next values are higher again.\n\n**Confirmation:** play 50 games, calculate the real discounted return from each state, and plot it against the prediction. For a good agent, the points lie near the diagonal.\n\n**Changes, in this order:**\n\n- Check the end of an episode. At the last step the target must be **only the reward**. This is a frequent error in programs.\n- Use **Double DQN**, which changes one line of code.\n- Refresh the target network less often, lower the learning rate and limit the size of the error (Huber loss).\n- Scale the rewards to about −1 to 1.\n\n**A further point:** an episode that stops because of a *time limit* has no real end. If it is treated as one, the agent learns that the state at the time limit has no future. Store \"ended\" and \"stopped by the time limit\" separately."
 ---
 
-<Story fig="ml/maze">
+## Definition
 
-<Step do={{"k": 30, "g": 0.9, "slip": 0}}>
+<Definition>
 
-### A small table
+A **deep Q-network** is a neural network that estimates the action values $Q(s, a)$ of [Q-learning](/topics/q-learning/). It takes the state as input and returns one value for each action.
 
-24 fields: one value each. Q-learning fills this in by itself.
+</Definition>
 
-</Step>
+Q-learning stores one number for each pair of state and action. This is impossible if the state is a camera image. An image of 84 × 84 pixels with 256 grey levels has $256^{7056}$ possible states. A [neural network](/topics/neural-networks/) needs far fewer parameters, and it gives similar values to similar images.
 
-<Step do={{"k": 8, "g": 0.9, "slip": 0}}>
+In 2015, Mnih and others at DeepMind trained one network design with the same settings on 49 Atari games, using only the screen and the score. On many of them it reached the level of a professional human tester.
 
-### Too many fields
+## The formula
 
-For camera images there is no table. A **network** takes the picture and returns one value per action. Similar pictures give similar values, so it can judge what it has never seen.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-In the table, changing one field leaves the others alone. In a network, **everything moves together**. That is where the trouble starts.
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Three things together can explode: a network, learning from your own estimates, and learning from old behaviour (the **deadly triad**). DQN did not solve that. It made it *rare*, with two simple tricks: shuffle the memories, and learn from a frozen copy of yourself.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
+<Key>
 
 $$
-L = \Bigl(\underbrace{r + \gamma\max_{a'} Q_{\bar\theta}(s', a')}_{\text{target, frozen copy } \bar\theta} - Q_\theta(s, a)\Bigr)^2
+y = r + \gamma \max_{a'} Q_{\bar{\theta}}(s', a')
 $$
 
-| Trick | Problem it fixes |
+$$
+L(\theta) = \big(y - Q_\theta(s, a)\big)^2
+$$
+
+| Symbol | Meaning |
 |---|---|
-| Replay buffer | Steps in a row are alike. Also reuses data. |
-| Target network | The goal moves with every update |
-| Double DQN | The maximum of noisy guesses is too high: choose with one network, judge with the other |
-| Dueling | Splits into value of the place and advantage of the action |
-| Prioritised replay | Repeats surprising steps more often |
-| n-step returns | Good news travels faster |
+| $\theta$ | Weights of the network that is trained |
+| $\bar{\theta}$ | Weights of the **target network**, an older copy of $\theta$ |
+| $Q_\theta(s, a)$ | Predicted value of action $a$ in state $s$ |
+| $r,\ s'$ | Observed reward and next state |
+| $\gamma$ | Discount factor |
+| $y$ | Target. If $s'$ ends the episode, $y = r$. |
+| $L$ | Loss for one step, averaged over a batch |
 
-- **Rainbow** combines them. Only for a **finite list of actions**. For continuous control: DDPG, TD3, SAC.
+</Key>
 
-</Tools>
+This looks like regression with the target $y$. There is one important difference: the target is calculated by the network itself. In normal supervised learning the correct answers are given and do not change.
 
-<Terms>
+## Why training can fail
 
-<Note term="Experience replay">A memory of past steps, used in random order.</Note>
-<Note term="Bootstrapping">Learning a guess from another guess.</Note>
-<Note term="Off-policy">Learning about one behaviour from data of another.</Note>
+In a table, an update changes one entry. In a network, an update changes the values of all states, including the next state $s'$ that is used in the target. Three things together can make the values grow without limit:
 
-</Terms>
+1. an approximation, such as a network, instead of a table,
+2. bootstrapping: targets that contain the network's own estimates,
+3. off-policy data: steps from another policy than the one that is learned.
 
-</Below>
+Sutton and Barto call this combination the **deadly triad**. DQN uses all three, so it needs protection.
 
-<Recipe steps={["Look at the state. Act: mostly the best action, sometimes a random one.", "Store the step (state, action, reward, next state)", "Draw a random handful of old steps", "Target = reward + γ · best value from the frozen copy", "Move the network a little towards the target", "?10,000 updates since the last copy? | Yes: refresh the frozen copy", "?Good enough? | No: go back to step 1"]}>
+### The target network
+
+The figure shows the problem with a single weight $w$. The state has the value $w$ and the next state the value $k\,w$, so the target is $1 + 0.9\,k\,w$. The target uses a copy of $w$ that is refreshed only from time to time. Change the interval, and then raise $k$ above 1.1.
+
+<TargetChase />
+
+With a copy, the target is constant between two refreshes. This makes training calmer, but it does not solve the case in which every target is larger than the value before.
+
+### The replay buffer
+
+Steps that follow each other are very similar. If a car drives through a long left curve, the network sees only left curves for a while. DQN stores the steps $(s, a, r, s')$ in a large memory, the **replay buffer**, and draws random batches from it. The batches are more varied, and every step can be used several times.
+
+### Double DQN
+
+The maximum of noisy estimates is too high on average. In the figure, every action is worth 0.
+
+<MaxBias />
+
+**Double DQN** separates the choice of the action from its evaluation:
+
+<Key>
+
+$$
+a^* = \arg\max_{a'} Q_\theta(s', a')
+$$
+
+$$
+y = r + \gamma\, Q_{\bar{\theta}}(s', a^*)
+$$
+
+The trained network chooses the action, and the target network gives its value.
+
+</Key>
+
+The two networks are not fully independent, so the bias becomes smaller but does not vanish completely.
+
+### Other extensions
+
+| Extension | Purpose |
+|---|---|
+| Dueling network | Separate outputs for the value of the state and the advantage of each action |
+| Prioritised replay | Steps with a large error are drawn more often |
+| Multi-step targets | Several real rewards before the estimate, so late rewards spread faster |
+| Rainbow | Combines these and other extensions in one agent |
+
+## Assumptions
+
+- **A finite list of actions.** The maximum needs one output per action. For continuous actions, use [policy gradients](/topics/policy-gradients/) or [actor-critic](/topics/actor-critic/) methods.
+- **The input is a state.** A single image does not show velocities. DQN therefore used the last four images as input.
+- **Many samples are available,** usually from a simulation.
+- **Rewards have a moderate size.** Very large rewards give large errors and unstable updates.
+
+There is no general proof of convergence, unlike for Q-learning with a table.
+
+## Solved example: the target with and without Double DQN
+
+**Problem.** A step gave the reward $r = 1$, and $\gamma = 0.9$. For the next state, the trained network predicts $(3.0,\ 3.5,\ 2.0)$ and the target network $(2.8,\ 2.4,\ 3.1)$. The present prediction is $Q_\theta(s, a) = 3.0$. Find both targets.
+
+<Solve>
+
+<Do title="Target of the original DQN">
+
+The maximum of the target network is 3.1:
+
+$$
+y = 1 + 0.9 \times 3.1 = 3.79
+$$
+
+</Do>
+
+<Do title="Target of Double DQN">
+
+The trained network prefers the second action, with 3.5. The target network gives the value 2.4 for it:
+
+$$
+y = 1 + 0.9 \times 2.4 = 3.16
+$$
+
+</Do>
+
+<Do title="Errors">
+
+The original DQN moves the prediction by an error of $3.79 - 3.0 = 0.79$, and Double DQN by $3.16 - 3.0 = 0.16$.
+
+</Do>
+
+<Do title="Interpret">
+
+A value counts fully only if both networks agree that the action is good. If one network overestimates an action by chance, the other one usually does not repeat this error.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program trains a small network with NumPy. A trolley moves on a line and can be pushed left or right, or not pushed. The reward is minus the squared distance from the middle. PyTorch and similar libraries calculate the gradients automatically. Here they are written by hand, as in the lesson on [backpropagation](/topics/backpropagation/).
+
+<Algo>
+
+<Line title="Act with the ε-greedy rule">
+
+Eight simulations run at the same time.
+
+```python
+a = np.where(rng.random(8) < epsilon, rng.integers(3, size=8), forward(net, s)[1].argmax(axis=1))
+s2, r, end = step(s, a)
+```
+
+</Line>
+
+<Line title="Store the steps in the replay buffer">
+
+```python
+memory[(pos + np.arange(8)) % 20_000] = np.column_stack([s, a, r, s2, end])
+```
+
+</Line>
+
+<Line title="Draw a random batch">
+
+```python
+b = memory[rng.integers(size, size=batch)]
+```
+
+</Line>
+
+<Line title="Calculate the targets">
+
+$$
+y = r + \gamma\,Q_{\bar{\theta}}(s', a^*)
+$$
+
+At a real end, the factor $(1 - \text{end})$ removes the second part.
+
+```python
+target = br + gamma * (1 - bend) * value
+```
+
+</Line>
+
+<Line title="Update the network with the clipped error">
+
+```python
+error[np.arange(batch), ba] = np.clip(q[np.arange(batch), ba] - target, -1, 1) / batch
+```
+
+</Line>
+
+<Line title="Refresh the target network from time to time">
+
+$$
+\bar{\theta} \leftarrow \theta
+$$
+
+```python
+if k % copy_every == 0:
+    target_net = [w.copy() for w in net]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
 rng = np.random.default_rng(0)
-# Ten actions, all worth exactly 0. We only see noisy estimates.
-noisy = rng.normal(0, 1, (100_000, 10))
-second = rng.normal(0, 1, (100_000, 10))
-print("max of one set of estimates:", noisy.max(1).mean().round(2), "(truth 0)")
-print("choose with one, judge with the other:", abs(second[np.arange(100_000), noisy.argmax(1)].mean()).round(2))
 
-# The deadly triad in one number. A frozen copy slows the explosion, it does not cure it.
-for frozen in (False, True):
+# Environment: a trolley on a line. State = (position, velocity). Actions: push left, no push, push right.
+def step(s, a):
+    v = 0.95 * s[:, 1] + 0.2 * (a - 1)
+    x = s[:, 0] + 0.2 * v
+    r = -(x ** 2)                                      # the goal is to stay at position 0
+    out = np.abs(x) > 2                                # leaving the track ends the episode
+    return np.stack([x, v], axis=1), np.where(out, -10.0, r), out
+
+def new_states(n):
+    return np.stack([rng.uniform(-1.5, 1.5, n), rng.uniform(-0.5, 0.5, n)], axis=1)
+
+# A network with one hidden layer: 2 inputs, 64 ReLU units, 3 outputs (one value per action)
+def init():
+    return [rng.normal(0, 1, (2, 64)), rng.normal(0, 1, 64), rng.normal(0, 0.1, (64, 3)), np.zeros(3)]
+
+def forward(net, s):
+    hidden = np.maximum(0, s @ net[0] + net[1])
+    return hidden, hidden @ net[2] + net[3]
+
+def train(steps=6000, gamma=0.95, batch=64, copy_every=200, lr=0.002):
+    net = init()
+    target_net = [w.copy() for w in net]
+    m, u = [np.zeros_like(w) for w in net], [np.zeros_like(w) for w in net]
+    memory, size, pos = np.zeros((20_000, 7)), 0, 0    # s, a, r, s', end
+    s, age = new_states(8), np.zeros(8)
+    for k in range(1, steps + 1):
+        # act with the epsilon-greedy rule and store the steps
+        epsilon = max(0.05, 1 - k / 2000)
+        a = np.where(rng.random(8) < epsilon, rng.integers(3, size=8), forward(net, s)[1].argmax(axis=1))
+        s2, r, end = step(s, a)
+        memory[(pos + np.arange(8)) % 20_000] = np.column_stack([s, a, r, s2, end])
+        pos, size, age = (pos + 8) % 20_000, min(size + 8, 20_000), age + 1
+        restart = end | (age >= 50)                    # a time limit is not a real end, so "end" stays False
+        s, age = np.where(restart[:, None], new_states(8), s2), np.where(restart, 0, age)
+        # learn from a random batch of old steps
+        b = memory[rng.integers(size, size=batch)]
+        bs, ba, br, bs2, bend = b[:, :2], b[:, 2].astype(int), b[:, 3], b[:, 4:6], b[:, 6]
+        best = forward(net, bs2)[1].argmax(axis=1)     # Double DQN: the network chooses the action,
+        value = forward(target_net, bs2)[1][np.arange(batch), best]      # the copy evaluates it
+        target = br + gamma * (1 - bend) * value
+        hidden, q = forward(net, bs)
+        error = np.zeros_like(q)
+        error[np.arange(batch), ba] = np.clip(q[np.arange(batch), ba] - target, -1, 1) / batch
+        back = (error @ net[2].T) * (hidden > 0)
+        grads = [bs.T @ back, back.sum(axis=0), hidden.T @ error, error.sum(axis=0)]
+        for i, g in enumerate(grads):                  # Adam
+            m[i] = 0.9 * m[i] + 0.1 * g
+            u[i] = 0.999 * u[i] + 0.001 * g ** 2
+            net[i] -= lr * (m[i] / (1 - 0.9 ** k)) / (np.sqrt(u[i] / (1 - 0.999 ** k)) + 1e-8)
+        if k % copy_every == 0:
+            target_net = [w.copy() for w in net]
+    return net
+
+def evaluate(policy, start, gamma=0.95, steps=150):
+    s, total, alive = start.copy(), np.zeros(len(start)), np.ones(len(start))
+    for k in range(steps):
+        s, r, end = step(s, policy(s))
+        total += alive * gamma ** k * r
+        alive *= ~end
+    return total
+
+net = train()
+greedy = lambda s: forward(net, s)[1].argmax(axis=1)
+start = new_states(500)
+real = evaluate(greedy, start)
+predicted = forward(net, start)[1].max(axis=1)
+print(f"random actions:  mean return {evaluate(lambda s: rng.integers(3, size=len(s)), start).mean():.2f}")
+print(f"trained network: mean return {real.mean():.2f}, predicted {predicted.mean():.2f}, correlation {np.corrcoef(real, predicted)[0, 1]:.3f}")
+s = np.array([[1.0, 0.0]])
+for k in range(31):
+    if k % 5 == 0:
+        print(f"step {k:>2}: position {s[0, 0]:+.2f}")
+    s = step(s, greedy(s))[0]
+
+# Learning from your own estimate: the feature is 1 in this state and 2 in the next, the reward is 0
+for copied in (False, True):
     w = copy = 1.0
-    for step in range(3000):
-        if step % 100 == 0: copy = w
-        target = 0.95 * 2 * (copy if frozen else w)       # next state has feature 2, this one 1
-        w += 0.05 * (target - w)
-        if abs(w) > 1e6: break
-    print("frozen copy: " if frozen else "own estimate:", "past a million after", step + 1, "updates")
+    for n in range(1, 3001):
+        if (n - 1) % 100 == 0:
+            copy = w
+        w += 0.05 * (0.95 * 2 * (copy if copied else w) - w)
+        if abs(w) > 1e6:
+            break
+    print("with a frozen copy:" if copied else "own estimate:      ", f"above one million after {n} updates")
 ```
 
 ```text
-max of one set of estimates: 1.54 (truth 0)
-choose with one, judge with the other: 0.0
-own estimate: past a million after 314 updates
-frozen copy:  past a million after 2116 updates
+random actions:  mean return -17.20
+trained network: mean return -2.49, predicted -2.13, correlation 0.999
+step  0: position +1.00
+step  5: position +0.44
+step 10: position -0.07
+step 15: position -0.02
+step 20: position +0.00
+step 25: position -0.02
+step 30: position -0.01
+own estimate:       above one million after 314 updates
+with a frozen copy: above one million after 2116 updates
 ```
 
-</Recipe>
+The trained network brings the trolley from position 1 to the middle and keeps it there. The predicted values are close to the real returns, which is the most important check of a DQN. The last two lines show an unstable case: each target is 1.9 times the present value. A frozen copy slows the growth but does not stop it.
+
+## Common mistakes
+
+- **Adding a next value at the end of an episode.** The target must then be only the reward.
+- **Treating a time limit as a real end.** The state at the time limit still has a future.
+- **Learning only from the latest steps.** Without a large buffer, the network forgets earlier situations.
+- **Watching only the loss.** The targets move, so a falling loss does not mean a better policy. Watch the score in test episodes without exploration.
+- **Trusting one training run.** Results depend strongly on the random seed. Compare several runs.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The reward per step is between 0 and 2, and γ = 0.95. What is the largest possible value?</summary>
+
+$2/(1 - 0.95) = 40$. Larger predictions are a sign of overestimation.
+
+</details>
+
+<details class="check">
+<summary>2. In the solved example, the step ends the episode. What are the two targets?</summary>
+
+Both are $y = r = 1$. The next state has no value.
+
+</details>
+
+<details class="check">
+<summary>3. A network has 2 inputs, 64 hidden units and 3 outputs. How many parameters does it have?</summary>
+
+$2 \times 64 + 64 = 192$ in the first layer and $64 \times 3 + 3 = 195$ in the second. The total is 387.
+
+</details>
+
+<details class="check">
+<summary>4. Why is DQN not suitable for a steering angle between −30° and 30°?</summary>
+
+The action is continuous. The maximum over infinitely many angles cannot be read from a list of outputs. One can use a few fixed angles, or a method with a policy network.
+
+</details>
+
+## Further reading
+
+- **Mnih and others**, "Human-level control through deep reinforcement learning", *Nature*, 2015.
+- **van Hasselt, Guez and Silver**, "Deep Reinforcement Learning with Double Q-learning", AAAI 2016.
+- **Hessel and others**, "Rainbow: Combining Improvements in Deep Reinforcement Learning", AAAI 2018.
+
+Next lesson: [Policy gradients](/topics/policy-gradients/), which learn the policy directly.

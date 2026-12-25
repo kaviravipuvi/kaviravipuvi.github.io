@@ -1,0 +1,36 @@
+---
+// The maximum of noisy estimates is too high on average: one random sample on the left, the distribution of the maximum on the right.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="maxbias" title="The largest estimate is usually too high">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-new>New estimates</button>
+    <Slide k="n" label="Number of actions" min={1} max={20} value={10} />
+    <Slide k="s" label="Noise (sd)" min={0.2} max={2} step={0.1} value={1} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="Noisy estimates of actions that are all worth zero, with the largest marked"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="Distribution of the largest estimate"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, C } from '../../lib/fig.js';
+  import { normPdf, normCdf, randn, area } from '../../lib/dist.js';
+  figure('maxbias', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−');
+    legend(el, [['Estimate of one action', C.blue], ['Largest estimate', C.gold], ['True value of every action: 0', C.ink, 'line'], ['Density of one estimate', C.blue, 'line'], ['Density of the largest', C.gold, 'line']]);
+    let z = [0.62, -0.41, 1.33, -1.12, 0.18, 0.87, -0.29, -1.75, 0.49, -0.6, 0.31, -0.93, 1.05, 0.07, -0.22, 1.6, -0.5, 0.75, -1.3, 0.2];
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const { n, s } = v, e = z.slice(0, n).map((q) => q * s), m = e.indexOf(Math.max(...e)), a = chart({ w: 400, h: 340, x: [0, n + 1], y: [-5, 5], xl: 'Action', yl: 'Estimated value', xt: n <= 10 ? Array.from({ length: n }, (_, i) => i + 1) : [1, 5, 10, 15, 20].filter((q) => q <= n), yt: [-4, -2, 0, 2, 4], l: 36, fy: mi });
+      $('[data-a]').innerHTML = a.base + seg(a.X(0), a.Y(0), a.X(n + 1), a.Y(0), C.ink, 2) + e.map((q, i) => seg(a.X(i + 1), a.Y(0), a.X(i + 1), a.Y(q), i === m ? C.gold : C.blue, 2.5) + dot(a.X(i + 1), a.Y(Math.max(-5, Math.min(5, q))), i === m ? 8 : 5, i === m ? C.gold : C.blue)).join('');
+      const f = (x) => (n / s) * normPdf(x / s) * normCdf(x / s) ** (n - 1), g = (x) => normPdf(x / s) / s; let mean = 0, top = g(0); for (let x = -6 * s; x <= 6 * s; x += s / 50) { mean += (x * f(x) * s) / 50; top = Math.max(top, f(x)); }
+      top *= 1.12; const b = chart({ w: 400, h: 340, x: [-6, 6], y: [0, top], xl: 'Value', yl: 'Probability density', xt: [-6, -4, -2, 0, 2, 4, 6], l: 20, fx: mi });
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(0), b.X(0), b.Y(top), C.ink, 2) + plot(b, g, -6, 6, C.blue, 3, '', 240) + area(b, f, -6, 6, C.gold, 0.25) + plot(b, f, -6, 6, C.gold, 3, '', 240) + seg(b.X(mean), b.Y(0), b.X(mean), b.Y(top * 0.95), C.gold, 2.5, 'stroke-dasharray="6 4"');
+      $('[data-says]').textContent = n === 1 ? 'With a single action there is no maximum to take, and the estimate is correct on average.' : `Every action is worth 0. The largest of these ${n} estimates is ${mi(e[m].toFixed(2))}. On average the largest is ${mean.toFixed(2)} (dashed line). A second, independent estimate of the chosen action has the mean 0.`;
+    }
+    $('[data-new]').addEventListener('click', () => { z = Array.from({ length: 20 }, randn); draw(); });
+    draw();
+  });
+</script>

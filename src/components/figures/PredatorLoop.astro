@@ -1,0 +1,32 @@
+---
+// Predator and prey over time on the left, and as a closed loop in the phase plane on the right.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="predatorloop" title="The same solution over time and in the phase plane">
+  <Fragment slot="controls">
+    <Slide k="h" label="Prey at the start" min={10} max={60} value={50} />
+    <Slide k="t" label="Time" min={0} max={30} step={0.1} value={3} dp={1} unit=" years" />
+    <button class="btn" type="button" data-go>Play</button>
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="Prey and predators over time"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="Phase plane with prey on the horizontal and predators on the vertical axis"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, trace, seg, dot, whileVisible, C } from '../../lib/fig.js';
+  figure('predatorloop', (el, $) => {
+    const p = [0.55, 0.028, 0.84, 0.026], a = chart({ w: 400, h: 340, l: 38, x: [0, 30], y: [0, 90], xl: 'Time (years)', yl: 'Animals (thousands)', xt: [0, 10, 20, 30], yt: [0, 30, 60, 90] }), b = chart({ w: 400, h: 340, l: 38, x: [0, 90], y: [0, 60], xl: 'Prey (thousands)', yl: 'Predators (thousands)', xt: [0, 30, 60, 90], yt: [0, 20, 40, 60] }), hs = p[2] / p[3], ls = p[0] / p[1]; let P = [], go = false;
+    legend(el, [['Prey', C.main, 'line'], ['Predators', C.red, 'line'], ['Present state', C.gold], ['Equilibrium', C.ink]]);
+    const f = (h, l) => [h * (p[0] - p[1] * l), l * (p[3] * h - p[2])], [v, set] = controls(el, (k) => { go = false; if (k === 'h') solve(); draw(); });
+    function solve() { let h = v.h, l = 12; P = [[h, l]]; const d = 0.05; for (let i = 0; i < 600; i++) { const [a1, b1] = f(h, l), [a2, b2] = f(h + (d / 2) * a1, l + (d / 2) * b1), [a3, b3] = f(h + (d / 2) * a2, l + (d / 2) * b2), [a4, b4] = f(h + d * a3, l + d * b3); h += (d / 6) * (a1 + 2 * a2 + 2 * a3 + a4); l += (d / 6) * (b1 + 2 * b2 + 2 * b3 + b4); P.push([h, l]); } }
+    function draw() {
+      const i = Math.min(600, Math.round(v.t / 0.05)), [h, l] = P[i], Q = P.slice(0, i + 1), T = (k) => P.map((q, j) => [a.X(j * 0.05), a.Y(q[k])]);
+      $('[data-a]').innerHTML = a.base + trace(T(0), C.main, 3) + trace(T(1), C.red, 3) + seg(a.X(v.t), a.Y(0), a.X(v.t), a.Y(90), C.gold, 1.5) + dot(a.X(v.t), a.Y(h), 6, C.gold) + dot(a.X(v.t), a.Y(l), 6, C.gold);
+      $('[data-b]').innerHTML = b.base + seg(b.X(hs), b.Y(0), b.X(hs), b.Y(60), C.grey, 1.2, 'stroke-dasharray="5 5"') + seg(b.X(0), b.Y(ls), b.X(90), b.Y(ls), C.grey, 1.2, 'stroke-dasharray="5 5"') + trace(P.map(([x, y]) => [b.X(x), b.Y(y)]), C.pale, 3) + trace(Q.map(([x, y]) => [b.X(x), b.Y(y)]), C.main, 3) + dot(b.X(hs), b.Y(ls), 6, C.ink) + dot(b.X(h), b.Y(l), 7.5, C.gold);
+      const [dh, dl] = f(h, l); $('[data-says]').textContent = `Prey ${h.toFixed(0)} thousand and ${dh > 0 ? 'rising' : 'falling'}, predators ${l.toFixed(0)} thousand and ${dl > 0 ? 'rising' : 'falling'}. The equilibrium is at 32.3 and 19.6. Each path is a closed loop around it.`;
+    }
+    $('[data-go]').addEventListener('click', () => { set('t', 0); go = true; }); whileVisible(el, (dt) => { if (!go) return; const t = Math.min(30, v.t + dt * 4); set('t', t); if (t >= 30) go = false; draw(); }); solve(); draw();
+  });
+</script>

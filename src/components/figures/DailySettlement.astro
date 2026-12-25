@@ -1,0 +1,25 @@
+---
+// A futures position is settled every day through a margin account. The prices are invented.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dailysettlement" title="A futures position is settled every day" box="0 0 600 420" alt="A futures price over ten days and the margin account of a buyer">
+  <Fragment slot="controls">
+    <Slide k="d" label="Day" min={0} max={10} value={5} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, dot, label, trace, C } from '../../lib/fig.js';
+  figure('dailysettlement', (el, $) => {
+    const P = [100, 101, 99.5, 98, 98.5, 96, 95, 97, 99, 101.5, 103], M = [1000], call = [0], halo = 'font-weight="600" class="halo" style="stroke:#fff;stroke-width:6px"'; for (let i = 1; i < 11; i++) { let m = M[i - 1] + 100 * (P[i] - P[i - 1]), k = 0; if (m < 700) { k = 1000 - m; m = 1000; } M.push(m); call.push(k); }
+    legend(el, [['Futures price', C.main, 'line'], ['Margin account at the end of the day', C.blue, 'box'], ['Margin call, paid in', C.gold, 'box'], ['Maintenance margin, 700', C.ink, 'dash']]);
+    const [v] = controls(el, () => draw()), X = (i) => 84 + 47 * i, Y = (p) => 160 - (p - 94) * 14, W = (m) => 385 - m * 0.095;
+    function draw() {
+      let s = [95, 100].map((p) => seg(60, Y(p), 580, Y(p), C.line, 1) + `<text x="50" y="${Y(p) + 5}" text-anchor="end" font-size="14" fill="${C.muted}">${p}</text>`).join('') + [0, 1000].map((m) => seg(60, W(m), 580, W(m), m ? C.line : C.grey, 1.2) + `<text x="50" y="${W(m) + 5}" text-anchor="end" font-size="14" fill="${C.muted}">${m}</text>`).join('');
+      s += trace(P.slice(0, v.d + 1).map((p, i) => [X(i), Y(p)]), C.main, 3) + P.slice(0, v.d + 1).map((p, i) => dot(X(i), Y(p), i === v.d ? 7.5 : 4, C.main)).join('') + M.slice(0, v.d + 1).map((m, i) => rect(X(i) - 14, W(m), 28, W(0) - W(m), C.blue, `opacity="${i === v.d ? 1 : 0.5}"`) + (call[i] ? rect(X(i) - 14, W(1000), 28, W(0) - W(call[i]), C.gold) : '')).join('') + seg(60, W(700), 580, W(700), C.ink, 2, 'stroke-dasharray="6 5"') + [0, 2, 4, 6, 8, 10].map((i) => label(X(i), 409, i, C.muted)).join('');
+      $('[data-main]').innerHTML = s + `<text x="60" y="22" font-size="14" fill="${C.ink}">Price</text><text x="60" y="208" font-size="14" fill="${C.ink}">Margin account</text>`;
+      const paid = call.slice(0, v.d + 1).reduce((a, b) => a + b, 0), g = 100 * (P[v.d] - 100); $('[data-says]').textContent = v.d === 0 ? 'The buyer agrees on 100 for 100 units and pays an initial margin of 1,000.' : `Day ${v.d}: the price moved by ${(P[v.d] - P[v.d - 1]).toFixed(1).replace('-', '−')}, so ${Math.abs(100 * (P[v.d] - P[v.d - 1]))} is ${P[v.d] > P[v.d - 1] ? 'added to' : 'taken from'} the account.${call[v.d] ? ` It fell below 700, so the buyer must pay in ${call[v.d]} at once.` : ''} Result since the start: ${String(g).replace('-', '−')}. Paid in after margin calls: ${paid}.`;
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,27 @@
+---
+// One row of the training table: features from the past, the label from a window in the future.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="timewindow" title="Past for the features, future for the label" box="0 0 600 330" alt="Two timelines with orders. A line at day t separates the past from a window of ten days in the future">
+  <Fragment slot="controls">
+    <Slide k="t" label="Day of the prediction t" min={5} max={20} value={10} />
+    <label><input type="checkbox" data-k="leak" /> Forget the time filter</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, rect, label, C } from '../../lib/fig.js';
+  figure('timewindow', (el, $) => {
+    const D = { Asha: [[3, 120], [8, 30], [25, 20]], Ravi: [[12, 30], [19, 20]] }, X = (d) => 75 + (d / 30) * 505;
+    legend(el, [['Used for the features', C.main], ['Used for the label', C.gold], ['Leak: label and feature', C.red], ['Not used', C.grey]]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const t = v.t, y = [105, 205]; let s = rect(X(0), 45, X(t) - X(0), 210, C.main, 'opacity=".12"') + rect(X(t), 45, X(t + 10) - X(t), 210, C.gold, 'opacity=".2"') + seg(X(t), 38, X(t), 262, C.ink, 3) + label((X(0) + X(t)) / 2, 30, 'past', C.ink, 15) + label((X(t) + X(t + 10)) / 2, 30, 'next 10 days', C.ink, 15);
+      const out = Object.entries(D).map(([n, o], i) => { s += label(34, y[i] + 6, n, C.ink, 17, 'font-weight="600"') + seg(X(0), y[i], X(30), y[i], C.grey, 2); const f = o.filter((q) => v.leak || q[0] < t), lab = o.some((q) => q[0] >= t && q[0] < t + 10); o.forEach(([d, p]) => { const inL = d >= t && d < t + 10, c = d < t ? C.main : v.leak ? C.red : inL ? C.gold : C.grey; s += dot(X(d), y[i], 13, c, 'stroke="#fff" stroke-width="2"') + label(X(d), y[i] + 37, p, C.muted, 15); }); return `${n}: ${f.length} order${f.length === 1 ? '' : 's'}${f.length ? `, mean price ${(f.reduce((a, q) => a + q[1], 0) / f.length).toFixed(0)}` : ''}, label ${+lab}.`; });
+      s += seg(X(0), 270, X(30), 270, C.grey, 1.5) + [0, 10, 20, 30].map((d) => label(X(d), 292, d, C.muted, 15)).join('') + label(X(15), 320, 'day (the numbers below the orders are prices)', C.muted, 14);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = out.join(' ') + (v.leak ? ' Without the filter, the features contain orders that had not happened yet. The label is hidden in them.' : ' The label is 1 if there is an order in the next 10 days.');
+    }
+    draw();
+  });
+</script>

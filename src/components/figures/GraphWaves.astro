@@ -1,0 +1,28 @@
+---
+// Laplacian eigenvectors drawn on a graph: cosine waves on a path, and slow and fast patterns on the karate club.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="graphwaves" title="Eigenvectors of the Laplacian, drawn on the graph" box="0 0 600 430" alt="A graph with nodes coloured by the entries of an eigenvector. Edges between opposite signs are highlighted">
+  <Fragment slot="controls">
+    <label>Graph <select data-k="g"><option value="karate">karate club</option><option value="path">path with 12 nodes</option></select></label>
+    <Slide k="k" label="Eigenvector" min={2} max={9} value={2} />
+    <button class="btn plain" type="button" data-flip>Flip the sign</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, label, C } from '../../lib/fig.js';
+  import K from '../../data/karate.json';
+  figure('graphwaves', (el, $) => {
+    let sign = 1; legend(el, [['Positive entry', C.main], ['Negative entry', C.gold], ['Edge between opposite signs', C.red, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const j = v.k - 1, path = v.g === 'path', n = path ? 12 : 34, x = (path ? Array.from({ length: n }, (_, i) => Math.cos((Math.PI * j * (i + 0.5)) / n)) : K.eig[j - 1]).map((q) => q * sign), lam = path ? 2 - 2 * Math.cos((Math.PI * j) / n) : K.val[j - 1];
+      const E = path ? x.slice(1).map((_, i) => [i, i + 1]) : K.edges, top = Math.max(...x.map(Math.abs)), P = path ? x.map((q, i) => [35 + i * 48, 215 - 150 * q]) : K.pos.map(([a, b]) => [28 + 544 * a, 28 + 370 * b]), cross = E.filter(([a, b]) => x[a] * x[b] < -1e-9);
+      $('[data-main]').innerHTML = (path ? seg(20, 215, 580, 215, C.grey, 1.5) + x.map((q, i) => seg(P[i][0], 215, ...P[i], C.pale, 3)).join('') + label(300, 415, 'the nodes in their order along the path', C.muted, 14) : '') + E.map(([a, b]) => { const h = x[a] * x[b] < -1e-9; return seg(...P[a], ...P[b], h ? C.red : path ? C.grey : C.pale, h ? 2.2 : 1.5); }).join('') + P.map(([a, b], i) => dot(a, b, 12, '#fff', `stroke="${C.grey}" stroke-width="1.5"`) + dot(a, b, 12, x[i] > 0 ? C.main : C.gold, `opacity="${Math.min(1, 0.12 + (0.9 * Math.abs(x[i])) / top).toFixed(2)}"`)).join('');
+      const same = x.filter((q, i) => q > 0 === (K.club[i] === 0)).length;
+      $('[data-says]').textContent = `Eigenvector ${v.k} has the eigenvalue ${lam.toFixed(2)}. ${cross.length} of the ${E.length} edges join nodes with opposite signs. ` + (path ? 'On a path, the eigenvectors are cosine waves.' : v.k === 2 ? `The signs agree with the real groups for ${Math.max(same, 34 - same)} of the 34 people.` : 'A larger eigenvalue means larger differences along the edges.') + (sign < 0 ? ' All signs are flipped, and the eigenvalue is the same.' : '');
+    }
+    $('[data-flip]').addEventListener('click', () => { sign = -sign; draw(); }); draw();
+  });
+</script>

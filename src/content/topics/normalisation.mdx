@@ -1,143 +1,349 @@
 ---
 title: "Initialisation and normalisation"
-ask: "Why does a deep network fall silent?"
-summary: "Every layer makes the signal a bit smaller or a bit larger. Thirty times in a row."
-date: 2026-12-23
+summary: "Keep the size of the numbers stable from layer to layer, at the start and during training."
+notes: true
+date: 2026-12-24
 remember:
-  - "Start weights with variance 2/n for ReLU."
-  - "Normalisation keeps every layer's signal at the same size."
-  - "Batch norm mixes examples, layer norm does not."
-example: "Starting weights slightly too small, and after 30 layers nothing is left. Slightly too large, and it explodes."
+  - "With ReLU, draw the starting weights with variance $2/n$, where $n$ is the number of inputs of a unit."
+  - "Normalisation: $\\hat{x} = (x - \\mu)/\\sqrt{\\sigma^2 + \\epsilon}$, then $y = \\gamma\\hat{x} + \\beta$ with two learned numbers."
+  - "Batch norm averages over the examples of a batch. Layer norm averages over the features of one example."
+  - "Batch norm needs stored averages when the model is used."
+example: "With weights of variance 1/n, the signal shrinks to 0.00004 after 30 ReLU layers. With 2/n, it keeps its size."
 questions:
   - q: "Why do transformers use layer norm and not batch norm?"
-    a: "Sentences differ in length, batches may be small, and at generation time there is a single example. Layer norm works on each token alone and is the same in training and use."
+    a: "Sentences have different lengths, batches may be small, and during generation there may be a single example. Layer norm works on each token alone and does the same calculation in training and in use."
   - q: "Why not start all weights at zero?"
-    a: "All neurons in a layer would compute the same and get the same gradient. They would stay identical for ever."
+    a: "All units in a layer would calculate the same value and get the same gradient. They would stay identical during the whole training."
+  - q: "Where does the 2 in He initialisation come from?"
+    a: "ReLU sets the negative half of the values to zero, which halves the mean square of the signal. The factor 2 in the variance of the weights compensates for this."
+  - q: "What are the learned numbers gamma and beta for?"
+    a: "They let the network choose the scale and the mean of the normalised values again. Without them, every layer would be forced to have mean 0 and variance 1."
+  - q: "What does batch norm do differently in training and in use?"
+    a: "In training it uses the mean and variance of the current batch. In use it takes running averages that were stored during training, so that a prediction does not depend on the other examples."
 tough:
   - kind: Case
-    q: "A classifier with **batch norm** reaches 95% on the test set. In production, where pictures arrive **one by one**, it drops to 60%. A colleague \"fixes\" it by sending 32 copies of the picture at once. It gets worse.\n\nExplain both, and give the right fix."
+    q: "A classifier with **batch norm** reaches 95% on the test set. In production, where pictures arrive **one by one**, it drops to 60%. A colleague sends 32 copies of the picture at once, but the result does not improve.\n\nExplain both observations, and give the right correction."
     hints:
-      - "Which mean and spread does batch norm use for a batch of one?"
-      - "Did anyone switch to evaluation mode?"
-      - "What is the spread of 32 identical pictures?"
-    a: "The model still runs in **training mode**. Batch norm then uses the mean and spread of the current batch. With one picture, it normalises the picture by itself and removes exactly what sets it apart: brightness, contrast, how strongly a feature fires. It never saw that in training.\n\n32 copies: all the same, so the picture is again compared only with itself, and the spread across the batch is zero. Nothing is gained.\n\n**Fix:** `model.eval()`. Then the stored averages from training are used, and the result no longer depends on who else is in the batch.\n\n**What a strong candidate adds:** if it is *still* bad, the stored averages may be wrong: training with tiny batches, a momentum that is too slow, or production pictures that differ (another camera). Then recompute the averages on a few thousand production pictures without labels. This simple step often repairs much of a domain shift."
+      - "Which mean and variance does batch norm use for a batch of one picture?"
+      - "Was the model switched to evaluation mode?"
+      - "How much do 32 identical pictures differ from each other?"
+    a: "The model still runs in **training mode**. Batch norm then uses the mean and variance of the current batch. With one picture, each channel is normalised by the picture's own mean and variance. This removes information such as brightness, contrast and the strength of a feature. The network never saw such inputs in training.\n\nThe 32 copies are all the same, so their mean and variance are the same as those of the single picture. Nothing changes.\n\n**Correction:** call *model.eval()*. The layer then uses the averages stored during training, and the result no longer depends on the other pictures in the batch.\n\n**A further point:** if the accuracy is *still* low, the stored averages may be wrong. Possible reasons are training with very small batches, or production pictures from a different camera. The averages can be calculated again from a few thousand production pictures, without labels. This simple step can repair a part of such a shift."
 ---
 
-<Story fig="deep/depth">
+## Definition
 
-<Step do={{"w": 0.8, "norm": "no", "skip": "no"}}>
+<Definition>
 
-### Too small
+**Initialisation** is the choice of the random weights before training starts. **Normalisation** is a layer that brings its inputs to mean 0 and variance 1, and then applies a learned scale and shift. Both keep the numbers in a deep network at a useful size.
 
-Each layer shrinks the signal by a third. After 30 layers it is gone.
+</Definition>
 
-</Step>
+Each layer of a [neural network](/topics/neural-networks/) multiplies its input by a matrix. If this makes the numbers a little smaller each time, almost nothing is left after many layers. If it makes them a little larger, they grow without limit. The gradients in [backpropagation](/topics/backpropagation/) have the same problem on the way back.
 
-<Step do={{"w": 1.6, "norm": "no", "skip": "no"}}>
+## Initialisation: how large should the weights be?
 
-### Too large
-
-Each layer enlarges it. The numbers overflow.
-
-</Step>
-
-<Step do={{"w": 1.2, "norm": "no", "skip": "no"}}>
-
-### Just right
-
-At one exact setting it stays healthy. That is what good **initialisation** aims for. But training moves the weights.
-
-</Step>
-
-<Step do={{"w": 0.8, "norm": "yes", "skip": "no"}}>
-
-### Reset each layer
-
-**Normalise**: subtract the mean, divide by the spread. Now the start hardly matters.
-
-</Step>
-
-<Step do={{"w": 0.8, "norm": "yes", "skip": "yes"}}>
-
-### With shortcuts
-
-Add a path around each layer. Now depth is safe.
-
-</Step>
-
-<Step do={{"free": 1}}>
-
-### Your turn
-
-Without normalisation, how narrow is the safe range?
-
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Nobody would build a chain of thirty amplifiers without volume control. Normalisation **is** the volume control. It also makes the loss surface smoother, so you can use a much larger learning rate. That is most of its benefit.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-**Initialisation** for $n$ inputs: Xavier $\mathrm{Var}(w) = \frac{1}{n}$ (tanh), He $\mathrm{Var}(w) = \frac{2}{n}$ (ReLU).
+Take one unit with $n$ inputs, $z = w_1x_1 + \dots + w_nx_n$. The weights are independent, with mean 0 and variance $\text{Var}(w)$. Then
 
 $$
-\hat x = \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}}, \qquad y = \gamma\hat x + \beta
+\text{Var}(z) = n\,\text{Var}(w)\,E[x^2]
 $$
 
-| | Average over | Use |
+The inputs $x$ come from the layer before, after ReLU. ReLU sets the negative half of the values to 0, so $E[x^2] = \frac{1}{2}\text{Var}(z_{\text{before}})$. The variance stays the same from layer to layer if $\frac{1}{2}n\,\text{Var}(w) = 1$.
+
+<Key>
+
+$$
+\text{Var}(w) = \frac{2}{n} \quad \text{(He, for ReLU)}
+$$
+
+$$
+\text{Var}(w) = \frac{2}{n + n_{\text{out}}} \quad \text{(Glorot, for tanh)}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\text{Var}(w)$ | Variance of the random starting weights |
+| $n$ | Number of inputs of a unit |
+| $n_{\text{out}}$ | Number of units in the layer |
+
+</Key>
+
+If all layers have the same width, the Glorot rule becomes $\frac{1}{n}$. Write the variance as $\frac{c}{n}$ and change $c$ in the figure.
+
+<SignalDepth />
+
+Each layer multiplies the typical size by $\sqrt{c/2}$. Only $c = 2$ keeps it stable. The dots scatter around the formula because the simulated network is narrow, with 40 units per layer.
+
+## Normalisation
+
+A good start is not enough, because training changes the weights. Normalisation corrects the size in every layer and in every step.
+
+<Key>
+
+$$
+\hat{x} = \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}}
+$$
+
+$$
+y = \gamma\,\hat{x} + \beta
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x$ | A number that enters the layer |
+| $\mu$, $\sigma^2$ | Mean and variance of the group of numbers that $x$ belongs to |
+| $\epsilon$ | A small constant such as $10^{-5}$, which prevents division by zero |
+| $\gamma$, $\beta$ | Learned scale and shift, one pair for each feature |
+
+</Key>
+
+The methods differ only in the **group** over which $\mu$ and $\sigma^2$ are calculated. The table in the figure has one row for each example and one column for each feature.
+
+<NormAxis />
+
+| Method | Group | Typical use |
 |---|---|---|
-| Batch norm | The batch, for each channel | CNNs with large batches |
-| Layer norm | All features of one example | Transformers, RNNs |
-| RMS norm | Same, without subtracting the mean | Language models |
-| Group norm | Groups of channels | CNNs with tiny batches |
+| Batch norm | One feature over all examples of the batch. For pictures: one channel over all examples and positions | [CNNs](/topics/convolution/) with large batches |
+| Layer norm | All features of one example | [Transformers](/topics/transformers/), recurrent networks |
+| Group norm | A group of channels of one example | CNNs with small batches |
+| RMS norm | Like layer norm, but without subtracting the mean | Many language models |
 
-- **Batch norm** behaves differently in training (batch) and use (running average). A classic source of bugs.
-- **Pre-norm** (normalise before the layer) trains more stably than post-norm.
+### Batch norm when the model is used
 
-</Tools>
+A prediction must not depend on the other examples that happen to arrive at the same time. So batch norm keeps a running average of $\mu$ and $\sigma^2$ during training. When the model is used, it takes these stored values. This switch between **training mode** and **evaluation mode** is a common source of errors. Layer norm does not need it.
 
-<Terms>
+## Assumptions
 
-<Note term="He initialisation">Start size that keeps the signal constant with ReLU.</Note>
-<Note term="Internal scale">The typical size of the numbers in a layer.</Note>
-<Note term="Running average">The mean and spread stored for later use.</Note>
+- **The derivation of $2/n$** assumes independent weights, many inputs and ReLU. It is exact only at the start of training.
+- **Batch norm assumes a representative batch.** With 2 or 4 examples, the mean and the variance are very uncertain.
+- **Batch norm assumes similar data in use.** The stored averages are wrong if the inputs change, for example with a new camera.
+- **Layer norm assumes that the features of one example can be compared**, so that a common mean makes sense.
 
-</Terms>
+## Solved example
 
-</Below>
+**Problem.** A batch has three examples with three features:
 
-<Recipe steps={["Draw the weights with variance 2/n", "Send one batch through and look at the spread in every layer", "?Does it shrink or grow with depth? | Yes: fix the scale or add normalisation", "Normalise, then scale and shift with two learned numbers", "When using the model: switch to evaluation mode"]}>
+$$
+X = \begin{pmatrix} 1 & 2 & 6 \\ 3 & 4 & 2 \\ 5 & 6 & 4 \end{pmatrix}
+$$
+
+Normalise the first feature with batch norm and the first example with layer norm. Then apply $\gamma = 2$ and $\beta = 1$ to the result of batch norm. Ignore $\epsilon$.
+
+<Solve>
+
+<Do title="Batch norm: mean and variance of the first column">
+
+The numbers are 1, 3 and 5.
+
+$$
+\mu = 3, \qquad \sigma^2 = \frac{4 + 0 + 4}{3} = 2.667, \qquad \sigma = 1.633
+$$
+
+</Do>
+
+<Do title="Batch norm: normalise">
+
+$$
+\hat{x} = \frac{1 - 3}{1.633} = -1.225, \quad 0, \quad 1.225
+$$
+
+</Do>
+
+<Do title="Layer norm: mean and variance of the first row">
+
+The numbers are 1, 2 and 6.
+
+$$
+\mu = 3, \qquad \sigma^2 = \frac{4 + 1 + 9}{3} = 4.667, \qquad \sigma = 2.160
+$$
+
+</Do>
+
+<Do title="Layer norm: normalise">
+
+$$
+\begin{aligned}
+-2 / 2.160 &= -0.926 \\
+-1 / 2.160 &= -0.463 \\
+3 / 2.160 &= 1.389
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Scale and shift">
+
+$$
+\begin{aligned}
+2 \times (-1.225) + 1 &= -1.449 \\
+2 \times 0 + 1 &= 1 \\
+2 \times 1.225 + 1 &= 3.449
+\end{aligned}
+$$
+
+The number 1 in the first row and column becomes $-1.225$ with batch norm, but $-0.926$ with layer norm.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Batch norm: average over the examples">
+
+$$
+\mu_j = \frac{1}{m}\sum_{i=1}^{m} x_{ij}
+$$
+
+```python
+mean, var = X.mean(axis=0), X.var(axis=0)
+```
+
+</Line>
+
+<Line title="Layer norm: average over the features">
+
+$$
+\mu_i = \frac{1}{d}\sum_{j=1}^{d} x_{ij}
+$$
+
+```python
+mean, var = X.mean(axis=1, keepdims=True), X.var(axis=1, keepdims=True)
+```
+
+</Line>
+
+<Line title="Normalise">
+
+$$
+\hat{x} = \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}}
+$$
+
+```python
+return (X - mean) / np.sqrt(var + eps)
+```
+
+</Line>
+
+<Line title="Starting weights with variance c/n">
+
+```python
+W = rng.normal(0, np.sqrt(c / 200), (200, 200))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
+def batch_norm(X, eps=1e-5):
+    mean, var = X.mean(axis=0), X.var(axis=0)
+    return (X - mean) / np.sqrt(var + eps)
+
+def layer_norm(X, eps=1e-5):
+    mean, var = X.mean(axis=1, keepdims=True), X.var(axis=1, keepdims=True)
+    return (X - mean) / np.sqrt(var + eps)
+
+# Part 1: the solved example, 3 examples (rows) with 3 features (columns)
+X = np.array([[1, 2, 6], [3, 4, 2], [5, 6, 4]], dtype=float)
+gamma, beta = 2.0, 1.0
+print("batch norm, first feature:", batch_norm(X)[:, 0].round(3))
+print("layer norm, first example:", layer_norm(X)[0].round(3))
+print("first feature after scale and shift:", (gamma * batch_norm(X)[:, 0] + beta).round(3))
+
+# Part 2: size of the signal after 30 ReLU layers with 200 units
 rng = np.random.default_rng(0)
 x0 = rng.normal(size=(256, 200))
 
-def signal(var, norm=False, layers=30):
+def signal(c, norm=False, layers=30):
     x = x0
     for _ in range(layers):
-        x = np.maximum(x @ rng.normal(0, np.sqrt(var / 200), (200, 200)), 0)
-        if norm: x = (x - x.mean(1, keepdims=True)) / (x.std(1, keepdims=True) + 1e-5)
-    return np.sqrt((x**2).mean())
+        W = rng.normal(0, np.sqrt(c / 200), (200, 200))
+        x = np.maximum(0, x @ W)
+        if norm:
+            x = layer_norm(x)
+    return np.sqrt((x ** 2).mean())
 
-for name, var in (("1/n", 1), ("2/n (He)", 2), ("4/n", 4)):
-    print(f"variance {name:9} signal after 30 layers {signal(var):.1e} | with layer norm {signal(var, True):.2f}")
+for c in (1, 2, 4):
+    print(f"variance {c}/n: signal {signal(c):.1e} | with layer norm {signal(c, True):.2f}")
+
+# Part 3: batch norm needs stored averages when the model is used
+train = rng.normal(5, 2, (10000, 1))
+store_mean, store_var = train.mean(axis=0), train.var(axis=0)
+one = np.array([[9.0]])
+print("one example, training mode:", batch_norm(one)[0, 0].round(2))
+print("one example, stored averages:", ((one - store_mean) / np.sqrt(store_var + 1e-5))[0, 0].round(2))
 ```
 
 ```text
-variance 1/n       signal after 30 layers 4.0e-05 | with layer norm 1.00
-variance 2/n (He)  signal after 30 layers 1.0e+00 | with layer norm 1.00
-variance 4/n       signal after 30 layers 2.9e+04 | with layer norm 1.00
+batch norm, first feature: [-1.225  0.     1.225]
+layer norm, first example: [-0.926 -0.463  1.389]
+first feature after scale and shift: [-1.449  1.     3.449]
+variance 1/n: signal 4.0e-05 | with layer norm 1.00
+variance 2/n: signal 1.0e+00 | with layer norm 1.00
+variance 4/n: signal 2.9e+04 | with layer norm 1.00
+one example, training mode: 0.0
+one example, stored averages: 2.0
 ```
 
-</Recipe>
+The second part shows the effect of the starting weights on random inputs. Layer norm keeps the signal at size 1 for all three variances.
+
+The last two lines show the danger of the wrong mode. The training data have mean 5 and standard deviation 2, so the value 9 is unusually large. In training mode, a batch of one example is compared only with itself and always becomes 0. With the stored averages, it becomes 2.
+
+## Why does normalisation help?
+
+The first paper on batch norm explained the effect by a more stable distribution of the inputs of each layer. Later experiments by Santurkar and others (2018) did not support this explanation. They found that batch norm makes the loss surface smoother, so the gradients change less abruptly. This allows larger [learning rates](/topics/optimisers/) and faster training.
+
+## Common mistakes
+
+- **Forgetting evaluation mode.** In PyTorch, call `model.eval()` before predicting and `model.train()` before training.
+- **Using batch norm with very small batches.** Use group norm or layer norm.
+- **Starting all weights at zero.** All units of a layer then stay identical. Zero is fine for the biases.
+- **Adding a bias directly before a normalisation layer.** The layer subtracts the mean, so the bias has no effect. Its job is done by $\beta$.
+- **Taking the average over the wrong axis.** Check the shape of the mean: batch norm has one mean for each feature, layer norm has one for each example.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A ReLU layer has 512 inputs. Which standard deviation should the starting weights have?</summary>
+
+The variance is $\frac{2}{512} = 0.0039$, so the standard deviation is $\sqrt{0.0039} = 0.0625$.
+
+</details>
+
+<details class="check">
+<summary>2. The weights of a deep ReLU network have the variance 1/n. By which factor does the signal change in 20 layers?</summary>
+
+Each layer multiplies the size by $\sqrt{1/2}$. After 20 layers, the factor is $(1/2)^{10} = 0.00098$.
+
+</details>
+
+<details class="check">
+<summary>3. Normalise the third feature of the matrix in the solved example with batch norm.</summary>
+
+The numbers are 6, 2 and 4. The mean is 4 and the standard deviation is 1.633. The results are $1.225$, $-1.225$ and $0$.
+
+</details>
+
+<details class="check">
+<summary>4. How many learned numbers does a layer norm with 768 features have?</summary>
+
+One $\gamma$ and one $\beta$ for each feature, so $2 \times 768 = 1{,}536$.
+
+</details>
+
+## Further reading
+
+- **Glorot and Bengio**, "Understanding the Difficulty of Training Deep Feedforward Neural Networks", 2010.
+- **He, Zhang, Ren and Sun**, "Delving Deep into Rectifiers", 2015. The derivation of $2/n$.
+- **Ioffe and Szegedy**, "Batch Normalization", 2015, and **Ba, Kiros and Hinton**, "Layer Normalization", 2016.
+- **Santurkar, Tsipras, Ilyas and Madry**, "How Does Batch Normalization Help Optimization?", 2018.
+- **Wu and He**, "Group Normalization", 2018, and **Zhang and Sennrich**, "Root Mean Square Layer Normalization", 2019.
+
+Next lesson: [Dropout](/topics/dropout/).

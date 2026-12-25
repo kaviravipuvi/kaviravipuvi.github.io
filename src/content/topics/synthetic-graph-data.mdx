@@ -1,136 +1,367 @@
 ---
-title: "Frontiers: synthetic databases"
-ask: "What if all the good data is locked away?"
-summary: "Language models had the whole web. Nobody publishes their customer database. So we invent databases."
-date: 2026-12-23
+title: "Synthetic relational data"
+summary: "Create artificial databases with random structure and known causes, and use them to train models when real databases are not available."
+notes: true
+date: 2026-12-24
 remember:
-  - "Real relational databases are private, so training data is scarce."
-  - "PluRel builds schema, then links, then values with causes."
-  - "Variety matters more than realism, and real data at the end helps most."
-example: "Four tables, their links and their columns, all drawn from random rules in three stages."
-source: "PluRel (Kothapalli and others, ICML 2026). Section follows Stanford CS224W, lecture 16."
+  - "Real databases are private, so there is little public data for training general models on linked tables."
+  - "A synthetic database is built in three stages: the schema, the links between rows, and the values."
+  - "Each value is a function of its causes plus noise: $x_j = f_j(\\text{parents of } j) + \\varepsilon_j$."
+  - "A power law $L(N) = aN^{-b} + c$ describes how the loss falls with more data. More data cannot remove $c$."
+example: "In one published study, the best results on real databases came from synthetic data first and real data afterwards."
 questions:
-  - q: "Why can synthetic data help on real data at all?"
-    a: "The model learns the general skill of finding patterns in linked tables. With enough variety, a real database is just another case."
+  - q: "Why can training on synthetic data help with real data?"
+    a: "The model can learn general skills, such as finding relationships between linked tables. If the synthetic data is varied enough, a real database resembles cases it has seen."
   - q: "What is a scaling law?"
-    a: "An empirical rule that the loss falls as a power of data, model size or compute. It lets you plan how much you need before you spend it."
+    a: "An empirical rule that describes how the error falls when data, model size or computation grow. It is often a power law and helps to plan before the full amount is spent."
+  - q: "What is a structural causal model?"
+    a: "A set of equations in which each variable is calculated from its causes and a random term. The variables are calculated in an order in which causes come first."
+  - q: "Why must the schema of a generated database have no loop?"
+    a: "The tables are generated one after the other, and a table needs the rows of the tables it refers to. With a loop, no table could be the first."
 tough:
   - kind: Case
-    q: "Your bank wants a model that works on **every team's database**. Legal says no customer data may leave its team. You can generate synthetic databases without limit.\n\nPlan the training, and say how you would know that it works."
+    q: "A bank wants one model that works on **the database of every department**. Customer data must not leave a department. You can create any number of synthetic databases.\n\nPlan the training, and explain how you would find out whether the model works."
     hints:
       - "What can be shared without sharing data?"
-      - "What should be varied in the synthetic data, and what should come from the bank?"
-      - "What is a fair test on a team that never took part?"
-    a: "**Train:**\n1. Pretrain on a very wide range of synthetic databases. Vary the schema, sizes, missing values, dates, and how rows link.\n2. Ask teams for **descriptions, not data**: number of tables, column types, row counts, share of missing values. Use them to widen the generator.\n3. Continue training inside each team on its own data. The data stays, only model updates may leave, with legal's agreement and noise added (differential privacy).\n\n**Test:**\n- Leave **one whole team out**, and measure there. Then the next.\n- Compare with gradient boosting on hand-made features, **and** with the trivial guess: this customer's own average.\n- Plot the score against the number of labels. The gain should be largest where labels are few.\n\n**What a strong candidate adds:** model updates can leak data too, so test it with a membership attack. And watch for a silent failure: if synthetic data never contains, say, reversed transactions with negative amounts, the model is confidently wrong there. Keep a list of the odd things in the real data, and add each one to the generator."
+      - "What should vary in the synthetic data, and what should come from the bank?"
+      - "What is a fair test for a department that did not take part?"
+    a: "**Training:**\n1. Pretrain on a wide range of synthetic databases. Vary the schema, the sizes, the share of missing values, the dates and the way in which rows are linked.\n2. Ask the departments for **descriptions instead of data**: number of tables, types of columns, numbers of rows, share of missing values. Use them to widen the generator.\n3. Continue the training inside each department on its own data. The data stays there. If model updates are to be combined, the legal department must agree, and noise must be added so that no customer can be recognised.\n\n**Test:**\n- Leave out **one complete department** and measure the result there. Repeat this for each department.\n- Compare with gradient boosting on hand-made features **and** with a trivial prediction, such as the customer's own average.\n- Plot the result against the number of labels. The benefit should be largest where labels are few.\n\n**A further point:** model updates can reveal data too, so test for this. Also look for things that the synthetic data never contains, such as cancelled transactions with negative amounts. The model can be confidently wrong there. Keep a list of such special cases and add them to the generator."
 ---
 
-<Story fig="graphs/makedb">
+## Definition
 
-<Step do={{"n": 4, "seed": 1, "stage": "tables"}}>
+<Definition>
 
-### Stage 1: which tables?
+**Synthetic data** is created by a program instead of being collected. A **synthetic relational database** consists of several linked tables whose structure, links and values are drawn from random rules.
 
-Draw a random **schema**: which table points to which. Arrows never form a loop.
+</Definition>
 
-</Step>
+Models that work on many datasets need varied training data. For texts and images, the web provides it. Companies do not publish their customer databases, because they contain private data. The benchmark [RelBench](/topics/relational-deep-learning/), for example, has only seven databases.
 
-<Step do={{"n": 4, "seed": 1, "stage": "rows and links"}}>
+One answer is to invent databases. This is an established idea for single tables: **TabPFN**, a model for small tables, was trained on more than 100 million synthetic prediction tasks. For linked tables, the idea is new. This lesson follows **PluRel**, a generator from 2026. Its results are recent, and other groups still have to confirm them.
 
-### Stage 2: which rows?
+## Three stages
 
-Fill in rows and connect them. Some rows get many links, like a favourite customer. Most get few.
+<Key>
 
-</Step>
+| Stage | What is drawn | Mathematical object |
+|---|---|---|
+| 1. Schema | Which tables exist and which refer to which | A directed graph without loops |
+| 2. Links | Which row refers to which row of the parent table | A [bipartite graph](/topics/graph-recommenders/) for each foreign key |
+| 3. Values | The entries of the columns | A structural causal model |
 
-<Step do={{"n": 6, "seed": 4, "stage": "values"}}>
+</Key>
 
-### Stage 3: which values?
+Go through the stages in the figure, and create a few databases.
 
-Give the columns values with real **causes**: a column can depend on another one, even in the parent table.
+<SyntheticDatabase />
 
-</Step>
+The third stage is the important one. Without it, all columns would be independent noise, and there would be nothing to learn.
 
-<Step do={{"n": 8, "seed": 9, "stage": "values"}}>
+<Key>
 
-### Another world
+$$
+x_j = f_j\left(\text{parents of } j\right) + \varepsilon_j
+$$
 
-Press a button and there is a new company. A million of them, if you like.
+| Symbol | Meaning |
+|---|---|
+| $x_j$ | Value of column $j$ in a row |
+| parents of $j$ | The columns that cause $x_j$. They can lie in the same row or in the row of a parent table |
+| $f_j$ | A randomly chosen function |
+| $\varepsilon_j$ | Random term with everything that the causes do not explain |
 
-</Step>
+</Key>
 
-<Step do={{"free": 1}}>
+A model is then trained to fill in hidden cells, as described for the relational transformer in [In-context learning on graphs](/topics/graph-in-context/). To do this well on many different databases, it must find out from the visible cells which columns are related.
 
-### Your turn
+## How much data is enough?
 
-Change the number to get another database. None of them exists, but a model that can handle all of them has learned something general.
+In the PluRel study, the loss on new synthetic databases fell with the number $N$ of training databases according to a power law:
 
-</Step>
+<Key>
 
-</Story>
+$$
+L(N) = a\,N^{-b} + c
+$$
 
-<Below>
+| Symbol | Meaning |
+|---|---|
+| $L(N)$ | Loss on data that was not used for training |
+| $b$ | Speed of the improvement. Each doubling multiplies the first term by $2^{-b}$ |
+| $c$ | **Floor**: the part that more data cannot remove, for example because of noise |
+| $a$ | Size of the part that can be removed |
 
-<Insight>
+</Key>
 
-The aim is not that the fake data looks **real**. The aim is that it is **varied**. A model that has seen a million odd worlds treats yours as one more. The same idea made TabPFN work on single tables, and trains robots in simulation.
+The figure shows the law with the numbers from the project's documentation: $a = 0.07$, $b = 0.38$ and $c = 0.36$, for 8 to 1,024 databases.
 
-</Insight>
+<DataScalingLaw />
 
-<Tools>
+A similar law was found for the total amount of training data. The two quantities must grow together. Many databases with too little training leave the model undertrained. Much training on few databases leads to overfitting.
 
-## The tools you need
+### Results on real databases
 
-**What the paper reports:**
+The study compared three ways of pretraining and tested them on real databases without further training. The numbers are averages over the tasks.
 
-- The pretraining loss falls as a **power law**, both with the number of synthetic databases and with the amount of tokens.
-- More synthetic databases lead to better results on **real** ones.
-- Best of all: pretrain on synthetic data, then **continue on real** data.
+| Pretraining | AUC (yes-or-no tasks) | $R^2$ (numbers) |
+|---|---|---|
+| Real databases only | 69.2% | 22.6% |
+| Synthetic databases only | 68.5% | 15.2% |
+| First synthetic, then real | 70.4% | 25.7% |
 
-**Power law:** $L(N) = a\,N^{-b} + c$. On a log-log plot, $L - c$ is a straight line with slope $-b$. The floor $c$ is what more data cannot fix.
+Synthetic data alone was not better than real data. The benefit came from the combination. The gain is moderate on average, and some tasks became worse.
 
-**Causal values:** each column is a function of its parent columns plus noise, for example $x_j = f_j(\text{parents}) + \epsilon_j$.
+## Assumptions
 
-</Tools>
+- **The generator covers the real cases.** What never occurs in the synthetic data cannot be learned from it.
+- **The general skill is transferable.** The model learns how to find relationships, not the relationships of a particular company.
+- **The scaling law holds only in the tested range.** Predictions far outside it are uncertain.
+- **Synthetic does not automatically mean private.** A generator that was fitted closely to real data can reveal information about it. Random rules without real data do not have this problem.
 
-<Terms>
+## Solved example
 
-<Note term="Schema">Which tables exist and how they point to each other.</Note>
-<Note term="Structural causal model">Each value computed from its causes, plus noise.</Note>
-<Note term="Scaling law">How the error falls as data or model size grows.</Note>
+**Problem.** (a) A parent table "region" has two rows with the values 1 and −1. A table "shop" has three rows that refer to the regions 1, 1 and 2. The rule is: value of the shop = 2 × value of the region + noise, with the noise 0.1, −0.2 and 0.3. Calculate the values. (b) A loss follows $L(N) = 0.4\,N^{-0.5} + 0.3$ (invented numbers). How large is it for 8 and for 512 databases, and how many are needed for 0.31?
 
-</Terms>
+<Solve>
 
-</Below>
+<Do title="Follow the foreign keys">
 
-<Recipe steps={["Draw a random schema without loops", "Draw how many rows each table has", "Connect child rows to parent rows. Let some be popular.", "Compute each column from its causes, plus noise", "Hide some cells and train the model to fill them", "?Enough databases? | No: go back to step 1", "Continue training on the real data you have"]}>
+Shops 1 and 2 belong to region 1 with the value 1. Shop 3 belongs to region 2 with the value $-1$.
+
+</Do>
+
+<Do title="Apply the rule">
+
+$$
+\begin{aligned}
+2 \times 1 + 0.1 &= 2.1 \\
+2 \times 1 - 0.2 &= 1.8 \\
+2 \times (-1) + 0.3 &= -1.7
+\end{aligned}
+$$
+
+The shops of one region have similar values. A model can discover this from the links.
+
+</Do>
+
+<Do title="Loss for 8 and 512 databases">
+
+$$
+\begin{aligned}
+L(8) &= 0.4/\sqrt{8} + 0.3 = 0.441 \\
+L(512) &= 0.4/\sqrt{512} + 0.3 = 0.318
+\end{aligned}
+$$
+
+64 times as many databases divide the first term by $\sqrt{64} = 8$.
+
+</Do>
+
+<Do title="Databases for a loss of 0.31">
+
+$$
+\frac{0.4}{\sqrt{N}} = 0.01 \quad\Rightarrow\quad N = 40^2 = 1{,}600
+$$
+
+A loss of 0.30 or less cannot be reached with any number.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Stage 1: the schema">
+
+A table may only refer to tables that already exist.
+
+```python
+parents = rng.choice(i, size=min(i, rng.integers(1, 3)), replace=False) if i else []
+```
+
+</Line>
+
+<Line title="Stage 2: the links">
+
+The popularity of the parent rows is drawn from a distribution with a heavy tail, so a few rows get many links.
+
+```python
+popular = rng.pareto(1.5, n) + 0.1
+key = rng.choice(n, rows, p=popular / popular.sum())
+```
+
+</Line>
+
+<Line title="Stage 3: the values">
+
+$$
+x \leftarrow x + w\tanh(x_{\text{parent}})
+$$
+
+```python
+value = value + rng.normal(0, 2) * np.tanh(db[p]["value"][key])
+```
+
+</Line>
+
+<Line title="Fit the scaling law">
+
+Leave out the last point and predict it.
+
+$$
+L(N) = aN^{-b} + c
+$$
+
+```python
+(a, b, c), _ = curve_fit(power_law, N[:-1], loss[:-1], p0=[1, 0.5, 0.1])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The generator is a much simplified version of the three stages. The last part shows the idea of pretraining on synthetic tasks in its smallest form. A [ridge regression](/topics/regularisation/) has one setting, the strength $\alpha$ of the penalty. The program finds the best $\alpha$ on synthetic tasks only. Then it uses this value for real data: the progression of diabetes in 442 patients (included with scikit-learn), with only 20 patients for training. An error of 1 is what a constant prediction would give.
 
 ```python
 import numpy as np
+from scipy.optimize import curve_fit
+from sklearn.datasets import load_diabetes
 
-rng = np.random.default_rng(7)
+# Solved example: a table whose values depend on the parent table
+region = np.array([1.0, -1.0])                      # parent rows, drawn at random
+foreign_key = np.array([0, 0, 1])                   # each shop refers to a region
+noise = np.array([0.1, -0.2, 0.3])
+print("shop values:", 2 * region[foreign_key] + noise)
 
-def make_database(tables=4):
+def power_law(N, a, b, c):
+    return a * N ** (-b) + c
+
+print("loss for 8 and 512 databases:", power_law(np.array([8, 512]), 0.4, 0.5, 0.3).round(3))
+
+# A random database in three stages
+def make_database(rng, tables=4):
     db = []
     for i in range(tables):
         rows = int(10 ** rng.uniform(1.5, 3))
-        parents = list(rng.choice(i, size=min(i, rng.integers(1, 3)), replace=False)) if i else []
-        values, keys = rng.normal(size=rows), {}
+        # Stage 1, schema: a table may only refer to earlier tables, so there is no loop
+        parents = rng.choice(i, size=min(i, rng.integers(1, 3)), replace=False) if i else []
+        keys, value = {}, rng.normal(size=rows)     # start with the noise of the column
         for p in parents:
-            popularity = rng.pareto(1.5, size=len(db[p]["values"])) + 0.1   # a few stars
-            keys[int(p)] = rng.choice(len(popularity), rows, p=popularity / popularity.sum())
-            values = values + rng.normal() * np.tanh(db[p]["values"][keys[int(p)]])   # a cause
-        db.append({"keys": keys, "values": values})
+            n = len(db[p]["value"])
+            # Stage 2, links: a few parent rows are popular
+            popular = rng.pareto(1.5, n) + 0.1
+            key = rng.choice(n, rows, p=popular / popular.sum())
+            # Stage 3, values: the parent row is a cause of the value
+            value = value + rng.normal(0, 2) * np.tanh(db[p]["value"][key])
+            keys[int(p)] = key
+        db.append({"keys": keys, "value": value})
     return db
 
-for i, t in enumerate(make_database()):
-    print(f"table {i}: {len(t['values'])} rows, points to {list(t['keys'])}")
+for i, table in enumerate(make_database(np.random.default_rng(7))):
+    text = [f"table {p} (most popular row: {np.bincount(k).max()} links)" for p, k in table["keys"].items()]
+    print(f"table {i}: {len(table['value'])} rows, refers to", ", ".join(text) or "nothing")
+
+# Fit a power law to measured losses (simulated, with a little noise)
+rng = np.random.default_rng(0)
+N = 2.0 ** np.arange(3, 11)
+loss = power_law(N, 0.4, 0.5, 0.3) + rng.normal(0, 0.002, len(N))
+(a, b, c), _ = curve_fit(power_law, N[:-1], loss[:-1], p0=[1, 0.5, 0.1])
+print(f"fit: L(N) = {a:.2f} N^-{b:.2f} + {c:.2f}, prediction for {N[-1]:.0f}: {power_law(N[-1], a, b, c):.3f}, measured {loss[-1]:.3f}")
+
+# The smallest kind of pretraining: learn one setting from synthetic tasks, use it on real data
+def ridge(X, y, alpha):
+    return np.linalg.solve(X.T @ X + alpha * np.eye(X.shape[1]), X.T @ y)
+
+alphas = np.logspace(-3, 3, 25)
+
+def pretrain(noise_levels, tasks=400):
+    error = np.zeros(len(alphas))
+    for _ in range(tasks):
+        w, s = rng.normal(size=10) / np.sqrt(10), rng.choice(noise_levels)
+        X, T = rng.normal(size=(20, 10)), rng.normal(size=(100, 10))
+        y = X @ w + s * rng.normal(size=20)
+        error += [np.mean((T @ (ridge(X, y, al) - w)) ** 2) / (1 + s ** 2) for al in alphas]
+    return alphas[error.argmin()]
+
+X, y = load_diabetes(return_X_y=True)
+X, y = (X - X.mean(0)) / X.std(0), (y - y.mean()) / y.std()
+
+def real_error(alpha):
+    rng = np.random.default_rng(1)
+    out = []
+    for _ in range(400):                            # 20 patients for training, the others for the test
+        p = rng.permutation(len(y))
+        w = ridge(X[p[:20]], y[p[:20]], alpha)
+        out.append(np.mean((y[p[20:]] - X[p[20:]] @ w) ** 2))
+    return np.mean(out)
+
+print(f"no pretraining:                  error {real_error(1e-9):.2f}")
+for name, levels in [("only tasks without noise", [0.01]), ("tasks with many noise levels", [0.01, 0.3, 1, 2, 3])]:
+    alpha = pretrain(levels)
+    print(f"{name}: alpha {alpha:.3g}, error {real_error(alpha):.2f}")
 ```
 
 ```text
-table 0: 273 rows, points to []
-table 1: 462 rows, points to [0]
-table 2: 453 rows, points to [1, 0]
-table 3: 350 rows, points to [2]
+shop values: [ 2.1  1.8 -1.7]
+loss for 8 and 512 databases: [0.441 0.318]
+table 0: 273 rows, refers to nothing
+table 1: 462 rows, refers to table 0 (most popular row: 54 links)
+table 2: 453 rows, refers to table 1 (most popular row: 76 links), table 0 (most popular row: 66 links)
+table 3: 350 rows, refers to table 2 (most popular row: 31 links)
+fit: L(N) = 0.41 N^-0.52 + 0.30, prediction for 1024: 0.314, measured 0.314
+no pretraining:                  error 1.22
+only tasks without noise: alpha 0.001, error 1.20
+tasks with many noise levels: alpha 10, error 0.62
 ```
 
-</Recipe>
+Pretraining on tasks without noise is almost useless, because the real data is noisy. With many noise levels, the error falls from 1.22 to 0.62, although no real patient was used to choose $\alpha$. The variety of the synthetic tasks is decisive.
+
+## Common mistakes
+
+- **Making the synthetic data too clean.** Real tables have missing values, errors, outliers and unequal numbers of links.
+- **Testing on synthetic data only.** A good result there says nothing about real databases.
+- **Extending a power law far beyond the data.** Leave out the largest point and check the prediction, as in the program.
+- **Forgetting the floor.** On paper, $aN^{-b}$ goes to 0. The loss does not.
+- **Assuming that synthetic data replaces real data.** In the study above, the combination was best.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A loss follows the published law with b = 0.38. By which factor does the removable part shrink if the number of databases becomes ten times as large?</summary>
+
+$10^{-0.38} = 0.417$. About 42% of the removable part remains.
+
+</details>
+
+<details class="check">
+<summary>2. A generator creates four tables A, B, C, D in this order. Each new table refers to exactly one earlier table. How many different schemas are possible?</summary>
+
+B has 1 choice, C has 2 and D has 3. This gives $1 \times 2 \times 3 = 6$ schemas.
+
+</details>
+
+<details class="check">
+<summary>3. How do you find the parameter b from a plot if the floor c is known?</summary>
+
+Plot $\ln(L - c)$ against $\ln N$. Since $\ln(L - c) = \ln a - b\ln N$, the points lie on a line with the slope $-b$.
+
+</details>
+
+<details class="check">
+<summary>4. All columns of a synthetic database are independent random numbers. What will a model learn from hidden cells?</summary>
+
+Only the distribution of each column. The visible cells contain no information about the hidden one, so the best prediction is the mean or the most frequent value.
+
+</details>
+
+## Further reading
+
+- **Kothapalli and others**, "PluRel: Synthetic Data Unlocks Scaling Laws for Relational Foundation Models", ICML 2026.
+- **Hollmann and others**, "Accurate Predictions on Small Data with a Tabular Foundation Model", *Nature*, 2025. The TabPFN paper on single tables.
+
+Next lesson: [GraphRAG](/topics/graph-rag/).

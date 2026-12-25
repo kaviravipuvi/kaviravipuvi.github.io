@@ -1,127 +1,422 @@
 ---
 title: "Partial differential equations"
-ask: "How does heat know where to go?"
-summary: "It does not. Each point only compares itself with its neighbours, and that is enough."
-date: 2026-12-23
+summary: "Equations with derivatives in time and space, such as the heat equation and the wave equation, and how to solve them."
+notes: true
+date: 2026-12-24
 remember:
-  - "A PDE has derivatives in more than one variable, usually time and space."
-  - "The heat equation moves each point towards the average of its neighbours."
-  - "You need boundary conditions as well as a starting state."
-example: "A 100 cm rod, hot in the middle third. The sharp corners vanish within seconds, the broad hump lasts."
-source: "Joseph Fourier, Analytical Theory of Heat (1822)."
+  - "A partial differential equation contains derivatives with respect to two or more variables, usually time and space."
+  - "Heat equation: $u_t = \\alpha\\,u_{xx}$. A point warms where the temperature curve bends up and cools where it bends down."
+  - "A solution needs a starting state and boundary conditions."
+example: "A 100 cm rod is 100 °C hot in its middle third and has ends at 0 °C. With a diffusivity of 1 cm²/s, the centre has 59.5 °C after 200 seconds."
 questions:
+  - q: "What is the difference between an ordinary and a partial differential equation?"
+    a: "In an ordinary differential equation the unknown function depends on one variable. In a partial one it depends on several, and the equation contains partial derivatives with respect to them."
   - q: "What is the difference between the heat equation and the wave equation?"
-    a: "Heat has one time derivative, so differences smooth out and die. The wave equation has two, so disturbances travel and keep going."
+    a: "The heat equation has a first derivative in time, so differences are smoothed out and disappear. The wave equation has a second derivative in time, so disturbances travel and keep their energy."
   - q: "Why can you not run the heat equation backwards?"
-    a: "Fine details decay extremely fast forwards, so backwards they grow extremely fast. Any tiny measurement error explodes. The problem is ill-posed."
+    a: "Fine details decay extremely fast when time runs forwards, so they grow extremely fast when it runs backwards. Any small measurement error then becomes huge. The problem is called ill-posed."
+  - q: "What are boundary conditions?"
+    a: "Conditions at the edges of the region. A Dirichlet condition fixes the value, such as a temperature. A Neumann condition fixes the derivative, such as a heat flow. Without them the solution is not unique."
+  - q: "What is the idea of separation of variables?"
+    a: "Look for solutions that are a function of position times a function of time. The partial differential equation splits into two ordinary ones. Their solutions are then added so that they match the starting state."
 tough:
   - kind: Maths
-    q: "A frozen pizza that is **1 cm** thick thaws in 1 hour. How long does a **3 cm** block of the same food take?\n\nAnd if you halve the grid spacing of an explicit heat simulation in 3D, how much longer does it run?"
+    q: "A frozen pizza that is **1 cm** thick thaws in 1 hour. How long does a **3 cm** thick block of the same food need?\n\nAn explicit heat simulation in 3D runs with half the grid spacing. How much longer does it take?"
     hints:
       - "In $u_t = \\alpha u_{xx}$, compare the units of time and length."
-      - "Time grows with length squared."
-      - "For the simulation, count the grid points **and** the allowed time step, $\\Delta t \\le \\frac{\\Delta x^2}{6\\alpha}$ in 3D."
-    a: "**Pizza:** diffusion time grows with **length squared**. Three times thicker takes $3^2 =$ **9 hours**.\n\n**Simulation:** half the spacing means $2^3 = 8$ times more points. Stability also forces a time step 4 times shorter. Together: **32 times** longer.\n\n**What a strong candidate adds:** this is why people use implicit solvers (no time step limit), adaptive meshes (small cells only where needed), and now neural surrogates. It is also why cells in your body are small and lungs are folded: diffusion is quick over micrometres and hopeless over centimetres."
+      - "The time grows with the square of the length."
+      - "For the simulation, count the grid points **and** the time steps. The step is limited by $\\Delta t \\le \\frac{\\Delta x^2}{6\\alpha}$ in 3D."
+    a: "**Food:** the time for diffusion grows with the **square of the length**. A block that is three times as thick needs $3^2 =$ **9 hours**.\n\n**Simulation:** half the spacing means $2^3 = 8$ times as many points. Stability also requires a time step that is 4 times shorter. Together, the simulation takes **32 times** as long.\n\n**A further point:** this is why people use implicit solvers, which have no such limit on the time step, and adaptive grids with small cells only where they are needed. The square also explains why cells in the body are small: diffusion is fast over micrometres and very slow over centimetres."
 ---
 
-<Story fig="odes/rod">
+## Definition
 
-<Step do={{"t": 0}}>
+<Definition>
 
-### Two directions of change
+A **partial differential equation** (PDE) is an equation for an unknown function of two or more variables that contains its partial derivatives. The **order** is the highest derivative that appears.
 
-Temperature depends on **where** and on **when**. So there are two kinds of slope, and the equation links them. That makes it *partial*.
+</Definition>
 
-</Step>
+The temperature of a metal rod depends on the position $x$ and on the time $t$. So it is a function $u(x, t)$, and it has two kinds of slope: along the rod and over time. A PDE connects them.
 
-<Step do={{"t": 2}}>
+We write partial derivatives with an index: $u_t = \frac{\partial u}{\partial t}$ and $u_{xx} = \frac{\partial^2 u}{\partial x^2}$.
 
-### Corners go first
+## The heat equation
 
-A point changes when it differs from the **average of its neighbours**. At a sharp corner that difference is huge.
+<Key>
 
-</Step>
+$$
+\frac{\partial u}{\partial t} = \alpha\,\frac{\partial^2 u}{\partial x^2}
+$$
 
-<Step do={{"t": 15, "ms": 1800}}>
+| Symbol | Meaning |
+|---|---|
+| $u(x, t)$ | Temperature at the position $x$ and the time $t$ |
+| $u_t$ | Rate at which the temperature changes at a fixed point |
+| $u_{xx}$ | Curvature of the temperature curve at a fixed time |
+| $\alpha$ | **Diffusivity** of the material, in length² per time |
 
-### Smooth
+</Key>
 
-Now it is a soft hump. Heat equations destroy detail. That is why you cannot run them backwards.
+The second derivative compares a point with its neighbours. For a small distance $h$:
 
-</Step>
+$$
+u_{xx} \approx \frac{2}{h^2}\left(\frac{u(x-h) + u(x+h)}{2} - u(x)\right)
+$$
 
-<Step do={{"t": 60, "ms": 2500}}>
+The bracket is the average of the two neighbours minus the value at the point itself. If the neighbours are warmer on average, the point warms up. If they are cooler, it cools down.
 
-### Nearly flat
+In the figure, the middle third of a rod starts at 100 °C, and both ends are kept at 0 °C. The diffusivity is 1 cm²/s, which is similar to that of copper. The arrows show the direction in which each point changes.
 
-The ends are kept at 0 °C, so in time everything drains away.
+<HeatRod />
 
-</Step>
+The sharp edges disappear first, because the curvature is largest there. The wide shape lasts much longer. The same equation describes the diffusion of a gas, and with changes also the [price of an option](/topics/black-scholes/).
 
-<Step do={{"free": 1}}>
+## Starting state and boundary conditions
 
-### Your turn
+A PDE has many solutions. To select one, we need:
 
-Raise the conductivity. Nothing new happens, it only happens sooner.
+- **An initial condition:** the state at $t = 0$ for all $x$. The heat equation needs $u(x, 0)$. The wave equation has a second derivative in time and needs $u(x, 0)$ and $u_t(x, 0)$.
+- **Boundary conditions** at the edges for all times:
 
-</Step>
-
-</Story>
-
-<Below>
-
-<Insight>
-
-Second derivative in space means "**how different am I from my neighbours?**". Learn to read that one term and you can read most of physics. Diffusion models for images use the same equation: they learn to run the blur **backwards**.
-
-</Insight>
-
-<Tools>
-
-## The tools you need
-
-| Name | Equation | Behaviour |
+| Type | Fixes | Example for a rod |
 |---|---|---|
-| Heat (parabolic) | $u_t = \alpha\,u_{xx}$ | Smooths out |
-| Wave (hyperbolic) | $u_{tt} = c^2 u_{xx}$ | Travels, keeps its shape |
-| Laplace (elliptic) | $u_{xx} + u_{yy} = 0$ | Already settled |
-| Navier-Stokes | adds $u\,u_x$ | Nonlinear: turbulence |
+| **Dirichlet** | The value $u$ | The end is in ice water |
+| **Neumann** | The derivative $u_x$ | The end is insulated, so $u_x = 0$ |
 
-- You need a **starting state** and **boundary conditions**: fixed value (Dirichlet) or fixed flow (Neumann).
-- **Separation of variables:** waves of the form $\sin(n\pi x)$ each decay at the rate $\alpha n^2\pi^2$.
-- **Solvers:** finite differences (grids), finite volumes (fluids), finite elements (odd shapes).
+## Three basic types
 
-</Tools>
+| Name | Equation | Type | Behaviour |
+|---|---|---|---|
+| Heat equation | $u_t = \alpha\,u_{xx}$ | Parabolic | Smooths differences |
+| Wave equation | $u_{tt} = c^2\,u_{xx}$ | Hyperbolic | Signals travel at the speed $c$ |
+| Laplace equation | $u_{xx} + u_{yy} = 0$ | Elliptic | A final state, without time |
 
-<Terms>
+The figure starts both time-dependent equations with the same shape. The ends are fixed at 0.
 
-<Note term="Boundary condition">What happens at the edges.</Note>
-<Note term="Diffusivity">How fast it spreads, written α.</Note>
-<Note term="Mesh">The small pieces a computer cuts space into.</Note>
+<HeatVsWave />
 
-</Terms>
+The heat equation loses information about the start. The wave equation keeps it: after some time, the wave has its first shape again.
 
-</Below>
+## Solution by separation of variables
 
-<Recipe steps={["Cut the rod into pieces and store one temperature each", "Choose a time step below Δx² / 2α", "For each inside point: compare it with the average of its two neighbours", "Move it a little towards that average", "Set the ends to their fixed values", "?Is the end time reached? | No: go back to step 3"]}>
+Take a rod of length $L$ with both ends at 0. Look for solutions of the form $u(x, t) = X(x)\,T(t)$. Insert this and divide by $\alpha X T$:
+
+$$
+\frac{T'}{\alpha T} = \frac{X''}{X} = -\lambda
+$$
+
+The left side depends only on $t$ and the right side only on $x$. They can be equal for all $t$ and $x$ only if both are constant. This gives two [ordinary equations](/topics/second-order-odes/):
+
+- $X'' = -\lambda X$ with $X(0) = X(L) = 0$. The solutions are $\sin\frac{n\pi x}{L}$, with $\lambda = \left(\frac{n\pi}{L}\right)^2$ and $n = 1, 2, 3, \dots$
+- $T' = -\alpha\lambda T$. The solution is an exponential decay.
+
+The equation is linear, so all these solutions can be added:
+
+<Key>
+
+$$
+u(x, t) = \sum_{n=1}^{\infty} b_n\,e^{-\alpha\left(\frac{n\pi}{L}\right)^2 t}\,\sin\frac{n\pi x}{L}
+$$
+
+$$
+b_n = \frac{2}{L}\int_0^L u(x, 0)\,\sin\frac{n\pi x}{L}\,dx
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of the **mode**: a sine with $n$ half waves on the rod |
+| $b_n$ | Share of mode $n$ in the starting state |
+
+</Key>
+
+The starting state is written as a [Fourier series](/topics/fourier-series/). Joseph Fourier developed these series for exactly this problem. Mode $n$ decays $n^2$ times as fast as mode 1, so fine details vanish first.
+
+## Numerical solution
+
+Most PDEs in practice have no formula for the solution. The simplest numerical method is **finite differences**. Divide the rod into pieces of length $\Delta x$ and the time into steps $\Delta t$, and replace the derivatives by differences:
+
+<Key>
+
+$$
+\begin{aligned}
+u_i^{\text{new}} &= u_i + r\,(u_{i+1} - 2u_i + u_{i-1}) \\
+r &= \frac{\alpha\,\Delta t}{\Delta x^2} \le \frac{1}{2}
+\end{aligned}
+$$
+
+If $r$ is larger than $\frac{1}{2}$, errors grow in every step and the result is useless.
+
+</Key>
+
+Other methods are **finite volumes**, which are common for fluids, and **finite elements**, which suit complicated shapes. The lesson on [boundary value problems](/topics/boundary-value-problems/) explains finite differences without time. Neural networks can also approximate solutions, see [physics-informed networks](/topics/physics-informed-networks/).
+
+## Assumptions
+
+- **The material is uniform.** $\alpha$ does not depend on position or temperature.
+- **There is no heat source,** and no heat is lost along the sides of the rod.
+- **Separation of variables** needs a linear equation, a simple region and simple boundary conditions. Here the value at the ends is 0. For other constant values, subtract the final state first.
+
+## Solved example 1: two modes
+
+**Problem.** A rod of length 1 has its ends at 0, $\alpha = 0.1$, and the starting state $u(x, 0) = 3\sin\pi x + \sin 3\pi x$. Find $u(x, t)$ and the value in the middle at $t = 1$.
+
+<Solve>
+
+<Do title="Read the coefficients">
+
+The starting state is already a sum of modes: $b_1 = 3$ and $b_3 = 1$. All others are 0.
+
+</Do>
+
+<Do title="Add the decay of each mode">
+
+The decay rates are $\alpha\pi^2 = 0.987$ and $9\alpha\pi^2 = 8.883$:
+
+$$
+\begin{aligned}
+u(x, t) ={}& 3e^{-0.987t}\sin\pi x \\
+&+ e^{-8.883t}\sin 3\pi x
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Insert x = 1/2 and t = 1">
+
+$\sin\frac{\pi}{2} = 1$ and $\sin\frac{3\pi}{2} = -1$, so
+
+$$
+u = 3 \times 0.3727 - 0.0001 = 1.118
+$$
+
+The third mode has practically disappeared.
+
+</Do>
+
+</Solve>
+
+At the start, the middle has the value $3 - 1 = 2$. The program shows that it first rises to about 2.3, because the third mode, which lowers it, decays faster.
+
+## Solved example 2: one numerical step
+
+**Problem.** Five points have the temperatures 0, 0, 100, 0 and 0. Calculate one step with $r = 0.25$. The ends stay at 0.
+
+<Solve>
+
+<Do title="Middle point">
+
+$$
+100 + 0.25\,(0 - 200 + 0) = 50
+$$
+
+</Do>
+
+<Do title="Neighbours of the middle">
+
+$$
+0 + 0.25\,(100 - 0 + 0) = 25
+$$
+
+</Do>
+
+<Do title="Result">
+
+The new temperatures are 0, 25, 50, 25 and 0. The sum is still 100: heat has moved but was not lost.
+
+</Do>
+
+</Solve>
+
+## Solved example 3: the rod in the figure
+
+**Problem.** Estimate the temperature in the centre after 1000 seconds, with $L = 100$ cm and $\alpha = 1$ cm²/s.
+
+<Solve>
+
+<Do title="Find the first coefficient">
+
+The start is 100 between $L/3$ and $2L/3$:
+
+$$
+b_1 = \frac{200}{\pi}\left(\cos\frac{\pi}{3} - \cos\frac{2\pi}{3}\right) = \frac{200}{\pi} = 63.7
+$$
+
+</Do>
+
+<Do title="Calculate the decay">
+
+$\left(\frac{\pi}{100}\right)^2 \times 1000 = 0.987$, and $e^{-0.987} = 0.373$.
+
+</Do>
+
+<Do title="Use only the first mode">
+
+The next mode that is not zero in the centre is $n = 5$, which decays 25 times as fast. So $u \approx 63.7 \times 0.373 = 23.7$ °C. The program gives the same value.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Choose a stable time step">
+
+$$
+\Delta t = \frac{r\,\Delta x^2}{\alpha}, \qquad r \le \tfrac{1}{2}
+$$
+
+```python
+dt = r * dx**2 / alpha
+```
+
+</Line>
+
+<Line title="Compare every inner point with its neighbours">
+
+$$
+u_i + r\,(u_{i+1} - 2u_i + u_{i-1})
+$$
+
+```python
+new[1:-1] = u[1:-1] + r * (u[2:] - 2 * u[1:-1] + u[:-2])
+```
+
+</Line>
+
+<Line title="Keep the ends fixed, and repeat">
+
+The first and the last value are not changed.
+
+```python
+for _ in range(round(seconds / dt)):
+    u = heat_step(u, r)
+```
+
+</Line>
+
+<Line title="Compare with the exact series">
+
+$$
+\sum_n b_n\,e^{-\alpha k_n^2 t}\sin k_n x
+$$
+
+```python
+return np.sum(b * np.exp(-alpha * k**2 * t) * np.sin(k * x), axis=0)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
 
 ```python
 import numpy as np
 
-n, alpha = 101, 1.0                    # 1 cm pieces, cm²/s
-dx = 1.0
-dt = 0.4 * dx**2 / alpha               # below the 0.5 limit
-u = np.zeros(n)
-u[35:66] = 100                         # hot middle
+# Solved example 1: two modes, u(x, 0) = 3 sin(pi x) + sin(3 pi x), alpha = 0.1, length 1
+def modes(x, t, alpha=0.1):
+    return (3 * np.exp(-alpha * np.pi**2 * t) * np.sin(np.pi * x)
+            + np.exp(-alpha * 9 * np.pi**2 * t) * np.sin(3 * np.pi * x))
 
-for _ in range(round(200 / dt)):       # 200 seconds
-    u[1:-1] += alpha * dt / dx**2 * (u[2:] - 2 * u[1:-1] + u[:-2])
+for t in (0, 0.1, 1):
+    print(f"t = {t}: u(0.5, t) = {modes(0.5, t):.4f}")
 
-print(u[50].round(0), u[10].round(1))
+# Explicit finite differences for the heat equation
+def heat_step(u, r):
+    new = u.copy()
+    new[1:-1] = u[1:-1] + r * (u[2:] - 2 * u[1:-1] + u[:-2])
+    return new
+
+# Solved example 2: one step by hand with r = 0.25
+print("one step:", heat_step(np.array([0.0, 0, 100, 0, 0]), 0.25))
+
+# A rod of 100 cm, hot in the middle third, ends at 0 degrees, alpha = 1 cm^2/s
+length, alpha, cells = 100, 1.0, 300
+dx = length / cells
+x = np.linspace(0, length, cells + 1)
+
+def series(x, t, terms=400):
+    n = np.arange(1, terms + 1)[:, None]
+    b = 200 / (n * np.pi) * (np.cos(n * np.pi / 3) - np.cos(2 * n * np.pi / 3))
+    k = n * np.pi / length
+    return np.sum(b * np.exp(-alpha * k**2 * t) * np.sin(k * x), axis=0)
+
+def simulate(seconds, r):
+    dt = r * dx**2 / alpha
+    u = np.where((x > length / 3) & (x < 2 * length / 3), 100.0, 0.0)
+    u[np.isclose(x, length / 3) | np.isclose(x, 2 * length / 3)] = 50
+    for _ in range(round(seconds / dt)):
+        u = heat_step(u, r)
+    return u
+
+for seconds in (200, 1000):
+    u = simulate(seconds, 0.4)
+    print(f"after {seconds} s: centre {u[150]:.2f}, series {series(x, seconds)[150]:.2f}, "
+          f"largest difference {np.abs(u - series(x, seconds)).max():.3f}")
+
+# The time step has a limit: r = alpha dt / dx^2 must not exceed 0.5
+for r in (0.5, 0.52):
+    print(f"r = {r}: largest value after 200 s = {np.abs(simulate(200, r)).max():.3g}")
 ```
 
 ```text
-56.0 9.5
+t = 0: u(0.5, t) = 2.0000
+t = 0.1: u(0.5, t) = 2.3067
+t = 1: u(0.5, t) = 1.1180
+one step: [ 0. 25. 50. 25.  0.]
+after 200 s: centre 59.53, series 59.53, largest difference 0.003
+after 1000 s: centre 23.73, series 23.73, largest difference 0.001
+r = 0.5: largest value after 200 s = 59.5
+r = 0.52: largest value after 200 s = 1.84e+113
 ```
 
-</Recipe>
+With $r = 0.5$ the result is good. With $r = 0.52$, only slightly above the limit, the numbers explode.
+
+## Common mistakes
+
+- **Choosing the time step too large.** If you halve $\Delta x$, the time step must become 4 times shorter.
+- **Forgetting the boundary conditions.** The starting state alone does not determine the solution.
+- **Confusing $u_{xx}$ with the slope.** In a straight temperature curve heat flows, but the temperature does not change, because the curvature is zero.
+- **Expecting the final state to be zero in all cases.** With insulated ends, the rod approaches the average of the starting temperatures.
+- **Using a method for heat on a wave.** The types need different numerical methods and have different limits for the time step.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Show that u = e⁻ᵗ sin x solves the heat equation with α = 1.</summary>
+
+$u_t = -e^{-t}\sin x$ and $u_{xx} = -e^{-t}\sin x$. Both are equal.
+
+</details>
+
+<details class="check">
+<summary>2. Show that u = sin(x − ct) solves the wave equation.</summary>
+
+$u_{tt} = -c^2\sin(x - ct)$ and $u_{xx} = -\sin(x - ct)$. So $u_{tt} = c^2 u_{xx}$. The solution is a wave that travels to the right at the speed $c$.
+
+</details>
+
+<details class="check">
+<summary>3. The ends of a rod of length 100 cm are kept at 20 °C and 60 °C. What is the final temperature at x = 25 cm?</summary>
+
+In the final state $u_t = 0$, so $u_{xx} = 0$ and the curve is a straight line: $u = 20 + 0.4x$. At 25 cm this is 30 °C.
+
+</details>
+
+<details class="check">
+<summary>4. Which time step is allowed for α = 0.5 cm²/s and Δx = 2 cm with explicit finite differences?</summary>
+
+$\Delta t \le \frac{\Delta x^2}{2\alpha} = \frac{4}{1} = 4$ seconds.
+
+</details>
+
+## Further reading
+
+- **Lebl**, *Notes on Diffy Qs: Differential Equations for Engineers*, chapter on Fourier series and PDEs. Free online.
+- **Fourier**, *Théorie analytique de la chaleur*, 1822. The origin of the heat equation and of Fourier series.
+- **Courant, Friedrichs and Lewy**, "Über die partiellen Differenzengleichungen der mathematischen Physik", *Mathematische Annalen* 100, 1928. The classic paper on difference equations for PDEs. An English translation exists.
+
+Next lesson: [Numerical errors](/topics/numerical-errors/), the first lesson on numerical methods.

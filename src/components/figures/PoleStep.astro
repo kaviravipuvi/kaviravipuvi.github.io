@@ -1,0 +1,35 @@
+---
+// Two poles in the s-plane, set by damping ratio and natural frequency, and the step response that belongs to them.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="polestep" title="The poles decide the shape of the step response">
+  <Fragment slot="controls">
+    <Slide k="z" label="Damping ratio ζ" min={-0.2} max={1.5} step={0.05} value={0.3} dp={2} />
+    <Slide k="w" label="Natural frequency ω₀" min={1} max={3} step={0.1} value={2} dp={1} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 340" role="img" aria-label="The two poles in the complex plane"></svg>
+    <svg class="half" data-b viewBox="0 0 400 340" role="img" aria-label="The step response over time"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, rect, seg, dot, trace, label, span, C } from '../../lib/fig.js';
+  figure('polestep', (el, $) => {
+    const mi = (q) => String(q).replace('-', '−'), a = chart({ w: 400, h: 340, x: [-8, 2], y: [-4, 4], xl: 'Real part', yl: 'Imaginary part', xt: [-8, -6, -4, -2, 0, 2], yt: [-4, -2, 0, 2, 4], l: 40, fx: mi, fy: mi }), b = chart({ w: 400, h: 340, x: [0, 10], y: [-0.5, 2.5], xl: 'Time (s)', yl: 'Output after a step of 1', xt: [0, 2, 4, 6, 8, 10], yt: [0, 1, 2], l: 34 });
+    legend(el, [['Poles', C.blue, 'line'], ['Stable half of the plane', 'rgb(120 130 120 / 0.25)', 'box'], ['Step response', C.main, 'line'], ['Final value', C.gold, 'dash'], ['Bounds 1 ± decay', C.grey, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const { z, w } = v, osc = Math.abs(z) < 1, d = Math.sqrt(Math.abs(1 - z * z)), s1 = -z * w;
+      const P = osc ? [[s1, w * d], [s1, -w * d]] : [[-w * (z - d), 0], [-w * (z + d), 0]], y = (t) => osc ? 1 - Math.exp(s1 * t) * (Math.cos(w * d * t) + (z / d) * Math.sin(w * d * t)) : d < 1e-6 ? 1 - Math.exp(-w * t) * (1 + w * t) : 1 + (P[1][0] * Math.exp(P[0][0] * t) - P[0][0] * Math.exp(P[1][0] * t)) / (P[0][0] - P[1][0]);
+      const X = (x, yy) => { const p = a.X(x), q = a.Y(yy); return seg(p - 7, q - 7, p + 7, q + 7, C.blue, 3.5) + seg(p - 7, q + 7, p + 7, q - 7, C.blue, 3.5); }, arc = span(0, 2 * Math.PI, 90).map((t) => [w * Math.cos(t), w * Math.sin(t)]).filter((q) => q[0] <= 2).map((q) => [a.X(q[0]), a.Y(q[1])]);
+      const ring = arc.map(([x, yy]) => dot(x, yy, 1.1, C.muted)).join('');
+      $('[data-a]').innerHTML = rect(a.X(-8), a.Y(4), a.X(0) - a.X(-8), a.Y(-4) - a.Y(4), 'rgb(120 130 120 / 0.13)') + a.base + seg(a.X(0), a.Y(-4), a.X(0), a.Y(4), C.ink, 1.6) + ring + (osc ? seg(a.X(0), a.Y(0), a.X(P[0][0]), a.Y(P[0][1]), C.muted, 1.5, 'stroke-dasharray="4 4"') : '') + P.map((p) => X(...p)).join('');
+      const cl = (q) => Math.max(-0.5, Math.min(2.5, q)), T = span(0, 10, 300), env = osc && z !== 0 ? [1, -1].map((k) => trace(T.map((t) => [b.X(t), b.Y(cl(1 + (k * Math.exp(s1 * t)) / d))]), C.grey, 1.5, 'stroke-dasharray="5 5"')).join('') : '';
+      $('[data-b]').innerHTML = b.base + seg(b.X(0), b.Y(1), b.X(10), b.Y(1), C.gold, 2.5, 'stroke-dasharray="7 5"') + env + trace(T.map((t) => [b.X(t), b.Y(cl(y(t)))]), C.main, 3.5);
+      const f = (q) => mi(q.toFixed(2)), poles = osc ? `Poles at ${f(s1)} ± ${(w * d).toFixed(2)}i.` : `Poles at ${f(P[0][0])} and ${f(P[1][0])}.`;
+      $('[data-says]').textContent = poles + ' ' + (z < 0 ? 'The real part is positive, so the oscillation grows. The system is unstable.' : z === 0 ? 'The real part is zero, so the oscillation never decays.' : osc ? `Overshoot e^(−πζ/√(1−ζ²)) = ${(100 * Math.exp((-Math.PI * z) / d)).toFixed(0)}%. Settling time about 4/(ζω₀) = ${(4 / (z * w)).toFixed(1)} s.` : 'Both poles are real, so there is no overshoot. The pole nearest to zero is the slowest and sets the speed.');
+    }
+    draw();
+  });
+</script>
