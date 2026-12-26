@@ -1,0 +1,34 @@
+---
+// Reads and writes between a program, a cache and a database, step by step, for five strategies.
+import Fig from '../Fig.astro';
+---
+<Fig name="cachepath" title="The way of a request" box="0 0 600 390" alt="Program, cache and database with the arrow of the current step and the stored values">
+  <Fragment slot="controls">
+    <label>Case <select data-k="m"><option value="hit">Read, hit</option><option value="miss" selected>Read, miss (cache-aside)</option><option value="aside">Write, cache-aside</option><option value="through">Write-through</option><option value="behind">Write-behind</option><option value="ahead">Refresh-ahead</option></select></label>
+    <button class="btn" type="button" data-next>Next step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('cachepath', (el, $) => {
+    // each step: arrow, value in the cache, value in the database, explanation
+    const M = {
+      hit: [['pc', '12', '12', 'The program asks the cache for the price.'], ['cp', '12', '12', 'The cache has it. The database is not needed. This is a hit.']],
+      miss: [['pc', '–', '12', 'The program asks the cache for the price. The cache does not have it. This is a miss.'], ['pd', '–', '12', 'The program asks the database.'], ['dp', '–', '12', 'The database answers with 12.'], ['pc', '12', '12', 'The program stores 12 in the cache with a time to live. The next read is a hit.']],
+      aside: [['pd', '12', '15', 'The price changes to 15. The program first writes it to the database. The cache still has 12.'], ['pc', '–', '15', 'The program deletes the entry in the cache. The next read will be a miss and will load 15.']],
+      through: [['pc', '15', '12', 'The program writes 15 to the cache.'], ['cd', '15', '15', 'The cache writes it to the database at once and waits.'], ['cp', '15', '15', 'Only now is the write confirmed. Both have the same value, but the write took the time of both.']],
+      behind: [['pc', '15', '12', 'The program writes 15 to the cache.'], ['cp', '15', '12', 'The write is confirmed at once. If the cache fails now, the new price is lost.'], ['cd', '15', '15', 'Later, the cache writes the change to the database, often together with others.']],
+      ahead: [['pc', '12', '15', 'The entry is used often and will expire soon. The program reads it.'], ['cp', '12', '15', 'The program gets the stored value 12 at once.'], ['cd', '12', '15', 'In the background, the cache asks the database for a fresh value.'], ['dc', '15', '15', 'The new value 15 replaces the old one before it expires. No reader had to wait.']],
+    };
+    const W = { pc: [152, 160, 372, 74], cp: [372, 98, 152, 184], pd: [152, 232, 372, 318], dp: [372, 294, 152, 208], cd: [462, 122, 462, 268], dc: [508, 268, 508, 122] };
+    legend(el, [['Current step', C.gold, 'line'], ['Earlier step', C.pale, 'line']]);
+    let i = 0; const [v] = controls(el, () => { i = 0; draw(); });
+    const part = (x, y, w, n, s, col) => rect(x, y, w, 90, col, 'rx="8"') + label(x + w / 2, y + (s ? 36 : 52), n, '#fff', 18, 'font-weight="600"') + (s ? label(x + w / 2, y + 68, s, '#fff', 17) : '');
+    function draw() {
+      const L = M[v.m], [, c, d, says] = L[i];
+      $('[data-main]').innerHTML = L.slice(0, i).filter((q) => q[0] !== L[i][0]).map((q) => arrow(...W[q[0]], C.pale, 4)).join('') + arrow(...W[L[i][0]], C.gold, 5) + part(12, 150, 136, 'Program', '', C.ink) + part(378, 28, 200, 'Cache', c === '–' ? 'empty' : 'price ' + c, C.main) + part(378, 272, 200, 'Database', 'price ' + d, C.blue === C.main ? C.purple : C.blue) + label(80, 330, `step ${i + 1} of ${L.length}`, C.muted, 15);
+      $('[data-says]').textContent = `Step ${i + 1}: ${says}`;
+    }
+    $('[data-next]').addEventListener('click', () => { i = (i + 1) % M[v.m].length; draw(); }); draw();
+  });
+</script>

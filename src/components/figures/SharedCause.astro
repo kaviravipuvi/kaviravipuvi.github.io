@@ -1,0 +1,25 @@
+---
+// Unavailability against the number of copies, when a part of the failures hits all copies together.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="sharedcause" title="A shared cause limits the use of copies" box="0 0 600 380" alt="Share of time without service against the number of copies, on a scale of powers of ten">
+  <Fragment slot="controls">
+    <Slide k="u" label="One copy is down" min={0.5} max={10} step={0.5} value={1} dp={1} unit="%" />
+    <Slide k="b" label="Shared cause" min={0} max={30} value={10} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, dot, seg, C } from '../../lib/fig.js';
+  figure('sharedcause', (el, $) => {
+    legend(el, [['With a shared cause', C.main, 'line'], ['Independent failures', C.gold, 'dash'], ['Limit: failures with a shared cause', C.red, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const c = chart({ h: 380, x: [1, 6], y: [-8, 0], xl: 'Number of copies', yl: 'Share of time without service', xt: [1, 2, 3, 4, 5, 6], yt: [0, -2, -4, -6, -8], fy: (q) => ({ 0: '100%', '-2': '1%', '-4': '0.01%', '-6': '10⁻⁶', '-8': '10⁻⁸' })[q], l: 82, r: 28 }), u = v.u / 100, b = v.b / 100, f = (n) => b * u + (1 - b * u) * ((1 - b) * u) ** n, g = (n) => u ** n, y = (q) => c.Y(Math.log10(q)), N = [1, 2, 3, 4, 5, 6], G = N.filter((n) => g(n) >= 1e-8), last = Math.min(6, -8 / Math.log10(u));
+      $('[data-main]').innerHTML = c.base + (b ? seg(c.X(1), y(b * u), c.X(6), y(b * u), C.red, 2.5, 'stroke-dasharray="4 5"') : '') + trace([[c.X(1), y(g(1))], [c.X(last), y(g(last))]], C.gold, 3, 'stroke-dasharray="8 6"') + G.map((n) => dot(c.X(n), y(g(n)), 5, C.gold)).join('') + (b ? trace(N.map((n) => [c.X(n), y(f(n))]), C.main, 3) + N.map((n) => dot(c.X(n), y(f(n)), 7, C.main)).join('') : '');
+      const pc = (q) => String(+(q * 100).toPrecision(2)) + '%';
+      $('[data-says]').textContent = b ? `Two copies: ${pc(g(2))} without service if the failures are independent, but ${pc(f(2))} if ${v.b}% of the failures hit all copies. More copies cannot go below ${pc(b * u)}.` : 'Without a shared cause, each further copy multiplies the share by the same small factor. Real systems almost never behave like this.';
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,28 @@
+---
+// A transfer between two accounts that is interrupted by a crash, with and without a transaction.
+import Fig from '../Fig.astro';
+---
+<Fig name="transactioncrash" title="A crash in the middle of a transfer of $100" box="0 0 600 400" alt="Four steps of a transfer, the moment of the crash, and both balances after the restart">
+  <Fragment slot="controls">
+    <label>Crash <select data-k="c"><option value="1">after step 1</option><option value="2" selected>after step 2</option><option value="3">after step 3</option><option value="4">after step 4</option></select></label>
+    <label><input type="checkbox" data-k="t" checked /> Use a transaction</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, seg, C } from '../../lib/fig.js';
+  figure('transactioncrash', (el, $) => {
+    legend(el, [['Step done', C.main, 'box'], ['Never done', C.pale, 'box'], ['Crash', C.red, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const c = +v.c, T = v.t ? ['1. BEGIN', '2. A = A − 100', '3. B = B + 100', '4. COMMIT'] : ['1. Check A', '2. A = A − 100', '3. B = B + 100', '4. Reply “done”']; let s = '';
+      T.forEach((t, i) => { const d = i < c, y = 14 + i * 50 + (d ? 0 : 14); s += rect(20, y, 270, 40, d ? C.main : '#eeeeea', 'rx="6"') + text(36, y + 26, t, '').replace(C.muted, d ? '#fff' : C.muted).replace('font-size="14"', 'font-size="17"'); });
+      s += seg(8, 14 + c * 50 + 2, 302, 14 + c * 50 + 2, C.red, 4) + text(312, 14 + c * 50 + 8, 'crash', `style="fill:${C.red}"`);
+      const a = v.t ? (c === 4 ? 400 : 500) : c >= 2 ? 400 : 500, b = v.t ? (c === 4 ? 300 : 200) : c >= 3 ? 300 : 200, bad = a + b !== 700;
+      s += text(20, 268, 'Balances after the restart', 'class="axis"');
+      [['Account A', a], ['Account B', b], ['Sum', a + b]].forEach(([n, q], i) => { const red = i === 2 && bad; s += rect(20 + i * 190, 284, 176, 96, red ? '#f7ded7' : '#fff', `rx="8" stroke="${red ? C.red : C.grey}" stroke-width="2"`) + label(108 + i * 190, 316, n, C.muted, 16) + label(108 + i * 190, 356, '$' + q, red ? C.red : C.ink, 26, 'font-weight="600"'); });
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = v.t ? (c === 4 ? 'The commit was finished, so the transfer is permanent, although the server crashed right after it. This is durability.' : 'There was no commit, so the database removes the unfinished changes when it starts again. The balances are the old ones. This is atomicity.') : bad ? 'The money has left account A but has not arrived in account B. $100 are missing, and the data do not show why.' : c === 1 ? 'Nothing was changed before the crash. This was luck: one step later, $100 would be missing.' : 'Both changes were made before the crash. This was luck: one step earlier, $100 would be missing.';
+    }
+    draw();
+  });
+</script>

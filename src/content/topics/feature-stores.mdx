@@ -1,0 +1,401 @@
+---
+title: "Feature stores"
+summary: "Calculate a feature once, keep its history for training, and serve its newest value for predictions."
+notes: true
+date: 2026-12-25
+remember:
+  - "The offline store keeps all values with their times. The online store keeps the newest value of each entity."
+  - "A point-in-time correct join takes the last value that was known at the moment of the prediction."
+  - "Training-serving skew: the features in use differ from the features in training."
+  - "With a refresh interval $h$ and $\\lambda$ new rows per day, the share of outdated values is $1 - \\frac{1 - e^{-\\lambda h}}{\\lambda h}$."
+example: "A wrong join shows a precision of 0.363 in the test, but the same model reaches only 0.286 in use (simulated data)."
+questions:
+  - q: "What is the difference between the offline and the online store?"
+    a: "The offline store keeps the full history and serves many rows at once for training. The online store keeps only the newest value of each entity and serves single rows within milliseconds."
+  - q: "What is a point-in-time correct join?"
+    a: "For every training row, it takes the last feature value that was already known at the time of the prediction. It never uses a later value, so no information from the future enters the training data."
+  - q: "How does a feature store reduce training-serving skew?"
+    a: "The feature is defined once. Both the offline and the online store are filled from this one definition, so training and service do not use two different programs."
+  - q: "What does freshness mean for a feature?"
+    a: "It is the age of the stored value when it is used. It depends on the refresh interval and on the delay of the pipeline. Some features, such as the age of a person, may be old, while others, such as the number of payments in the last minute, may not."
+  - q: "When is a feature store not needed?"
+    a: "If there is one model, or if all predictions are made in a nightly batch. Then a table with times and one shared function for the features are enough."
+tough:
+  - kind: Case
+    q: "A bank trains a fraud model. One feature is \"number of **fraud reports** for this shop in the last 30 days\". In the test, the model is excellent. In use, it is much worse. The feature table has the column `event_time`, the time of the fraud. A fraud is reported by the customer **12 days later on average**.\n\nThe join uses the last row with `event_time` before the payment. Why is it still wrong?"
+    hints:
+      - "At the time of the payment, which frauds did the bank know about?"
+      - "Compare the time when something happened with the time when it became known."
+      - "Which second time column does the table need?"
+    a: "**Reason:** the join uses the time of the fraud, but the bank learns about it 12 days later on average. On the day of a payment, most frauds of the last 12 days are not yet known. The training data contain them, so they contain information from the future. In use, this information is missing and the count is lower.\n\n**Repair:** store a second time, the moment at which the row became available in the system. The join must use only rows with `available_time` before the payment. The window of 30 days may still refer to the event time.\n\n**Check:** log the feature values that the service really used, calculate them again with the join, and count the differences. After the repair, the two should agree.\n\n**A further point:** the label has the same delay. A payment of last week without a report is not yet a safe example of \"no fraud\". Leave out the newest weeks from training, or wait until most reports have arrived."
+---
+
+## Definition
+
+<Definition>
+
+A **feature store** is a system that calculates features from one definition, keeps their history for training, and serves their newest values for predictions.
+
+</Definition>
+
+A **feature** is an input of a model, such as the number of earlier missed visits of a patient. An **entity** is the object that it describes, here the patient. The entity is identified by a key, for example the patient number.
+
+The example is the invented clinic from [Designing a machine learning system](/topics/ml-system-design/). In this lesson, 3,000 simulated patients come repeatedly, and some of them miss visits more often than others.
+
+## The two stores
+
+| | Offline store | Online store |
+|---|---|---|
+| Content | Every value with its time | Newest value of each entity |
+| Typical question | "Values for these 30,000 past visits" | "Value for patient 7, now" |
+| Speed | Seconds to minutes for many rows | Milliseconds for one row |
+| Typical technology | Files or a data warehouse | A [key-value store](/topics/nosql-databases/) or a database with an index |
+| Used by | Training and batch predictions | Live predictions |
+
+Choose a path in the figure.
+
+<FeatureFlow />
+
+The important part is the box in the middle. There is **one definition** of the feature, and both stores are filled from it.
+
+## Training-serving skew
+
+**Training-serving skew** is a difference between the features in training and the features in use. Common reasons are:
+
+- Two programs calculate the same feature, for example Python in the notebook and SQL in the service.
+- Missing values are treated differently.
+- The training table uses values that were not yet known at the time.
+- The service uses an old value, because the last refresh failed.
+
+A simple test finds most of these errors. **Log the features** that the service really used, calculate them again from the offline store for the same moments, and count the rows that differ.
+
+## The point-in-time correct join
+
+A training row needs the value that was known at the moment of the prediction, and not the value of today.
+
+<Key>
+
+$$
+x(t) = v_{j}, \qquad j = \max\{\, i : a_i \le t \,\}
+$$
+
+$$
+\text{valid only if } \; t - a_j \le \text{TTL}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $t$ | Moment of the prediction |
+| $a_i$ | Time from which row $i$ was known, in increasing order |
+| $v_i$ | Value in row $i$ |
+| $x(t)$ | Feature value for the training row |
+| TTL | "Time to live": the largest allowed age. Older values are replaced by a default value |
+
+</Key>
+
+In words: take the last row that was known at time $t$. Move the moment of the prediction in the figure.
+
+<PointInTimeJoin />
+
+A join with the newest row gives every old training row the value of today. The count of missed visits then contains visits that happened **after** the prediction, and even the visit that we want to predict. This is a form of [leakage](/topics/leakage/).
+
+The time $a_i$ is the time at which the row became **known**, and not the time of the event. If a visit on Monday is entered into the system on Wednesday, the value may be used only from Wednesday on.
+
+## Freshness
+
+The online store is refreshed at intervals. Between two refreshes, its values become old. Assume that new rows for one entity arrive at random times with the rate $\lambda$. Then the share of requests that get an outdated value is
+
+<Key>
+
+$$
+P(\text{outdated}) = 1 - e^{-\lambda d}\,\frac{1 - e^{-\lambda h}}{\lambda h}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\lambda$ | New rows per entity and day |
+| $h$ | Time between two refreshes, in days |
+| $d$ | Delay from reading the data until the values are in the online store, in days |
+
+</Key>
+
+The reason is short. If the stored value is $u$ days behind, no new row has arrived with the chance $e^{-\lambda u}$. This is the [Poisson](/topics/distributions/) probability of zero events. The time $u$ takes all values between $d$ and $d + h$ equally often, and the formula is 1 minus the average of $e^{-\lambda u}$. Without a delay and for small $\lambda h$, the result is about $\lambda h/2$.
+
+<OutdatedShare />
+
+An outdated value is not always a wrong value. If the patient came to the new visit, the count of missed visits is unchanged. So measure the effect on the **decision** before paying for faster refreshes.
+
+## Assumptions
+
+- **Each row has the time at which it became known.** Without this column, a correct join is not possible.
+- **Old rows are never overwritten.** A correction is a new row with a new time.
+- **New rows arrive at random times with a constant rate.** This is needed only for the formula of freshness. Many processes have busy and quiet hours.
+- **Requests are spread evenly between two refreshes.** If all requests come directly after the nightly refresh, the values are fresher than the formula says.
+
+## Solved example
+
+**Problem.** The feature "missed visits so far" of one patient has four rows: known on day 6 with the value 0, on day 17 with 1, on day 33 with 2 and on day 51 with 3. Which value belongs to a prediction on day 40, on day 3 and on day 50, if the TTL is 15 days? The default value is 0. Then calculate the share of outdated values for $\lambda = 0.05$ rows per day and a refresh every 7 days without a delay. The numbers are invented.
+
+<Solve>
+
+<Do title="Prediction on day 40">
+
+The rows of the days 6, 17 and 33 are known. The last one is from day 33. Its age is $40 - 33 = 7 \le 15$ days, so $x(40) = 2$.
+
+</Do>
+
+<Do title="Prediction on day 3">
+
+No row is known yet. The default value 0 is used.
+
+</Do>
+
+<Do title="Prediction on day 50">
+
+The last known row is again from day 33. Its age is $50 - 33 = 17 > 15$ days. It is too old, so the default value 0 is used. A TTL that is too short can therefore remove useful information.
+
+</Do>
+
+<Do title="Compare with the wrong join">
+
+The newest row has the value 3. The wrong join would use 3 for all three predictions.
+
+</Do>
+
+<Do title="Share of outdated values">
+
+$$
+\begin{aligned}
+\lambda h &= 0.05 \times 7 = 0.35 \\
+P &= 1 - \frac{1 - e^{-0.35}}{0.35} \\
+&= 1 - \frac{0.2953}{0.35} = 0.156
+\end{aligned}
+$$
+
+About 16% of the requests get an outdated value. The short rule $\lambda h/2$ gives 17.5%.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the last known row">
+
+$$
+j = \max\{\, i : a_i \le t \,\}
+$$
+
+```python
+i = bisect_right(times, t) - 1         # last row with time <= t
+return values[i] if i >= 0 and t - times[i] <= ttl else default
+```
+
+</Line>
+
+<Line title="Do the same for a whole table">
+
+The pandas function `merge_asof` joins each row with the last earlier row of the same patient.
+
+```python
+right = pd.merge_asof(visits, offline.rename(columns={"time": "known"}), left_on="ask", right_on="known",
+                      by="patient", direction="backward").missed_before.fillna(0).to_numpy()
+```
+
+</Line>
+
+<Line title="Refresh the online store">
+
+```python
+known = log[log.time <= now]
+self.table = dict(zip(known.patient, known.missed_before))   # later rows replace earlier ones
+```
+
+</Line>
+
+<Line title="Compare with the formula for outdated values">
+
+$$
+1 - \frac{1 - e^{-\lambda h}}{\lambda h}
+$$
+
+```python
+formula = 1 - (1 - np.exp(-rate * h)) / (rate * h)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program simulates 32,000 visits. For each visit, a prediction is needed six hours earlier. It builds the training table with a wrong and with a correct join, and then serves the feature from an online store with three refresh intervals.
+
+```python
+from bisect import bisect_left, bisect_right
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+
+# Simulated visits: 3,000 patients, 160 days, 200 visits per day on average. Time is in days.
+rng = np.random.default_rng(0)
+n, people, days = 32_000, 3_000, 160
+visits = pd.DataFrame({"time": np.sort(rng.uniform(0, days, n)), "patient": rng.integers(people, size=n),
+                       "wait": rng.exponential(14, n)})
+habit = rng.normal(0, 1.2, people)         # some patients miss visits more often than others
+z = -3.0 + 0.04 * visits.wait + habit[visits.patient]
+visits["missed"] = rng.random(n) < 1 / (1 + np.exp(-z))
+visits["ask"] = visits.time - 0.25         # the prediction is needed 6 hours before the visit
+
+# Offline store: one row per change, never overwritten. A row is known from "time" on.
+offline = visits[["time", "patient"]].copy()
+offline["missed_before"] = visits.groupby("patient").missed.cumsum()
+
+def as_of(times, values, t, ttl=np.inf, default=0):
+    i = bisect_right(times, t) - 1         # last row with time <= t
+    return values[i] if i >= 0 and t - times[i] <= ttl else default
+
+# Two ways to build the training table
+right = pd.merge_asof(visits, offline.rename(columns={"time": "known"}), left_on="ask", right_on="known",
+                      by="patient", direction="backward").missed_before.fillna(0).to_numpy()
+wrong = visits.patient.map(offline.groupby("patient").missed_before.last()).to_numpy()
+one = offline[offline.patient == 7]
+times, values = one.time.tolist(), one.missed_before.tolist()
+rows = np.flatnonzero(visits.patient == 7)
+print("same result by hand for patient 7:", [as_of(times, values, t) for t in visits.ask[rows]] == right[rows].tolist())
+print(f"rows where the wrong join gives another value: {np.mean(right != wrong):.0%}")
+
+day, missed = visits.time.astype(int).to_numpy(), visits.missed.to_numpy()
+train = day < 100
+def precision_at_50(model, count):
+    score = model.predict_proba(np.column_stack([visits.wait, count]))[:, 1]
+    chosen = [r[np.argsort(-score[r])[:50]] for r in (np.flatnonzero(day == d) for d in range(100, days))]
+    return np.mean([missed[c].mean() for c in chosen])
+def fit(count):
+    return LogisticRegression(max_iter=1000).fit(np.column_stack([visits.wait, count])[train], missed[train])
+good, leaky = fit(right), fit(wrong)
+print(f"wrong join:         offline test {precision_at_50(leaky, wrong):.3f}, in use {precision_at_50(leaky, right):.3f}")
+print(f"point-in-time join: offline test {precision_at_50(good, right):.3f}, in use {precision_at_50(good, right):.3f}")
+
+# Online store: only the newest value per patient, copied from the offline store at every refresh
+class OnlineStore:
+    def __init__(self):
+        self.table = {}
+    def refresh(self, log, now):
+        known = log[log.time <= now]
+        self.table = dict(zip(known.patient, known.missed_before))   # later rows replace earlier ones
+    def get(self, patient, default=0):
+        return self.table.get(patient, default)
+
+rate = n / people / days                   # new rows per patient and day
+groups = {p: g.tolist() for p, g in offline.groupby("patient").time}
+print(f"new rows per patient and day: {rate:.4f}")
+for h in (1, 7, 30):
+    online, served, outdated, last = OnlineStore(), np.zeros(n), np.zeros(n, bool), None
+    for i, (t, patient) in enumerate(zip(visits.ask, visits.patient)):
+        now = np.floor(t / h) * h          # the latest refresh before the request
+        if now != last:
+            online.refresh(offline, now)
+            last = now
+        served[i] = online.get(patient)
+        g = groups[patient]
+        outdated[i] = bisect_right(g, t) > bisect_right(g, now)
+    formula = 1 - (1 - np.exp(-rate * h)) / (rate * h)
+    print(f"refresh interval {h:2d} days: outdated {outdated.mean():.3f} (formula {formula:.3f}), "
+          f"value differs {np.mean(served != right):.3f}, precision at 50 {precision_at_50(good, served):.3f}")
+```
+
+```text
+same result by hand for patient 7: True
+rows where the wrong join gives another value: 44%
+wrong join:         offline test 0.363, in use 0.286
+point-in-time join: offline test 0.286, in use 0.286
+new rows per patient and day: 0.0667
+refresh interval  1 days: outdated 0.034 (formula 0.033), value differs 0.005, precision at 50 0.286
+refresh interval  7 days: outdated 0.199 (formula 0.201), value differs 0.029, precision at 50 0.285
+refresh interval 30 days: outdated 0.550 (formula 0.568), value differs 0.109, precision at 50 0.282
+```
+
+With the wrong join, the test promises a precision of 0.363. In use, the future is not available, and the model reaches 0.286. With the correct join, the test and the use agree. In this example, the wrong model still orders the patients as well as the correct one. The damage is the false promise: the clinic would plan with a benefit that never comes. In other cases, the model itself also becomes worse, because it relies on information that is missing in use.
+
+The formula for outdated values fits the simulation. For 30 days it is a little too high, because the simulation ends after 160 days: the last interval is only 10 days long, so its values are fresher.
+
+A refresh every 30 days leaves 55% of the values outdated, but only 11% of them really differ, and the precision falls only from 0.286 to 0.282. For this clinic, a nightly refresh is more than enough, and a fast online store would not pay.
+
+## When it is not needed
+
+A feature store is one more system to run. It is worthwhile if several models share features, if live predictions need prepared values, and if several teams work with the same data. It is usually not needed if
+
+- there are only one or two models,
+- all predictions are made in a batch, as in the clinic,
+- all inputs arrive with the request, such as the text of a message.
+
+In these cases, keep the two important ideas without the system: **one function** for the features in training and in use, and **a time column** in every feature table.
+
+## A tool for feature stores
+
+Feast is an open-source feature store. The two paths of the figure are two calls. This example was not run for this lesson.
+
+```py
+from feast import FeatureStore
+
+store = FeatureStore(repo_path=".")
+features = ["patient_stats:missed_before"]
+
+# training: visits is a table with the columns patient_id and event_timestamp
+table = store.get_historical_features(entity_df=visits, features=features).to_df()
+
+# prediction: newest value of one patient
+now = store.get_online_features(features=features, entity_rows=[{"patient_id": 7}]).to_dict()
+```
+
+The first call makes a point-in-time join, limited by the TTL of the feature. Check in the documentation which time column is used: by default, Feast compares the event time, and the time at which a row was created must be requested with an option.
+
+## Common mistakes
+
+- **Joining with the newest value.** The training data then contain the future.
+- **Using the event time as if it were the time of knowledge.** Late data become known only later.
+- **Overwriting old values.** Then no correct training table can be built for the past.
+- **Writing the feature twice.** The second program will differ sooner or later.
+- **No alarm for a failed refresh.** The online store continues to answer with old values, and no error appears. Monitor the age of the newest row.
+- **Starting with the tool.** First check whether a table and a shared function are enough.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A feature has the rows: day 2, value 5; day 9, value 8; day 20, value 4. Which value belongs to a prediction on day 9 and on day 19?</summary>
+
+On day 9, the row of day 9 is just known, so the value is 8. On day 19, the last known row is still the one of day 9, so the value is 8 as well.
+
+</details>
+
+<details class="check">
+<summary>2. One new row per patient arrives every 10 days on average. The store is refreshed every 5 days without a delay. What share of the values is outdated?</summary>
+
+$\lambda h = 0.1 \times 5 = 0.5$. The share is $1 - \frac{1 - e^{-0.5}}{0.5} = 1 - \frac{0.3935}{0.5} = 0.213$.
+
+</details>
+
+<details class="check">
+<summary>3. The service logged 10,000 feature values. A new calculation from the offline store gives another value for 400 of them. All 400 belong to patients without earlier visits. What is a likely reason?</summary>
+
+The share of differences is 4%, and all of them concern missing history. Probably the two programs use different default values, for example 0 in training and an empty value or the mean in the service. Define the default value in one place.
+
+</details>
+
+<details class="check">
+<summary>4. A model uses the age of the patient, the weekday of the visit and the waiting time since the booking. Is an online store needed?</summary>
+
+No. All three can be calculated at the moment of the request from the booking itself. An online store is useful for values that need the history of the patient.
+
+</details>
+
+## Further reading
+
+- **Martin Zinkevich**, [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml/), Google. Rules 29 to 37 deal with training-serving skew.
+- **Feast documentation**, [Point-in-time joins](https://docs.feast.dev/getting-started/concepts/point-in-time-joins).
+- **Google Cloud**, [MLOps: Continuous delivery and automation pipelines in machine learning](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning).
+
+Next lesson: [Distributed training](/topics/distributed-training/).

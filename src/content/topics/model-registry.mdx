@@ -1,0 +1,424 @@
+---
+title: "Model registry"
+summary: "Give every released model a number and a record, promote it by fixed rules, and return to the old one quickly."
+notes: true
+date: 2026-12-25
+remember:
+  - "A registered version never changes. A new model gets a new number."
+  - "The service loads an alias such as champion. A release or a rollback only moves the alias."
+  - "Promote if the lower limit $L = \\bar d - t\\,s/\\sqrt n$ of the improvement is above 0 and all other checks pass."
+  - "A model card states purpose, data, results, limits and the responsible person."
+example: "A new model finds 1.77 more missed visits a day than the old one, with a lower limit of 1.08, so it is promoted. A retrained copy gives −0.03 and is refused (simulated data)."
+questions:
+  - q: "What is the difference between an experiment tracker and a model registry?"
+    a: "The tracker stores all runs, including bad ones. The registry stores only the models that are candidates for use, with a version number, a status, a model card and the history of releases. Each registered version refers to its run in the tracker."
+  - q: "Why should a service load a model by an alias and not by a number?"
+    a: "The service can then get another version without a change of its code. A release or a rollback moves the alias, which takes one step and is recorded."
+  - q: "What must be known to roll back a model?"
+    a: "The number of the last good version, its unchanged file, the features and the environment that it needs, and the history of the alias. The old version must also still fit the current input data."
+  - q: "Why is a better mean score not enough for a promotion?"
+    a: "The difference can be chance. Compare both models on the same days, calculate a lower limit for the improvement, and promote only if this limit is above the required value."
+  - q: "What belongs in a model card?"
+    a: "Purpose and uses that are not intended, the training and test data, the results in total and for important groups, known limits, ethical questions, the version and a contact person."
+tough:
+  - kind: Case
+    q: "Version 8 of a model was released on Monday. On Thursday, the number of complaints rises, and the team moves the alias back to version 7. The service now **fails with an error for every request**. Version 7 had worked without problems for months.\n\nWhat may have happened, and which rules would have prevented it?"
+    hints:
+      - "Besides the model file, what else was changed for version 8?"
+      - "What does a model need from its surroundings to give an answer?"
+      - "When should one find out whether the old version still works?"
+    a: "**Likely reason:** version 8 came together with other changes. For example, a feature was renamed or removed, or a library was updated, so that the file of version 7 can no longer be loaded. The alias moved back, but the surroundings did not.\n\n**First help:** switch to the fallback, for example the simple rule, so that users get an answer. Then restore the features and the environment of version 7, or repair version 8.\n\n**Rules for the future:**\n\n- Store the list of features, their types and the library versions with every version, and check them before the alias is moved.\n- Keep an old feature as long as a version that may return needs it.\n- Package the model with its environment, for example in a container.\n- Practise the rollback: after each release, the pipeline loads the previous version and sends it a few test requests.\n\n**A further point:** the rollback itself may be the wrong reaction. Complaints can also come from changed input data, and then version 7 would be just as bad. Compare the predictions of both versions on the same requests of Thursday before drawing a conclusion."
+---
+
+## Definition
+
+<Definition>
+
+A **model registry** is a store for the models that may be used in a product. It gives each model a version number, keeps its file and its description, and records which version is in use.
+
+</Definition>
+
+The [experiment tracker](/topics/experiment-tracking/) contains all runs, often hundreds. The registry contains only the few candidates for use. It answers four questions: Which model is in use now? How was it made? Who released it, and why? What was in use before?
+
+The example is again the invented clinic from [Designing a machine learning system](/topics/ml-system-design/) with simulated visits and 50 reminder calls a day.
+
+## Versions and aliases
+
+A **version** is a number for one fixed model: 1, 2, 3 and so on. The file and the record of a version never change. If the model is trained again, the result is a new version.
+
+An **alias** is a name that points to one version. A common choice is
+
+- **champion**: the version in use,
+- **challenger**: a candidate that is tested against the champion.
+
+The service asks for "champion" and does not know the number. Press the buttons in the figure in order.
+
+<RegistryAlias />
+
+Some tools use **stages** instead, for example "staging" and "production". A stage is a fixed status of a version, while an alias is a free name. In MLflow, stages have been deprecated since version 2.9, and aliases are recommended.
+
+## What the registry stores
+
+| Field | Purpose |
+|---|---|
+| Version number | Fixed name of the model |
+| File and its hash | The hash shows whether the file was changed or damaged |
+| Run in the tracker | Leads to the code, the data and the parameters |
+| Features in their order, with types | The service can check whether it can supply them |
+| Library versions | The file can often be loaded only with fitting versions |
+| Test results | Total and for each important group |
+| Model card | Description for people |
+| History of the aliases | Who changed what, when and why |
+
+### The model card
+
+A **model card** is a short document for people who use the model or are affected by it. Mitchell and others proposed the format in 2019. For the clinic, a short version could look like this:
+
+| Part | Content |
+|---|---|
+| Purpose | Choose 50 patients a day for a reminder call |
+| Not intended | Refusing an appointment or charging a fee |
+| Training data | Simulated visits of 90 days |
+| Results | 11.3 missed visits among 50 calls, measured on 30 later days |
+| Groups | Results by age group, with the number of patients |
+| Limits | Not tested for new patients or for other clinics |
+| Contact | Clinic team |
+
+## Promotion rules
+
+To **promote** a version means to make it the champion. Fixed rules protect against hurry and against luck. A version is promoted only if
+
+1. the model card and the record are complete,
+2. the service can supply all its features,
+3. it is better than the champion on the **same** test days, by more than chance,
+4. no important group gets clearly worse,
+5. it is fast enough, see [model serving](/topics/model-serving/),
+6. a responsible person agrees, if the decision has serious effects.
+
+For rule 3, let both models choose their 50 people on each of $n$ test days. Let $d_i$ be the hits of the new model minus the hits of the old model on day $i$.
+
+<Key>
+
+$$
+L = \bar d - t_{0.95,\,n-1}\,\frac{s}{\sqrt n}, \qquad \text{promote if } L > 0
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\bar d$ | Mean of the daily differences $d_i$ |
+| $s$ | Standard deviation of the daily differences |
+| $n$ | Number of test days |
+| $t_{0.95,\,n-1}$ | 95% point of the t distribution, about 1.70 for 30 days |
+| $L$ | One-sided 95% lower [confidence limit](/topics/confidence-intervals/) of the improvement |
+
+</Key>
+
+<PromotionLimit />
+
+The comparison is **paired**: both models see the same day, so easy and difficult days affect both, and this part of the noise cancels. If the change itself costs money or risk, ask for more than 0, for example $L > 0.5$ hits per day.
+
+## Rollback
+
+A **rollback** returns to the previous version. Its purpose is to limit the damage first and to look for the reason later. The damage of a bad release is roughly
+
+$$
+\text{damage} = (\text{time to notice} + \text{time to return}) \times \text{loss per hour}
+$$
+
+The registry makes the time to return short: moving an alias takes seconds, while a new training can take hours. The time to notice depends on the [monitoring](/topics/drift-and-monitoring/).
+
+A rollback works only if the old version can still run. Its features must still be calculated, and its environment must still exist. Test this before it is needed.
+
+## Assumptions
+
+- **The versions are never changed.** If somebody can overwrite a file, the number no longer says which model it is.
+- **The daily differences are independent and roughly normal.** With few days or strong weekly patterns, use more days or a [bootstrap](/topics/bootstrap/) over whole weeks.
+- **The test days were not used for training or for choices.** If ten candidates are compared with the same test days, one of them can pass by luck, as shown in [Experiment tracking](/topics/experiment-tracking/).
+- **The test days resemble the days in use.** The final proof is a careful release, see [Safe rollout](/topics/safe-rollout/).
+
+## Solved example
+
+**Problem.** On 30 test days, a new version finds 1.4 more missed visits per day than the champion. The standard deviation of the daily differences is 3.2. Should it be promoted? A hit is worth \$12, as in the clinic example. What does the improvement bring per day? The numbers are invented.
+
+<Solve>
+
+<Do title="Standard error of the mean difference">
+
+$$
+\frac{s}{\sqrt n} = \frac{3.2}{\sqrt{30}} = 0.584
+$$
+
+</Do>
+
+<Do title="Lower limit">
+
+$$
+L = 1.4 - 1.70 \times 0.584 = 0.41
+$$
+
+</Do>
+
+<Do title="Decide">
+
+The limit is above 0, so rule 3 is met. The other rules must be checked too.
+
+</Do>
+
+<Do title="Value per day">
+
+$$
+1.4 \times 12 = 16.80 \text{ dollars}
+$$
+
+The careful estimate with the lower limit is $0.41 \times 12 = 4.92$ dollars per day. This number shows whether the work for the release is worthwhile.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Register: store the file and its hash">
+
+```python
+joblib.dump(model, file)
+digest = hashlib.sha256(file.read_bytes()).hexdigest()
+```
+
+</Line>
+
+<Line title="Check the model card">
+
+```python
+missing = [field for field in CARD if not new["card"].get(field)]
+```
+
+</Line>
+
+<Line title="Calculate the lower limit of the improvement">
+
+$$
+L = \bar d - t\,\frac{s}{\sqrt n}
+$$
+
+```python
+return d.mean() - student.ppf(0.95, n - 1) * d.std(ddof=1) / np.sqrt(n), d.mean()
+```
+
+</Line>
+
+<Line title="Move the alias and record the change">
+
+```python
+self.history.append({"alias": alias, "from": self.aliases.get(alias), "to": number, "reason": reason})
+self.aliases[alias] = number
+```
+
+</Line>
+
+<Line title="Load by alias and check the file">
+
+```python
+version = self.versions[self.aliases.get(name, name)]
+if hashlib.sha256(version["file"].read_bytes()).hexdigest() != version["sha256"]:
+    raise ValueError("the file is not the one that was registered")
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program builds a small registry in a temporary folder and offers it five versions. Version 1 uses only the waiting time. Version 2 uses all features, but its card has no text about the limits. Version 3 is the same model with a complete card. Version 4 is a random forest. Version 5 is the model of version 3, trained only on newer days.
+
+```python
+import hashlib, json, tempfile
+from pathlib import Path
+import joblib
+import numpy as np
+from scipy.stats import t as student
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+
+CARD = ("purpose", "data", "limits", "owner")     # fields that every model card must have
+
+class Registry:
+    def __init__(self, folder):
+        self.folder, self.versions, self.aliases, self.history = Path(folder), {}, {}, []
+
+    def register(self, model, features, hits, card):
+        number = len(self.versions) + 1
+        file = self.folder / f"v{number}.joblib"
+        joblib.dump(model, file)
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        self.versions[number] = {"file": file, "sha256": digest, "features": features, "hits": hits, "card": card}
+        return number
+
+    def point(self, alias, number, reason):
+        self.history.append({"alias": alias, "from": self.aliases.get(alias), "to": number, "reason": reason})
+        self.aliases[alias] = number
+
+    def load(self, name):
+        version = self.versions[self.aliases.get(name, name)]
+        if hashlib.sha256(version["file"].read_bytes()).hexdigest() != version["sha256"]:
+            raise ValueError("the file is not the one that was registered")
+        return joblib.load(version["file"]), version["features"]
+
+    def promote(self, number):
+        new, old = self.versions[number], self.versions.get(self.aliases.get("champion"))
+        missing = [field for field in CARD if not new["card"].get(field)]
+        if missing:
+            return f"v{number} refused: model card without {', '.join(missing)}"
+        if old:
+            low, mean = lower_limit(new["hits"] - old["hits"])
+            if low <= 0:
+                return f"v{number} refused: {mean:+.2f} hits per day, lower limit {low:+.2f}"
+            reason = f"{mean:+.2f} hits per day, lower limit {low:+.2f}"
+        else:
+            reason = "first version"
+        self.point("champion", number, reason)
+        return f"v{number} is champion: {reason}"
+
+    def rollback(self):
+        change = [h for h in self.history if h["alias"] == "champion"][-1]
+        self.point("champion", change["from"], "rollback")
+
+def lower_limit(d):                                # one-sided 95% limit for the mean daily difference
+    n = len(d)
+    return d.mean() - student.ppf(0.95, n - 1) * d.std(ddof=1) / np.sqrt(n), d.mean()
+
+# Simulated visits, 200 per day for 120 days
+rng = np.random.default_rng(0)
+n = 200 * 120
+day = np.repeat(np.arange(120), 200)
+data = {"wait": rng.exponential(14, n), "missed_before": rng.poisson(0.4, n), "age": rng.uniform(18, 90, n)}
+z = -3.3 + 0.04 * data["wait"] + 0.9 * data["missed_before"] - 0.01 * (data["age"] - 50)
+missed = rng.random(n) < 1 / (1 + np.exp(-z))
+
+def table(features):
+    return np.column_stack([data[f] for f in features])
+def daily_hits(model, features):                   # missed visits among the 50 calls, for each test day
+    score = model.predict_proba(table(features))[:, 1]
+    rows = [np.flatnonzero(day == d) for d in range(90, 120)]
+    return np.array([missed[r[np.argsort(-score[r])[:50]]].sum() for r in rows])
+
+card = {"purpose": "choose 50 reminder calls a day", "data": "simulated visits", "limits": "not for refusing visits", "owner": "clinic team"}
+some, full = ["wait"], ["wait", "missed_before", "age"]
+train = day < 90
+candidates = [
+    (LogisticRegression(max_iter=1000), some, train, card),
+    (LogisticRegression(max_iter=1000), full, train, {**card, "limits": ""}),
+    (LogisticRegression(max_iter=1000), full, train, card),
+    (RandomForestClassifier(20, max_depth=12, random_state=0), full, train, card),
+    (LogisticRegression(max_iter=1000), full, train & (day >= 30), card),
+]
+with tempfile.TemporaryDirectory() as folder:
+    registry = Registry(folder)
+    for model, features, rows, text in candidates:
+        model.fit(table(features)[rows], missed[rows])
+        hits = daily_hits(model, features)
+        number = registry.register(model, features, hits, text)
+        print(f"v{number}: {hits.mean():.2f} hits per day.", registry.promote(number))
+
+    visit = {"wait": 30, "missed_before": 2, "age": 35}
+    def service():                                 # the service knows only the name "champion"
+        model, features = registry.load("champion")
+        return model.predict_proba([[visit[f] for f in features]])[0, 1]
+    print(f"champion v{registry.aliases['champion']} gives {service():.3f}")
+    registry.rollback()
+    print(f"after the rollback, champion v{registry.aliases['champion']} gives {service():.3f}")
+    print("history:", json.dumps([[h["from"], h["to"], h["reason"]] for h in registry.history]))
+
+    file = registry.versions[1]["file"]
+    file.write_bytes(file.read_bytes() + b"x")     # someone changes the stored file
+    try:
+        service()
+    except ValueError as error:
+        print("load stopped:", error)
+```
+
+```text
+v1: 9.53 hits per day. v1 is champion: first version
+v2: 11.30 hits per day. v2 refused: model card without limits
+v3: 11.30 hits per day. v3 is champion: +1.77 hits per day, lower limit +1.08
+v4: 11.03 hits per day. v4 refused: -0.27 hits per day, lower limit -0.74
+v5: 11.27 hits per day. v5 refused: -0.03 hits per day, lower limit -0.13
+champion v3 gives 0.475
+after the rollback, champion v1 gives 0.165
+history: [[null, 1, "first version"], [1, 3, "+1.77 hits per day, lower limit +1.08"], [3, 1, "rollback"]]
+load stopped: the file is not the one that was registered
+```
+
+Only version 1, as the first one, and version 3 are promoted. Version 5 is almost as good as version 3, but there is no reason for a change without a gain. A team that wants to replace old models regularly needs another rule, for example "not worse by more than 0.5 hits".
+
+The function `service` was not changed, but after the rollback it uses version 1. The history shows both changes and their reasons. This small `rollback` goes back by one change only. A second call would return to version 3, so a real registry lets the person name the target version.
+
+At the end, one byte is added to the stored file. The hash no longer fits, and the registry refuses to load the model. This check finds damaged files. It does not make an unknown file safe: files made with pickle or joblib can run code when they are loaded, so load only files from a trusted source.
+
+## A tool for teams
+
+MLflow contains a model registry with versions and aliases. This example was not run for this lesson. The run identifier in the first call is a placeholder.
+
+```py
+import mlflow
+from mlflow import MlflowClient
+
+result = mlflow.register_model("runs:/<run_id>/model", "missed-visits")
+
+client = MlflowClient()
+client.set_registered_model_alias("missed-visits", "champion", result.version)
+
+model = mlflow.pyfunc.load_model("models:/missed-visits@champion")
+```
+
+The last line is the only one that the service needs. The tool stores the alias, but the promotion rules must come from your own pipeline.
+
+## Common mistakes
+
+- **Overwriting the file of a version.** Then the test results no longer belong to the file.
+- **Writing a version number into the code of the service.** Every release and every rollback then needs a new release of the service.
+- **Comparing with old test results.** Measure the champion again on the same days as the candidate.
+- **Deleting the previous version too early.** Keep it with its features until the new version has proved itself.
+- **An empty model card.** Let the pipeline refuse a version without one.
+- **Looking only at the total.** A better mean can hide a worse result for one group.
+
+## Practice problems
+
+<details class="check">
+<summary>1. On 20 test days, a new model finds 0.8 more hits per day, with s = 2.5. The t value for 19 degrees of freedom is 1.73. Is it promoted?</summary>
+
+$L = 0.8 - 1.73 \times \frac{2.5}{\sqrt{20}} = 0.8 - 0.97 = -0.17$. The limit is below 0, so it is not promoted. This does not prove that the model is worse. More test days are needed.
+
+</details>
+
+<details class="check">
+<summary>2. The same mean and standard deviation are found on 100 test days. The t value is 1.66. What changes?</summary>
+
+$L = 0.8 - 1.66 \times \frac{2.5}{10} = 0.8 - 0.415 = 0.385$. The limit is now above 0, and rule 3 is met.
+
+</details>
+
+<details class="check">
+<summary>3. A bad release costs $60 per hour. It is noticed after 20 hours. Compare a rollback of 0.1 hours with a new training of 6 hours.</summary>
+
+With the rollback, the damage is $(20 + 0.1) \times 60 = 1206$ dollars. With the new training, it is $(20 + 6) \times 60 = 1560$ dollars. Most of the damage comes from the 20 hours before the error was noticed, so better monitoring would help even more.
+
+</details>
+
+<details class="check">
+<summary>4. Someone finds a spelling mistake in the list of features of version 3 and corrects it in the stored record. Is this acceptable?</summary>
+
+No. The record describes how the version was tested and how the service supplies its inputs. Register a corrected version 4, run the checks again and move the alias. Notes for people, such as a comment, may be added if the change is recorded.
+
+</details>
+
+## Further reading
+
+- **Margaret Mitchell and others**, [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993), 2019.
+- **MLflow documentation**, [Model registry workflows](https://mlflow.org/docs/latest/ml/model-registry/workflow/).
+- **Eric Breck and others**, "The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction", 2017.
+
+Next lesson: [Containers for models](/topics/containers-for-models/).

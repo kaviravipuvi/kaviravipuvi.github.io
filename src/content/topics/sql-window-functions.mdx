@@ -1,0 +1,609 @@
+---
+title: "Window functions"
+summary: "Calculate ranks, differences to the previous row, running totals and moving averages without losing the single rows."
+notes: true
+date: 2026-12-26
+remember:
+  - "A window function adds a value to each row. GROUP BY replaces the rows by one row per group."
+  - "`PARTITION BY` separates the groups, `ORDER BY` sorts within each group, and the **frame** says which rows are used."
+  - "For equal values: ROW_NUMBER gives 1, 2, 3, 4. RANK gives 1, 2, 2, 4. DENSE_RANK gives 1, 2, 2, 3."
+  - "With ORDER BY and no frame, the frame is RANGE up to the current row, and it includes all rows with an equal sort value."
+example: "Two orders of 50 dollars were placed on 2 March. The running total by rows is 215 and then 265. The default frame gives 265 for both."
+questions:
+  - q: "What is the difference between a window function and GROUP BY?"
+    a: "GROUP BY returns one row per group. A window function keeps every row and adds a value that is calculated from related rows, such as the total of the group or the rank within it."
+  - q: "How do ROW_NUMBER, RANK and DENSE_RANK treat equal values?"
+    a: "ROW_NUMBER gives different numbers, in an arbitrary order if the sort key is not unique. RANK gives equal numbers and then leaves a gap. DENSE_RANK gives equal numbers without a gap."
+  - q: "Why can a window function not be used in WHERE?"
+    a: "Window functions are calculated after WHERE, GROUP BY and HAVING. Put the query into a common table expression or a subquery, and filter its result in the outer query."
+  - q: "What does LAG return for the first row of a partition?"
+    a: "It returns NULL, because there is no previous row. A default value can be given as the third argument, for example LAG(x, 1, 0)."
+  - q: "What is the difference between ROWS and RANGE in a frame?"
+    a: "ROWS counts rows before and after the current row. RANGE compares the values of the sort column. Rows with an equal sort value always belong to a RANGE frame together."
+tough:
+  - kind: Why
+    q: "For each order, somebody wants the amount of the **last** order of the same customer and writes `LAST_VALUE(amount) OVER (PARTITION BY customer_id ORDER BY day, id)`. The result is simply **the amount of the order itself**. `FIRST_VALUE` with the same window works correctly. Why? Give two repairs."
+    hints:
+      - "No frame is written. Which frame is used?"
+      - "Which row is the last one in this frame?"
+      - "Either change the frame, or change the direction of the sorting."
+    a: "With ORDER BY and without a frame, the default is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. It ends at the current row, together with rows that have the same sort values. The sort key `(day, id)` is unique, so the last row of the frame is the current row itself. `LAST_VALUE` returns its amount. `FIRST_VALUE` works because the frame always starts at the first row of the partition.\n\n**Repair 1, a complete frame:**\n\n```sql\nLAST_VALUE(amount) OVER (\n  PARTITION BY customer_id ORDER BY day, id\n  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)\n```\n\n**Repair 2, sort in the other direction:**\n\n```sql\nFIRST_VALUE(amount) OVER (\n  PARTITION BY customer_id ORDER BY day DESC, id DESC)\n```\n\nThe PostgreSQL documentation warns about this behaviour of `LAST_VALUE`.\n\n**A further point:** the wrong query is hard to notice, because the last row of each customer is correct. Test window functions on a partition with at least three rows with different values, and look at the first row and not only at the last."
+  - kind: Case
+    q: "A dashboard shows a **7-day moving average** of the daily revenue of a small shop: `AVG(revenue) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)`. The table has a row only for days with sales. In a quiet month with sales on every third day, the average stays high, although the revenue falls. What does the query really calculate? How do you repair it?"
+    hints:
+      - "How many calendar days do 7 rows cover if there is a sale every third day?"
+      - "What is the revenue of a day that is missing from the table?"
+      - "Compare a RANGE frame of 7 days with a table that has a row for every day."
+    a: "The frame has the last 7 *rows*, and not the last 7 *days*. With a sale every third day, 7 rows cover 19 calendar days. The query calculates the mean of the last 7 **days with sales**. Days without sales have a revenue of 0, but they are not in the table and do not lower the mean.\n\nA frame with 7 calendar days, for example `RANGE BETWEEN 6 PRECEDING AND CURRENT ROW` over a day number, is only half of the repair. It takes the correct period, but `AVG` still divides by the number of rows present, 2 or 3, and not by 7.\n\nThe complete repair is a calendar with one row per day:\n\n1. Create all days, for example with a recursive query.\n2. Join the revenue with a LEFT JOIN, and replace NULL by 0 with COALESCE.\n3. Apply the original window. Now 7 rows are 7 days.\n\nAlternatively, use `SUM(revenue)` over the RANGE frame and divide by 7.0.\n\n**A further point:** the first 6 days have a shorter frame, so their averages are calculated from fewer days and vary more. Mark or hide them. Also ask whether a missing row really means 0. If the data transfer failed on that day, the value is unknown, and 0 would be wrong."
+---
+
+## Definition
+
+<Definition>
+
+A **window function** calculates a value for each row from a set of related rows, its **window**. Unlike `GROUP BY`, it does not combine the rows. Every row stays in the result and gets an additional column.
+
+</Definition>
+
+Typical questions are: What rank does this order have? How many days have passed since the last one? What is the total up to today?
+
+<details class="check">
+<summary>The three tables of the shop</summary>
+
+`customers`
+
+| id | name | city | joined |
+| --- | --- | --- | --- |
+| 1 | Asha | Chennai | 2026-01-05 |
+| 2 | Ben | Leeds | 2026-01-12 |
+| 3 | Chitra | Chennai | 2026-01-20 |
+| 4 | Dan | Leeds | 2026-02-03 |
+| 5 | Elif | NULL | 2026-02-10 |
+| 6 | Farid | Pune | 2026-02-15 |
+| 7 | Grace | Pune | 2026-03-01 |
+
+`orders`
+
+| id | customer_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | 40 |
+| 2 | 2 | 2026-01-12 | 25 |
+| 3 | 1 | 2026-01-20 | 60 |
+| 4 | 3 | 2026-02-02 | 25 |
+| 5 | 1 | 2026-02-03 | 30 |
+| 6 | 4 | 2026-02-04 | 80 |
+| 7 | 2 | 2026-02-16 | NULL |
+| 8 | 5 | 2026-02-17 | 40 |
+| 9 | NULL | 2026-02-18 | 15 |
+| 10 | 6 | 2026-03-02 | 50 |
+| 11 | 6 | 2026-03-02 | 50 |
+| 12 | 1 | 2026-03-03 | 40 |
+
+`items`
+
+| order_id | product | quantity | price |
+| --- | --- | --- | --- |
+| 1 | pot | 1 | 30 |
+| 1 | tea | 2 | 5 |
+| 2 | cup | 1 | 10 |
+| 2 | tea | 3 | 5 |
+| 3 | pot | 2 | 30 |
+| 4 | tea | 5 | 5 |
+| 5 | cup | 3 | 10 |
+| 6 | pot | 2 | 30 |
+| 6 | cup | 2 | 10 |
+| 8 | cup | 4 | 10 |
+| 9 | tea | 3 | 5 |
+| 12 | tea | 8 | 5 |
+
+</details>
+
+## OVER and PARTITION BY
+
+The word `OVER` makes a function a window function. The brackets describe the window. This query compares each order with the total of its customer:
+
+```sql
+SELECT id, customer_id, amount,
+       SUM(amount) OVER (PARTITION BY customer_id) AS customer_total,
+       ROUND(100.0 * amount / SUM(amount) OVER (PARTITION BY customer_id), 1) AS percent
+FROM orders
+WHERE customer_id IN (1, 6)
+ORDER BY customer_id, id
+```
+
+| id | customer_id | amount | customer_total | percent |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 40 | 170 | 23.5 |
+| 3 | 1 | 60 | 170 | 35.3 |
+| 5 | 1 | 30 | 170 | 17.6 |
+| 12 | 1 | 40 | 170 | 23.5 |
+| 10 | 6 | 50 | 100 | 50.0 |
+| 11 | 6 | 50 | 100 | 50.0 |
+
+`PARTITION BY customer_id` forms the same groups as `GROUP BY customer_id`, but the six orders stay visible. Without `PARTITION BY`, all rows form one partition.
+
+**Position in the logical order.** Window functions are calculated after `WHERE`, `GROUP BY` and `HAVING`, and before the final `ORDER BY`:
+
+$$
+\begin{aligned}
+&\text{FROM} \to \text{WHERE} \to \text{GROUP BY} \to \text{HAVING} \\
+&\to \textbf{window functions} \to \text{DISTINCT} \\
+&\to \text{ORDER BY} \to \text{LIMIT}
+\end{aligned}
+$$
+
+Two rules follow. A row that was removed by `WHERE` is not seen by any window. And a window function cannot stand in `WHERE`. To filter by its result, use a [common table expression](/topics/sql-subqueries/).
+
+## Numbers and ranks
+
+`ORDER BY` inside `OVER` sorts the rows of each partition. It is independent of the `ORDER BY` at the end of the query. Asha has two orders with the same amount of 40.
+
+```sql
+SELECT id, amount,
+       ROW_NUMBER() OVER (ORDER BY amount DESC, id) AS row_no,
+       RANK() OVER (ORDER BY amount DESC) AS rank_no,
+       DENSE_RANK() OVER (ORDER BY amount DESC) AS dense_no
+FROM orders
+WHERE customer_id = 1
+ORDER BY amount DESC, id
+```
+
+| id | amount | row_no | rank_no | dense_no |
+| --- | --- | --- | --- | --- |
+| 3 | 60 | 1 | 1 | 1 |
+| 1 | 40 | 2 | 2 | 2 |
+| 12 | 40 | 3 | 2 | 2 |
+| 5 | 30 | 4 | 4 | 3 |
+
+<Key>
+
+$$
+\begin{aligned}
+\text{RANK}_i &= 1 + \#\{\,j : x_j > x_i\,\} \\
+\text{DENSE\_RANK}_i &= 1 + \#\{\,\text{different } x_j : x_j > x_i\,\}
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x_i$ | Sort value of the current row, here for descending order |
+| $j$ | Any row of the same partition |
+| $\#\{\dots\}$ | Number of elements |
+
+</Key>
+
+`ROW_NUMBER` gives each row its position. If the sort key is not unique, the order of equal rows is arbitrary and may change. Add the primary key, as above.
+
+## The previous and the next row
+
+`LAG(x)` returns the value of `x` in the previous row of the partition, and `LEAD(x)` in the next one. `LAG(x, 2)` goes back two rows.
+
+```sql
+SELECT customer_id, id, day,
+       LAG(day) OVER (PARTITION BY customer_id ORDER BY day, id) AS previous_day
+FROM orders
+WHERE customer_id IN (1, 2, 6)
+ORDER BY customer_id, day, id
+```
+
+| customer_id | id | day | previous_day |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | NULL |
+| 1 | 3 | 2026-01-20 | 2026-01-06 |
+| 1 | 5 | 2026-02-03 | 2026-01-20 |
+| 1 | 12 | 2026-03-03 | 2026-02-03 |
+| 2 | 2 | 2026-01-12 | NULL |
+| 2 | 7 | 2026-02-16 | 2026-01-12 |
+| 6 | 10 | 2026-03-02 | NULL |
+| 6 | 11 | 2026-03-02 | 2026-03-02 |
+
+The first order of each customer has no previous row, so the value is NULL. Without `PARTITION BY`, the first order of Ben would get the last day of Asha, which is a common error.
+
+## Frames
+
+Aggregates with `ORDER BY` in the window do not use the whole partition, but a part of it: the **frame** of the current row. If the rows of a partition are sorted and numbered $1, \dots, n$, a running total and a moving average over $w$ rows are
+
+<Key>
+
+$$
+S_i = \sum_{j=1}^{i} x_j
+$$
+
+$$
+A_i = \frac{1}{\min(i, w)} \sum_{j=\max(1,\, i-w+1)}^{i} x_j
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $i$ | Position of the current row |
+| $x_j$ | Value in row $j$, not NULL |
+| $S_i$ | Running total: `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` |
+| $w$ | Number of rows in the frame, for example 3 |
+| $A_i$ | Moving average: `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` for $w = 3$ |
+
+</Key>
+
+Choose a frame in the figure and move the current row. Compare ROWS and RANGE at order 10.
+
+<FrameSlide />
+
+| Frame | Contains |
+|---|---|
+| `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` | The current row and up to 2 rows before it |
+| `RANGE BETWEEN 13 PRECEDING AND CURRENT ROW` | All rows whose sort value is at most 13 smaller, and the rows with an equal value |
+| `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING` | The whole partition |
+| No frame, with `ORDER BY` | `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` |
+| No frame, no `ORDER BY` | The whole partition |
+
+**The default is RANGE.** Rows with the same sort value are called **peers**. In a `RANGE` frame, all peers of the current row are included. On 2 March there are two orders, so the default shows 265 for both. With `ROWS`, the total grows from 215 to 265.
+
+```sql
+SELECT id, day, amount,
+       SUM(amount) OVER (ORDER BY day, id
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS by_rows,
+       SUM(amount) OVER (ORDER BY day) AS by_default,
+       ROUND(AVG(amount) OVER (ORDER BY day, id
+                               ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1) AS mean_3
+FROM orders
+WHERE amount IS NOT NULL AND day >= '2026-02-03'
+ORDER BY day, id
+```
+
+| id | day | amount | by_rows | by_default | mean_3 |
+| --- | --- | --- | --- | --- | --- |
+| 5 | 2026-02-03 | 30 | 30 | 30 | 30.0 |
+| 6 | 2026-02-04 | 80 | 110 | 110 | 55.0 |
+| 8 | 2026-02-17 | 40 | 150 | 150 | 50.0 |
+| 9 | 2026-02-18 | 15 | 165 | 165 | 45.0 |
+| 10 | 2026-03-02 | 50 | 215 | 265 | 35.0 |
+| 11 | 2026-03-02 | 50 | 265 | 265 | 38.3 |
+| 12 | 2026-03-03 | 40 | 305 | 305 | 46.7 |
+
+The default is not wrong. "Total up to the end of this day" is a sensible number. But decide on purpose, and write the frame.
+
+**A frame in days.** `RANGE` with a number needs a sort column with numbers. In SQLite, `julianday` turns a date into a day number. PostgreSQL accepts an interval of time for a date column.
+
+```sql
+SELECT id, day, amount,
+       SUM(amount) OVER (ORDER BY julianday(day)
+                         RANGE BETWEEN 13 PRECEDING AND CURRENT ROW) AS last_14_days
+FROM orders
+WHERE amount IS NOT NULL AND day >= '2026-02-03'
+ORDER BY day, id
+```
+
+| id | day | amount | last_14_days |
+| --- | --- | --- | --- |
+| 5 | 2026-02-03 | 30 | 30 |
+| 6 | 2026-02-04 | 80 | 110 |
+| 8 | 2026-02-17 | 40 | 120 |
+| 9 | 2026-02-18 | 15 | 55 |
+| 10 | 2026-03-02 | 50 | 155 |
+| 11 | 2026-03-02 | 50 | 155 |
+| 12 | 2026-03-03 | 40 | 155 |
+
+## Assumptions
+
+- **The sort key is unique** for `ROW_NUMBER`, `LAG`, `LEAD` and `ROWS` frames. Otherwise the result depends on chance.
+- **One row stands for one step in time.** "The last 7 rows" are the last 7 days only if every day has exactly one row.
+- **NULL is treated on purpose.** Aggregates ignore NULL also in a window. `LAG` returns a NULL if the previous row contains one, and then it looks like a missing row.
+- **The version is new enough.** SQLite has window functions since version 3.25 (2018).
+
+## Solved example
+
+**Problem.** For the orders of Asha, calculate by hand the running total, the number of days since the previous order, and the moving average over 2 orders.
+
+<Solve>
+
+<Do title="Sort the partition">
+
+| $i$ | Day | $x_i$ |
+|---|---|---|
+| 1 | 6 January | 40 |
+| 2 | 20 January | 60 |
+| 3 | 3 February | 30 |
+| 4 | 3 March | 40 |
+
+</Do>
+
+<Do title="Running total">
+
+$$
+S = 40,\quad 100,\quad 130,\quad 170
+$$
+
+Each value is the previous one plus the new amount.
+
+</Do>
+
+<Do title="Days since the previous order">
+
+For the first order there is no value. Then there are 14, 14 and 28 days, because February 2026 has 28 days.
+
+</Do>
+
+<Do title="Moving average with w = 2">
+
+$$
+A = 40,\quad \tfrac{40 + 60}{2} = 50,\quad \tfrac{60 + 30}{2} = 45,\quad \tfrac{30 + 40}{2} = 35
+$$
+
+</Do>
+
+<Do title="Check with a query">
+
+The window is used several times, so it gets a name at the end of the query.
+
+```sql
+SELECT day, amount,
+       SUM(amount) OVER (w ROWS UNBOUNDED PRECEDING) AS total,
+       julianday(day) - julianday(LAG(day) OVER w) AS days,
+       AVG(amount) OVER (w ROWS 1 PRECEDING) AS mean_2
+FROM orders
+WHERE customer_id = 1
+WINDOW w AS (PARTITION BY customer_id ORDER BY day, id)
+ORDER BY day
+```
+
+| day | amount | total | days | mean_2 |
+| --- | --- | --- | --- | --- |
+| 2026-01-06 | 40 | 40 | NULL | 40.0 |
+| 2026-01-20 | 60 | 100 | 14.0 | 50.0 |
+| 2026-02-03 | 30 | 130 | 14.0 | 45.0 |
+| 2026-03-03 | 40 | 170 | 28.0 | 35.0 |
+
+`ROWS 1 PRECEDING` is a short form of `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Choose the partition">
+
+Within which group are rows compared?
+
+```sql
+LAG(day) OVER (PARTITION BY customer_id ORDER BY day, id) AS previous_day
+```
+
+</Line>
+
+<Line title="Choose a unique order">
+
+The id decides between orders of the same day.
+
+```sql
+SUM(amount) OVER (ORDER BY day, id
+```
+
+</Line>
+
+<Line title="Write the frame">
+
+```sql
+ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS by_rows,
+```
+
+</Line>
+
+<Line title="Update instead of adding again">
+
+A running total needs one addition per row: $S_i = S_{i-1} + x_i$. If $S_{i-1}$ is correct, then $S_i$ is correct, and $S_1 = x_1$. For a moving sum, the value that leaves the frame is subtracted.
+
+```python
+total, additions = total + amount, additions + 1
+```
+
+</Line>
+
+</Algo>
+
+**Cost.** The database sorts the rows by partition and sort key, which takes about $N \log N$ steps, and then goes through them once. An [index](/topics/sql-databases/) with the same order can save the sorting. Without window functions, a running total needs a correlated subquery that adds the rows again for each row, up to $N(N+1)/2$ additions.
+
+### Complete program
+
+The program also calculates the columns of part 3 directly from the definitions in Python and compares all values.
+
+```python
+import sqlite3
+
+# The invented shop: 7 customers, 12 orders and 12 order items
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount INTEGER);
+CREATE TABLE items (order_id INTEGER, product TEXT, quantity INTEGER, price INTEGER);
+INSERT INTO customers VALUES
+  (1, 'Asha', 'Chennai', '2026-01-05'), (2, 'Ben', 'Leeds', '2026-01-12'),
+  (3, 'Chitra', 'Chennai', '2026-01-20'), (4, 'Dan', 'Leeds', '2026-02-03'),
+  (5, 'Elif', NULL, '2026-02-10'), (6, 'Farid', 'Pune', '2026-02-15'),
+  (7, 'Grace', 'Pune', '2026-03-01');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01-06', 40), (2, 2, '2026-01-12', 25), (3, 1, '2026-01-20', 60),
+  (4, 3, '2026-02-02', 25), (5, 1, '2026-02-03', 30), (6, 4, '2026-02-04', 80),
+  (7, 2, '2026-02-16', NULL), (8, 5, '2026-02-17', 40), (9, NULL, '2026-02-18', 15),
+  (10, 6, '2026-03-02', 50), (11, 6, '2026-03-02', 50), (12, 1, '2026-03-03', 40);
+INSERT INTO items VALUES
+  (1, 'pot', 1, 30), (1, 'tea', 2, 5), (2, 'cup', 1, 10), (2, 'tea', 3, 5),
+  (3, 'pot', 2, 30), (4, 'tea', 5, 5), (5, 'cup', 3, 10), (6, 'pot', 2, 30),
+  (6, 'cup', 2, 10), (8, 'cup', 4, 10), (9, 'tea', 3, 5), (12, 'tea', 8, 5);
+""")
+
+def show(title, sql):
+    result = db.execute(sql)
+    table = [[column[0] for column in result.description]]
+    table += [["NULL" if value is None else str(value) for value in row] for row in result]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    print(title)
+    for row in table:
+        print("  " + "  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+    print()
+
+show("1. Three ways to number the orders of Asha", """
+SELECT id, amount,
+       ROW_NUMBER() OVER (ORDER BY amount DESC, id) AS row_no,
+       RANK() OVER (ORDER BY amount DESC) AS rank_no,
+       DENSE_RANK() OVER (ORDER BY amount DESC) AS dense_no
+FROM orders
+WHERE customer_id = 1
+ORDER BY amount DESC, id
+""")
+show("2. The previous order of the same customer", """
+SELECT customer_id, id, day,
+       LAG(day) OVER (PARTITION BY customer_id ORDER BY day, id) AS previous_day
+FROM orders
+WHERE customer_id IN (1, 2, 6)
+ORDER BY customer_id, day, id
+""")
+frames = """
+SELECT id, day, amount,
+       SUM(amount) OVER (ORDER BY day, id
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS by_rows,
+       SUM(amount) OVER (ORDER BY day) AS by_default,
+       ROUND(AVG(amount) OVER (ORDER BY day, id
+                               ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1) AS mean_3
+FROM orders
+WHERE amount IS NOT NULL AND day >= '2026-02-03'
+ORDER BY day, id
+"""
+show("3. Running totals and a moving average", frames)
+
+# The same columns from the definitions: for each row, look at all rows again
+rows = db.execute("""SELECT id, day, amount FROM orders
+                     WHERE amount IS NOT NULL AND day >= '2026-02-03' ORDER BY day, id""").fetchall()
+slow = []
+for i, (id, day, amount) in enumerate(rows):
+    by_rows = sum(row[2] for row in rows[:i + 1])
+    by_default = sum(row[2] for row in rows if row[1] <= day)
+    last = [row[2] for row in rows[max(0, i - 2):i + 1]]
+    slow.append((id, day, amount, by_rows, by_default, round(sum(last) / len(last), 1)))
+assert slow == db.execute(frames).fetchall()
+print("4. The definitions in Python give the same values")
+
+# A running total needs one addition per row, and not a new sum
+total, additions = 0, 0
+for i, (id, day, amount) in enumerate(rows):
+    total, additions = total + amount, additions + 1
+    assert total == slow[i][3]
+print(f"  {len(rows)} rows: {additions} additions, against {sum(range(1, len(rows) + 1))} with a new sum for each row")
+```
+
+```text
+1. Three ways to number the orders of Asha
+  id  amount  row_no  rank_no  dense_no
+  3   60      1       1        1
+  1   40      2       2        2
+  12  40      3       2        2
+  5   30      4       4        3
+
+2. The previous order of the same customer
+  customer_id  id  day         previous_day
+  1            1   2026-01-06  NULL
+  1            3   2026-01-20  2026-01-06
+  1            5   2026-02-03  2026-01-20
+  1            12  2026-03-03  2026-02-03
+  2            2   2026-01-12  NULL
+  2            7   2026-02-16  2026-01-12
+  6            10  2026-03-02  NULL
+  6            11  2026-03-02  2026-03-02
+
+3. Running totals and a moving average
+  id  day         amount  by_rows  by_default  mean_3
+  5   2026-02-03  30      30       30          30.0
+  6   2026-02-04  80      110      110         55.0
+  8   2026-02-17  40      150      150         50.0
+  9   2026-02-18  15      165      165         45.0
+  10  2026-03-02  50      215      265         35.0
+  11  2026-03-02  50      265      265         38.3
+  12  2026-03-03  40      305      305         46.7
+
+4. The definitions in Python give the same values
+  7 rows: 7 additions, against 28 with a new sum for each row
+```
+
+## Common mistakes
+
+- **Relying on the default frame.** With repeated sort values, a running total jumps. `LAST_VALUE` returns the current row or one of its peers.
+- **Forgetting PARTITION BY.** The values of one customer then run into the next one.
+- **A window function in WHERE.** Calculate it in a CTE, and filter in the next step.
+- **ROW_NUMBER with equal values.** It hides ties. If ties matter, use `RANK`.
+- **Filtering too early.** `WHERE day >= '2026-02-01'` removes January before `LAG` is calculated, so the first order of February has no previous one. Calculate first, and filter outside.
+- **Moving averages over missing days.** Add the missing days with a calendar first.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The values 90, 80, 80, 80, 70 are sorted in descending order. Give ROW_NUMBER, RANK and DENSE_RANK of the value 70.</summary>
+
+ROW_NUMBER is 5. RANK is $1 + 4 = 5$, because four values are larger. DENSE_RANK is $1 + 2 = 3$, because there are two *different* larger values, 90 and 80.
+
+</details>
+
+<details class="check">
+<summary>2. Show each month with its total and its share of the total of all months.</summary>
+
+First group, then use a window over the groups. A window without `PARTITION BY` contains all months.
+
+```sql
+WITH monthly AS (
+  SELECT substr(day, 1, 7) AS month, SUM(amount) AS total
+  FROM orders
+  GROUP BY substr(day, 1, 7)
+)
+SELECT month, total, ROUND(100.0 * total / SUM(total) OVER (), 1) AS percent
+FROM monthly
+ORDER BY month
+```
+
+| month | total | percent |
+| --- | --- | --- |
+| 2026-01 | 125 | 27.5 |
+| 2026-02 | 190 | 41.8 |
+| 2026-03 | 140 | 30.8 |
+
+</details>
+
+<details class="check">
+<summary>3. Find all orders that came more than 20 days after the previous order of the same customer.</summary>
+
+The window function cannot stand in `WHERE`, so it is calculated in a CTE.
+
+```sql
+WITH gaps AS (
+  SELECT customer_id, id, day,
+         julianday(day) - julianday(LAG(day) OVER (PARTITION BY customer_id ORDER BY day, id)) AS days
+  FROM orders
+  WHERE customer_id IS NOT NULL
+)
+SELECT customer_id, id, day, days
+FROM gaps
+WHERE days > 20
+ORDER BY customer_id
+```
+
+| customer_id | id | day | days |
+| --- | --- | --- | --- |
+| 1 | 12 | 2026-03-03 | 28.0 |
+| 2 | 7 | 2026-02-16 | 35.0 |
+
+First orders have the value NULL and are removed, because `NULL > 20` is unknown.
+
+</details>
+
+<details class="check">
+<summary>4. A table has 3 rows with the same day and the amounts 10, 20 and 30. What do SUM(amount) OVER (ORDER BY day) and SUM(amount) OVER (ORDER BY day ROWS UNBOUNDED PRECEDING) return?</summary>
+
+The first uses the default `RANGE`. All three rows are peers, so each row gets 60. The second counts rows, and the total grows with each row up to 60. The first two values depend on the order in which the database reads the rows, because the day does not decide it. Add a unique column to the `ORDER BY`.
+
+</details>
+
+## Further reading
+
+- **PostgreSQL documentation**, [Tutorial on window functions](https://www.postgresql.org/docs/current/tutorial-window.html) and [List of window functions](https://www.postgresql.org/docs/current/functions-window.html).
+- **SQLite documentation**, [Window functions](https://www.sqlite.org/windowfunctions.html), with exact definitions of `ROWS`, `RANGE` and `GROUPS`.
+
+Next lesson: [Analysis patterns in SQL](/topics/sql-analysis-patterns/).

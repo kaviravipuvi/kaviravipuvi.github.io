@@ -1,0 +1,29 @@
+---
+// Scores of runs that are equally good, and the distribution of the best one of k.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bestrunbias" title="The best of k equally good runs" box="0 0 600 360" alt="Distribution of the score of one run and of the best score of k runs">
+  <Fragment slot="controls">
+    <Slide k="k" label="Runs k" min={1} max={200} value={20} />
+    <Slide k="s" label="Noise σ" min={0.004} max={0.016} step={0.001} value={0.01} dp={3} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, arrow, C } from '../../lib/fig.js';
+  import { normPdf } from '../../lib/dist.js';
+  figure('bestrunbias', (el, $) => {
+    const mu = 0.23, N = 1600, dz = 16 / N, cdf = [0]; for (let i = 1; i <= N; i++) cdf[i] = cdf[i - 1] + normPdf(-8 + (i - 0.5) * dz, 0, 1) * dz;
+    const best = (z, k) => { const i = Math.round((z + 8) / dz); return i < 0 || i > N ? 0 : k * normPdf(z, 0, 1) * cdf[i] ** (k - 1); };
+    legend(el, [['Score of one run', C.grey, 'line'], ['Best score of k runs', C.main, 'line'], ['True mean μ', C.ink, 'line'], ['Expected best score', C.gold, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      let e = 0; for (let i = 0; i <= N; i++) { const z = -8 + i * dz; e += z * best(z, v.k) * dz; } if (v.k === 1) e = 0;
+      let peak = 0; for (let z = -4; z < 5; z += 0.02) peak = Math.max(peak, best(z, v.k)); const m = mu + e * v.s, top = Math.max(0.4, peak) * 1.2;
+      const c = chart({ x: [0.18, 0.29], y: [0, top], xl: 'Measured precision at 50', yl: 'How often', xt: [0.18, 0.2, 0.22, 0.24, 0.26, 0.28], fx: (q) => q.toFixed(2), l: 20 });
+      $('[data-main]').innerHTML = c.base + plot(c, (x) => normPdf((x - mu) / v.s, 0, 1), 0.18, 0.29, C.grey) + plot(c, (x) => best((x - mu) / v.s, v.k), 0.18, 0.29, C.main, 4) + seg(c.X(mu), c.Y(0), c.X(mu), c.Y(top * 0.96), C.ink, 2.5) + (v.k > 1 ? seg(c.X(m), c.Y(0), c.X(m), c.Y(top * 0.96), C.gold, 3) + arrow(c.X(mu), c.Y(top * 0.93), c.X(m), c.Y(top * 0.93), C.gold, 2.5) : '');
+      $('[data-says]').textContent = v.k === 1 ? 'With a single run, the expected score is the true mean 0.230.' : `All ${v.k} runs have the true mean 0.230. The expected best score is 0.230 + ${v.s.toFixed(3)} × ${e.toFixed(2)} = ${m.toFixed(3)}. The gain of ${(m - mu).toFixed(3)} is chance only.`;
+    }
+    draw();
+  });
+</script>

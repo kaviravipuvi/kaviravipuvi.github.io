@@ -1,0 +1,402 @@
+---
+title: "Stacks, queues and linked lists"
+summary: "Simple containers that restrict where you add and remove, and the problems they solve in one pass."
+notes: true
+date: 2026-12-26
+remember:
+  - "A **stack** returns the newest entry first. A **queue** returns the oldest entry first. Both need $O(1)$ time per operation."
+  - "In Python, use a list as a stack and `collections.deque` as a queue. `list.pop(0)` needs $O(n)$ time."
+  - "A **monotonic stack** finds the next higher value for all $n$ entries in $O(n)$ time, because each entry goes in once and out at most once."
+  - "A **linked list** inserts and removes in $O(1)$ at a known node, but needs $O(n)$ steps to reach position $n$."
+example: "For 1,000 hourly loads in falling order, a monotonic stack needs 1,000 moves. Comparing all pairs needs 499,500 comparisons."
+questions:
+  - q: "What is the difference between a stack and a queue?"
+    a: "A stack removes the entry that was added last. A queue removes the entry that was added first."
+  - q: "Why is a Python list a poor queue?"
+    a: "Removing the first entry with pop(0) moves all other entries one place, which takes time in proportion to the length. A deque removes from both ends in constant time."
+  - q: "Why does a bracket checker need a stack and not only a counter?"
+    a: "With several kinds of brackets, the closing bracket must match the newest open one. Counters accept the text ([)], although its brackets cross."
+  - q: "Why does a monotonic stack need linear time, although it has a loop inside a loop?"
+    a: "Each index is pushed once and popped at most once. The inner loop therefore runs at most n times in total, not n times for each entry."
+  - q: "How can you find a cycle in a linked list with constant memory?"
+    a: "Move one pointer by one node and another by two nodes. If there is a cycle, the fast pointer meets the slow one inside it. If not, the fast pointer reaches the end."
+tough:
+  - kind: Maths
+    q: "A linked list has $a$ nodes before a cycle, and the cycle has $c$ nodes. A slow pointer moves 1 node per step and a fast pointer moves 2. Both start at the first node.\n\n1. Show that they meet after at most $a + c$ steps.\n2. After they meet, one pointer is put back to the first node, and both now move 1 node per step. Show that they meet again at the first node of the cycle."
+    hints:
+      - "After $t$ steps, the slow pointer has moved $t$ nodes and the fast one $2t$. When are both at the same node of the cycle?"
+      - "Both must be inside the cycle, so $t \\ge a$, and the difference $2t - t$ must be a multiple of $c$."
+      - "Let $m$ be the step of the first meeting. Where is a pointer that has moved $m + a$ nodes from the start, if $m$ is a multiple of $c$?"
+    a: "**Part 1.** After $t \\ge a$ steps, both pointers are inside the cycle. They are at the same node exactly if their distances from the start, $t$ and $2t$, differ by a multiple of $c$. The difference is $t$. So they meet at the first $t \\ge \\max(a, 1)$ that is a multiple of $c$. Among any $c$ consecutive integers, one is a multiple of $c$. Therefore the meeting step $m$ is at most $a + c$.\n\n**Part 2.** At the meeting, the slow pointer has moved $m$ nodes, and $m$ is a multiple of $c$. Now let both pointers move $a$ nodes more. The pointer that was put back has moved $a$ nodes from the start, so it is at the first node of the cycle. The other has moved $m + a$ nodes from the start. This is the first node of the cycle plus $m$ nodes, and $m$ is a number of complete rounds. It is at the same node.\n\nThey cannot meet earlier, because before $a$ steps the first pointer is still outside the cycle.\n\n**A further point:** the method does not need a real list. It works for every sequence $x_{t+1} = f(x_t)$ on a finite set, for example to find the period of a random number generator, and it stores only two values. A set of visited values would find the cycle too, but it needs memory for every value."
+---
+
+## Definition
+
+<Definition>
+
+A **stack** is a container that adds and removes entries at the same end. The entry added last is removed first (LIFO, last in, first out). A **queue** adds at one end and removes at the other. The entry added first is removed first (FIFO, first in, first out).
+
+</Definition>
+
+A **deque** (double-ended queue) can add and remove at both ends, so it can act as a stack or as a queue. These containers allow less than a list does. The restriction is useful: each operation is fast, and the order of the entries has a meaning.
+
+- A stack fits *nested* work, where the newest open task must be finished first. Examples are brackets, function calls and the undo command.
+- A queue fits *waiting* work, where the order of arrival counts. Examples are jobs, messages and the nodes in a [breadth-first search](/topics/graph-search/).
+
+A **linked list** is a way to store a sequence. Each entry is a **node** with a value and a reference to the next node. The nodes do not have to be neighbours in memory.
+
+## Cost of the operations
+
+<Key>
+
+$$
+\text{total time} = \sum_{i=1}^{n} (\text{push}_i + \text{pops}_i) \;\le\; n + n = 2n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of entries that are processed |
+| $\text{push}_i$ | Entries added while entry $i$ is processed, always 1 here |
+| $\text{pops}_i$ | Entries removed while entry $i$ is processed, from 0 to $i - 1$ |
+
+</Key>
+
+An entry can leave the container only once. Even if a single step removes many entries, all steps together remove at most $n$. This way of counting is called **amortised analysis**. It explains why several algorithms below need $O(n)$ time although they contain two loops.
+
+| Operation | Python list | `deque` | Linked list |
+|---|---|---|---|
+| Add or remove at the right end | $O(1)$ amortised | $O(1)$ | Depends on the links that are stored |
+| Add or remove at the left end | $O(n)$ | $O(1)$ | $O(1)$ |
+| Read the entry in the middle | $O(1)$ | $O(n)$ | $O(n)$ |
+| Insert after a known node | $O(n)$ | $O(n)$ | $O(1)$ |
+
+The values for `deque` and for the left end of a list are stated in the Python documentation. In Python, use a list as a stack and a `deque` as a queue. An own linked list is rarely faster in Python, but its ideas return in [hash tables](/topics/hashing/), [trees](/topics/trees-and-heaps/) and caches.
+
+## Matching brackets
+
+A configuration file or a formula contains three kinds of brackets. Each closing bracket must match the **newest** open bracket. The algorithm reads the text once:
+
+1. Push every opening bracket on a stack.
+2. For a closing bracket, pop the top. If the stack is empty or the kinds differ, there is an error at this position.
+3. At the end, the stack must be empty.
+
+**Why it is correct.** After each character, the stack contains exactly the open brackets that are not closed yet, from the oldest to the newest. This statement is the **invariant**. It is true for the empty text, and each of the two actions keeps it true. A closing bracket may only close the newest open bracket, and this is the top.
+
+Time and memory are both $O(n)$. The worst case for the memory is a text with only opening brackets.
+
+## The monotonic stack
+
+A series contains the load of a machine for each hour. For each hour, how long does it take until the load is higher? The slow way looks forward from every hour, which can take $n(n-1)/2$ comparisons.
+
+The better way keeps a stack of hours that still **wait** for a higher value. When a new value arrives, it answers all waiting hours with a lower load. These hours are at the top of the stack.
+
+<MonotonicStack />
+
+**Why it is correct.** The invariant is: the stack contains the hours without an answer, and their loads never rise from the bottom to the top. A new value $x$ removes all loads below $x$ from the top. The first remaining load is at least $x$, and so are all loads under it. After $x$ is pushed, the order is still correct. Each removed hour gets the first higher value, because an earlier higher value would already have removed it.
+
+Equal values do not answer each other here, because the question asks for a *higher* load. With $\le$ in place of $<$ in the code, the question becomes "at least as high".
+
+## Linked lists
+
+### Reversing a list
+
+To reverse a list without a copy, turn each arrow around. Three names are needed: `done` for the part that is already reversed, `node` for the present node, and `rest` for the part that is still in the old order.
+
+<ListReverse />
+
+**Why it is correct.** At the beginning of every round, `done` is the reversed list of all nodes before `node`, and `node` starts the unchanged rest. Each round moves one node from the front of the rest to the front of `done`. When `node` is `None`, all nodes are in `done`. The time is $O(n)$, and the additional memory is $O(1)$.
+
+### Finding a cycle
+
+By mistake, the last node may point to an earlier node. A loop over the list then never ends. One solution stores all visited nodes in a set, which needs $O(n)$ memory. The method with **two speeds** needs only two names: `slow` moves one node per step and `fast` moves two.
+
+- Without a cycle, `fast` reaches the end.
+- With a cycle, both pointers are in the cycle after some time. The distance from `fast` forward to `slow` then falls by exactly 1 in each step. It must reach 0, so `fast` cannot jump over `slow`.
+
+The method is usually credited to Robert Floyd. Its time is $O(n)$ and its additional memory is $O(1)$.
+
+## Assumptions
+
+- **Only the ends are used.** If the program often needs entries in the middle, use a list. If it needs the smallest entry, use a [heap](/topics/trees-and-heaps/).
+- **Entries can be compared** for the monotonic stack. Missing values such as NaN break the order, so remove them first.
+- **Each node has one successor.** The method with two speeds is for lists, not for general graphs.
+
+## Solved example
+
+**Problem.** The hourly loads are 6, 2, 5, 9, 3. For each hour, find the number of hours until the load is higher. Count the pushes and pops.
+
+<Solve>
+
+<Do title="Hours 0 and 1">
+
+Hour 0 (load 6) is pushed. Hour 1 has load 2, which is not above 6, so it is pushed too. The stack is [0, 1].
+
+</Do>
+
+<Do title="Hour 2, load 5">
+
+The load 5 is above 2, so hour 1 is popped with the answer $2 - 1 = 1$. The load 6 is not below 5, so hour 0 stays. Hour 2 is pushed. The stack is [0, 2].
+
+</Do>
+
+<Do title="Hour 3, load 9">
+
+Hour 2 is popped with the answer $3 - 2 = 1$, and hour 0 with the answer $3 - 0 = 3$. Hour 3 is pushed. The stack is [3].
+
+</Do>
+
+<Do title="Hour 4, load 3">
+
+Nothing is popped. Hour 4 is pushed. At the end, the hours 3 and 4 are still on the stack, so they have no higher value after them.
+
+</Do>
+
+<Do title="Result">
+
+The answers are 3, 1, 1, none, none. There were 5 pushes and 3 pops, which is 8 moves and below the limit $2n = 10$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Brackets: the top must match">
+
+```python
+if not stack or stack.pop() != PAIR[c]:
+    return i
+```
+
+</Line>
+
+<Line title="Monotonic stack: answer all lower values">
+
+The stack stores positions, not values, because the answer is a distance.
+
+```python
+while stack and values[stack[-1]] < x:
+    j = stack.pop()
+    wait[j] = i - j
+```
+
+</Line>
+
+<Line title="Reverse a list: save the rest, turn, move on">
+
+```python
+rest = node.next
+node.next = done
+done, node = node, rest
+```
+
+</Line>
+
+<Line title="Cycle: one step and two steps">
+
+The condition of the loop protects against `None`, also for the empty list.
+
+```python
+while fast and fast.next:
+    slow, fast = slow.next, fast.next.next
+    if slow is fast:
+        return True
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program tests each function against a slow version that is easy to check. The random inputs include empty lists, single entries and equal values.
+
+```python
+from collections import deque
+import random
+
+# Part 1: a stack checks brackets
+PAIR = {")": "(", "]": "[", "}": "{"}
+def first_error(text):
+    """Position of the first wrong bracket, len(text) if one is never closed, or -1 if all is well."""
+    stack = []
+    for i, c in enumerate(text):
+        if c in "([{":
+            stack.append(c)
+        elif c in PAIR:
+            if not stack or stack.pop() != PAIR[c]:
+                return i
+    return len(text) if stack else -1
+
+for text in ["f(x[1], {2})", "a(b]c)", "(a[0]", "a)", ""]:
+    print(f"{text!r:16} {first_error(text)}")
+
+# Part 2: a monotonic stack finds the next higher value
+def next_higher(values):
+    wait, stack, moves = [None] * len(values), [], 0
+    for i, x in enumerate(values):
+        while stack and values[stack[-1]] < x:
+            j = stack.pop()
+            wait[j] = i - j
+            moves += 1
+        stack.append(i)
+        moves += 1
+    return wait, moves
+
+def next_higher_slow(values):
+    n = len(values)
+    return [next((j - i for j in range(i + 1, n) if values[j] > values[i]), None) for i in range(n)]
+
+load = [5, 3, 2, 4, 4, 7, 6, 8]
+print("hours until a higher load:", next_higher(load)[0])
+falling = list(range(1000, 0, -1))
+print("1000 falling values:", next_higher(falling)[1], "moves of the stack,", 1000 * 999 // 2, "comparisons for the slow way")
+
+# Part 3: a queue keeps the order of arrival, and a deque with a limit keeps the last values
+jobs = deque(["import", "clean"])
+jobs.append("train")
+print("first job:", jobs.popleft(), "| waiting:", list(jobs))
+last = deque(maxlen=3)
+for x in load:
+    last.append(x)
+print("last three values:", list(last))
+
+# Part 4: a linked list
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+def build(values):
+    head = None
+    for x in reversed(values):
+        head = Node(x, head)
+    return head
+
+def to_list(node):
+    out = []
+    while node:
+        out.append(node.value)
+        node = node.next
+    return out
+
+def reverse(head):
+    done, node = None, head
+    while node:
+        rest = node.next
+        node.next = done
+        done, node = node, rest
+    return done
+
+def has_cycle(head):
+    slow = fast = head
+    while fast and fast.next:
+        slow, fast = slow.next, fast.next.next
+        if slow is fast:
+            return True
+    return False
+
+print("reversed:", to_list(reverse(build([4, 7, 1, 9]))))
+
+# Part 5: compare with slow versions on random small inputs
+def brackets_slow(text):
+    while True:
+        shorter = text.replace("()", "").replace("[]", "").replace("{}", "")
+        if shorter == text:
+            return text == ""
+        text = shorter
+
+def cycle_slow(head):
+    seen = set()
+    while head:
+        if id(head) in seen:
+            return True
+        seen.add(id(head))
+        head = head.next
+    return False
+
+rng = random.Random(0)
+for _ in range(2000):
+    text = "".join(rng.choice("()[]{}") for _ in range(rng.randint(0, 6)))
+    assert (first_error(text) == -1) == brackets_slow(text)
+    values = [rng.randint(0, 5) for _ in range(rng.randint(0, 9))]
+    assert next_higher(values)[0] == next_higher_slow(values)
+    assert next_higher(values)[1] <= 2 * len(values)
+    assert to_list(reverse(build(values))) == values[::-1]
+    nodes = [Node(x) for x in values]
+    for a, b in zip(nodes, nodes[1:]):
+        a.next = b
+    if nodes and rng.random() < 0.5:
+        nodes[-1].next = rng.choice(nodes)
+    head = nodes[0] if nodes else None
+    assert has_cycle(head) == cycle_slow(head)
+print("2000 random tests passed")
+```
+
+```text
+'f(x[1], {2})'   -1
+'a(b]c)'         3
+'(a[0]'          5
+'a)'             1
+''               -1
+hours until a higher load: [5, 2, 1, 2, 1, 2, 1, None]
+1000 falling values: 1000 moves of the stack, 499500 comparisons for the slow way
+first job: import | waiting: ['clean', 'train']
+last three values: [7, 6, 8]
+reversed: [9, 1, 7, 4]
+2000 random tests passed
+```
+
+**What the output shows.**
+
+- In `a(b]c)`, the error is at position 3, where `]` meets an open `(`. In `(a[0]`, the first bracket is never closed, so the result is the length of the text, 5.
+- The last hour with load 8 and the hour with load 7 behave differently: load 7 finds the 8 two hours later, and 8 finds nothing.
+- For falling values, nothing is ever popped. The stack holds all 1,000 positions, which is the worst case for its memory.
+
+## Common mistakes
+
+- **Reading the top of an empty stack.** Always check `if stack` first. A text that starts with `)` is a good test.
+- **Forgetting the end.** Brackets that were never closed, and hours that never found a higher value, are still on the stack after the loop.
+- **Using `pop(0)` in a long queue.** The result is correct, but the time grows with the square of the length.
+- **Turning the arrow before saving the rest.** Then the rest of the list is lost.
+- **Comparing nodes with `==` in the cycle check.** Two different nodes can have equal values. Use `is`, which compares the nodes themselves.
+- **Mixing up lower and lower-or-equal.** Decide what equal values should do, and test a series with equal values.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Push 1, push 2, pop, push 3, push 4, pop, pop. What is left on the stack? What would be left if it were a queue?</summary>
+
+Stack: the pops return 2, 4 and 3, and 1 is left. Queue: the removals return 1, 2 and 3, and 4 is left.
+
+</details>
+
+<details class="check">
+<summary>2. Build a queue from two stacks. What does one operation cost on average?</summary>
+
+Push new entries on stack A. To remove an entry, pop from stack B. If B is empty, first move all entries from A to B one by one, which reverses their order, so the oldest entry is on top of B. Each entry is pushed twice and popped twice in its life. One removal can cost $O(n)$, but $n$ entries need at most $4n$ moves in total, so the amortised cost is $O(1)$.
+
+</details>
+
+<details class="check">
+<summary>3. A sensor gives one value per second. How do you get the maximum of the last k values after each new value, in O(n) time in total?</summary>
+
+Keep a deque of positions with falling values. For a new value, remove all positions from the right end whose value is not higher, because they can never be the maximum again. Append the new position. Then remove the left position if it is older than $k$ values. The maximum is at the left end. Each position enters once and leaves at most once, so the total time is $O(n)$ and the memory is $O(k)$.
+
+</details>
+
+<details class="check">
+<summary>4. Find the middle node of a linked list in one pass, without counting the nodes first.</summary>
+
+Use two speeds: `slow` moves one node and `fast` moves two. When `fast` is `None` or is the last node, `slow` has moved half as far and is at the middle. For 5 nodes it is the third node. For 4 nodes this version also returns the third node, the second of the two middle ones. Time $O(n)$, additional memory $O(1)$.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Elementary data structures and amortised analysis.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. The [book site](https://algs4.cs.princeton.edu/home/) has a free summary.
+- **Python documentation**, [collections.deque](https://docs.python.org/3/library/collections.html#collections.deque).
+
+Next lesson: [Recursion and backtracking](/topics/recursion-and-backtracking/).

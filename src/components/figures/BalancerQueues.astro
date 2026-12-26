@@ -1,0 +1,36 @@
+---
+// Three servers and a fixed stream of long and short requests, one per time step.
+import Fig from '../Fig.astro';
+---
+<Fig name="balancerqueues" title="Round robin and least connections" box="0 0 600 320" alt="Unfinished work at three servers as blocks">
+  <Fragment slot="controls">
+    <label>Rule <select data-k="m"><option value="rr">Round robin</option><option value="lc">Least connections</option></select></label>
+    <label><input type="checkbox" data-k="f" /> Server C fails its health check</label>
+    <button class="btn" type="button" data-next>Next request</button>
+    <button class="btn" type="button" data-ten>Ten more</button>
+    <button class="btn plain" type="button" data-zero>Start again</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, C } from '../../lib/fig.js';
+  figure('balancerqueues', (el, $) => {
+    let Q, t, to, turn; const [v] = controls(el, () => { zero(); draw(); }); legend(el, [['Work in progress', C.main, 'box'], ['Waiting', C.gold, 'box'], ['Newest request', C.ink, 'ring']]);
+    const zero = () => { Q = [[], [], []]; t = 0; to = -1; turn = 0; }; zero();
+    function next() {
+      Q.forEach((q) => { if (q.length) { q[0].w--; if (!q[0].w) q.shift(); } });
+      const up = v.f ? [0, 1] : [0, 1, 2], w = t % 3 === 0 ? 5 : 1;
+      to = v.m === 'rr' ? up[turn++ % up.length] : up.reduce((a, b) => (Q[b].length < Q[a].length ? b : a)); Q[to].push({ w, id: t }); t++;
+    }
+    function draw() {
+      let s = '';
+      Q.forEach((q, i) => {
+        const y = 14 + i * 102, dead = v.f && i === 2; s += text(4, y + 40, 'Server ' + 'ABC'[i], `style="fill:${dead ? C.red : C.ink}"`) + rect(106, y, 490, 66, dead ? '#f6e3df' : '#f0f1ed', 'rx="6"') + (dead ? label(350, y + 40, 'No requests are sent here', C.red, 16) : '');
+        let x = 112; q.forEach((j, n) => { const w = j.w * 15; if (x + w < 594) s += rect(x, y + 8, w - 3, 50, n ? C.gold : C.main, `rx="3" ${j.id === t - 1 ? `stroke="${C.ink}" stroke-width="3"` : ''}`); x += w; });
+      });
+      $('[data-main]').innerHTML = s;
+      const W = Q.map((q) => q.reduce((a, j) => a + j.w, 0)), up = v.f ? 2 : 3;
+      $('[data-says]').textContent = t === 0 ? 'One request arrives in each time step. Every third request needs 5 units of work, the others need 1. A server does 1 unit in each step. Press “Next request”.' : `After ${t} request${t > 1 ? 's' : ''}, the unfinished work is ${W[0]}, ${W[1]} and ${W[2]} units. ` + `Mean load: 7 units in 3 steps for ${up} servers, or ${((100 * 7) / (3 * up)).toFixed(0)}%.` + (v.f ? ' Two servers are too few, so the queues grow with every rule.' : v.m === 'rr' ? ' Server A gets every long request, and its queue grows without limit.' : '');
+    }
+    $('[data-next]').addEventListener('click', () => { next(); draw(); }); $('[data-ten]').addEventListener('click', () => { for (let i = 0; i < 10; i++) next(); draw(); }); $('[data-zero]').addEventListener('click', () => { zero(); draw(); }); draw();
+  });
+</script>

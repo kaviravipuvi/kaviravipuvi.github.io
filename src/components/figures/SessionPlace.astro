@@ -1,0 +1,30 @@
+---
+// Where the session is kept decides whether any server can answer.
+import Fig from '../Fig.astro';
+---
+<Fig name="sessionplace" title="Where is the login stored?" box="0 0 600 350" alt="A person, a load balancer, three servers and a shared store, with the path of the current request">
+  <Fragment slot="controls">
+    <label>Session <select data-k="m"><option value="mem">in each server</option><option value="sticky">in one fixed server</option><option value="store">in a shared store</option></select></label>
+    <button class="btn" type="button" data-next>Next request</button>
+    <label><input type="checkbox" data-k="f" /> Server A fails</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, seg, C } from '../../lib/fig.js';
+  figure('sessionplace', (el, $) => {
+    let k = 0, home = 0; const [v] = controls(el, (key) => { if (key === 'm') k = 0; draw(); }); legend(el, [['Path of the request', C.main, 'line'], ['Knows the login', C.gold, 'ring'], ['Failed', C.red, 'box']]);
+    const node = (x, y, w, t, fill, ink, o = '') => rect(x, y, w, 60, fill, `rx="8" ${o}`) + label(x + w / 2, y + 36, t, ink, 16);
+    function draw() {
+      const up = v.f ? [1, 2] : [0, 1, 2], at = v.m === 'sticky' ? (v.f ? 1 : 0) : k === 0 ? up[0] : k % 3 === 0 && v.f ? 1 + (k % 2) : k % 3, store = v.m === 'store', first = k === 0 ? (home = at) : 0, lost = !store && k > 0 && at !== home, Y = [20, 145, 270];
+      let s = arrow(112, 175, 146, 175, C.main, 4) + arrow(262, 175, 316, Y[at] + 30, C.main, 4) + (store ? arrow(432, Y[at] + 30, 484, 175, C.main, 4) : '');
+      s += node(6, 145, 104, 'Person', '#e6e8e3', C.ink) + node(150, 145, 110, 'Balancer', '#e6e8e3', C.ink);
+      Y.forEach((y, i) => { const dead = v.f && i === 0, on = i === at, know = !store && i === home && !dead; s += node(320, y, 110, 'Server ' + 'ABC'[i], dead ? C.red : on ? C.main : '#e6e8e3', dead || on ? '#fff' : C.ink, know ? `stroke="${C.gold}" stroke-width="6"` : ''); });
+      s += store ? node(488, 145, 104, 'Store', '#e6e8e3', C.ink, `stroke="${C.gold}" stroke-width="6"`) : '';
+      s += label(58, 240, lost ? 'Signed out' : 'Signed in', lost ? C.red : C.ink, 16, 'style="font-weight:600"');
+      $('[data-main]').innerHTML = s;
+      const n = 'ABC'[at];
+      $('[data-says]').textContent = k === 0 ? `Request 1 is the login. Server ${n} handles it, and the session is kept ${store ? 'in the shared store' : `in the memory of server ${n}`}. Press “Next request”.` : `Request ${k + 1} goes to server ${n}. ` + (store ? 'It reads the session from the store, so every server can answer, also after a failure.' : lost ? (v.m === 'sticky' ? 'The fixed server A has failed, and the session was lost with it. The person must sign in again.' : `Server ${n} does not know this person, who must sign in again.`) : v.m === 'sticky' ? 'The balancer always sends this person to the same server. This works until that server fails.' : `Server ${n} knows the session, but only because it handled the login.`);
+    }
+    $('[data-next]').addEventListener('click', () => { k++; draw(); }); draw();
+  });
+</script>

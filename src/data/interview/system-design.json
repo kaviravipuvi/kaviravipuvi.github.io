@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "A colleague writes: \"The export is 100 MB and the line carries 100 Mbit/s, so it takes one second.\" Correct the statement, and name the two other quantities that every rough estimate needs.",
+  "hints": [],
+  "a": "The two units differ by a factor of 8. A byte is 8 bits, file sizes are given in bytes and network speeds in bits per second, so\n\n$$\\frac{8 \\times 100\\ \\text{MB}}{100\\ \\text{Mbit/s}} = 8\\ \\text{seconds}$$\n\nand that is the ideal case, without the overhead of the protocol and without other traffic on the line.\n\nThe other two quantities of a rough estimate are the **rate** and the **amount stored**. The rate comes from the users:\n\n$$\\lambda = \\frac{U \\cdot r}{86{,}400}, \\qquad \\lambda_{\\text{peak}} = p\\,\\lambda$$\n\nwith $U$ daily users, $r$ requests each and a peak factor $p$, commonly assumed between 2 and 5 when no measurement exists. Storage is new items per day times their size times the days kept times the number of copies.\n\nEvery one of these numbers is an assumption, so write it down as one and give the result to one significant figure. Most decisions depend only on the order of magnitude.",
+  "strong": [],
+  "lesson": "load-estimation"
+ },
+ {
+  "level": 1,
+  "q": "A monitoring page reports that a service finishes 5,000 requests per second while each request takes 2 seconds. Explain how both can be true at once, and name the quantity that links them.",
+  "hints": [],
+  "a": "They measure different things. **Latency** is the time one request takes from arrival to answer. **Throughput** is the number of requests finished per second. A system can finish many requests per second and still make each one wait, if it works on very many at the same time.\n\nThe link is **Little's law**:\n\n$$L = \\lambda\\,T$$\n\nThe average number of requests inside the system equals the arrival rate times the average time each spends there. Here $L = 5{,}000 \\times 2 = 10{,}000$ requests are in the system at any moment, held in threads, connections or queues. The law holds for any stable system, whatever the distribution of the work.\n\nThe practical consequence is that throughput alone never shows whether users are happy, and a mean latency hides the slow tail. Report percentiles: a 99th percentile of 200 ms means that 99% of requests finish within that time and the slowest 1% take longer.",
+  "strong": [],
+  "lesson": "latency-and-throughput"
+ },
+ {
+  "level": 1,
+  "q": "A post-mortem states: \"During the partition we chose availability.\" Explain what a partition is, what the choice means in practice, and what the alternative would have looked like.",
+  "hints": [],
+  "a": "A **partition** is a break in the network between copies of the data: both sides keep running, but they cannot reach each other. It is not something a designer can decline, so the CAP theorem is not a choice of two out of three. The choice only arises during a partition: a system can answer every request, or it can keep all copies in agreement, but not both.\n\n**Choosing availability** means each side kept accepting reads and writes using the data it had. Clients got answers, some of them out of date, and the two sides diverged, so after the network healed the versions had to be merged, by a rule such as last write wins or by the application itself.\n\n**Choosing consistency** would have meant refusing requests on the side that could not reach a majority. Users on that side would have seen errors instead of wrong answers, and nothing would have needed repair afterwards.\n\nThe availability in CAP is stricter than the availability in a contract: it demands a proper answer from every reachable node, not a percentage of uptime over a year.",
+  "strong": [],
+  "lesson": "cap-and-consistency"
+ },
+ {
+  "level": 1,
+  "q": "A log line reads `GET product:88 -> MISS, loaded in 42 ms, ttl=300`. Explain each part, describe the read path it belongs to, and say what the write path must do.",
+  "hints": [],
+  "a": "The service asked its cache for the key `product:88` and the entry was not there, which is a **miss**. It then read the value from the slower source, which took 42 ms, and stored it with a **time to live** of 300 seconds, after which the entry expires by itself.\n\nThis is **cache-aside**: the application asks the cache, and on a miss it loads from the database and writes the value into the cache itself. The share of requests answered from the cache is the **hit rate** $h$, and\n\n$$T = t_c + (1 - h)\\,t_d, \\qquad \\lambda_d = (1 - h)\\,\\lambda$$\n\nso the database sees only the misses.\n\nOn the write path, the application changes the database and then **deletes** the entry rather than updating it. Deleting is safer, because two writers could update the cache in the wrong order and leave an old value behind, and the entry is not recomputed unless somebody actually reads it. The time to live stays necessary in any case: it bounds how long a value that was missed by a delete can survive.",
+  "strong": [],
+  "lesson": "caching"
+ },
+ {
+  "level": 1,
+  "q": "A configuration reads `algorithm: least_conn` and `health_check: GET /healthz every 5s, 3 failures`. Explain each setting and say how long a failed server keeps receiving traffic.",
+  "hints": [],
+  "a": "A **load balancer** spreads requests over several servers and stops sending to one that has failed.\n\n`least_conn` sends the next request to the server with the fewest unfinished requests. It suits work of uneven length, where plain round robin would hand the next request to a server that is already busy with several long ones, because round robin counts requests rather than outstanding work.\n\nThe **health check** calls `/healthz` on each server every 5 seconds and takes a server out of the pool after 3 consecutive failures. So detection takes\n\n$$t_{\\text{detect}} \\le m\\,\\Delta + t_{\\text{limit}}$$\n\nabout 15 seconds plus the timeout of the last attempt, and during that time requests still go to the broken server. Shortening the interval detects faults sooner and risks removing a healthy server after a brief hiccup.\n\nTwo things the line does not say but a design must: the check should test the application rather than only the open port, and there must be more than one balancer, or it is itself a single point of failure.",
+  "strong": [],
+  "lesson": "load-balancers"
+ },
+ {
+  "level": 2,
+  "q": "A team sets its database replication to synchronous after an incident in which a confirmed order disappeared. Explain what they fixed, what they now pay for it, and what split brain has to do with the decision.",
+  "hints": [],
+  "a": "**What they fixed.** With asynchronous replication the primary confirms a write as soon as it has written it locally and sends it to the replicas afterwards. If the primary dies in between and a replica is promoted, the confirmed write is simply gone: the user saw a success and the order does not exist. Synchronous replication waits for at least one replica to acknowledge before confirming, so a promoted replica has every confirmed write.\n\n**What it costs.** Every write now pays a round trip to another machine, which is milliseconds inside one data centre and tens of milliseconds between regions, and write throughput falls accordingly. Worse, availability for writes falls too: if the synchronous replica is unreachable, the primary must either refuse writes or quietly fall back to asynchronous behaviour, which brings back the original problem at the worst moment. A common compromise is to require one of several replicas, so any one failure is tolerated.\n\n**Split brain.** The incident response was a failover, and a failover is where split brain happens: the old primary is not dead but unreachable, a new one is promoted, and both accept writes. The data then diverge in a way no replication setting repairs. So the decision is incomplete without a rule that only one primary can exist, usually a majority agreeing on the promotion and the old primary refusing writes when it cannot reach that majority.",
+  "strong": [],
+  "lesson": "replication-and-sharding"
+ },
+ {
+  "level": 2,
+  "q": "A query is slow, you add an index on the column in the WHERE clause, and nothing changes. Give three reasons why a database may not use an index, and say how you would confirm each.",
+  "hints": [],
+  "a": "**1. The index would not be selective.** If the condition matches a large share of the rows, reading the index and then fetching each row costs more than scanning the table, so the planner correctly ignores it. Confirm by counting the matching rows against the table size; an index pays when it picks out a small part.\n\n**2. The condition hides the column.** Writing `WHERE lower(email) = ?` or comparing a text column with a number means the stored values are not what is being compared, so an ordinary index on the column cannot be used. Confirm by rewriting the condition to put the bare column on one side, or by building an index on the expression itself.\n\n**3. The index is the wrong shape.** In a composite index the leading column decides: an index on (customer, date) serves a query on customer alone, but not one on date alone. A query that also needs columns outside the index pays an extra read per row, which can make it not worth using; an index containing every column the query needs is a covering index and avoids that.\n\n**How to confirm all three.** Read the query plan: it shows whether a step is a SCAN over the whole table or index or a SEARCH using a key, and which index was chosen. Then measure, because the plan explains the choice but only the timing shows the cost.\n\nAnd remember the price of indexes: each one must be maintained on every insert, delete and change of its columns, so adding them speculatively slows writes down for nothing.",
+  "strong": [],
+  "lesson": "sql-databases"
+ },
+ {
+  "level": 2,
+  "q": "Your team proposes replacing a relational database with a wide column store \"because it scales\". Which questions decide whether that is the right move, and what will the migration cost you in practice?",
+  "hints": [],
+  "a": "**The questions, in order.**\n\n1. *What are the five most frequent queries, and at what rate?* Most NoSQL stores are modelled from the questions: you store the data in the shape each question needs. If the queries are many and varied, or not yet known, that is an argument against.\n2. *Is the bottleneck reads or writes, and have the cheap steps been tried?* An index, a cache or a read replica often removes the problem for a fraction of the effort. A single relational server handles a surprisingly large load.\n3. *Is there a good partition key?* It needs many distinct values, spreads load evenly and appears in most queries. Without one, the new store has hot partitions and performs worse than what it replaced.\n4. *Which guarantees do you rely on today?* Foreign keys, multi-row transactions and uniqueness constraints are frequently absent or restricted, and then those rules move into the application, where they are easy to get wrong.\n5. *What may be out of date, and for how long?* Eventual consistency has to be acceptable for the data in question.\n\n**The cost.** The same fact will be stored in several shapes, one per query, and keeping the copies in step becomes the application's job. Queries nobody anticipated become expensive or impossible, so analysis usually moves to a separate system. And the migration itself is long: data to copy, both systems to run in parallel, and every read and write path to rewrite.\n\nSQL remains a reasonable default. Move when a measured limit and a clear access pattern justify it, not when a name promises scale.",
+  "strong": [],
+  "lesson": "nosql-databases"
+ },
+ {
+  "level": 2,
+  "q": "A queue is added between a web service and its workers. A colleague objects that the work still has to be done, so nothing is gained. What does the queue actually buy, and when does it genuinely not help?",
+  "hints": [],
+  "a": "The colleague is right about the total work and wrong about everything else.\n\n**What the queue buys.**\n\n- *Perceived latency.* The user gets an answer when the request is accepted, not when the slow work finishes. Sending a mail, resizing an image or building a report need not be done while someone waits.\n- *Burst absorption.* Arrivals are uneven; capacity is not. During a burst the queue grows to about $(\\lambda_b - \\mu)D$ and drains afterwards, as long as the long-run capacity exceeds the long-run rate. Without the queue, the same burst becomes errors.\n- *Failure isolation.* If the downstream provider is down for two minutes, messages wait instead of requests failing, and retries with growing delays happen out of sight of the user.\n- *Independent scaling.* Workers can be added without touching the web tier.\n\n**When it does not help.** If the average arrival rate exceeds the average capacity, the queue only hides the shortage and grows without bound, so the right answer is more capacity or less work. It does not help either when the user needs the result immediately, where it only adds a hop. And it is the wrong tool when strict ordering or exactly-once effects are required, because most queues deliver at least once and may reorder.\n\n**What it costs.** Every queue needs a maximum length and clear back pressure when full, workers must be idempotent because the same message can arrive twice, and a dead letter queue is needed for messages that keep failing. A queue also hides problems: it must be monitored by depth and by age of the oldest message, or a slow worker turns into a two-hour backlog nobody noticed.",
+  "strong": [],
+  "lesson": "message-queues"
+ },
+ {
+  "level": 2,
+  "q": "Most of your users are in the same city as your servers, so a colleague argues a CDN would not help. Give the arguments on both sides and the measurement that settles it.",
+  "hints": [],
+  "a": "**The colleague's point is partly valid.** The main benefit of a CDN is distance: an edge near the user answers in tens of milliseconds where a round trip across the world costs about 150 ms. If users are nearby, that gain is small.\n\n**What a CDN still buys.**\n\n- *Offload.* The origin only sees the misses, $\\lambda_o = (1 - h)\\lambda$. At a hit rate of 95% the origin carries a twentieth of the traffic, which may remove the need for extra servers and bandwidth entirely.\n- *Burst protection.* A popular page or a launch hits the edge, not the origin.\n- *Connection setup.* The edge terminates TLS close to the user, so the handshake round trips are short even when the content is not cached.\n- *Failure resilience.* Cached content keeps being served while the origin is down.\n\n**Where it does not help.** Content personalised per user cannot be cached and goes to the origin anyway, and a low hit rate produces the cost without the benefit. Note also how sensitive this is: going from 98% to 99% halves the origin load, so small hit-rate changes matter more than they look.\n\n**The measurement.** Take a day of access logs and compute what share of requests are for cacheable, identical responses, and how much traffic they represent. That gives the achievable hit rate and the bandwidth saved. Then compare with the price, and remember the operational cost: cached copies make changes visible late, which is solved by putting a version or a content hash in the file name rather than by shortening the time to live.",
+  "strong": [],
+  "lesson": "dns-and-cdn"
+ },
+ {
+  "level": 3,
+  "q": "A plan asks for 50 servers. One server handles 200 requests per second and the target load is 70%. Work backwards: what peak rate does the plan assume, and with a peak factor of 4 and 12 requests per user per day, how many daily users is that? What changes if one server must be spare?",
+  "hints": [
+   "The sizing formula can be read in either direction.",
+   "Peak and average differ by the peak factor; the day has 86,400 seconds.",
+   "With a spare, the remaining servers must carry the whole peak."
+  ],
+  "a": "The sizing rule is\n\n$$n = \\left\\lceil \\frac{\\lambda_{\\text{peak}}}{\\mu\\,u} \\right\\rceil$$\n\nso reading it backwards, the assumed peak is\n\n$$\\lambda_{\\text{peak}} = n\\,\\mu\\,u = 50 \\times 200 \\times 0.7 = 7{,}000 \\text{ requests per second}$$\n\n**Average rate:** $7{,}000/4 = 1{,}750$ per second, which is $1{,}750 \\times 86{,}400 = 1.51 \\times 10^{8}$ requests a day.\n\n**Users:** $1.51 \\times 10^{8} / 12 \\approx 12.6$ million daily users.\n\n**With one spare server,** the 50 must carry the peak when one is gone, so the usable capacity is $49 \\times 200 \\times 0.7 = 6{,}860$ per second, about 2% less, or 12.3 million users. Equivalently, serving 12.6 million users safely needs 51 servers.\n\n**What this is for.** Reading a plan backwards exposes its assumptions. Here the whole answer rests on four numbers, and the weakest is the peak factor: if the real peak is 6 rather than 4, the same user count needs 75 servers. Ask for the measured peak before buying anything, and state the target load explicitly, since planning at 90% rather than 70% would suggest 39 servers and would leave no room for a failure or a growth spurt.",
+  "strong": [
+   "Peak of 7,000 per second, average 1,750, about 12.6 million daily users.",
+   "6,860 per second with one spare, or 51 servers for the original user count.",
+   "Name the four assumptions behind the figure and which is weakest.",
+   "Show the effect of a different peak factor or target load, rather than quoting one number."
+  ],
+  "lesson": "system-design-method"
+ },
+ {
+  "level": 3,
+  "q": "A service holds 200 worker threads, each handling one request at a time. Requests take 250 ms on average. Decide whether the pool is large enough at 600 requests per second, and what happens at 900, where the queue is unbounded.",
+  "hints": [
+   "Little's law gives the number of requests in the system from the rate and the time.",
+   "A pool of $n$ threads each taking $T$ seconds has a hard capacity.",
+   "Compare demand with that capacity, and ask what an unbounded queue does when demand wins."
+  ],
+  "a": "By Little's law the number of requests inside the system is $L = \\lambda T$.\n\n**At 600 per second:** $L = 600 \\times 0.25 = 150$ threads busy on average, so 200 threads are enough and the utilisation is $150/200 = 75\\%$. That is already high: arrivals are uneven, so at 75% there are moments when all threads are busy and requests wait, and the waiting time grows as $1/(1-\\rho)$.\n\n**At 900 per second:** the pool can finish at most $200/0.25 = 800$ requests per second. Demand exceeds capacity by 100 per second, so the queue grows without limit: after a minute it holds about 6,000 requests, and each new request waits $6{,}000/800 = 7.5$ seconds, rising. Nothing recovers until the arrival rate drops below 800.\n\n**What to do.** An unbounded queue turns an overload into a total outage, because every request eventually exceeds its client timeout, and the work done is then thrown away while the queue keeps growing. Bound the queue and reject early with a clear status once it is full, so that accepted work still completes. Then either add capacity, which here means more threads only if the bottleneck is waiting rather than processor time, or reduce $T$, since halving the time per request doubles the capacity of the same pool.\n\n**A caution about threads.** If each request spends its 250 ms waiting on a database, more threads help; if it spends them computing, more threads only add context switching, and the real capacity is set by the processors.",
+  "strong": [
+   "150 threads busy at 600 per second, 75% utilisation, with a note that waiting already appears there.",
+   "Capacity of 800 per second, so 900 overloads it; the queue grows by 100 per second.",
+   "Convert the queue into waiting time and conclude that nothing recovers until arrivals fall.",
+   "Bound the queue and reject early, and distinguish waiting-bound from processor-bound work before adding threads."
+  ],
+  "lesson": "latency-and-throughput"
+ },
+ {
+  "level": 3,
+  "q": "A service promises 99.9% availability per calendar month. Compute the monthly budget of downtime, what remains after a 40-minute incident, and what the promise implies if the service calls five internal services that each promise 99.9%.",
+  "hints": [
+   "Convert the percentage into minutes of a 30-day month.",
+   "Parts that are all needed multiply; copies in parallel multiply the failure probabilities.",
+   "Compare the result of the multiplication with the promise."
+  ],
+  "a": "**The budget.** A month of 30 days has $30 \\times 24 \\times 60 = 43{,}200$ minutes, so 0.1% of it is\n\n$$43{,}200 \\times 0.001 = 43.2 \\text{ minutes}$$\n\n**After the incident:** $43.2 - 40 = 3.2$ minutes remain for the rest of the month. One more short outage breaks the promise, which is exactly what the budget is for: it turns reliability into a number a team can spend, and when it is nearly exhausted the sensible response is to stop releasing risky changes.\n\n**The five dependencies.** If all five are needed for a request, the availabilities multiply:\n\n$$0.999^5 = 0.99501$$\n\nabout 99.5%, which is 215 minutes a month, five times the budget, before the service's own code has failed at all. The promise of 99.9% cannot be kept this way.\n\n**What follows.** Either reduce the number of dependencies on the critical path, or stop depending on them strictly: a cached answer, a default value or a degraded response turns a hard dependency into a soft one, and only then does the arithmetic work. Make the ones that remain redundant, so that their own failures are parallel rather than serial, since two independent copies at 99.9% give $1 - 0.001^2$, which is effectively perfect.\n\n**One caveat.** All of this assumes failures are independent. A shared power supply, a shared network or the same faulty release defeats the multiplication, and no amount of redundancy helps against a common cause.",
+  "strong": [
+   "43.2 minutes a month and 3.2 remaining, with the budget used as a release signal.",
+   "99.5% from five dependencies, about 215 minutes, so the promise is unachievable as designed.",
+   "Make dependencies soft with caches, defaults or degraded answers, or remove them from the critical path.",
+   "State the independence assumption and name shared causes that break it."
+  ],
+  "lesson": "availability"
+ },
+ {
+  "level": 3,
+  "q": "A store has 10 shards, each able to serve 5,000 requests per second. Traffic is 30,000 per second, but one key alone takes 25% of it. Compute the load of the busy shard, and compare two remedies with numbers.",
+  "hints": [
+   "Split the traffic into the hot key and the rest before dividing by the number of shards.",
+   "Compare the busy shard with its capacity, and the total demand with the total capacity.",
+   "For each remedy, recompute the load of that one shard."
+  ],
+  "a": "**Load of each shard.** The remaining 75% spreads evenly:\n\n$$\\frac{30{,}000 \\times 0.75}{10} = 2{,}250 \\text{ per second per shard}$$\n\nThe shard holding the hot key also carries $30{,}000 \\times 0.25 = 7{,}500$, so it sees\n\n$$7{,}500 + 2{,}250 = 9{,}750 \\text{ per second}$$\n\nwhich is nearly twice its capacity of 5,000, while the other nine sit at 45%. Total capacity is 50,000 against 30,000 of demand, so the system is not short of capacity at all: it is short of balance. Adding shards does not help, because the hot key stays on one of them and its share only grows.\n\n**Remedy 1: cache the hot key.** If 90% of its reads are answered from a cache in front of the store, the shard sees $750 + 2{,}250 = 3{,}000$ per second, 60% of capacity. This is cheap and immediate, and it works because one key is small and read far more often than it is written.\n\n**Remedy 2: split the key.** Store a copy of the value under $k$ sub-keys on different shards, and let each reader pick one at random. The busiest shard then sees\n\n$$\\frac{7{,}500}{k} + 2{,}250 \\le 5{,}000 \\quad\\Rightarrow\\quad k \\ge 2.7$$\n\nso at least **three** copies are needed. Three give 4,750 per second, which is 95% of the capacity and too close to the limit. Five give 3,750, or 75%. The price is that every write must update all copies.\n\n**Which to choose.** Take the cache if the key is mostly read and a value that is some seconds old is acceptable, because the data model stays unchanged. Take the copies if the cache itself would become the bottleneck. If the key is mostly **written**, such as a counter, neither helps. Then let each write go to one random sub-key, and add up the sub-keys when reading.",
+  "strong": [
+   "2,250 per shard and 9,750 on the hot one, against a capacity of 5,000.",
+   "Point out that total capacity is ample, so the problem is balance and more shards do not help.",
+   "Cache: 3,000 per second on the hot shard, with the read-heavy assumption stated.",
+   "Copies: at least three are needed, better five, and every write must update all of them."
+  ],
+  "lesson": "replication-and-sharding"
+ },
+ {
+  "level": 3,
+  "q": "An API limits each client with a token bucket of rate 10 per second and size 100. A client sends 500 requests in 10 seconds. How many are accepted, when can the rest go through, and what do the two parameters control?",
+  "hints": [
+   "The bucket starts full, so the burst and the refill add up.",
+   "The rejected requests must wait for tokens at the refill rate.",
+   "Ask separately what each of the two parameters does."
+  ],
+  "a": "A token bucket holds at most $b$ tokens and refills at $r$ per second; a request costs one token and is refused when the bucket is empty. Over a period of length $t$ starting from a full bucket, at most\n\n$$n(t) \\le b + r\\,t$$\n\nrequests pass.\n\n**Accepted:** $100 + 10 \\times 10 = 200$ of the 500. The first 100 go through immediately, draining the burst allowance, and after that the client is served at the refill rate of 10 per second. **Rejected:** 300.\n\n**When the rest can pass.** From an empty bucket, the remaining 300 need $300/10 = 30$ seconds, so the whole batch takes about 40 seconds if the client retries sensibly.\n\n**What the parameters control.** The rate $r$ sets the long-run throughput, and the size $b$ sets how large a burst is forgiven. A big bucket is friendly to clients that send in bursts and sleep; a small one smooths the load on the service. Choosing $b$ equal to a few seconds of rate is a common compromise.\n\n**Two practical points.** Return the status 429 with a header saying how long to wait, otherwise clients retry immediately and turn a limit into a storm. And choose the identity carefully: limiting by IP address punishes everybody behind one shared address and does not stop an attacker with many addresses, so limit per account or per key where there is one, and keep a coarser IP limit only as a second line.",
+  "strong": [
+   "200 accepted and 300 rejected, with the burst and refill parts shown.",
+   "About 30 further seconds for the remainder, 40 in total.",
+   "Explain that the rate sets long-run throughput and the size sets the tolerated burst.",
+   "Require a 429 with a retry hint, and discuss the choice of identity for the limit."
+  ],
+  "lesson": "security-basics"
+ },
+ {
+  "level": 4,
+  "q": "Each of ten servers reports a 99th percentile of 60 ms, and the load balancer is at 30% processor load, yet clients measure 400 ms at the 99th percentile. The servers are not overloaded. Where is the time going, and how do you find out?",
+  "hints": [
+   "What exactly does a server-side timer include, and what does it exclude?",
+   "Why is processor load a poor way to see queueing?",
+   "How many round trips happen before the server sees the first byte of a request?"
+  ],
+  "a": "**The first observation.** Server-side timings start when the server begins reading the request and stop when it writes the answer. Everything before and after is invisible to them: the client's connection setup, the queue in front of the balancer, the balancer's own work, the network in both directions, and the time the answer spends being transferred. A gap of this size between the two measurements is normal when something in that invisible part is wrong.\n\n**Candidates, and how to test each.**\n\n- *Connection setup.* A new TCP and TLS connection costs several round trips before any byte of the request arrives: with $T = (k+1)R + s + 8B/C$ and a round trip of 80 ms, three round trips are already 240 ms. Test by comparing clients that reuse connections with ones that do not, and check that keep-alive is on along the whole path.\n- *Queueing in front of the servers.* Processor load is the wrong signal: if each server accepts only a limited number of concurrent connections, requests wait while the processors look idle. Test by measuring the number of requests in flight per server and the accept queue, not the load.\n- *Transfer time.* A large answer on a slow client link adds time the server never sees. Test by comparing response sizes against measured durations.\n- *A few very slow clients.* The 99th percentile of client measurements includes mobile networks; the servers' percentile does not. Test by splitting client measurements by network and region.\n\n**What to change in the measurement itself.** Collect latency at the client and at the edge, not only at the servers, and never average percentiles across instances, since the mean of ten percentiles describes nothing. Propagate a request identifier through every hop and record the time at each, so the missing 340 ms can be attributed rather than guessed.",
+  "strong": [
+   "Identify that server timings exclude connection setup, queueing, network and transfer.",
+   "Compute the cost of connection setup from round trips rather than asserting it.",
+   "Measure requests in flight and accept queues instead of processor load.",
+   "Split client measurements by network and region, since the tails differ.",
+   "Instrument every hop with a request identifier, and avoid averaging percentiles."
+  ],
+  "lesson": "load-balancers"
+ },
+ {
+  "level": 4,
+  "q": "Twenty minutes after a release, the cache hit rate fell from 95% to 20% and the database is at its limit. The cache servers are healthy and have plenty of free memory. What happened, and what do you do in which order?",
+  "hints": [
+   "Free memory and a low hit rate together: what does that combination rule out?",
+   "What does a release most easily change about a cache without touching the cache?",
+   "By what factor did the database load rise?"
+  ],
+  "a": "**What happened.** Free memory with a collapsed hit rate means the cache is not full but is being asked for keys it does not have. The usual cause is that the release changed the **key format**, for example by adding a version or a field to the key, so every request misses and writes a new entry beside the old one. A cleared or restarted cache gives the same picture, as does a change that made the cached values uncacheable, such as adding a user-specific field to a shared response.\n\n**The arithmetic of the damage.** The database now receives $(1-h)\\lambda$ instead of $0.05\\lambda$: at 20% hit rate that is sixteen times the previous load, which is why it is at its limit even though nothing about the database changed.\n\n**Order of actions.**\n\n1. *Roll back the release.* It is the fastest way back to a working state, and the cause can be studied afterwards. Do not try to fix forward while the database is saturated.\n2. *Protect the database while the cache refills.* Even after a rollback, the cache is cold for the old keys. Let only one request per key load a value and make the others wait for it, so that a popular key is not loaded by a thousand requests at once, and shed or queue the rest.\n3. *Refill deliberately* for the hottest keys rather than waiting for traffic to do it.\n4. *Then investigate* with the logs: compare a sample of keys requested before and after the release.\n\n**Prevention.** Treat the cache as cold after every release: the system must survive a 0% hit rate, at least briefly, which means the database needs headroom or the service needs a load shedding rule. Change key formats by writing both for a transition period, and alert on the hit rate itself, which would have fired within a minute instead of twenty.",
+  "strong": [
+   "Diagnose a changed key format, or an equivalent reason why lookups no longer match stored entries.",
+   "Quantify the database load as $(1-h)\\lambda$, a sixteenfold rise.",
+   "Roll back first, then protect the database while the cache is cold.",
+   "Prevent stampedes by letting one request per key do the loading.",
+   "Prevent recurrence with dual-writing of key formats, headroom for a cold cache, and an alert on the hit rate."
+  ],
+  "lesson": "caching"
+ },
+ {
+  "level": 4,
+  "q": "Users report that a profile change sometimes disappears: they save it, the page confirms, and a reload shows the old value. Minutes later it is correct. Reads are spread over three replicas and writes go to the primary. Explain and fix, without giving up the replicas.",
+  "hints": [
+   "Which copy answered the reload, and what had it not yet received?",
+   "Which reads must be current, and which may be a second old?",
+   "How would you prove the diagnosis rather than argue it?"
+  ],
+  "a": "**The explanation.** This is replication lag, not data loss. The write went to the primary and was confirmed, the reload was served by a replica that had not yet applied it, and a few minutes later every replica had caught up. Nothing is broken in the sense of corrupted data; the system is behaving exactly as eventual consistency permits, and the fault is in the design that routes a user's read to a replica right after their own write.\n\n**How to confirm.** Measure the lag of each replica directly, and reproduce by writing and immediately reading with the replica forced. If the lag is normally 50 ms and spikes to seconds during heavy writes, the pattern matches: users notice it only when their reload falls inside the spike.\n\n**Fixes that keep the replicas.**\n\n- *Read your own writes.* After a write, route that user's reads to the primary for a short window, or until the replica reports a position at least as new as the write. This is the standard fix and costs little, since only the affected user is affected.\n- *Return the new value in the response of the write*, so that the page need not read at all.\n- *Monotonic reads.* Pin a user's session to one replica, so they never move backwards in time by hopping between replicas with different lag.\n- *Route by data.* Reads that must be current, such as a checkout total or a balance, go to the primary by rule; reads that may be stale, such as a list of articles, go to replicas.\n\n**What to watch afterwards.** Alert on replica lag with a threshold tied to the window used above, because the fix relies on the lag being small. And note the choice being made: refusing the stale read entirely would mean refusing service while a replica is behind, which for a profile page is a worse trade than showing a value that is a second old.",
+  "strong": [
+   "Identify replication lag and say that the behaviour is permitted, not a fault of the data.",
+   "Confirm by measuring lag and reproducing with a forced replica read.",
+   "Fix with read-your-own-writes routing after a write, and returning the value in the write response.",
+   "Add monotonic reads by pinning a session, and classify reads by whether they must be current.",
+   "Alert on lag, and state the trade-off against refusing stale reads."
+  ],
+  "lesson": "cap-and-consistency"
+ },
+ {
+  "level": 4,
+  "q": "Overnight, 40,000 messages piled up in the dead letter queue. The workers were healthy all night and the main queue is empty. What are the likely causes, how do you tell them apart, and how do you handle the 40,000?",
+  "hints": [
+   "What pattern in time would a dependency outage leave, and what would a bad message type leave?",
+   "What happens to the dependency if you replay 40,000 messages at once?",
+   "Which signal would have woken somebody at 02:00?"
+  ],
+  "a": "**Likely causes.**\n\n1. *A downstream dependency was down.* Every message failed its retries for the same reason, and all of them were moved aside. This is the most common pattern and produces a dense block of failures in time.\n2. *A poison message class.* A producer started emitting messages in a new shape, or with a field the worker cannot parse, so one kind of message fails while everything else succeeds.\n3. *A retry policy that is too impatient.* A dependency that was merely slow, not down, exhausted three quick retries and the messages were discarded as failures although they would have succeeded a minute later.\n\n**How to tell them apart.** Group the dead letters by time, by message type and by error. A single dependency outage gives one error repeated across all types within a window; a poison class gives one type and one error spread over the whole night; an impatient policy gives timeouts rather than errors, and the dependency's own metrics will show elevated latency rather than failures.\n\n**Handling the 40,000.** Do not simply replay them all at full speed: that is a self-inflicted burst that can take down the dependency again. Replay in controlled batches at a rate the dependency can absorb, and only after confirming it is healthy. Because the workers are idempotent, replay is safe; if they are not, that must be fixed first, since at-least-once delivery means some of these may already have been partially processed. Check also whether the messages are still meaningful: an eight-hour-old notification may be better dropped than sent.\n\n**Prevention.** Alert on the dead letter queue being non-empty, and on the age of the oldest message in the main queue, which is a better signal than depth. Use retries with growing, randomised delays so a slow dependency is survived rather than hammered, and separate the policy for transient errors from the one for permanent ones, since retrying a parse failure a hundred times helps nobody.",
+  "strong": [
+   "List dependency outage, a poison message class and an over-impatient retry policy as competing causes.",
+   "Separate them by grouping dead letters by time, type and error.",
+   "Replay in rate-limited batches after confirming the dependency is healthy, relying on idempotency.",
+   "Consider dropping messages that are no longer useful.",
+   "Prevent recurrence with alerts on the dead letter queue and on the age of the oldest message, and with backoff."
+  ],
+  "lesson": "message-queues"
+ },
+ {
+  "level": 4,
+  "q": "After per-IP rate limiting was switched on, complaints arrive from users of one mobile network who are blocked while doing nothing unusual, and the scripted traffic the limit was meant to stop continues. Explain both halves, and design a better limit.",
+  "hints": [
+   "Is an IP address one user?",
+   "What does an operator with many addresses do about a per-address limit?",
+   "If each of your servers counts on its own, what is the effective limit?"
+  ],
+  "a": "**Why legitimate users are blocked.** Mobile carriers and corporate networks put thousands of users behind a few shared addresses, so an IP address is not a user. A limit sized for one person is reached by the aggregate of a whole carrier, and the users who suffer are exactly those who share the most crowded address. The same effect hits anyone behind an office network or a proxy.\n\n**Why the scripted traffic is unaffected.** An operator with access to a pool of addresses simply spreads requests across them, staying under the limit on each. A per-IP limit therefore penalises concentration, which is a property of honest users, rather than volume, which is the behaviour being targeted.\n\n**A better design.**\n\n- *Limit by the strongest identity available.* Per account or per API key for authenticated traffic; these are the requests that matter most and the identity is reliable.\n- *Keep a coarse per-IP limit only as a backstop* for unauthenticated endpoints, set high enough that a shared address is not caught, and with an allowance for known carrier ranges.\n- *Limit per endpoint, not globally.* Login attempts, password resets and search deserve different budgets, since the expensive and abusable paths are a small subset.\n- *Shape rather than block.* Queue or slow down before refusing, and when refusing, return 429 with a wait hint so honest clients back off instead of retrying immediately.\n\n**Where the counters live.** With several servers, a limiter that counts locally allows $n$ times the intended rate. The counters must be shared, which costs a lookup per request, or each server gets a share of the budget and corrections are made periodically, which is cheaper and less exact.\n\n**And measure the limit itself.** Log every rejection with the identity and the endpoint, and look at who is actually being refused before tightening anything. A limit that mostly rejects real users is doing harm, and that is visible only in those logs.",
+  "strong": [
+   "Explain shared addresses behind carrier networks and why the limit punishes concentration, not volume.",
+   "Explain that distributed traffic evades a per-address limit entirely.",
+   "Limit by account or key, with per-IP only as a coarse backstop and per-endpoint budgets.",
+   "Address the counters: shared state or a per-server share, with the error that local counting causes.",
+   "Return 429 with a wait hint, and review rejection logs before tightening."
+  ],
+  "lesson": "security-basics"
+ },
+ {
+  "level": 5,
+  "q": "Design a seat reservation system for a ticket seller: 2,000 venues, occasional releases where 200,000 people try for 20,000 seats in the first minute, no seat sold twice, and a held seat released if payment does not complete in ten minutes.",
+  "hints": [
+   "What is the real load, and how many of those requests can possibly succeed?",
+   "Which part of the state must be strictly correct, and which part may be a few seconds old?",
+   "What happens if the process dies between charging the card and recording the sale?"
+  ],
+  "a": "**Requirements and numbers first.** Normal traffic is small; the design is dictated by the release minute. 200,000 people arriving in 60 seconds is about 3,300 attempts per second, and each may retry, so assume several times that. Only 20,000 can succeed, so the system's main job is to disappoint 90% of users quickly and correctly. Correctness requirement: a seat is sold at most once. Freshness requirement: the seat map may be a few seconds stale, which is what makes the design possible at all.\n\n**High-level design.** A waiting room or queue in front of the sale, a stateless API tier, a reservation service with the seat state in a strongly consistent store partitioned by event, a payment integration, and a cache or static map for browsing.\n\n**The core problem: contention on a few rows.** Two buyers must never both get seat 14. The reliable mechanism is a conditional write in a store that serialises per seat: `UPDATE seat SET state='held', holder=?, until=? WHERE id=? AND state='free'` and check how many rows changed. Reading first and writing afterwards loses updates, because two transactions can both read 'free'. Partition by event so each event's seats live together, and accept that one event is one hot partition during its release; that is the price of correctness, and it bounds the problem to a single partition rather than the whole system.\n\n**Absorbing the burst.** Put a queue in front and admit users at the rate the reservation service can serve, with an honest position shown. This converts an overload into a wait, which is also fairer than a race decided by network latency. Serve the seat map from a cache with a short time to live, marked as approximate, so browsing does not touch the authoritative store.\n\n**Holds and expiry.** Store `held_until` with each seat and treat any hold in the past as free at read time, so correctness never depends on a cleanup job running on time; a background job then tidies the rows in batches. Keep the hold short, since every minute of hold is inventory nobody can buy.\n\n**Payment.** The payment provider is a separate system, so a crash between charging and recording would otherwise sell a seat twice or charge without a seat. Send an idempotency key with the charge, write the intent in the same transaction as the hold, and reconcile daily: holds that were paid but not confirmed, and charges with no seat.\n\n**Test.** Load-test the release minute specifically, with retries and with users abandoning, and run a correctness test that fires many concurrent buyers at one seat and asserts exactly one winner.\n\n**Risks and trade-offs.** Showing an approximate seat map means users will sometimes pick a seat that is gone; the alternative, a strongly consistent map, cannot be served at this rate. Resale and transfers make the state machine more complex than free, held and sold, so settle the states early. And the waiting room becomes the user's experience of the product, so it must be reliable even when the sale behind it is struggling.",
+  "strong": [
+   "Separate the strict requirement, one sale per seat, from what may be stale, the seat map.",
+   "Use a conditional update per seat and explain why read-then-write loses updates.",
+   "Absorb the burst with a waiting room and admission control rather than scaling the hot partition.",
+   "Make holds expire by timestamp at read time, not by a cleanup job.",
+   "Handle the payment boundary with idempotency keys and daily reconciliation.",
+   "Test the release minute and concurrent buyers for one seat, and state the trade-offs of an approximate map."
+  ],
+  "lesson": "sql-databases"
+ },
+ {
+  "level": 5,
+  "q": "Design the rate limiting and quota layer of an API gateway used by 50,000 customers, with plans from 10 to 10,000 requests per second, running in three regions, where the limit itself must add under 2 ms.",
+  "hints": [
+   "Where does the counter live, and what does each choice cost per request?",
+   "What should happen in a region that cannot reach the others?",
+   "What should happen when the limiter's own store is unreachable?"
+  ],
+  "a": "**Goal and measure.** Protect the services behind the gateway and enforce the plans fairly. Measure the added latency at the 99th percentile, the share of requests wrongly refused, the accuracy of enforcement against the plan, and the gateway's own availability, which must exceed that of everything behind it, since a broken limiter breaks every API.\n\n**Algorithm.** A token bucket per customer: rate $r$ from the plan, size $b$ for a tolerated burst, so at most $b + r t$ requests pass in a period $t$. It is cheap, allows a burst without permitting a sustained overload, and is easy to explain to customers, which matters because they must build against it. A fixed window counter is simpler but lets twice the rate through at a window boundary.\n\n**Where the state lives.** This is the real design question. Three options:\n\n1. *Shared store.* Every request reads and writes a counter in a fast in-memory store. Accurate, but it adds a network round trip to every request and makes that store a dependency of the whole API.\n2. *Local buckets with a share of the budget.* Each gateway node gets $r/n$ and enforces locally with no extra latency. Cheap and always within the 2 ms budget, but wrong when traffic is uneven across nodes, and a customer with a limit of 10 split over 30 nodes is effectively limited to nothing.\n3. *Local enforcement with periodic reconciliation.* Nodes enforce locally and exchange counts every few hundred milliseconds, borrowing unused budget. This is the usual compromise: exact enough, and no store on the request path.\n\nChoose 3 for large plans and 1 for the smallest plans, where accuracy matters more than the round trip because the volumes are low.\n\n**Across regions.** Do not synchronise globally on the request path: a cross-region round trip is tens of milliseconds and would breach the latency target, and a region cut off from the others must keep working. Give each region a share of the quota, adjusted on a slower cycle from observed traffic, and accept that a customer may briefly exceed their rate globally. State that in the contract, because an undocumented inaccuracy becomes a support ticket.\n\n**Quotas against rate limits.** A monthly quota is a different mechanism: counted exactly, aggregated asynchronously, enforced with a delay of a minute or so. Never put the monthly counter on the request path.\n\n**The response.** Status 429 with the limit, the remaining allowance and a retry hint, so well-behaved clients back off instead of retrying instantly and turning a limit into a storm. Document the burst size, and expose the current allowance in response headers.\n\n**Failure behaviour.** Decide explicitly what happens when the shared store is unreachable: failing open protects customers and exposes the services behind, failing closed does the opposite. For a gateway, failing open with local buckets as the fallback is usually right, because an outage of the limiter should not be an outage of the API.\n\n**Risks and trade-offs.** Exactness and latency cannot both be maximised, so the design is a choice of where to be inexact; a limit per account is the right identity, and per-IP only a coarse backstop; and noisy neighbours still need a separate defence, since a customer within their plan can still overload one slow endpoint. Limit per endpoint class as well as per customer.",
+  "strong": [
+   "Choose a token bucket and say why, against a fixed window.",
+   "Compare shared-store, split-budget and reconciled-local state with their costs, and pick per plan size.",
+   "Give regions their own share rather than synchronising on the request path, and document the inexactness.",
+   "Separate monthly quotas from per-second limits and keep the quota off the request path.",
+   "Return 429 with remaining allowance and a retry hint to prevent retry storms.",
+   "Decide the fail-open or fail-closed behaviour explicitly, and add per-endpoint limits for noisy neighbours."
+  ],
+  "lesson": "apis-and-protocols"
+ },
+ {
+  "level": 5,
+  "q": "Design a file storage and sharing service: 5 million users, average upload 4 MB, 2 million uploads a day, files downloaded worldwide, and users must be able to share a link that works instantly.",
+  "hints": [
+   "Which resource dominates here: requests, storage or bandwidth?",
+   "Should the bytes travel through your application servers at all?",
+   "A file is cached at the edge and then the owner revokes the link. What happens?"
+  ],
+  "a": "**Numbers first.** 2 million uploads a day is 23 per second on average, perhaps 100 at the peak, which is modest. The volume is not: $2 \\times 10^6 \\times 4$ MB is 8 TB a day, about 3 PB a year before copies. Download traffic dominates: if each file is fetched five times, that is 40 TB a day, roughly 3.7 Gbit/s on average and perhaps 11 at the peak. So this is a storage and bandwidth problem, not a request-rate problem, and the first design decision follows from that.\n\n**High-level design.** Three separate things: an object store for the bytes, a metadata database for everything else, and a CDN in front of downloads. Files never pass through the application servers in either direction: clients upload directly to the object store with a short-lived signed URL, and download through the CDN with another. This keeps the application tier small and stateless, and removes petabytes of traffic from it.\n\n**Metadata.** A relational database holds users, files, versions, permissions and share links; the rows are small and the queries are relational, so there is no reason to give up transactions here. Store the storage key, size, content hash, owner and timestamps. The hash enables deduplication: identical content is stored once and referenced by many rows, which on a sharing service is a substantial saving, with the caveat that deletion must count references rather than delete bytes.\n\n**Uploads.** Large files are uploaded in chunks, so a failed connection resumes instead of restarting, and the client reports the hash of each chunk. The file becomes visible only when the final metadata row is written, which makes the operation effectively atomic for the user. Give each upload an idempotency key, since a retried upload must not create a second file.\n\n**Sharing and permissions.** A share link is a row, not a secret folder: it carries an unguessable token, an optional expiry, and a permission. Every download checks the token and the permission on the server, against the file's current state, so that revoking a link takes effect immediately. The CDN is the tension here: a cached object is served without consulting your permission check. Resolve it by signing CDN URLs with a short expiry so that cached copies cannot be fetched indefinitely, and by keeping private files out of shared cache keys. Revocation is then immediate for new requests and bounded by the signature lifetime for old ones, which must be stated rather than assumed.\n\n**Storage tiers.** Most files are read in their first week and then almost never. Move older objects to cheaper, slower storage automatically, and keep three copies, or an erasure code, which survives the same failures with about half the space.\n\n**Operation.** Checksums verified on write and periodically afterwards, because silent corruption at petabyte scale is a certainty rather than a risk. A deletion is a soft delete first, so an accidental deletion can be undone, with the bytes removed after a grace period and the reference count checked.\n\n**Risks and trade-offs.** Deduplication across users is a privacy question as well as a saving, because timing can reveal that someone else has the same file; many services deduplicate only within an account for this reason. Signed URLs are credentials, so their lifetime is a trade between usability and control. And bandwidth, not storage, will be the largest bill, so measure the actual download multiplier early rather than assuming it.",
+  "strong": [
+   "Estimate storage and bandwidth first, and conclude they dominate the request rate.",
+   "Separate object store, metadata database and CDN, with direct signed uploads and downloads.",
+   "Keep metadata relational, with content hashes for deduplication and reference-counted deletion.",
+   "Use chunked resumable uploads with idempotency, and make a file visible only when metadata is committed.",
+   "Address the conflict between CDN caching and revocation with short-lived signed URLs, stating the bound.",
+   "Cover tiered storage, checksums against silent corruption, soft deletion, and the privacy cost of cross-user deduplication."
+  ],
+  "lesson": "scaling"
+ },
+ {
+  "level": 5,
+  "q": "Design a one-to-one and small-group messaging service for 20 million daily users: messages delivered in under a second, readable later from any device, with delivery and read receipts, and correct ordering within a conversation.",
+  "hints": [
+   "What is acknowledged to the sender, and when?",
+   "Whose clock decides the order of two messages in a conversation?",
+   "What happens to a gateway node's devices when it dies?"
+  ],
+  "a": "**Numbers.** Assume 40 messages per user per day: $8 \\times 10^8$ a day, about 9,000 per second on average and perhaps 30,000 at the peak. Text messages are small, so this is a connection and fan-out problem rather than a storage one: the harder number is that several million devices hold an open connection at the same time.\n\n**High-level design.** Clients keep a persistent connection to a gateway tier; the gateway looks up where a recipient's devices are connected and forwards; a message service writes every message to durable storage before acknowledging; offline devices fetch what they missed on reconnect; a push service handles devices with no connection.\n\n**Durable first, then deliver.** Acknowledge the sender only after the message is stored, otherwise a crash loses a message the sender believes was sent. Delivery is then a consequence of storage, not a parallel path, and the same mechanism serves live delivery and catch-up: a device asks for everything in a conversation after the last identifier it holds.\n\n**Ordering.** Server-assigned, monotonically increasing sequence numbers per conversation give a single order that every device agrees on; client clocks must not define order, because they disagree and can move backwards. Within a conversation the writes go to one partition, so a sequence is cheap; across conversations no global order is needed, which is what keeps this scalable. Display order can still use the sender's timestamp, with the sequence as the authority.\n\n**Storage.** Partition by conversation and sort by sequence, which is exactly the access pattern: the last fifty messages of one conversation, read backwards. That makes a wide column store a natural fit, with a relational database for accounts, devices and group membership.\n\n**Multiple devices.** Delivery is per device, not per user: each device tracks its own position in each conversation, and a message is removed from the pending set only when every registered device has it or has expired. Receipts are themselves small messages written to the same log, so they arrive in order and survive restarts.\n\n**Connections.** Millions of idle connections are cheap in memory but not free; spread them over many gateway nodes, keep a directory of device-to-node mappings, and plan for the reconnect storm when one node dies, since every device it held reconnects at once. Randomise reconnect delays, or that storm takes out the next node too.\n\n**Groups.** A group of 50 turns one message into 50 deliveries. Keep small groups simple with direct fan-out and set a size limit, beyond which the design changes materially; broadcast channels with 100,000 members are a different product and should not be allowed to arrive by accident.\n\n**Risks and trade-offs.** Exactly-once delivery is not available: the network can always drop an acknowledgement, so give every message a client-generated identifier and let receivers discard duplicates, which turns at-least-once into something users do not notice. Receipts are a privacy feature as much as a technical one and need a setting. And end-to-end encryption, if required, must be decided now rather than later, because it changes what the server may store, how search works and how a new device gets history.",
+  "strong": [
+   "Estimate the load and identify connections and fan-out, not storage, as the hard part.",
+   "Store durably before acknowledging, and use the same log for live delivery and catch-up.",
+   "Order with server-assigned per-conversation sequence numbers, not client clocks.",
+   "Partition storage by conversation sorted by sequence, matching the read pattern.",
+   "Track delivery per device, and handle reconnect storms with randomised delays.",
+   "Accept at-least-once with client-generated identifiers for deduplication, and decide encryption and group limits explicitly."
+  ],
+  "lesson": "design-social-feed"
+ },
+ {
+  "level": 5,
+  "q": "Design the metrics and alerting system for an engineering organisation: 20,000 servers each reporting 300 measurements every 10 seconds, dashboards over the last 6 hours must be fast, and two years of history must be queryable.",
+  "hints": [
+   "Compute the points per second and the two-year volume before choosing anything.",
+   "Which queries are frequent, and over what age of data?",
+   "Which label would a well-meaning engineer add that multiplies the number of series by a million?"
+  ],
+  "a": "**Numbers first.** $20{,}000 \\times 300 / 10 = 600{,}000$ data points per second. At roughly 2 bytes per point after compression that is 1.2 MB/s, about 100 GB a day, 70 TB over two years before replication. Raw storage of two years at full resolution is therefore possible but pointless, which decides the design: aggregate by age.\n\n**High-level design.** Agents on the servers, an ingestion tier that accepts batched writes, a time series store partitioned by time and by metric, a query layer, dashboards, and an alerting service that evaluates rules on a schedule. Keep ingestion and query paths separate, so that a heavy dashboard query cannot block the writes that detect the incident.\n\n**Storage and retention.** Three tiers: full resolution for a week, one-minute aggregates for a quarter, one-hour aggregates for two years. Each downsampling reduces the volume by roughly its factor, so two years costs a fraction of a per cent of the raw rate. Store the aggregates computed, not derived at query time, and keep count, sum, min, max and a few quantile estimates, because an average of averages is wrong and a quantile cannot be recovered from a mean. Partition by time so that old partitions are dropped rather than deleted row by row, and size each partition so a dashboard reads few of them.\n\n**Write path.** Agents batch and compress, and buffer locally when the ingestion tier is unavailable, since the moment you most need metrics is the moment the system is unwell. Writes are append-only, which suits the access pattern and removes contention. Accept out-of-order points within a bounded window and drop them beyond it, stating the bound.\n\n**Query path.** Dashboards ask for the last 6 hours over few series, which is one or two partitions and must be fast. Cache rendered panels briefly, since fifty engineers watch the same dashboard during an incident. Limit the cardinality: a label containing a user identifier or a request identifier creates millions of series and is the standard way these systems die. Enforce a cardinality budget per team, and reject rather than silently accept.\n\n**Alerting.** Rules evaluate recent aggregates on a fixed schedule. Require a condition to hold for a duration before firing, or every brief spike wakes somebody. Alert on symptoms users feel, such as error rate and latency percentiles, rather than on causes like processor load, and attach to each alert the dashboard and the owner. The alerting path must not depend on the dashboard path, and it should be able to fire when the metrics system itself is degraded, which means a separate, simpler watchdog.\n\n**Risks and trade-offs.** Percentiles cannot be averaged across servers, so store histograms rather than per-server percentiles if the aggregate percentile matters. Downsampling is irreversible, so the retention decision cannot be revisited later for data already aggregated. The system is infrastructure for incidents, so its own availability target is higher than that of most services it watches, and it must degrade gracefully: losing old history is acceptable, losing the last ten minutes is not. And the cost is driven almost entirely by cardinality, not by the number of servers, which is the number to put on the dashboard the team watches.",
+  "strong": [
+   "Estimate 600,000 points per second and the storage, and conclude that retention must be tiered.",
+   "Design downsampling tiers with stored aggregates, keeping count, sum, min, max and quantile information.",
+   "Partition by time so expiry is a partition drop, and separate write and query paths.",
+   "Make agents buffer locally, since metrics are needed exactly when the system is unwell.",
+   "Control cardinality with budgets and rejection, naming it as the usual cause of failure.",
+   "Alert on symptoms with a duration condition, keep the alert path independent, and note that percentiles cannot be averaged."
+  ],
+  "lesson": "nosql-databases"
+ }
+]

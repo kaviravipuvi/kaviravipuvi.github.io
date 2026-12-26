@@ -1,0 +1,38 @@
+---
+// Twelve orders go into the group of their month, and the aggregates are updated after each row.
+import Fig from '../Fig.astro';
+---
+<Fig name="grouprows" title="From rows to groups" box="0 0 600 470" alt="Twelve orders on the left and three groups with their aggregates on the right">
+  <Fragment slot="controls">
+    <button class="btn" type="button" data-next>Next row</button>
+    <button class="btn" type="button" data-all>All rows</button>
+    <button class="btn" type="button" data-have>Apply HAVING</button>
+    <button class="btn" type="button" data-reset>Start again</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, legend, rect, label, text, arrow, C } from '../../lib/fig.js';
+  figure('grouprows', (el, $) => {
+    const O = [['01-06', 40, 0], ['01-12', 25, 0], ['01-20', 60, 0], ['02-02', 25, 1], ['02-03', 30, 1], ['02-04', 80, 1], ['02-16', null, 1], ['02-17', 40, 1], ['02-18', 15, 1], ['03-02', 50, 2], ['03-02', 50, 2], ['03-03', 40, 2]], M = ['January', 'February', 'March'];
+    legend(el, [['Current row', C.gold, 'box'], ['Row already in a group', C.pale, 'box']]);
+    let i = 1, have = false;
+    const t = (x, y, s, col = C.ink, o = '') => `<text x="${x}" y="${y}" font-size="18" fill="${col}" ${o}>${s}</text>`;
+    function draw() {
+      let s = t(20, 24, 'day', C.muted) + t(120, 24, 'amount', C.muted);
+      O.forEach(([d, a], j) => { const y = 34 + j * 36, cur = !have && j === i - 1; s += rect(8, y, 190, 32, cur ? '#f6e6c4' : j < i ? '#eeeeea' : '#fff', `rx="4" stroke="${cur ? C.gold : C.pale}" stroke-width="${cur ? 3 : 1}"`) + t(20, y + 22, d) + t(186, y + 22, a ?? 'NULL', a === null ? C.red : C.ink, 'text-anchor="end"'); });
+      M.forEach((m, g) => {
+        const r = O.slice(0, i).filter((o) => o[2] === g), k = r.filter((o) => o[1] !== null), sum = k.reduce((p, o) => p + o[1], 0), out = have && sum < 130, y = 34 + g * 146, cur = !have && i && O[i - 1][2] === g;
+        s += rect(290, y, 302, 132, '#fff', `rx="8" stroke="${out ? C.pale : cur ? C.gold : C.main}" stroke-width="3"`) + t(306, y + 28, m, out ? C.grey : C.ink, `font-weight="600" ${out ? 'text-decoration="line-through"' : ''}`);
+        const c = [['COUNT(*)', r.length], ['COUNT(amount)', k.length], ['SUM(amount)', k.length ? sum : 'NULL'], ['AVG(amount)', k.length ? (sum / k.length).toFixed(1) : 'NULL']];
+        if (r.length) c.forEach(([n, x], q) => { s += t(306, y + 52 + q * 23, n, out ? C.grey : C.muted) + t(578, y + 52 + q * 23, x, out ? C.grey : C.ink, 'text-anchor="end" font-weight="600"'); }); else s += t(306, y + 64, 'no row yet', C.muted);
+        if (cur) s += arrow(202, 34 + (i - 1) * 36 + 16, 286, y + 66, C.gold, 3);
+      });
+      $('[data-main]').innerHTML = s; const o = O[i - 1];
+      $('[data-says]').textContent = have ? 'HAVING SUM(amount) >= 130 tests each finished group. January has 125 and is removed. The result has one row for February and one for March.' : `Row ${i} of 12 goes into the group ${M[o[2]]}. ` + (o[1] === null ? 'Its amount is NULL. COUNT(*) grows by 1, but the other three aggregates ignore the row.' : 'All four aggregates of this group are updated.');
+    }
+    $('[data-next]').addEventListener('click', () => { i = have ? 1 : (i % 12) + 1; have = false; draw(); });
+    $('[data-all]').addEventListener('click', () => { i = 12; have = false; draw(); });
+    $('[data-have]').addEventListener('click', () => { i = 12; have = true; draw(); });
+    $('[data-reset]').addEventListener('click', () => { i = 1; have = false; draw(); }); draw();
+  });
+</script>

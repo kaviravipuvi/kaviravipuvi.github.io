@@ -1,0 +1,31 @@
+---
+// A Bloom filter with 64 bits: stored addresses, and the places of a new address.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bloombits" title="Has this address been seen before?" box="0 0 600 330" alt="Sixty-four bits in four rows. The places of a new address are framed.">
+  <Fragment slot="controls">
+    <Slide k="n" label="Stored addresses n" min={0} max={30} value={10} />
+    <Slide k="k" label="Places per address k" min={1} max={10} value={4} />
+    <Slide k="q" label="New address no." min={1} max={40} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, C } from '../../lib/fig.js';
+  figure('bloombits', (el, $) => {
+    const M = 64, hash = (a, b) => { let h = Math.imul(a + 101, 0x9e3779b1) ^ Math.imul(b + 7, 0x85ebca6b); h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); h = Math.imul(h ^ (h >>> 14), 0x9e3779b1); return (h ^ (h >>> 15)) >>> 0; };
+    legend(el, [['Bit is 1', C.main, 'box'], ['Bit is 0', '#e6e8e3', 'box'], ['Places of the new address', C.gold, 'line']]);
+    const [v] = controls(el, () => draw()), places = (id) => Array.from({ length: v.k }, (_, i) => hash(id, i) >>> 26);
+    function draw() {
+      const on = new Set(); for (let i = 0; i < v.n; i++) places(i).forEach((p) => on.add(p));
+      const test = new Set(places(1000 + v.q)), miss = [...test].filter((p) => !on.has(p)).length, d = 36.5; let s = '', t = '';
+      for (let i = 0; i < M; i++) { const x = 8 + (i % 16) * d, y = 20 + Math.floor(i / 16) * 52, a = on.has(i); s += rect(x + 2, y, d - 4, 42, a ? C.main : '#e6e8e3', 'rx="4"') + label(x + d / 2, y + 27, a ? '1' : '0', a ? '#fff' : C.muted, 17); if (test.has(i)) t += rect(x, y - 3, d, 48, 'none', `rx="6" stroke="${C.gold}" stroke-width="5"`); }
+      s += t + label(300, 262, miss ? `${miss} of ${test.size} places ${miss === 1 ? 'is' : 'are'} 0: certainly new` : 'all places are 1: reported as seen', miss ? C.ink : C.red, 20, 'font-weight="600"');
+      const p = Math.pow(1 - Math.exp((-v.k * v.n) / M), v.k) * 100, best = v.n ? Math.max(1, Math.round((M / v.n) * Math.LN2)) : 0;
+      s += label(300, 304, `chance of a false positive: ${p.toFixed(p < 1 ? 2 : 1)}%`, C.muted, 18);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `${v.n} addresses are stored, and ${on.size} of 64 bits are 1. ${miss ? 'The new address was never stored, and the filter says so correctly.' : 'The new address was never stored, but other addresses have set all its bits. This is a false positive, and the crawler would skip the page.'}${v.n ? ` For ${v.n} ${v.n === 1 ? 'address' : 'addresses'}, the formula gives the best k as about ${best}.` : ''}`;
+    }
+    draw();
+  });
+</script>

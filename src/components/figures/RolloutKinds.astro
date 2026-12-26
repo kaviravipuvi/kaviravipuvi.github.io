@@ -1,0 +1,36 @@
+---
+// Four ways to bring a new version to its users: who receives which answers at each moment.
+import Fig from '../Fig.astro';
+---
+<Fig name="rolloutkinds" title="Who receives the answers of the new version?" box="0 0 400 300" half alt="A router sends the requests of the users to the old and the new version, with the share of each">
+  <Fragment slot="controls">
+    <label>Method <select data-k="kind"><option value="shadow">Shadow</option><option value="canary">Canary</option><option value="blue">Blue-green</option><option value="ab">A/B test</option></select></label>
+    <label>Moment <select data-k="when"><option value="test">During the test</option><option value="bad">After an error</option><option value="done">After success</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, arrow, seg, label, C } from '../../lib/fig.js';
+  figure('rolloutkinds', (el, $) => {
+    const says = {
+      shadow: ['Both versions receive every request, but the users see only the answers of the old one. The answers of the new one are stored and compared.', 'The copy of the requests is switched off. The users have noticed nothing.', 'The new version has shown that it works under the real load. The next step is usually a canary, because real users have not seen its answers yet.'],
+      canary: ['A small random part of the users, here 5%, receives the new version. Its errors are compared with those of the old version at the same time.', 'The router sends all users back to the old version. At most 5% of them were affected.', 'The share grows in steps, for example 5%, 25% and 100%. Each step is a new test.'],
+      blue: ['Both versions run completely. All users still have the old one (blue), while the team tests the new one (green) with its own requests.', 'The router points to blue again within a short time. Until then, all users were affected.', 'The router sends all users to green at once. Blue keeps running for a while as a way back.'],
+      ab: ['Users are divided at random, here into two halves, for a fixed period. The aim is to measure a benefit, for example fewer missed visits.', 'A clear harm stops the experiment early. All users return to the old version.', 'If the benefit is proven, all users receive the new version.'],
+    };
+    const share = { shadow: [0, 0, 0], canary: [5, 0, 100], blue: [0, 0, 100], ab: [50, 0, 100] };
+    legend(el, [['Answers used', C.main, 'line'], ['Copy or own tests only', C.gold, 'dash'], ['No requests', C.pale, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const i = ['test', 'bad', 'done'].indexOf(v.when), k = v.kind, q = share[k][i], copy = q === 0 && ((k === 'shadow' && i !== 1) || (k === 'blue' && i === 0)), standby = q === 100;
+      const b = (x, y, w, h, t, u, f) => rect(x, y, w, h, f, 'rx="8"') + label(x + w / 2, y + h / 2 + (u ? -4 : 6), t, f === C.pale || f === C.gold ? C.ink : '#fff', 16, 'font-weight="600"') + (u ? label(x + w / 2, y + h / 2 + 18, u, f === C.pale || f === C.gold ? C.ink : '#fff', 15) : '');
+      const line = (x1, y1, x2, y2, p) => arrow(x1, y1, x2, y2, p ? C.main : C.pale, p ? 2 + p / 18 : 2);
+      let s = b(130, 6, 140, 44, 'Users', '', C.main) + arrow(200, 54, 200, 92, C.main, 5) + b(130, 96, 140, 44, 'Router', '', C.main);
+      s += line(165, 144, 92, 214, 100 - q) + (copy ? seg(235, 144, 303, 209, C.gold, 4, 'stroke-dasharray="8 6"') : line(235, 144, 308, 214, q));
+      const names = k === 'blue' ? ['Old (blue)', 'New (green)'] : ['Old version', 'New version'];
+      s += b(6, 220, 180, 70, names[0], q < 100 ? `${100 - q}% of the users` : 'ready as a way back', q < 100 ? C.main : C.pale) + b(214, 220, 180, 70, names[1], copy ? (k === 'shadow' ? 'answers are stored' : 'own tests only') : q ? `${q}% of the users` : 'switched off', copy ? C.gold : q ? C.main : C.pale);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = says[k][i];
+    }
+    draw();
+  });
+</script>

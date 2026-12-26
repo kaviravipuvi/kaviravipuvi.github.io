@@ -1,0 +1,43 @@
+---
+// The table for the edit distance or the longest common subsequence, cell by cell.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="texttable" title="Comparing two words in a table" box="0 0 600 440" alt="A table with one row for each letter of VALVE and one column for each letter of VALUES">
+  <Fragment slot="controls">
+    <label>Question <select data-k="q"><option value="edit">Edit distance</option><option value="lcs">Common subsequence</option></select></label>
+    <Slide k="n" label="Step" min={0} max={31} value={12} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, C } from '../../lib/fig.js';
+  figure('texttable', (el, $) => {
+    const A = 'VALVE', B = 'VALUES', m = 5, n = 6;
+    const [v] = controls(el, () => draw());
+    legend(el, [['Current cell', C.gold, 'box'], ['Best earlier cell', '#f6e6c4', 'box'], ['Finished', '#eeeeea', 'box'], ['Way back', C.main, 'box']]);
+    function solve(e) {
+      const T = [], F = [];
+      for (let i = 0; i <= m; i++) { T.push([]); for (let j = 0; j <= n; j++) {
+        if (!i || !j) { T[i][j] = e ? i + j : 0; continue; }
+        const eq = A[i - 1] === B[j - 1], x = A[i - 1], y = B[j - 1], d = T[i - 1][j - 1], u = T[i - 1][j], l = T[i][j - 1], pre = `VALVE up to ${x} (${i}) and VALUES up to ${y} (${j}). `; let from, say;
+        if (e) { const o = [d + !eq, u + 1, l + 1], k = o.indexOf(Math.min(...o)); T[i][j] = o[k]; from = [[i - 1, j - 1], [i - 1, j], [i, j - 1]][k]; say = pre + `${eq ? `Both letters are ${x}, so the diagonal costs nothing: ${d}` : `Change ${x} to ${y}: ${d} + 1 = ${d + 1}`}. Delete ${x}: ${u} + 1 = ${u + 1}. Insert ${y}: ${l} + 1 = ${l + 1}. The smallest is ${o[k]}.`; }
+        else if (eq) { T[i][j] = d + 1; from = [i - 1, j - 1]; say = pre + `Both letters are ${x}, so the diagonal value grows by 1: ${d} + 1 = ${d + 1}.`; }
+        else { T[i][j] = Math.max(u, l); from = u >= l ? [i - 1, j] : [i, j - 1]; say = pre + `The letters differ. Take the larger of the values above (${u}) and on the left (${l}): ${T[i][j]}.`; }
+        F.push({ i, j, from, say });
+      } }
+      const way = [[m, n]]; let i = m, j = n; while (i || j) { const f = i && j ? F[(i - 1) * n + j - 1].from : i ? [i - 1, j] : [i, j - 1]; way.push(f); [i, j] = f; }
+      return { T, F, way };
+    }
+    function draw() {
+      const e = v.q === 'edit', { T, F, way } = solve(e), f = v.n && v.n <= 30 ? F[v.n - 1] : null, end = v.n === 31, W = 66, H = 58, X = (j) => 66 + j * (W + 4), Y = (i) => 48 + i * (H + 4); let s = '';
+      [...B].forEach((c, j) => { s += label(X(j + 1) + W / 2, 34, c, f?.j === j + 1 ? C.gold : C.ink, 24, 'font-weight="700"'); }); [...A].forEach((c, i) => { s += label(40, Y(i + 1) + 38, c, f?.i === i + 1 ? C.gold : C.ink, 24, 'font-weight="700"'); });
+      for (let i = 0; i <= m; i++) for (let j = 0; j <= n; j++) {
+        const known = !i || !j || (i - 1) * n + j <= v.n, now = f && f.i === i && f.j === j, src = f && f.from[0] === i && f.from[1] === j, w = end && way.some((q) => q[0] === i && q[1] === j);
+        s += rect(X(j), Y(i), W, H, now ? C.gold : w ? C.main : src ? '#f6e6c4' : known ? '#eeeeea' : '#fff', `rx="5" stroke="${src ? C.gold : C.pale}" stroke-width="2"`) + (known ? label(X(j) + W / 2, Y(i) + 37, T[i][j], now || w ? '#fff' : C.ink, 22) : '');
+      }
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = f ? f.say : !end ? (e ? 'First row and first column: to reach an empty word, delete every letter; to start from one, insert every letter.' : 'First row and first column: an empty word has no letter in common with another word.') : e ? 'The distance is 2. Going back along the best cells shows the changes: V becomes U, and S is inserted at the end.' : 'The length is 4. Each diagonal step with equal letters gives one letter of the result: V, A, L, E.';
+    }
+    draw();
+  });
+</script>

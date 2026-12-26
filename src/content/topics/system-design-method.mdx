@@ -1,0 +1,315 @@
+---
+title: "Answering a system design question"
+summary: "Four steps from an open question to a design with numbers: requirements, high-level design, core components, scaling."
+notes: true
+date: 2026-12-25
+remember:
+  - "Work in four steps: requirements, high-level design, core components, scaling."
+  - "Write down the assumptions with numbers before you draw any box."
+  - "Number of servers: $n = \\lceil \\lambda_{\\text{peak}} / (\\mu \\, u) \\rceil$, with the capacity $\\mu$ of one server and the planned load $u$."
+  - "Start with the simplest design that works. Then find the first bottleneck, change it, and name the price of the change."
+example: "A notice board with 2 million daily users needs about 926 requests per second at the peak. That means 7 web servers, and the database is the first real bottleneck (assumed numbers)."
+questions:
+  - q: "What are the four steps of a system design answer?"
+    a: "First, clarify use cases, limits and assumptions. Second, draw a high-level design. Third, describe the core components in detail. Fourth, find the bottlenecks and scale the design."
+  - q: "Which questions should you ask at the start?"
+    a: "Who uses the system and for what, how many users there are, how many requests per second and how much data to expect, how many reads there are for each write, and which answer time and availability are needed. Also agree on what is left out."
+  - q: "Why should you start with a simple design?"
+    a: "It shows that the use cases are covered, and it gives a basis on which bottlenecks can be calculated. Parts that are added without a reason cost money and create new failures."
+  - q: "How do you find the first bottleneck?"
+    a: "Calculate the load of every part: the requests that reach it divided by the requests that it can handle. The part with the highest load is the first bottleneck."
+  - q: "What should you say about every change to the design?"
+    a: "Which problem it solves, with a number, and which new problem it creates. For example, a cache reduces the load of the database, but its data can be out of date."
+tough:
+  - kind: Case
+    q: "You have 40 minutes to design **a service that sends reminders by text message for 5,000 clinics**. Each clinic has 200 appointments a day. Reminders go out between 09:00 and 10:00 on the day before.\n\nWhich numbers do you calculate first, and what is the main difficulty of the design?"
+    hints:
+      - "How many messages are sent in a day, and in how many seconds?"
+      - "Compare this with the average over the whole day."
+      - "What happens if a sending process stops after it has sent a message, but before it has recorded this?"
+    a: "**Load:** $5{,}000 \\times 200 = 1$ million messages a day. They are sent within 3,600 seconds, which gives $10^6 / 3600 \\approx 278$ messages per second. The average over 24 hours would be only 12 per second, so a design for the average would be too small by a factor of 24.\n\n**High-level design:** a database of appointments, a job that selects tomorrow's appointments, a message queue, workers that call the text message provider, and a table with the state of every message.\n\n**Number of workers:** assume that one call to the provider takes 200 ms and that a worker makes one call at a time. By Little's law, $278 \\times 0.2 \\approx 56$ calls are open at the same time. With a planned load of 70%, 80 parallel workers are needed.\n\n**Main difficulty:** no person should receive a message twice or not at all. A worker can stop between sending and recording. Give every message a fixed key, for example the appointment number and the date, and use a provider that recognises repeated keys. Without such a provider, you must choose between a few double messages and a few missing ones.\n\n**Scaling:** the limit of the provider is probably reached before your own. Ask for it, and spread the messages over a longer period if possible.\n\n**A further point:** one question at the start can make the design much cheaper. If reminders may go out between 09:00 and 18:00, the load falls to about 31 messages per second. Clarifying a requirement is often worth more than an additional component."
+---
+
+## Definition
+
+<Definition>
+
+A **system design question** is an open task such as "design a service for short links". The answer is a plan of the parts of a system, how they work together, and why this plan meets the requirements at the expected load.
+
+</Definition>
+
+Such questions are common in interviews, but the same method is useful for real projects. There is no single correct answer. What counts is that the requirements are clear, that the numbers fit, and that every choice has a reason. The person who answers is expected to lead the conversation.
+
+One invented example runs through the lessons of this section: a **notice board** where people in many cities read notices and post new ones. All its numbers are assumptions.
+
+## The four steps
+
+1. **Requirements.** List the use cases, the limits and the assumptions. Write down numbers.
+2. **High-level design.** Draw the main parts and their connections. Follow one read and one write through the diagram.
+3. **Core components.** Describe the important parts in detail: the API, the tables with their keys, and the most difficult algorithm.
+4. **Scaling.** Find the bottlenecks, and discuss how to remove them and what this costs.
+
+### What to ask in step 1
+
+| Question | Why it matters | Notice board (assumed) |
+|---|---|---|
+| Who uses it, and for what? | It sets the use cases | Read notices, post a notice |
+| What is left out? | It limits the work | No payments, no search |
+| How many users a day? | It sets the load | 2 million |
+| How many reads for each write? | It decides about caches and read copies | 100 |
+| How large are the data? | It sets the storage | 300 KB for each notice |
+| How fast must an answer be? | It sets the [latency](/topics/latency-and-throughput/) target | 95% within 200 ms |
+| May data be slightly old? | It decides whether caches are allowed | Yes, up to one minute |
+| Which failures are acceptable? | It sets the [availability](/topics/availability/) | One failed server must not be noticed |
+
+If nobody gives you a number, propose one and say that it is an assumption. A wrong assumption that is visible can be corrected.
+
+### How to use the time
+
+The figure shows a suggested plan. The shares are a rule of thumb, and not a standard. Adjust them to the question.
+
+<InterviewClock />
+
+A common problem is spending most of the time on step 1 or on a detail of step 3. If you notice this, say what you leave open and move on.
+
+## The formulas of the method
+
+Two small formulas connect the requirements to the design.
+
+<Key>
+
+$$
+\lambda_{\text{peak}} = \frac{U \cdot r}{86{,}400} \cdot p
+$$
+
+$$
+\rho = \frac{\lambda}{n\,\mu}, \qquad n = \left\lceil \frac{\lambda_{\text{peak}}}{\mu\,u} \right\rceil
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $U$ | Users per day |
+| $r$ | Requests per user and day |
+| $86{,}400$ | Seconds in a day |
+| $p$ | **Peak factor**: load at the busiest time divided by the average load |
+| $\lambda$, $\lambda_{\text{peak}}$ | Requests per second, and their value at the peak |
+| $\mu$ | **Capacity**: requests per second that one server can handle |
+| $n$ | Number of servers |
+| $\rho$ | **Load** of a part: the used share of its capacity |
+| $u$ | Planned load at the peak, for example 70% |
+| $\lceil \cdot \rceil$ | Rounding up to a whole number |
+
+</Key>
+
+The part with the highest load $\rho$ is the **bottleneck**. Only a change to this part increases what the whole system can do.
+
+The figure shows the simplest design for the notice board. The assumptions are 10 pages per user and day, a peak factor of 4, 5 database queries per page, 200 requests per second for a web server and 3,000 queries per second for the database. Increase the number of web servers until they are no longer overloaded. Then look at the database.
+
+<BottleneckFinder />
+
+## Assumptions
+
+- **The load can be spread evenly over the servers.** This needs a [load balancer](/topics/load-balancers/) and servers without their own state.
+- **The capacity of one server is known.** In a real project, measure it with a load test. In an interview, state an assumption.
+- **The peak factor is stable.** A news event or an advertisement can cause a much higher peak.
+- **The parts do not slow each other down.** In reality, a slow database also blocks the web servers that wait for it.
+
+## Solved example
+
+**Problem.** Go through the four steps for the notice board with 2 million users a day.
+
+<Solve>
+
+<Do title="Requirements: calculate the load">
+
+$$
+\begin{aligned}
+\lambda &= \frac{2{,}000{,}000 \times 10}{86{,}400} \approx 231 \\
+\lambda_{\text{peak}} &= 4 \times 231 \approx 926
+\end{aligned}
+$$
+
+There are about 926 requests per second at the peak. With 100 reads for each write, only about 9 of them are writes.
+
+</Do>
+
+<Do title="High-level design: the simplest version">
+
+Users send requests to the web servers, and the web servers query one database. A read loads a notice by its number. A write stores a new notice.
+
+</Do>
+
+<Do title="Core components: API and table">
+
+`GET /notices/7` reads a notice, and `POST /notices` creates one. The table has the columns `id` (primary key), `city`, `text`, `picture_url` and `created_at`. An index on `city` and `created_at` finds the newest notices of a city. The pictures are stored as files outside the database.
+
+</Do>
+
+<Do title="Scaling: the web servers">
+
+$$
+n = \left\lceil \frac{926}{200 \times 0.7} \right\rceil = \lceil 6.6 \rceil = 7
+$$
+
+</Do>
+
+<Do title="Scaling: the database">
+
+Each page needs 5 queries, which gives $926 \times 5 = 4{,}630$ queries per second. The load is $4{,}630 / 3{,}000 = 154\%$. The database is the bottleneck.
+
+</Do>
+
+<Do title="Change the bottleneck and name the price">
+
+A [cache](/topics/caching/) that answers 80% of the queries leaves $0.2 \times 4{,}630 = 926$ queries per second, a load of 31%. The price is that a changed notice can be shown in its old form for up to one minute. The requirements allow this.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate the peak load">
+
+$$
+\lambda_{\text{peak}} = \frac{U\,r}{86{,}400}\,p
+$$
+
+```python
+peak = users * PAGES / 86400 * PEAK
+```
+
+</Line>
+
+<Line title="Calculate the number of web servers">
+
+$$
+n = \left\lceil \frac{\lambda_{\text{peak}}}{\mu\,u} \right\rceil
+$$
+
+```python
+parts = [f"{ceil(peak / (WEB * RESERVE))} web"]
+```
+
+</Line>
+
+<Line title="Add a part only if the numbers require it">
+
+```python
+if queries > DATABASE * RESERVE:     # add a cache only when the database needs it
+    parts.append("cache")
+    queries *= 1 - 0.80              # the cache answers 80% of the queries
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program prints the time plan and then designs the same service for four sizes. All capacities are assumptions.
+
+```python
+from math import ceil
+
+# Part 1: a time plan for the four steps
+SHARES = {"requirements": 0.20, "high-level design": 0.25, "core components": 0.35, "scaling": 0.20}
+def time_plan(total):
+    minute = 0
+    for step, share in SHARES.items():
+        minute += share * total
+        print(f"{step}: {share * total:.0f} min, ends at minute {minute:.0f}")
+time_plan(40)
+
+# Part 2: assumptions for a notice board (all numbers are assumed)
+PAGES, PEAK, QUERIES = 10, 4, 5          # pages per user and day, peak factor, queries per page
+WEB, DATABASE = 200, 3000                # requests per web server, queries per database, per second
+RESERVE = 0.70                           # planned load at the peak
+
+def design(users):
+    peak = users * PAGES / 86400 * PEAK
+    queries = peak * QUERIES
+    parts = [f"{ceil(peak / (WEB * RESERVE))} web"]
+    if queries > DATABASE * RESERVE:     # add a cache only when the database needs it
+        parts.append("cache")
+        queries *= 1 - 0.80              # the cache answers 80% of the queries
+    parts.append(f"{ceil(queries / (DATABASE * RESERVE))} database")
+    return peak, queries, parts
+
+print()
+for users in (20_000, 200_000, 2_000_000, 20_000_000):
+    peak, queries, parts = design(users)
+    print(f"{users:>10,} users: {peak:7.1f} requests/s, {queries:7.0f} queries/s -> {', '.join(parts)}")
+```
+
+```text
+requirements: 8 min, ends at minute 8
+high-level design: 10 min, ends at minute 18
+core components: 14 min, ends at minute 32
+scaling: 8 min, ends at minute 40
+
+    20,000 users:     9.3 requests/s,      46 queries/s -> 1 web, 1 database
+   200,000 users:    92.6 requests/s,     463 queries/s -> 1 web, 1 database
+ 2,000,000 users:   925.9 requests/s,     926 queries/s -> 7 web, cache, 1 database
+20,000,000 users:  9259.3 requests/s,    9259 queries/s -> 67 web, cache, 5 database
+```
+
+With 200,000 users a day, one web server and one database are enough for the load. A second web server is still useful, so that one can fail. The cache appears only at the third size, and several databases only at the fourth. A design for 20 million users would be a waste of money for a service with 20,000.
+
+## Which part solves which problem?
+
+| Problem | Possible change | Price |
+|---|---|---|
+| Too many requests for one web server | [Several servers](/topics/scaling/) and a load balancer | Servers must not keep state |
+| Too many reads for the database | Cache or [read replicas](/topics/replication-and-sharding/) | Data can be out of date |
+| Too many writes or too much data | Sharding | Queries over several shards are difficult |
+| Large files, distant users | [Content delivery network](/topics/dns-and-cdn/) | Old copies, additional cost |
+| Slow work inside a request | [Message queue](/topics/message-queues/) and workers | The result comes later |
+
+## Common mistakes
+
+- **Drawing before asking.** Without use cases and numbers, nobody can judge whether the design is suitable.
+- **Naming products instead of reasons.** "We use Redis" is not an argument. "80% of the reads ask for the same notices, so we keep them in memory" is one.
+- **Designing for the average.** The system must survive the peak.
+- **Adding every known component.** Each part must solve a problem that you have shown with a number.
+- **Hiding the disadvantages.** Every choice has a price. Name it yourself.
+- **Forgetting failures.** For each box in the diagram, say what happens when it stops.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A service has 500,000 users a day with 20 requests each and a peak factor of 3. What is the peak load?</summary>
+
+$500{,}000 \times 20 / 86{,}400 \approx 116$ requests per second on average, and $3 \times 116 \approx 347$ at the peak.
+
+</details>
+
+<details class="check">
+<summary>2. One server handles 50 requests per second. How many servers does this service need for a planned load of 70%?</summary>
+
+$347 / (50 \times 0.7) = 9.9$, so 10 servers. Add at least one more, so that a server can fail or be updated.
+
+</details>
+
+<details class="check">
+<summary>3. The web servers have a load of 40% and the database has a load of 95%. A colleague suggests doubling the number of web servers. What do you answer?</summary>
+
+The database is the bottleneck. More web servers would not reduce its load and could even send it more queries at once. First reduce the queries, for example with an index, a cache or read replicas.
+
+</details>
+
+<details class="check">
+<summary>4. You are asked to design a chat service. Name four questions for step 1.</summary>
+
+For example: How many people use it each day, and how many messages do they send? Are there group chats, and how large can they be? Must messages be stored for ever? How quickly must a message arrive, and what happens if the receiver is offline?
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Martin Kleppmann**, "Designing Data-Intensive Applications", 2017. Chapter 1 explains reliability, scalability and maintainability.
+
+Next lesson: [Estimating load and storage](/topics/load-estimation/).

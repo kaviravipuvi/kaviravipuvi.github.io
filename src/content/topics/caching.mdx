@@ -1,0 +1,365 @@
+---
+title: "Caching"
+summary: "Keep results that are needed again in a fast place, and decide when they are too old."
+notes: true
+date: 2026-12-25
+remember:
+  - "Mean access time with a cache: $T = t_c + (1 - h)\\,t_d$. The database gets only the share $1 - h$ of the requests."
+  - "**Cache-aside:** read the cache, on a miss read the database and store the result. When writing, change the database and then delete the entry."
+  - "Give every entry a **time to live**. It limits how long a wrong value can stay."
+  - "When a popular entry expires, many requests can hit the database together. Let only one of them load the new value."
+example: "In simulated requests, a cache for 10% of the items answers 67% of the requests, because a few items are very popular."
+questions:
+  - q: "What is a hit rate?"
+    a: "The share of requests that find their answer in the cache. The rest are misses and go to the slower source."
+  - q: "What is the difference between write-through and write-behind?"
+    a: "Write-through confirms a write after both the cache and the database have it. Write-behind confirms after the cache has it and writes to the database later. The second is faster, but data are lost if the cache fails first."
+  - q: "Why delete the entry after a write instead of updating it?"
+    a: "Two writers that work at the same time could update the cache in the wrong order, and an old value would stay. After a delete, the next reader loads the present value. The entry is also not calculated if nobody reads it."
+  - q: "What is a cache stampede?"
+    a: "A popular entry expires, and all requests that arrive before the new value is stored miss the cache and load the same value from the database. The database can become overloaded."
+  - q: "What does LRU mean?"
+    a: "Least recently used. When the cache is full, the entry that was not used for the longest time is removed."
+tough:
+  - kind: Case
+    q: "A shop uses cache-aside. A write changes the database and then deletes the entry in the cache. Still, **once in a while the cache shows an old price for hours**, until the time to live ends. Nobody forgot to delete an entry. Find an order of events that explains it, and suggest a solution."
+    hints:
+      - "Think of one reader and one writer who work at the same time. The entry is not in the cache at the beginning."
+      - "What does the reader hold in memory while the writer changes the price?"
+      - "Which of the two touches the cache last?"
+    a: "This order is possible:\n\n1. The entry is missing. The reader gets a miss and reads the old price 12 from the database.\n2. The reader is interrupted for a moment.\n3. The writer changes the price to 15 in the database and deletes the entry, which does not exist.\n4. The reader continues and stores the **old** price 12 in the cache.\n\nNo later event deletes the entry, so 12 stays until the time to live ends.\n\n**Solutions:**\n\n- **A short time to live** limits the damage. This is always useful.\n- **Version numbers:** the price has a version in the database. The cache accepts a value only if its version is not older than the last one it knows.\n- **A permission for each miss:** the cache gives the reader a token with the miss. A delete makes the token invalid. When the reader tries to store the value with an invalid token, the cache refuses. The paper on Facebook's use of Memcache (Nishtala and others, 2013) describes this under the name *lease*.\n\nThe order \"delete first, then change the database\" is worse. Then every reader between the two steps stores the old price again.\n\n**A further point:** the error is rare, because the reader must be slower than the complete write. With thousands of requests per second, rare events still happen every day. Decide for each kind of data how old it may be. For the final amount in the checkout, read the database directly."
+---
+
+## Definition
+
+<Definition>
+
+A **cache** is a small and fast store that keeps copies of data that will probably be needed again. The original data stay in a slower store, usually a database.
+
+</Definition>
+
+A request that finds its answer in the cache is a **hit**. Otherwise it is a **miss**. A cache helps because requests are not spread evenly: in many services, a small part of the data gets most of the requests.
+
+## The mean access time
+
+<Key>
+
+$$
+T = t_c + (1 - h)\,t_d, \qquad \lambda_d = (1 - h)\,\lambda
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $T$ | Mean time for one read |
+| $t_c$ | Time to ask the cache |
+| $t_d$ | Time to ask the database |
+| $h$ | **Hit rate**: share of the requests that are hits |
+| $\lambda$ | Requests per second in total |
+| $\lambda_d$ | Requests per second that reach the database |
+
+</Key>
+
+Every request asks the cache first, so $t_c$ is always paid. Only a miss pays $t_d$ in addition. The times in the figure are invented but have a typical relation.
+
+<HitRateTime />
+
+The cache makes reads faster only if $h > t_c / t_d$. With 1 ms and 20 ms, this is already true above 5%.
+
+The load on the database is often the more important effect. If the hit rate rises from 90% to 95%, the mean time falls a little, but the database gets only **half** of the requests. In the other direction, a fall from 99% to 98% doubles its load.
+
+## Where caches are
+
+| Place | Example | Who empties it |
+|---|---|---|
+| Browser or app | Images, scripts | The headers of the answer set the time |
+| [Content delivery network](/topics/dns-and-cdn/) | Files near the user | Time to live, or a call to its interface |
+| Web server or reverse proxy | Complete pages | Time to live |
+| Shared cache, such as Redis or Memcached | Results of queries, sessions, objects | The program |
+| Inside the database | Pages of tables and indexes | The database itself |
+
+The shared cache keeps its data in main memory. It is separate from the program, so all servers see the same entries. A cache inside each server's own memory is even faster, but the servers can then have different values.
+
+**What should be stored?** One option is the result of a query, with the text of the query as the key. It is then hard to know which entries must be deleted when one row changes. It is usually clearer to store *objects*, such as "product 17", and to delete this entry whenever product 17 changes.
+
+## Strategies for reading and writing
+
+Choose a case in the figure and go through the steps. The price is 12 at the beginning and changes to 15.
+
+<CachePath />
+
+| Strategy | Advantage | Disadvantage |
+|---|---|---|
+| **Cache-aside** | Only requested data are stored. If the cache fails, reads still work | The first read is slow. Old values are possible |
+| **Write-through** | The cache has the new value after each write | Writes are slower. Much of the stored data may never be read |
+| **Write-behind** | Writes are fast and can be grouped | Data are lost if the cache fails before the database has them |
+| **Refresh-ahead** | Popular entries do not expire, so nobody waits | Useless work if the entries are not needed again |
+
+Cache-aside with a time to live is a good default.
+
+## Which entries leave the cache?
+
+**Time to live (TTL).** Each entry gets a time after which it is no longer valid. A short time gives fresh data and more misses. A long time does the opposite. Choose it by asking how old the value may be for its users.
+
+**Least recently used (LRU).** The memory is limited. If it is full, the entry that was not used for the longest time is removed. This works well if things that were used a short time ago are likely to be used again. Other rules count how often an entry was used (LFU) or remove the oldest entry (FIFO).
+
+Both rules work together: the TTL protects against old values, and LRU protects against a full memory.
+
+## Stampede
+
+A popular entry expires. Until the new value is stored, every request for it is a miss. All these requests load the same value.
+
+<Key>
+
+$$
+n \approx \lambda_k \cdot D
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of equal database reads caused by one expiry |
+| $\lambda_k$ | Requests per second for this key |
+| $D$ | Time to load or calculate the value |
+
+</Key>
+
+With 200 requests per second and a calculation of half a second, about 100 requests do the same work. They also make the database slower, so $D$ grows, and with it $n$. Four protections are common:
+
+- **A lock:** only one request loads the value. The others wait or get the old value.
+- **Refresh-ahead:** the value is renewed before it expires.
+- **Random early renewal:** each request may renew the value early, with a chance that rises towards the end of the TTL. Vattani and others (2015) study the best choice of this chance.
+- **Different end times:** a random part is added to each TTL, so that many entries do not expire at the same moment.
+
+This example shows a lock with a time limit in Redis. This example was not run for this lesson. `NX` sets the key only if it does not exist, and `EX 10` removes it after 10 seconds, even if the program fails.
+
+```bash
+SET lock:product:17 worker-3 NX EX 10
+SET product:17 '{"price": 15}' EX 300
+```
+
+## Assumptions
+
+- **Old values are acceptable for some time.** If not, read from the original.
+- **$t_c$ and $t_d$ are constant.** In reality, $t_d$ falls when fewer requests reach the database, because the [waiting time](/topics/latency-and-throughput/) falls.
+- **The cache can be lost at any time.** Except for write-behind, everything in it can be loaded again.
+- **LRU assumes that the near past resembles the near future.** One program that reads all data once can push all useful entries out.
+
+## Solved example
+
+**Problem.** A service gets 2,000 reads per second. The cache needs 1 ms and the database 20 ms. The database can do 500 reads per second. Which hit rate is needed? What is the mean time at a hit rate of 90%? What happens if the cache fails?
+
+<Solve>
+
+<Do title="Hit rate that is needed">
+
+$$
+(1 - h) \times 2{,}000 \le 500 \quad\Rightarrow\quad h \ge 75\%
+$$
+
+</Do>
+
+<Do title="Mean time at 90%">
+
+$$
+T = 1 + 0.1 \times 20 = 3 \text{ ms}
+$$
+
+This is almost 7 times faster than 20 ms. The database gets 200 reads per second.
+
+</Do>
+
+<Do title="If the cache fails">
+
+All 2,000 reads per second go to the database. This is 4 times more than it can do. The queue grows, and the whole service fails.
+
+</Do>
+
+<Do title="Consequence">
+
+The cache is now a part on which the service depends. Use several cache servers with [consistent hashing](/topics/replication-and-sharding/), so that the failure of one of five loses only about 20% of the entries. Limit the number of requests to the database. After a restart, fill the cache slowly before it gets the full load.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Read: cache, then database, then store">
+
+```python
+value = cache.get(key, now)
+if value is None:
+    reads += 1
+    value = database[key]
+    cache.put(key, value, now)
+return value
+```
+
+</Line>
+
+<Line title="Write: database, then delete">
+
+```python
+database[key] = value                            # first the database, then the cache
+cache.delete(key)
+```
+
+</Line>
+
+<Line title="LRU: move a used entry to the end">
+
+The dictionary remembers the order. The entry at the beginning was not used for the longest time.
+
+```python
+self.data.move_to_end(key)                   # now the most recently used
+```
+
+</Line>
+
+<Line title="LRU: remove the first entry when full">
+
+```python
+if len(self.data) > self.size:
+    self.data.popitem(last=False)            # remove the least recently used
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The time is passed as a number in seconds, so the result does not depend on the computer. In part 3, item number $k$ is requested in proportion to $1/k$. This distribution is a common simple model for popularity.
+
+```python
+from collections import OrderedDict
+import numpy as np
+
+# Part 1: a cache with a fixed size (least recently used leaves first) and a time to live
+class Cache:
+    def __init__(self, size, ttl=float("inf")):
+        self.size, self.ttl, self.data = size, ttl, OrderedDict()
+    def get(self, key, now=0):
+        if key not in self.data or self.data[key][1] <= now:
+            return None                              # missing or expired
+        self.data.move_to_end(key)                   # now the most recently used
+        return self.data[key][0]
+    def put(self, key, value, now=0):
+        self.data[key] = (value, now + self.ttl)
+        self.data.move_to_end(key)
+        if len(self.data) > self.size:
+            self.data.popitem(last=False)            # remove the least recently used
+    def delete(self, key):
+        self.data.pop(key, None)
+
+small = Cache(size=2)
+small.put("A", 1); small.put("B", 2); small.get("A"); small.put("C", 3)
+print("after A, B, read A, C:", list(small.data))
+
+# Part 2: cache-aside for reads and writes
+database, cache, reads = {"price": 12}, Cache(size=100, ttl=60), 0
+def read(key, now):
+    global reads
+    value = cache.get(key, now)
+    if value is None:
+        reads += 1
+        value = database[key]
+        cache.put(key, value, now)
+    return value
+def write(key, value):
+    database[key] = value                            # first the database, then the cache
+    cache.delete(key)
+print("read:", [read("price", t) for t in (0, 10, 59, 60)], "database reads:", reads)
+database["price"] = 15                               # a change that the cache does not see
+print("after a hidden change:", read("price", 70), "| after the time to live:", read("price", 121))
+write("price", 18)
+print("after a proper write:", read("price", 122))
+
+# Part 3: hit rate and mean time for simulated requests with popular and rare items
+rng = np.random.default_rng(0)
+items = 10000
+popularity = 1 / np.arange(1, items + 1)             # item k is asked for in proportion to 1/k
+requests = rng.choice(items, size=100000, p=popularity / popularity.sum())
+for size in (100, 1000, 5000):
+    lru, hits = Cache(size), 0
+    for k in requests:
+        if lru.get(k) is None:
+            lru.put(k, True)
+        else:
+            hits += 1
+    h = hits / len(requests)
+    print(f"cache for {size / items:.0%} of the items: hit rate {h:.1%}, mean time {1 + (1 - h) * 20:.1f} ms")
+
+# Part 4: stampede. 200 requests per second for one entry that expires at time 0; a reload takes 0.5 s.
+arrivals = np.cumsum(rng.exponential(1 / 200, 2000))
+first = arrivals[0]
+without = int((arrivals < first + 0.5).sum())        # all of them miss until the first reload is finished
+print("database reads without protection:", without, "| with a lock: 1")
+```
+
+```text
+after A, B, read A, C: ['A', 'C']
+read: [12, 12, 12, 12] database reads: 2
+after a hidden change: 12 | after the time to live: 15
+after a proper write: 18
+cache for 1% of the items: hit rate 38.9%, mean time 13.2 ms
+cache for 10% of the items: hit rate 67.4%, mean time 7.5 ms
+cache for 50% of the items: hit rate 87.7%, mean time 3.5 ms
+database reads without protection: 104 | with a lock: 1
+```
+
+**What the output shows.**
+
+- Reading A made B the least recently used entry, so C replaced B.
+- A change in the database that does not delete the entry stays invisible until the time to live ends.
+- A cache for only 1% of the items already answers 39% of the requests. Each further step costs much more memory: from 10% to 50% of the items, the hit rate rises from 67% to 88%.
+- Without protection, one expiry caused 104 equal reads. The estimate is $200 \times 0.5 = 100$.
+
+## Common mistakes
+
+- **No time to live.** One forgotten delete then leaves a wrong value forever.
+- **A cache in place of an index.** First repair the slow query. A cache hides the problem until the first miss.
+- **Not planning for an empty cache.** After a restart, the hit rate is zero.
+- **Storing personal answers under a common key.** One user then sees the data of another. The key must contain everything on which the answer depends, such as the user and the language.
+- **Not storing "does not exist".** Repeated requests for a missing item go to the database every time. Store the empty result for a short time.
+- **Looking only at the mean time.** The misses remain slow. Look also at the slowest 1%.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The cache takes 2 ms and the database 30 ms. What is the mean time with a hit rate of 80%?</summary>
+
+$T = 2 + 0.2 \times 30 = 8$ ms.
+
+</details>
+
+<details class="check">
+<summary>2. An LRU cache has space for 3 entries. The requests are A, B, C, A, D, B. Which requests are hits, and what is in the cache at the end?</summary>
+
+A, B and C are misses. A is a hit, and now B is the least recently used entry. D is a miss and removes B. B is a miss and removes C. There is one hit, and the cache contains A, D and B.
+
+</details>
+
+<details class="check">
+<summary>3. The hit rate falls from 98% to 96%. How does the load on the database change?</summary>
+
+It doubles. The share of misses rises from 2% to 4%.
+
+</details>
+
+<details class="check">
+<summary>4. Which strategy fits: (a) a counter of page views that may lose a few seconds of data, (b) a product description, (c) the balance of a bank account during a payment?</summary>
+
+(a) Write-behind, because many small changes can be grouped and a small loss is acceptable. (b) Cache-aside with a time to live of some minutes. (c) No cache. Read and change the balance in a transaction in the database.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **R. Nishtala and others**, "Scaling Memcache at Facebook", NSDI 2013.
+- **A. Vattani, F. Chierichetti and K. Lowenstein**, "Optimal Probabilistic Cache Stampede Prevention", *Proceedings of the VLDB Endowment* 8(8), 2015.
+- **Redis**, [SET](https://redis.io/docs/latest/commands/set/).
+
+Next lesson: [Message queues](/topics/message-queues/).

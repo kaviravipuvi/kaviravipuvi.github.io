@@ -1,0 +1,28 @@
+---
+// Requests per second over a day, with the average and the peak.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="dailyload" title="The average and the peak of one day" box="0 0 600 370" alt="Requests per second against the hour of the day">
+  <Fragment slot="controls">
+    <Slide k="u" label="Daily users" min={0.5} max={20} step={0.5} value={2} dp={1} unit=" million" />
+    <Slide k="r" label="Requests per user" min={1} max={50} value={10} />
+    <Slide k="p" label="Peak factor" min={1.5} max={6} step={0.5} value={4} dp={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, seg, text, C } from '../../lib/fig.js';
+  import { area } from '../../lib/dist.js';
+  figure('dailyload', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Requests per second', C.main, 'line'], ['Average', C.gold, 'dash'], ['Peak', C.red]]);
+    const g = (h, k) => Math.exp(-k * (1 - Math.cos((2 * Math.PI * (h - 20)) / 24))), mean = (k) => { let s = 0; for (let i = 0; i < 240; i++) s += g(i / 10, k); return s / 240; }, n0 = (q) => Math.round(q).toLocaleString('en');
+    function draw() {
+      let a = 0, b = 60; for (let i = 0; i < 50; i++) { const m = (a + b) / 2; if (mean(m) * v.p > 1) a = m; else b = m; }
+      const avg = (v.u * 1e6 * v.r) / 86400, pk = avg * v.p, e = 10 ** Math.floor(Math.log10(pk * 1.04)), top = [1, 2, 4, 5, 10].map((m) => m * e).find((m) => m >= pk * 1.04) || 20 * e, f = (h) => pk * g(h, a);
+      const c = chart({ h: 370, l: 84, x: [0, 24], y: [0, top], xl: 'Hour of the day', yl: 'Requests per second', xt: [0, 6, 12, 18, 24], yt: [0, top / 2, top], fy: (q) => (q < 10 ? String(+q.toFixed(1)) : n0(q)) });
+      $('[data-main]').innerHTML = c.base + area(c, f, 0, 24, C.main, 0.15) + plot(c, f, 0, 24, C.main) + seg(c.X(0), c.Y(avg), c.X(24), c.Y(avg), C.gold, 3, 'stroke-dasharray="7 5"') + dot(c.X(20), c.Y(pk), 8, C.red);
+      $('[data-says]').textContent = `Average: ${v.u.toFixed(1)} million × ${v.r} / 86,400 = ${n0(avg)} per second. Peak: ${v.p.toFixed(1)} × ${n0(avg)} = ${n0(pk)} per second. The area under the curve is the number of requests in a day.`;
+    }
+    draw();
+  });
+</script>

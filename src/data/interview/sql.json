@@ -1,0 +1,349 @@
+[
+ {
+  "level": 1,
+  "q": "You search for the meter code `A_7` with `code LIKE 'A_7'`. The result also contains `AB7` and `A77`. What does `LIKE` do, and how do you find only the code with the underscore?",
+  "hints": [],
+  "a": "`LIKE` compares a text with a **pattern**. Two characters have a special meaning:\n\n- `_` stands for exactly one character of any kind.\n- `%` stands for any number of characters, including none.\n\nSo `A_7` means \"A, then one character, then 7\", and `AB7` fits as well.\n\nIf you know the complete code, use `code = 'A_7'`, because `=` has no special characters. Inside a longer pattern, define an escape character: `code LIKE 'A!_7' ESCAPE '!'`. The underscore after `!` then stands for itself. Whether `LIKE` treats capital and small letters as equal depends on the database.",
+  "strong": [],
+  "lesson": "sql-select"
+ },
+ {
+  "level": 1,
+  "q": "An operating manual says: \"Empty the table of raw log lines, but keep the table itself.\" Which of the commands `DELETE`, `TRUNCATE` and `DROP` fit, and what does each of them do?",
+  "hints": [],
+  "a": "- `DELETE FROM raw_log` removes rows. With a `WHERE` condition, it removes only some of them. The table stays.\n- `TRUNCATE TABLE raw_log` removes all rows at once. It is usually much faster for large tables, because it does not process each row, but it accepts no condition.\n- `DROP TABLE raw_log` removes the rows **and** the table with its columns, indexes and access rights.\n\nSo `DELETE` and `TRUNCATE` fit, and `DROP` does not. Whether you can undo `TRUNCATE` inside a transaction depends on the database. SQLite, for example, has no `TRUNCATE` command.",
+  "strong": [],
+  "lesson": "sql-select"
+ },
+ {
+  "level": 1,
+  "q": "Before a colleague writes `SUM(kwh)`, you ask: \"What is the grain of this table?\" What do you mean by this?",
+  "hints": [],
+  "a": "The **grain** says what exactly one row stands for. For an energy table this could be \"one meter and one quarter of an hour\", or \"one building and one day\".\n\nYou should be able to name the columns that identify a row, such as `meter_id` and `ts`. The combination must never appear twice. You can test this with `GROUP BY meter_id, ts HAVING COUNT(*) > 1`, which should return no rows.\n\nThe grain decides whether a sum is correct. If the table also contains a daily total for each meter, `SUM(kwh)` counts every unit twice.",
+  "strong": [],
+  "lesson": "sql-grouping"
+ },
+ {
+  "level": 1,
+  "q": "Inserting a delivery for driver 88 stops with the message `FOREIGN KEY constraint failed`. What is a foreign key, and what does the message tell you?",
+  "hints": [],
+  "a": "A **foreign key** is a column whose values must exist in the key column of another table. Here, `delivery.driver_id` refers to `driver.id`, the **primary key** that identifies each driver exactly once.\n\nThe message says that there is no driver with the number 88. The database refuses the row, so that no delivery belongs to a driver who does not exist. In the same way, it can refuse to delete a driver who still has deliveries, or delete these deliveries as well, depending on the rule that was chosen.\n\nA foreign key normally may be NULL, for example while no driver has been assigned.",
+  "strong": [],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 1,
+  "q": "A dashboard reads from an object called `daily_load`. It needs no storage for rows, and it always shows the present data of the meter table. What kind of object is it, and how does its materialised form differ?",
+  "hints": [],
+  "a": "It is a **view**: a stored query with a name. You create it with `CREATE VIEW daily_load AS SELECT ...`. When somebody reads from it, the database runs the stored query on the present data. A view hides complicated logic and can limit access to certain columns, but it does not make a slow query faster.\n\nA **materialised view** stores the result as rows. Reading is fast, but the content is as old as its last refresh. It suits expensive calculations for which data from last night is good enough.",
+  "strong": [],
+  "lesson": "sql-subqueries"
+ },
+ {
+  "level": 2,
+  "q": "Two offices keep separate lists of payments with the columns day, customer and amount. A colleague combines them with `UNION` and adds up the amounts. The total is too low. Why, and what is the correct operator?",
+  "hints": [],
+  "a": "`UNION` removes rows that are equal in all columns. Two real payments of the same customer, on the same day and with the same amount, become one row. This happens between the offices and also inside one office.\n\nA small example: the first office has the amounts 500, 500 and 200, where both payments of 500 have the same day and customer. The second has 500, again with the same day and customer, and 300. `UNION` gives 3 rows with the sum 1,000. **`UNION ALL`** keeps all 5 rows with the sum 2,000.\n\n`UNION ALL` is also faster, because the database does not have to search for equal rows. Use `UNION` only if you want a list of different values, such as all customers of both offices. If one payment can really be stored in both lists, equal values do not prove it. Then you need a payment number to recognise the copy.",
+  "strong": [],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 2,
+  "q": "A table stores fees as floating-point numbers. The sum of three fees of 0.10 is compared with 0.30, and the database says that they are not equal. Why, and which type would you choose for money?",
+  "hints": [],
+  "a": "Floating-point numbers are stored in the binary system. There, 0.1 has no exact form, just as 1/3 has none in the decimal system. The stored value is very slightly wrong, and the small errors remain in the sum. In SQLite, the sum of three times 0.1 is 0.30000000000000004, so the comparison with 0.3 is false.\n\nThe error is far below one paisa and is often invisible after rounding. But comparisons fail, a check such as \"the sum must be 0\" reports errors that do not exist, and the result can depend on the order of the additions.\n\nFor money, use one of these:\n\n- a **whole number** in the smallest unit, for example 10 paise, so that the sum is exactly 30\n- a **decimal type** such as `NUMERIC(12, 2)` in PostgreSQL, which calculates in the decimal system\n\nSQLite has no exact decimal type, so whole numbers are the right choice there. Results of divisions, for example a tax, still have to be rounded, and the rule for this belongs in the specification. For measured values such as temperatures, floating-point numbers are suitable, because the measurement itself is much less exact.",
+  "strong": [],
+  "lesson": "sql-grouping"
+ },
+ {
+  "level": 2,
+  "q": "The table `log` has an index on the time `ts`. The filter `date(ts) = '2026-03-01'` is slow, and `ts >= '2026-03-01' AND ts < '2026-03-02'` is fast. Both return the same rows. What is the reason?",
+  "hints": [],
+  "a": "The index stores the values of `ts` in sorted order. The second condition describes one connected range in this order. The database finds its start in a few steps and then reads only the rows of this day.\n\nThe first condition contains the result of a function. The index knows nothing about `date(ts)`, so the database must calculate it for every row. In SQLite, the query plan shows this: `SCAN log` for the first form and `SEARCH log USING INDEX` for the second.\n\nGeneral rule: leave the column alone on one side of the comparison, and move the calculation to the other side. For example, write `amount > 1000 / 1.18` and not `amount * 1.18 > 1000`.\n\nIf you cannot change the query, many databases allow an index on the expression itself. Some systems recognise simple cases such as a date conversion on their own, so look at the plan before you change anything.",
+  "strong": [],
+  "lesson": "sql-select"
+ },
+ {
+  "level": 2,
+  "q": "An energy supplier wants to divide its customers into four groups by consumption. One colleague uses `NTILE(4) OVER (ORDER BY kwh)`, another uses fixed limits in a `CASE` expression. When is each method right?",
+  "hints": [],
+  "a": "`NTILE(4)` sorts the rows and cuts them into four groups of **equal size**. The limits follow from the data. This is right if you need equal groups, for example because each of four teams should call the same number of customers.\n\nFixed limits give groups with an **equal meaning**. This is right for a tariff or a comparison over time: a customer changes the group only if the own consumption changes.\n\n`NTILE` has two weaknesses:\n\n- Equal values can be separated. For the consumptions 5, 5, 5, 5, 9, 20, 30 and 40, the groups are (5, 5), (5, 5), (9, 20) and (30, 40). Four customers with the same consumption are in two different groups. No customer would accept this for a price.\n- The group is relative. If all customers save 20%, all of them stay in the same group. A new customer can move another one to a different group.\n\nA middle way is to calculate the limits once from the data of one year, round them, and then use them as fixed limits. Store them in a small table, so that all reports use the same ones.",
+  "strong": [],
+  "lesson": "sql-window-functions"
+ },
+ {
+  "level": 2,
+  "q": "A long report uses the same intermediate result in four places. Would you write it as a common table expression (`WITH`), or store it in a temporary table?",
+  "hints": [],
+  "a": "Start with the **common table expression**. It gives the step a name, the whole report stays one statement, and it sees one consistent state of the data. For readability, it is the best choice.\n\nIt does not guarantee that the step is calculated only once. Some databases calculate it once and keep the result, others insert it into each of the four places and may calculate it four times. This depends on the system and its version, and the query plan shows it.\n\nA **temporary table** is better if\n\n- the step is expensive and the plan shows that it is repeated,\n- you want to create an index on the intermediate result,\n- the database estimates the number of rows badly, because it can collect statistics for a stored table,\n- you want to look at the intermediate result while you search for an error.\n\nThe price is more statements, storage, and data that may have changed between the steps, unless you use a suitable transaction. A practical way is to begin with `WITH`, measure, and change only the step that causes the time.",
+  "strong": [],
+  "lesson": "sql-subqueries"
+ },
+ {
+  "level": 3,
+  "q": "A table `shift(id, emp, s, e)` holds the start and end hour of planned shifts:\n\n- Ira: 1 from 6 to 14, 2 from 13 to 18, 3 from 18 to 22\n- Ben: 4 from 8 to 16, 5 from 9 to 12, 6 from 16 to 20\n- Lea: 7 from 8 to 12\n\nFind all pairs of shifts in which one person would have to be in two places, and the number of hours concerned.",
+  "hints": [
+   "When do two time periods not overlap? Turn this condition round.",
+   "How do you prevent a shift from being paired with itself?",
+   "Test your condition with a shift that lies completely inside another one."
+  ],
+  "a": "Compare each shift with the other shifts of the same person. This is a **self join**: the same table appears twice with different names.\n\nTwo shifts overlap if each one starts before the other one ends:\n\n- `SELECT a.emp, a.id, b.id, MIN(a.e, b.e) - MAX(a.s, b.s) AS hours`\n- `FROM shift a JOIN shift b`\n- `ON a.emp = b.emp AND a.id < b.id`\n- `AND a.s < b.e AND b.s < a.e`\n\nThe result has two rows:\n\n- Ira, shifts 1 and 2, **1 hour** (13 to 14)\n- Ben, shifts 4 and 5, **3 hours** (9 to 12, completely inside shift 4)\n\n`a.id < b.id` prevents a shift from being paired with itself and each pair from appearing twice. The sign is `<` and not `<=`, so shifts 2 and 3, which only touch at 18, are not reported.\n\nIn SQLite, `MIN` and `MAX` with two arguments return the smaller and the larger value. Other databases call these functions `LEAST` and `GREATEST`.",
+  "strong": [
+   "You derive the condition from the opposite case instead of listing all possible positions.",
+   "You explain `a.id < b.id`.",
+   "You ask whether two shifts may touch, and choose `<` or `<=` accordingly."
+  ],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 3,
+  "q": "A machine writes a line only when it reports a state. The table `st(m, h, state)` contains for one day of 24 hours:\n\n- P1: run at 0, stop at 5, run at 7, stop at 20\n- P2: stop at 0, run at 3, run at 10, stop at 15, run at 16\n\nHow many hours did each machine stand still? The last state lasts until hour 24.",
+  "hints": [
+   "Which piece of information is missing in a single line?",
+   "What is the end of the last period?",
+   "Is the filter for \"stop\" applied before or after the window function?"
+  ],
+  "a": "Each line needs the time of the **next** line of the same machine. `LEAD` provides it:\n\n- `WITH x AS (SELECT m, state, h, LEAD(h, 1, 24) OVER`\n- `(PARTITION BY m ORDER BY h) AS nxt FROM st)`\n- `SELECT m, SUM(nxt - h) AS hours FROM x`\n- `WHERE state = 'stop' GROUP BY m`\n\nThe third argument of `LEAD` is the value for the last line of each machine, here the end of the day.\n\n- P1: from 5 to 7 and from 20 to 24, together **6 hours**\n- P2: from 0 to 3 and from 15 to 16, together **4 hours**\n\nThe filter must stand **outside**. If you write `WHERE state = 'stop'` in the inner query, the lines with \"run\" are gone before `LEAD` looks for the next line. The periods then last until the next stop, and the result is 19 hours for P1 and 24 hours for P2.\n\nThe repeated \"run\" of P2 at hour 10 does no harm here, because both parts count as running. It would matter if you counted the number of periods.",
+  "strong": [
+   "You place the filter after the window function and can say what happens otherwise.",
+   "You handle the last state of the day.",
+   "You ask what happened before the first line and whether a state can be reported twice."
+  ],
+  "lesson": "sql-window-functions"
+ },
+ {
+  "level": 3,
+  "q": "The table `stay(id, i, o)` holds the day of arrival and the day of departure of patients. A bed is free again on the day of departure. The stays are 1 to 4, 2 to 6, 3 to 5, 4 to 8, 5 to 7, and one from day 5 that has not ended.\n\nHow many beds were occupied on each day on which something changed? On which day was the number highest?",
+  "hints": [
+   "A stay changes the number of occupied beds exactly twice.",
+   "Which kind of sum gives the present state from all earlier changes?",
+   "What should happen if one patient leaves and another arrives on the same day?"
+  ],
+  "a": "Turn each stay into two events: +1 on arrival and −1 on departure. The running sum of the events is the occupancy.\n\n- `WITH ev AS (SELECT i AS d, 1 AS x FROM stay UNION ALL`\n- `SELECT o, -1 FROM stay WHERE o IS NOT NULL),`\n- `dd AS (SELECT d, SUM(x) AS x FROM ev GROUP BY d)`\n- `SELECT d, SUM(x) OVER (ORDER BY d) AS beds FROM dd`\n\nThe changes per day are +1, +1, +1, 0, +1, −1, −1, −1 for the days 1 to 8. The running sum is:\n\n- days 1 to 4: 1, 2, 3, 3\n- day 5: **4**, the maximum\n- days 6 to 8: 3, 2, 1\n\nAt the end, one bed is still occupied by the patient who has not left.\n\nIt is important to add up the events of each day first. On day 4, one patient leaves and one arrives, so the change is 0. If you add single events and the arrival comes first, you see 4 beds on day 4, although the bed is free again on this day.\n\nThe amount of work depends on the number of stays and not on the length of the period. A list with one row for each patient and day would be much longer.",
+  "strong": [
+   "You ask whether a bed can be used again on the day of departure.",
+   "You add up the changes of a day before the running sum.",
+   "You treat patients without a departure correctly.",
+   "You note that days without a change do not appear in the result."
+  ],
+  "lesson": "sql-analysis-patterns"
+ },
+ {
+  "level": 3,
+  "q": "A table `dl(depot, mins)` shows how many minutes after the promised time a delivery arrived. Negative numbers mean early, and NULL means that no time was recorded:\n\n- N: −5, 10, 25, 0\n- S: 40, 5, NULL, −2, 31\n- E: 50\n\nA delivery is late if it is more than 15 minutes behind. Return the percentage of late deliveries for each depot with at least 4 known times.",
+  "hints": [
+   "How can one query count all rows and also only some of them?",
+   "Which number belongs in the denominator if a time is missing?",
+   "What does `1 / 4` give if both numbers are integers?"
+  ],
+  "a": "Count the late deliveries with a condition inside the sum, and divide by the number of known times:\n\n- `SELECT depot, COUNT(mins) AS n,`\n- `100.0 * SUM(CASE WHEN mins > 15 THEN 1 ELSE 0 END)`\n- `/ COUNT(mins) AS late_pct`\n- `FROM dl GROUP BY depot`\n- `HAVING COUNT(mins) >= 4`\n\nThe result is **S 50.0%** (2 of 4) and **N 25.0%** (1 of 4). E has only one known time and is left out by `HAVING`. Without this limit, E would lead the list with 100%.\n\nTwo details decide whether the numbers are right:\n\n- `COUNT(mins)` ignores NULL. With `COUNT(*)`, depot S would have $2/5 = 40\\%$, as if the unknown delivery had been on time.\n- `100.0` makes the calculation use decimal numbers. In SQLite and PostgreSQL, `2 / 4` with whole numbers gives 0.\n\nA good report also shows the number of unknown times. Otherwise a depot can improve its result by not recording late deliveries.",
+  "strong": [
+   "You justify the denominator and do not count unknown times as punctual.",
+   "You avoid the division of whole numbers.",
+   "You explain why a limit for a group belongs in `HAVING`.",
+   "You mention that missing times can hide late deliveries."
+  ],
+  "lesson": "sql-grouping"
+ },
+ {
+  "level": 3,
+  "q": "An employee may operate a machine only with **all** certificates that it requires. `need(mach, cert)`: the press needs safety and lift, the oven needs safety, heat and gas. `has(emp, cert)`: Ira has safety, lift and gas, Ben has safety, heat and gas, Lea has lift.\n\nWhich employee may operate which machine?",
+  "hints": [
+   "A filter such as `cert IN (...)` finds people with at least one certificate. What is missing?",
+   "Count the matches for each person and machine.",
+   "With which number do you compare the count?"
+  ],
+  "a": "An ordinary join finds the certificates that a person has **and** a machine needs. The person is allowed to operate the machine if the number of these matches is equal to the number of required certificates.\n\n- `SELECT h.emp, n.mach`\n- `FROM need n JOIN has h ON h.cert = n.cert`\n- `GROUP BY h.emp, n.mach`\n- `HAVING COUNT(*) = (SELECT COUNT(*) FROM need x`\n- `WHERE x.mach = n.mach)`\n\nThe matches are:\n\n- Ira: press 2 of 2, oven 2 of 3 (heat is missing)\n- Ben: press 1 of 2, oven 3 of 3\n- Lea: press 1 of 2\n\nSo the result is **Ira, press** and **Ben, oven**.\n\nThe count is correct only if no pair is stored twice. If Ira had \"safety\" twice in the table, the count for the oven would be 3 of 3 without the certificate for heat. A primary key on `(emp, cert)` prevents this, or you write `COUNT(DISTINCT n.cert)`.\n\nA second way is a double negation: there is no required certificate that this person does not have. This becomes two nested conditions with `NOT EXISTS`. A machine without any requirement appears only in this second form. Ask which result is wanted.",
+  "strong": [
+   "You recognise the task as \"for all\" and not \"at least one\".",
+   "You protect the count against repeated rows.",
+   "You name the alternative with `NOT EXISTS` and the case of a machine without requirements."
+  ],
+  "lesson": "sql-subqueries"
+ },
+ {
+  "level": 4,
+  "q": "A delivery company has 1,200 deliveries on each day. The report for April to June should have $91 \\times 1{,}200 = 109{,}200$ rows, but it has 110,400. The query joins each delivery to the price list with `day BETWEEN valid_from AND valid_to`. New prices came into force on 1 April. The row of the old price ends with `valid_to = '2026-04-01'`, and the row of the new price begins with the same date.\n\nWhat is wrong, how do you prove it, and how do you repair it permanently?",
+  "hints": [
+   "How many deliveries does the surplus correspond to?",
+   "Does `BETWEEN` include its two limits?",
+   "Which rows of the price list are valid on 1 April?"
+  ],
+  "a": "**Cause.** The surplus is 1,200 rows, exactly one day. `BETWEEN` includes both ends. On 1 April, the old and the new price are both valid, so each delivery of this day finds two partners and appears twice, once with each price. No error message appears.\n\n**Proof**\n\n- `SELECT d.id, COUNT(*) FROM d JOIN tariff t ON ...`\n- `GROUP BY d.id HAVING COUNT(*) > 1`\n\nThe query should list 1,200 deliveries, all from 1 April. A small example shows the effect on the money: three deliveries of 5 kg on 31 March, 1 April and 2 April, with prices of 10 and 12 per kg, give 220 instead of 170. The difference of 50 is the delivery of 1 April at the old price.\n\n**Repair.** Use periods that include the start and exclude the end: `day >= valid_from AND day < valid_to`. Then the end of one period can be the start of the next, without a gap and without an overlap. This also works for times with seconds.\n\nDo not repair it with `DISTINCT`. The two rows have different prices, so `DISTINCT` keeps both.\n\n**Permanent protection.** Check the price list: for each zone, the start of a row must be equal to the end of the previous one. `LAG` finds all gaps and overlaps. Some databases can forbid overlapping periods with a constraint. In the report, compare the number of rows before and after the join, and stop if they differ.\n\n**Earlier reports.** Every change of prices in the past had the same effect. Calculate these periods again as well.",
+  "strong": [
+   "You recognise that the surplus is exactly one day.",
+   "You prove the cause with the deliveries that find two prices.",
+   "You use periods with an excluded end.",
+   "You reject `DISTINCT` and say why.",
+   "You check the price list for gaps and overlaps, and correct older reports."
+  ],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 4,
+  "q": "An Indian web shop starts a sale on Monday, 2 March 2026 at midnight. The analyst's report shows a strong increase on Sunday already. The marketing tool shows it on Monday. For the whole month, the two sources differ by less than 0.5%, but for single days by up to 15%.\n\nThe log table stores the time of each request, and the report groups by `date(ts)`. What do you suspect, and what do you do?",
+  "hints": [
+   "Why can the monthly totals agree although the days do not?",
+   "In which time zone does a server usually write its log?",
+   "What is Monday, 00:00 in India, in UTC?"
+  ],
+  "a": "**Suspicion.** The two sources use different limits for a day. Log times are usually stored in UTC, and India is 5 hours and 30 minutes ahead. `date(ts)` cuts the days at midnight UTC, which is 05:30 in India. All requests between 00:00 and 05:30 local time are counted on the previous day.\n\nThis explains both observations. Over a month, only the edges are shifted, so the totals almost agree. For single days, the night between two unequal days is assigned differently, and the sale begins exactly in this night.\n\n**Check.** Take one request of which you know the local time. A request at 01:45 on Monday is stored as `2026-03-01 20:15:00`, a Sunday. Then group by hour. If the quietest hours are around 22:00 and not at night, the times are not local.\n\n**Repair.** Convert before you take the date:\n\n- in SQLite: `date(ts, '+330 minutes')`\n- in PostgreSQL, convert with `AT TIME ZONE 'Asia/Kolkata'`\n\nUse the name of the time zone where possible. A fixed number of hours is correct for India, but wrong for half of the year in countries with summer time.\n\nFor the filter, convert the limits and not the column, so that an index on `ts` can still be used: Monday begins at `2026-03-01 18:30:00` UTC.\n\n**Protection.** Keep UTC in storage. Agree on one time zone for reports, write it into the title, and define the day in one shared view. Then compare the daily numbers with the marketing tool again. A small difference will remain, for example because of robots, but it should no longer depend on the day of the week.",
+  "strong": [
+   "You explain why the month agrees and single days do not.",
+   "You test the suspicion with one known request or the hourly pattern.",
+   "You convert the time before taking the date.",
+   "You convert the limits in the filter, so that the index is still used.",
+   "You propose one shared definition of a day."
+  ],
+  "lesson": "sql-analysis-patterns"
+ },
+ {
+  "level": 4,
+  "q": "For each reading of 100 meters, a query finds the previous reading of the same meter with a subquery in the `SELECT` list: the newest row with the same meter and an earlier time. In a test, it takes 0.8 s for 5,000 rows, 3.1 s for 10,000 rows and 11.5 s for 20,000 rows. Tonight it should run for 2 million rows.\n\nWhat do you expect, and what do you change?",
+  "hints": [
+   "What happens to the time when the number of rows doubles?",
+   "How often is the subquery executed, and how many rows does it read each time?",
+   "In which order would you walk through the rows to see the previous reading directly?"
+  ],
+  "a": "**Pattern.** Twice as many rows need about four times as long, so the time grows with the square of the number of rows. The subquery runs once for each row, and each time it reads the whole table.\n\n**Expectation.** 2 million rows are 100 times as many as 20,000, so the time is about $100^2 = 10{,}000$ times as long: $115{,}000$ s, or **32 hours**. The job will not finish tonight.\n\n**Check.** The query plan shows a full scan of the table inside a correlated subquery.\n\n**Repair 1: a window function**\n\n- `LAG(v) OVER (PARTITION BY meter ORDER BY ts)`\n\nThe database sorts the rows once by meter and time and then passes through them once. In the same test, 20,000 rows took 0.013 s, and the results were identical. The work grows a little faster than the number of rows, so 2 million rows should take seconds.\n\n**Repair 2: an index** on `(meter, ts)`. The subquery then jumps directly to the previous reading. The original query needed 0.010 s for 20,000 rows. The order of the columns is important: first the column with the equality, then the column with the range. This helps if you cannot change the query, or if you need only a few meters.\n\nFor all rows, choose the window function. The index additionally makes other queries for one meter fast, but it costs storage and time for every insert.\n\n**Before tonight.** Compare old and new results on the small data, including the first reading of each meter, for which `LAG` returns NULL. Then test with 200,000 rows and extrapolate. In future, test with two sizes. The ratio of the times shows such a problem early, while a single fast test hides it.",
+  "strong": [
+   "You recognise quadratic growth from the three measurements.",
+   "You extrapolate and see that the job cannot finish.",
+   "You read the query plan.",
+   "You compare the window function with an index and justify the order of its columns.",
+   "You check that both versions give the same result."
+  ],
+  "lesson": "sql-subqueries"
+ },
+ {
+  "level": 4,
+  "q": "A query keeps the newest status for each delivery: `ROW_NUMBER() OVER (PARTITION BY delivery ORDER BY ts DESC)`, and then only the rows with number 1. If it runs twice on the same data, a few hundred of 1 million deliveries change between \"loaded\" and \"on the way\".\n\nWhy does the result change, although the data does not?",
+  "hints": [
+   "When is the order inside a partition not completely defined?",
+   "How do you find deliveries with two messages in the same second?",
+   "Is a result that is always the same also always right?"
+  ],
+  "a": "**Cause.** Some deliveries have two status messages with the same time, for example both at 10:15:07. The order `ts DESC` does not decide which one comes first. `ROW_NUMBER` must still give them different numbers, so the database chooses one. Its choice can depend on the plan, on parallel processing or on the position of the rows in storage, and it can change with every run.\n\n**Check**\n\n- `SELECT delivery, ts, COUNT(*) FROM status`\n- `GROUP BY delivery, ts HAVING COUNT(*) > 1`\n\nIf the changing deliveries appear in this list, and their equal times are the newest ones, the cause is confirmed.\n\n**Repair.** Add columns to the order until it is unique: `ORDER BY ts DESC, id DESC`, where `id` is the number of the message. Now each run gives the same result.\n\n**But is it also correct?** A stable result can still be the wrong status, if the messages arrive in the wrong order. Ask which rule is right:\n\n- A counter written by the sending device is the best order.\n- A business order also works: \"on the way\" is later than \"loaded\".\n- Time in milliseconds makes equal times rarer, but not impossible.\n\n`RANK` would not solve the problem. It gives both rows the number 1, so the delivery appears twice and doubles later sums.\n\n**Protection.** Run the query twice in a test and compare the results. Add a check that each delivery appears exactly once. Look for the same pattern in other queries, also with `LIMIT 1` and `LAG`, because they have the same weakness.",
+  "strong": [
+   "You see that equal times leave the order open.",
+   "You prove it with a query for equal times.",
+   "You add a unique column to the order.",
+   "You distinguish a repeatable result from a correct one.",
+   "You explain why `RANK` does not help."
+  ],
+  "lesson": "sql-window-functions"
+ },
+ {
+  "level": 4,
+  "q": "A page of an internal program shows 200 employees with the start of their next shift. It needs 3 seconds. The slowest query in the log of the database takes only 1 ms, so the database engineer says that the database is not the problem. The application and the database are in different data centres, and a round trip between them takes 15 ms.\n\nWhat do you suspect, how do you check it, and how do you repair it?",
+  "hints": [
+   "What do you get if you divide 3 seconds by 15 ms?",
+   "Is the duration of a single query the only thing that matters?",
+   "How many queries does the page send for 20 employees?"
+  ],
+  "a": "**Suspicion.** The program first reads the list of employees and then sends **one query for each employee**. These are $1 + 200 = 201$ queries. Each one waits for a round trip of 15 ms, so $201 \\times 15\\ \\text{ms} = 3.0$ s, which is the observed time. The problem is called \"N + 1 queries\". It often comes from a library that loads related data only when the program touches it.\n\nThe engineer is right that each query is fast. The time is lost between the queries.\n\n**Check.** Count the queries for one call of the page, not only their duration. The log shows 201 queries that differ in nothing but the employee number. A second check: with 20 employees, the page should need about 0.3 s.\n\n**Repair.** Ask for everything at once:\n\n- `SELECT e.id, e.name, MIN(s.start_ts) AS next_shift`\n- `FROM employee e LEFT JOIN shift s`\n- `ON s.emp_id = e.id AND s.start_ts > :now`\n- `GROUP BY e.id, e.name`\n\nThe left join keeps employees without a planned shift. For this, the condition on the time must stand in `ON`. An index on `shift(emp_id, start_ts)` makes the search fast. If the library creates the SQL, tell it to load the shifts together with the employees. Two queries are also good: one for the employees, and one for the shifts of all their numbers.\n\n**What does not help much.** A faster database saves at most 1 ms per query. Sending the 201 queries in parallel hides the problem and occupies many connections.\n\n**Protection.** Write a test that counts the queries of the page and fails above, for example, 5. The number must not grow with the number of rows. On a developer's computer, the round trip takes far less than 1 ms, so nobody notices the problem there. Limit the list to one page as well, because the number of employees will grow.",
+  "strong": [
+   "You derive the number of queries from the two times.",
+   "You count the queries and do not only measure the slowest one.",
+   "You write one query and keep employees without a shift.",
+   "You explain why the problem is invisible during development.",
+   "You add a test for the number of queries."
+  ],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 5,
+  "q": "A hospital group with 12 hospitals and 6,000 beds wants one database for the use of beds. Nurses must find a free bed for a certain kind of care within seconds. A bed must never be given to two patients. The management wants the occupancy of each ward for the last five years.\n\nDesign the tables and the main queries.",
+  "hints": [
+   "Which fact should be stored only once, so that two tables cannot disagree?",
+   "What happens if two nurses choose the same bed in the same second?",
+   "Has a ward had the same number of beds for five years?"
+  ],
+  "a": "**Goal and measure.** No bed with two patients at the same time, a search below 1 second, and an occupancy report that agrees with a manual count of one ward. Estimate the size: with an assumed mean stay of 5 days, 6,000 beds produce at most $6{,}000 \\times 365 / 5 = 438{,}000$ stays per year, or 2.2 million in five years. This is small, so one ordinary relational database is sufficient.\n\n**Tables**\n\n- `hospital(id, name)` and `ward(id, hospital_id, name)`\n- `bed(id, ward_id, label, valid_from, valid_to)`, because beds are moved and removed\n- `bed_feature(bed_id, feature)`, such as oxygen, isolation or children\n- `patient(id, ...)` with as little personal data as possible\n- `stay(id, patient_id, bed_id, start_ts, end_ts)`: one row for each bed that a patient uses. A move to another bed ends one row and begins the next. `end_ts` is NULL while the patient is there.\n- `bed_block(bed_id, start_ts, end_ts, reason)` for cleaning and repair\n\nThere is no column \"free\" in `bed`. It would repeat information from `stay`, and the two would soon disagree.\n\n**No double use.** A check in the program is not enough, because two nurses can click at the same moment. The rule belongs in the database. PostgreSQL can forbid overlapping periods for the same bed with an exclusion constraint. In other systems, a unique index on `bed_id` for rows with `end_ts IS NULL` prevents two present patients, and a transaction that locks the row of the bed protects planned stays.\n\n**Main queries**\n\n1. *Free bed:* beds with all required features for which `NOT EXISTS` finds neither a present stay nor a block. An index on `stay(bed_id, end_ts)` makes this fast.\n2. *Present patients of a ward:* stays without an end, joined to beds.\n3. *Occupancy:* occupied hours divided by available hours, for each ward and day. The denominator uses the validity of the beds and the blocks, not today's number of beds.\n\n**Reports.** Calculate the occupancy per ward and day every night and store it. Keep the number of hours, not only the percentage, so that wards can be combined correctly. Corrections of the last 30 days are calculated again.\n\n**Test.** Let 50 programs request the same bed at once: exactly one must succeed. Test a move at midnight, a stay across two months, and a patient without a departure. Compare with paper lists in one ward for two weeks before the introduction.\n\n**Operation.** Access depends on the role: a nurse sees the patients of the own hospital, and the management sees only totals. Every access to patient data is recorded. If the network fails, each ward needs a printed list that is updated every hour.\n\n**Risks and trade-offs.** The data is only as good as its input. If a departure is entered late, a free bed looks occupied. So measure the delay between the event and the entry. One central database is simple and shows free beds of all hospitals, but it needs a second copy that can take over.",
+  "strong": [
+   "You estimate the size and see that one database is sufficient.",
+   "You store stays with periods and derive whether a bed is free.",
+   "You let the database prevent double use, not only the program.",
+   "You treat the changing number of beds in the denominator.",
+   "You test simultaneous requests.",
+   "You consider late entries and the protection of patient data."
+  ],
+  "lesson": "sql-joins"
+ },
+ {
+  "level": 5,
+  "q": "An energy supplier has 200,000 smart meters. Each sends a reading every 15 minutes. Customers want a chart of yesterday and of the last 12 months in an app, accounting needs exact monthly totals, and engineers want to search the raw data of the last 90 days. The data must be kept for 3 years.\n\nDesign the storage and the queries. How do you keep the app fast and the costs low?",
+  "hints": [
+   "How many rows arrive on one day, and how many does one chart need?",
+   "Which numbers can you add up later, and which not?",
+   "How do you delete the oldest day without deleting 19 million single rows?"
+  ],
+  "a": "**Goal and measure.** A chart appears in less than 300 ms. The monthly total is equal to the difference of the meter counts at the start and the end of the month. The costs for storage are known for each year.\n\n**Size.** 96 readings per day give 19.2 million rows per day, or on average 222 per second. In 3 years this is 21 billion rows. With an assumed 40 bytes per row, one day needs 0.77 GB and 3 years need 840 GB, without indexes. Writing is easy if rows arrive in groups. The problem is reading: no chart may touch billions of rows.\n\n**Three levels**\n\n- `reading_raw(meter_id, ts, kwh, quality)`: 90 days, 1.7 billion rows, about 70 GB\n- `reading_hour(meter_id, hour, kwh, n)`: 3 years, 5.3 billion rows\n- `reading_day(meter_id, day, kwh, n)`: 3 years, only 219 million rows\n\nOlder raw data moves to compressed files in cheap storage and can be read there if necessary. The hourly level is the largest one in the database. Ask who needs hours that are more than a year old, and shorten it if nobody does.\n\n**Storage.** Divide the raw table into parts by day. Then 90 days are kept by removing the oldest part, which takes a moment, instead of deleting 19.2 million rows. The key is `(meter_id, ts)`, so the 96 values of one meter and day are close together. It also prevents a repeated message from being counted twice.\n\n**Summaries.** Each level stores the sum **and the number of readings** `n`. A day with $n = 90$ is incomplete, and the app can show this. Calculate the summaries from the raw data again for each day that received late readings, and do not only add new values. A repeated run then gives the same result.\n\n**Queries**\n\n1. *Yesterday:* 96 raw rows for one meter, by key.\n2. *12 months:* 365 daily rows, grouped by month.\n3. *Accounting:* daily sums of the month, compared with the meter count. Differences above a limit go to a list for a person.\n4. *Engineers:* raw data, always with a limit for the time and on a copy of the database, so that their searches do not slow down the app.\n\n**Test.** Fill a test system with generated data for the full 3 years, because a test with one week proves nothing. Send late, repeated and missing readings on purpose, and also a day with 23 or 25 hours if the country has summer time.\n\n**Operation.** Watch the number of readings per hour, the share of incomplete days and the age of the newest summary. Raise an alarm if a whole region is silent.\n\n**Risks and trade-offs.** Stored summaries are fast, but they can disagree with the raw data. A nightly comparison for some meters finds this. Summaries for new questions cannot be calculated from daily values after the raw data is gone, for example the highest quarter of an hour. So decide early which values are needed, and store the daily maximum as well. A database for time series brings many of these functions with it, but the team must learn and operate it.",
+  "strong": [
+   "You calculate rows per day and the total size.",
+   "You build levels with different storage times.",
+   "You divide the raw table by time and delete whole parts.",
+   "You store the number of readings and handle late and repeated messages.",
+   "You check the totals against the meter count.",
+   "You notice what can no longer be calculated after the raw data is deleted."
+  ],
+  "lesson": "sql-grouping"
+ },
+ {
+  "level": 5,
+  "q": "A payment service processes 3 million transfers between accounts per day. At the moment, each account has one column `balance` that is overwritten. Last month, some balances were wrong, and nobody could find out why.\n\nDesign a data model in which each balance can be explained, and show how you find errors with SQL.",
+  "hints": [
+   "What information is lost when a balance is overwritten?",
+   "Which sum must be zero for each transfer?",
+   "How do you show a balance quickly without adding up all entries since the beginning?"
+  ],
+  "a": "**Goal and measure.** Every balance is the sum of recorded entries. An error is found on the same day, with the transfer that caused it. The balance of an account is shown in less than 50 ms.\n\n**Principle.** Entries are only added and never changed or deleted. This is the method of double-entry bookkeeping. A wrong entry is corrected with an opposite entry, so the history stays visible.\n\n**Tables**\n\n- `account(id, owner_id, currency, status)`\n- `transfer(id, request_key, created_at, kind)`, with a unique `request_key` from the caller\n- `entry(id, transfer_id, account_id, amount)`: one negative and one positive row for each transfer. The amount is a whole number in the smallest unit, because decimal fractions in floating point are not exact.\n- `daily_balance(account_id, day, balance, last_entry_id)`\n\n3 million transfers give 6 million entries per day and 2.2 billion per year. On average this is 35 transfers per second, and the design should allow for peaks of perhaps 20 times this value.\n\n**Writing.** One transaction inserts the transfer and both entries and checks that the balance is sufficient. It locks the paying account, so that two simultaneous transfers cannot spend the same money. If several accounts are locked, always do so in the order of their numbers. Otherwise two transfers can wait for each other for ever. A repeated request finds the same `request_key` and changes nothing.\n\n**Reading.** The present balance is the last daily balance plus the entries since then. This avoids adding up years of entries. The account statement uses `SUM(amount) OVER (PARTITION BY account_id ORDER BY id)`, starting from the daily balance, so that each line shows the balance after it.\n\n**Finding errors**\n\n1. *Every transfer has the sum 0:* `GROUP BY transfer_id HAVING SUM(amount) <> 0` must return nothing. If a transfer takes 100 from one account and adds only 90 to the other, it appears here with −10.\n2. *The sum of all accounts* in one currency is constant, apart from accounts that represent the outside world.\n3. *Daily balance* today minus yesterday equals the entries of the day.\n4. *The bank's list* is compared with the entries with a full outer join: missing on one side, missing on the other side, or a different amount.\n\n**Change to the new model.** Write one opening entry for each account. Then operate both models in parallel for a month and compare them every night. Balances that are already wrong are clarified first and not simply taken over.\n\n**Test.** Send 1,000 simultaneous transfers between 10 accounts, stop the program at random moments, and repeat requests. Afterwards the sum must be unchanged and no balance may be negative.\n\n**Risks and trade-offs.** The table grows quickly, so divide it by month and move old parts to cheap storage. An account that takes part in almost every transfer, such as the account for fees, becomes a bottleneck through its lock. Collect its entries and add them up later, because its balance does not need to be checked immediately. The model is more work than one column, but for money this is necessary.",
+  "strong": [
+   "You only add entries and correct them with opposite entries.",
+   "You store both sides and check that the sum is 0.",
+   "You protect against repeated and simultaneous requests.",
+   "You use stored daily balances for speed and can check them.",
+   "You compare with the external bank list.",
+   "You plan the change with a period of parallel operation."
+  ],
+  "lesson": "sql-window-functions"
+ },
+ {
+  "level": 5,
+  "q": "A news website records 50 million events per day: page views, clicks and subscriptions. Five teams calculate \"visits\", \"active readers\" and \"conversion\" with their own queries, and their numbers disagree. Each query runs over the raw events and takes up to 40 minutes.\n\nDesign tables and rules so that all teams obtain the same numbers in seconds.",
+  "hints": [
+   "Is the disagreement a problem of speed or of definitions?",
+   "Which figures can be added up over seven days?",
+   "Which question needs single events, and which needs only one row per visit?"
+  ],
+  "a": "**Goal and measure.** One written definition for each figure, the same number in every report, and an answer in less than 10 seconds. Measures: the number of reports that use the common tables, and the volume of raw data that is read per day.\n\n**Definitions first.** Collect the queries of the five teams and list the differences. Typical ones are the length of the pause that ends a visit, robots, the time zone, and whether a reader is a person, an account or a browser. Agree on one version with a named owner, for example: a visit ends after 30 minutes without an event. Without this step, new tables only add a sixth version.\n\n**Size.** With an assumed 200 bytes per event, one day needs 10 GB, and one year has 18 billion events. A database that stores data by columns is suitable, because each query reads only a few columns.\n\n**Tables**\n\n1. `event_raw`: unchanged, divided by day.\n2. `event_clean`: one row for each valid event, without robots and repeated events, with the local day.\n3. `visit(visit_id, reader_id, start_ts, end_ts, source, n_pages, subscribed)`: one row for each visit.\n4. `reader_day(reader_id, day, n_visits, n_pages)`: one row for each active reader and day.\n\nFor the visits, `LAG` provides the previous event of the reader. A pause of more than 30 minutes marks a new visit, and the running sum of the marks numbers the visits.\n\n**Figures.** Page views and visits can be added up over days. **Active readers cannot**: a person who comes on Monday and on Tuesday is one reader of the week and not two. So calculate this figure from `reader_day` for each period, or store an approximate counter that can be combined, with an error of about 1%. Store conversion as two numbers, visits and subscriptions, and never only as a percentage.\n\n**Rules.** The definitions are SQL files under version control. A change needs a review, a date from which it is valid, and a note to all users. Reports read only the last two tables. Access to the raw events remains possible for research.\n\n**Processing.** One job per day replaces the whole day, and it repeats the last three days for late events. A visit across midnight belongs to the day of its start.\n\n**Test.** Write a small table with invented readers whose result is known: a pause of exactly 30 minutes, a visit across midnight, an event that was sent twice. Then compare each figure with the old reports for one month, and explain every difference to the teams.\n\n**Operation.** Automatic checks run before publication: number of events compared with the same weekday, share of unknown readers, and visits per reader. If a check fails, the old state stays visible with its date.\n\n**Risks and trade-offs.** The new numbers will differ from old presentations. Calculate the past year again and announce the break. One daily run is cheap, but it does not show today. If the news desk needs live numbers, add a separate simple counter and mark it as preliminary. Collect only personal data that is necessary, and delete the raw events after a fixed time.",
+  "strong": [
+   "You settle the definitions before you build tables.",
+   "You build tables with a clear grain: event, visit, reader and day.",
+   "You know that different readers cannot be added up over days.",
+   "You keep numerator and denominator.",
+   "You manage definitions like code, with reviews and dates.",
+   "You prepare the teams for changed numbers."
+  ],
+  "lesson": "sql-analysis-patterns"
+ },
+ {
+  "level": 5,
+  "q": "In a company, 60 employees from purchasing, service and finance want to answer their own questions with SQL. At the moment, they work directly on the database of the running order system. At the end of each month, their queries make the system slow, and last week somebody changed 4,000 rows by mistake.\n\nDesign safe access. You have one database engineer and a small budget.",
+  "hints": [
+   "Which measure can you take today, without new hardware?",
+   "How do you find out which questions are asked most often?",
+   "What will the 60 people do if the new way is too inconvenient?"
+  ],
+  "a": "**Goal and measure.** No query of an analyst can change data or slow down the order system. Most questions are still answered on the same day. Measures: response time of the order system at the end of the month, number of failed or stopped queries, and time until a new employee gets a first correct result.\n\n**First day: stop the damage**\n\n- Take away all rights to write. Analysts get a role that only allows `SELECT`.\n- Set a time limit of, for example, 60 seconds for each query of this role, and a limit for simultaneous connections.\n- Repair the 4,000 rows from the backup. Compare the backup with the present state first, because some of these rows may have been changed correctly since then.\n\n**First month: separate the load.** Create a copy of the database that follows the original with a short delay, and move all analysts there. It has the same tables, so their queries continue to work. The delay is usually seconds, but it must be visible: a column or a page shows the age of the data. Long queries can still disturb each other, but no longer the orders.\n\n**Second step: make it easier.** Look at the recorded queries of the last three months. A few questions will appear again and again. For these, create about 10 views or nightly tables with clear names, such as `order_line_full` and `monthly_cost`. They contain the joins that people often get wrong. Personal columns such as phone numbers are left out, and only certain roles see them.\n\n**Rules for users**\n\n1. Try a query on one day before you run it for a year.\n2. Name the columns instead of using `SELECT *`.\n3. State what one row means, and compare the total with a known number.\n4. Store queries for official reports in a common folder. A second person reads them.\n\nA half-day course with the company's own tables teaches more than a general one. One experienced user in each department answers simple questions.\n\n**Those who really must change data** use the application or a small script. It shows the number of affected rows first, runs in a transaction, and is approved by a second person.\n\n**Test.** Try to write with the new role: it must fail. Start ten heavy queries on the copy at the end of the month, and measure the order system. Restore the backup once as an exercise.\n\n**Operation.** Each week, look at the ten most expensive queries. An index on the copy may help, or a new nightly table, or a short talk with the author. Remove accounts of people who leave.\n\n**Costs.** The second server is the largest item. The engineer needs perhaps three weeks for the introduction and then half a day per week. Compare this with one hour of a stopped order system.\n\n**Risks and trade-offs.** If the rules are too strict, people export tables to spreadsheets, and nobody controls these copies. So the new way must be more convenient than the old one. A separate data warehouse would be better for many sources and long histories, but it is too large a step for one engineer. The copy and the views do not prevent this step later.",
+  "strong": [
+   "You separate immediate protection from the lasting solution.",
+   "You take away writing rights and set time limits.",
+   "You move the load to a copy and show the age of its data.",
+   "You use the recorded queries to decide which views are needed.",
+   "You plan training and reviews, not only technology.",
+   "You weigh the costs and explain why a data warehouse can wait."
+  ],
+  "lesson": "sql-select"
+ }
+]

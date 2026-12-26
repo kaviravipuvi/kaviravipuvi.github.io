@@ -1,0 +1,737 @@
+---
+title: "Analysis patterns in SQL"
+summary: "Seven query patterns for daily work: top n per group, duplicates, runs of days, funnels, retention, medians and changes between periods."
+notes: true
+date: 2026-12-26
+remember:
+  - "Top n per group and duplicates: number the rows with ROW_NUMBER in each group, and filter in the next step."
+  - "Consecutive days: day number minus row number is constant within a run."
+  - "**Retention:** $R_{c,k} = A_{c,k} / n_c$. This is the number of customers of cohort $c$ who are active in month $k$, divided by the size of the cohort. A month that has not been observed is empty, and not 0."
+  - "Before each query, say what one row of the result stands for."
+example: "Of 7 invented customers, 6 order within 28 days of joining, and only 1 orders again within the next 28 days."
+questions:
+  - q: "How do you find the n largest rows of each group?"
+    a: "Number the rows with ROW_NUMBER, partitioned by the group and sorted in descending order with a unique second key. Keep the numbers up to n in an outer query. Use RANK if rows with equal values should be kept together."
+  - q: "How do you remove duplicates but keep one row of each?"
+    a: "Partition by the columns that define a duplicate, number the rows with ROW_NUMBER by the primary key, and keep number 1. First check that the rows are really duplicates and not two equal events."
+  - q: "Why does day minus row number identify runs of consecutive days?"
+    a: "Within a run, the day and the row number both grow by 1, so the difference stays the same. After a gap, the day grows by more than 1, so the difference becomes larger. The days must be different from one another."
+  - q: "What is a cohort?"
+    a: "A group of people who started in the same period, for example all customers who joined in January. Retention compares how many of them are still active after one, two or more months."
+  - q: "Why must every person in a funnel have the same time to reach the next step?"
+    a: "People who joined earlier otherwise have more time than people who joined recently. The rates of new groups look worse only because they were observed for a shorter time."
+tough:
+  - kind: Case
+    q: "A report on 30 June shows the share of customers who placed a second order: 52% for those who joined in January, 48% for March, 31% for May and **9% for June**. The manager concludes that **the new customers are much worse** and wants to stop the advertising. What is wrong with the comparison? How should the query be changed?"
+    hints:
+      - "How many days did a customer of January have for a second order? And one who joined on 25 June?"
+      - "Compare the groups after the same time since joining."
+      - "Which customers must then be left out of the denominator?"
+    a: "The cohorts were observed for different lengths of time. A customer of January had about five months for the second order, and a customer of June less than 30 days. The falling numbers can come only from this. The data do not show whether new customers are worse.\n\n**Repair:** fix a period, for example 30 days after joining.\n\n1. Numerator: customers with a second order within 30 days after joining.\n2. Denominator: only customers who joined at least 30 days before the end of the data, so on 31 May or earlier.\n3. The cohort of June has no complete result yet. Show an empty cell and not a low number.\n\nIn SQL, the end date is a condition on the cohort, such as `joined <= date('2026-06-30', '-30 days')`, and the period is a condition in ON: `o.day <= date(c.joined, '+30 days')`.\n\n**A further point:** leaving out only the customers *without* a second order who joined recently would be wrong in the other direction, because recent customers *with* one would stay. The rule must depend on the date of joining and never on the result. Methods of survival analysis can also use the incomplete observations."
+  - kind: Why
+    q: "A query finds runs of consecutive login days with `julianday(day) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY day)`. The table has one row **per login**. A user logged in on 1, 2, 2, 3 and 4 May. The query reports **two runs, of 2 and 3 days**, instead of one run of 4 days. Explain the numbers, and give two repairs."
+    hints:
+      - "Write the day, the row number and the difference for all five rows."
+      - "By how much does each number grow from the first row of 2 May to the second?"
+      - "Which ranking function does not grow for equal values?"
+    a: "| Day | Row number | Difference |\n|---|---|---|\n| 1 | 1 | 0 |\n| 2 | 2 | 0 |\n| 2 | 3 | −1 |\n| 3 | 4 | −1 |\n| 4 | 5 | −1 |\n\nAt the second login of 2 May, the row number grows by 1, but the day does not. The difference falls, and a new group starts. The groups have 2 and 3 rows. The pattern needs a day that grows by exactly 1 from row to row within a run.\n\n**Repair 1:** remove repeated days first, with `SELECT DISTINCT user_id, day`.\n\n**Repair 2:** use `DENSE_RANK()` instead of `ROW_NUMBER()`. It gives 1, 2, 2, 3, 4, so the difference is 0 in all five rows. Then count with `COUNT(DISTINCT day)`, because the group has 5 rows but only 4 days.\n\n**A further point:** the definition of a day matters too. A login at 00:30 local time can belong to the previous day in UTC. Convert the time to the time zone of the user before you take the date, or runs are broken or created by mistake."
+---
+
+## Definition
+
+<Definition>
+
+An **analysis pattern** is a query form that solves a question which occurs again and again, such as "the best three per group" or "how many customers come back". Only the names of the tables and columns change.
+
+</Definition>
+
+All patterns here combine tools from the earlier lessons: [groups](/topics/sql-grouping/), [joins](/topics/sql-joins/), [CTEs](/topics/sql-subqueries/) and [window functions](/topics/sql-window-functions/). For each pattern, first say what one row of the result stands for.
+
+<details class="check">
+<summary>The three tables of the shop</summary>
+
+`customers`
+
+| id | name | city | joined |
+| --- | --- | --- | --- |
+| 1 | Asha | Chennai | 2026-01-05 |
+| 2 | Ben | Leeds | 2026-01-12 |
+| 3 | Chitra | Chennai | 2026-01-20 |
+| 4 | Dan | Leeds | 2026-02-03 |
+| 5 | Elif | NULL | 2026-02-10 |
+| 6 | Farid | Pune | 2026-02-15 |
+| 7 | Grace | Pune | 2026-03-01 |
+
+`orders`
+
+| id | customer_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | 40 |
+| 2 | 2 | 2026-01-12 | 25 |
+| 3 | 1 | 2026-01-20 | 60 |
+| 4 | 3 | 2026-02-02 | 25 |
+| 5 | 1 | 2026-02-03 | 30 |
+| 6 | 4 | 2026-02-04 | 80 |
+| 7 | 2 | 2026-02-16 | NULL |
+| 8 | 5 | 2026-02-17 | 40 |
+| 9 | NULL | 2026-02-18 | 15 |
+| 10 | 6 | 2026-03-02 | 50 |
+| 11 | 6 | 2026-03-02 | 50 |
+| 12 | 1 | 2026-03-03 | 40 |
+
+`items`
+
+| order_id | product | quantity | price |
+| --- | --- | --- | --- |
+| 1 | pot | 1 | 30 |
+| 1 | tea | 2 | 5 |
+| 2 | cup | 1 | 10 |
+| 2 | tea | 3 | 5 |
+| 3 | pot | 2 | 30 |
+| 4 | tea | 5 | 5 |
+| 5 | cup | 3 | 10 |
+| 6 | pot | 2 | 30 |
+| 6 | cup | 2 | 10 |
+| 8 | cup | 4 | 10 |
+| 9 | tea | 3 | 5 |
+| 12 | tea | 8 | 5 |
+
+</details>
+
+## Top n per group
+
+**Question.** What are the two largest orders of each customer?
+
+Number the rows in each group, and keep the first numbers. The filter needs a second step, because a window function cannot stand in `WHERE`.
+
+```sql
+WITH ranked AS (
+  SELECT customer_id, id, amount,
+         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY amount DESC, id) AS r
+  FROM orders
+  WHERE customer_id IS NOT NULL AND amount IS NOT NULL
+)
+SELECT customer_id, id, amount, r
+FROM ranked
+WHERE r <= 2
+ORDER BY customer_id, r
+```
+
+| customer_id | id | amount | r |
+| --- | --- | --- | --- |
+| 1 | 3 | 60 | 1 |
+| 1 | 1 | 40 | 2 |
+| 2 | 2 | 25 | 1 |
+| 3 | 4 | 25 | 1 |
+| 4 | 6 | 80 | 1 |
+| 5 | 8 | 40 | 1 |
+| 6 | 10 | 50 | 1 |
+| 6 | 11 | 50 | 2 |
+
+Asha has two orders of 40. `ROW_NUMBER` keeps only the one with the smaller id. With `RANK`, both would have rank 2, and Asha would have three rows. Decide which meaning is wanted.
+
+PostgreSQL has a short form for $n = 1$: `SELECT DISTINCT ON (customer_id) ... ORDER BY customer_id, amount DESC, id`.
+
+## Duplicates
+
+**Question.** Were some orders sent twice?
+
+First define a duplicate. Here, it is an order of the same customer on the same day with the same amount. Then number the rows with equal values. The first is kept, and the others are suspicious.
+
+```sql
+WITH numbered AS (
+  SELECT id, customer_id, day, amount,
+         ROW_NUMBER() OVER (PARTITION BY customer_id, day, amount ORDER BY id) AS copy
+  FROM orders
+)
+SELECT id, customer_id, day, amount, copy
+FROM numbered
+WHERE copy > 1
+```
+
+| id | customer_id | day | amount | copy |
+| --- | --- | --- | --- | --- |
+| 11 | 6 | 2026-03-02 | 50 | 2 |
+
+`WHERE copy = 1` would return the cleaned table. But order 11 may also be a real second purchase. Only knowledge about the source can decide this. If the shop sends a unique key with each order, a repeated message can be recognised with certainty, as explained in [message queues](/topics/message-queues/).
+
+## Gaps and islands
+
+**Question.** In which periods was there an order on every day?
+
+A run of consecutive days is called an **island**, and the days without a row are a **gap**. Number the different days in order. Let $d_i$ be the day number and $r_i = i$ the row number.
+
+<Key>
+
+$$
+g_i = d_i - r_i
+$$
+
+$$
+g_{i+1} - g_i = (d_{i+1} - d_i) - 1
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $d_i$ | Number of the $i$-th day, counted from any fixed date |
+| $r_i$ | Row number of this day, $r_i = i$ |
+| $g_i$ | Label of the island |
+
+</Key>
+
+If the next day follows directly, $d_{i+1} - d_i = 1$, and the label does not change. After a gap, the label becomes larger by the number of missing days. So two days have the same label exactly when no day is missing between them.
+
+<IslandSteps />
+
+```sql
+WITH days AS (
+  SELECT DISTINCT day FROM orders
+),
+numbered AS (
+  SELECT day, julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS island
+  FROM days
+)
+SELECT MIN(day) AS first_day, MAX(day) AS last_day, COUNT(*) AS days
+FROM numbered
+GROUP BY island
+ORDER BY first_day
+```
+
+| first_day | last_day | days |
+| --- | --- | --- |
+| 2026-01-06 | 2026-01-06 | 1 |
+| 2026-01-12 | 2026-01-12 | 1 |
+| 2026-01-20 | 2026-01-20 | 1 |
+| 2026-02-02 | 2026-02-04 | 3 |
+| 2026-02-16 | 2026-02-18 | 3 |
+| 2026-03-02 | 2026-03-03 | 2 |
+
+`DISTINCT` is necessary, because 2 March has two orders. The same pattern finds the time that a sensor was above a limit, or the days on which a machine did not run.
+
+**The gaps** come from `LEAD`, which gives the next day:
+
+```sql
+WITH days AS (
+  SELECT DISTINCT day FROM orders
+),
+pairs AS (
+  SELECT day, LEAD(day) OVER (ORDER BY day) AS next_day
+  FROM days
+)
+SELECT day AS last_before, next_day AS first_after,
+       CAST(julianday(next_day) - julianday(day) - 1 AS INTEGER) AS missing_days
+FROM pairs
+WHERE julianday(next_day) - julianday(day) > 7
+```
+
+| last_before | first_after | missing_days |
+| --- | --- | --- |
+| 2026-01-12 | 2026-01-20 | 7 |
+| 2026-01-20 | 2026-02-02 | 12 |
+| 2026-02-04 | 2026-02-16 | 11 |
+| 2026-02-18 | 2026-03-02 | 11 |
+
+## Funnels
+
+**Question.** How many customers order within 28 days of joining, and how many of them order again within 28 days of the first order?
+
+A **funnel** counts how many people reach each step of a process. A step counts only if it comes *after* the previous one and within a fixed time. Each CTE has one row per customer.
+
+```sql
+WITH step1 AS (
+  SELECT c.id, MIN(o.day) AS first_day
+  FROM customers AS c
+  LEFT JOIN orders AS o ON o.customer_id = c.id
+       AND o.day BETWEEN c.joined AND date(c.joined, '+28 days')
+  GROUP BY c.id
+),
+step2 AS (
+  SELECT s.id, s.first_day, MIN(o.day) AS second_day
+  FROM step1 AS s
+  LEFT JOIN orders AS o ON o.customer_id = s.id
+       AND o.day > s.first_day AND o.day <= date(s.first_day, '+28 days')
+  GROUP BY s.id, s.first_day
+)
+SELECT COUNT(*) AS joined, COUNT(first_day) AS first_order, COUNT(second_day) AS second_order
+FROM step2
+```
+
+| joined | first_order | second_order |
+| --- | --- | --- |
+| 7 | 6 | 1 |
+
+`COUNT(first_day)` ignores NULL and so counts only the customers who reached the step. The rates are $6/7 = 86\%$ and $1/6 = 17\%$. Only Asha ordered again in time. Ben needed 35 days. Farid has two orders, but on the same day, and the query asks for a later day.
+
+All periods must be complete. Grace joined on 1 March, so the 28 days end on 29 March. The data go until 31 March.
+
+## Retention by cohort
+
+**Question.** Of the customers who joined in the same month, how many are active in the same month, one month later and two months later?
+
+<Key>
+
+$$
+R_{c,k} = \frac{A_{c,k}}{n_c}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $c$ | **Cohort**: the month in which the customers joined |
+| $k$ | Months since joining, 0 for the same calendar month |
+| $n_c$ | Number of all customers in cohort $c$, fixed for all $k$ |
+| $A_{c,k}$ | Number of them with at least one order in month $c + k$ |
+
+</Key>
+
+<CohortCells />
+
+To calculate with months, each month gets the number $12 \times \text{year} + \text{month}$. SQLite turns the text parts into numbers for the calculation.
+
+```sql
+WITH cohort AS (
+  SELECT id, substr(joined, 1, 7) AS month,
+         12 * substr(joined, 1, 4) + substr(joined, 6, 2) AS m
+  FROM customers
+),
+active AS (
+  SELECT DISTINCT customer_id, 12 * substr(day, 1, 4) + substr(day, 6, 2) AS m
+  FROM orders
+),
+age AS (
+  SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2
+)
+SELECT c.month AS cohort, age.k, COUNT(*) AS size, COUNT(a.customer_id) AS active,
+       ROUND(100.0 * COUNT(a.customer_id) / COUNT(*), 1) AS percent
+FROM cohort AS c
+JOIN age ON c.m + age.k <= 12 * 2026 + 3
+LEFT JOIN active AS a ON a.customer_id = c.id AND a.m = c.m + age.k
+GROUP BY c.month, age.k
+ORDER BY c.month, age.k
+```
+
+| cohort | k | size | active | percent |
+| --- | --- | --- | --- | --- |
+| 2026-01 | 0 | 3 | 2 | 66.7 |
+| 2026-01 | 1 | 3 | 3 | 100.0 |
+| 2026-01 | 2 | 3 | 1 | 33.3 |
+| 2026-02 | 0 | 3 | 2 | 66.7 |
+| 2026-02 | 1 | 3 | 1 | 33.3 |
+| 2026-03 | 0 | 1 | 0 | 0.0 |
+
+- `active` has at most one row per customer and month, so the left join does not multiply rows.
+- The left join keeps inactive customers in the denominator. An inner join would give 100% everywhere.
+- The condition with `12 * 2026 + 3` leaves out months after March 2026. They have not been observed and must not appear as 0%.
+
+Retention can rise from one month to the next, as for January. Chitra did not order in the month of joining, but ordered in the next one. With 3 customers in a cohort, these percentages only show the calculation. Real cohorts must be much larger.
+
+## Median
+
+**Question.** What is the median of the known amounts?
+
+Sort the $n$ values. The median is the middle value, or the mean of the two middle values. These are the positions $r$ with
+
+$$
+n \le 2r \le n + 2
+$$
+
+For $n = 11$, only $r = 6$ fits. For $n = 10$, both $r = 5$ and $r = 6$ fit.
+
+```sql
+WITH sorted AS (
+  SELECT amount,
+         ROW_NUMBER() OVER (ORDER BY amount) AS r,
+         COUNT(*) OVER () AS n
+  FROM orders
+  WHERE amount IS NOT NULL
+)
+SELECT AVG(amount) AS median
+FROM sorted
+WHERE 2 * r BETWEEN n AND n + 2
+```
+
+| median |
+| --- |
+| 40.0 |
+
+The mean is 41.36. PostgreSQL has a direct form: `percentile_cont(0.5) WITHIN GROUP (ORDER BY amount)`. SQLite has a function `median` since version 3.51, but only if it was compiled with this option. For a median per group, add the same `PARTITION BY` to both windows and a `GROUP BY` at the end.
+
+## Change against the previous period
+
+**Question.** By how many percent did the revenue change from month to month?
+
+$$
+\text{change}_t = \frac{x_t - x_{t-1}}{x_{t-1}} \times 100\%
+$$
+
+Here $x_t$ is the total of month $t$. First group by month, and then use `LAG`.
+
+```sql
+WITH monthly AS (
+  SELECT substr(day, 1, 7) AS month, SUM(amount) AS total
+  FROM orders
+  GROUP BY substr(day, 1, 7)
+)
+SELECT month, total,
+       ROUND(100.0 * (total - LAG(total) OVER (ORDER BY month))
+             / NULLIF(LAG(total) OVER (ORDER BY month), 0), 1) AS change_percent
+FROM monthly
+ORDER BY month
+```
+
+| month | total | change_percent |
+| --- | --- | --- |
+| 2026-01 | 125 | NULL |
+| 2026-02 | 190 | 52.0 |
+| 2026-03 | 140 | -26.3 |
+
+`NULLIF(x, 0)` returns NULL if $x = 0$, which avoids a division by zero. A month without orders is missing from `monthly`. `LAG` would then compare with an older month. Add the missing months with a calendar.
+
+## Assumptions
+
+- **Each pattern has a unique order.** A second sort key such as the id is always part of the window.
+- **Days and months have one time zone.** Convert the times before you take the date.
+- **The time of observation is long enough.** Funnels and retention compare only complete periods.
+- **Rows are events.** Remove duplicates before you count.
+
+## Solved example
+
+**Problem.** Find the runs of consecutive days for the days 3, 4, 5, 9, 10 and 14 of a month. Then find the longest run.
+
+<Solve>
+
+<Do title="Number the days">
+
+| $d_i$ | 3 | 4 | 5 | 9 | 10 | 14 |
+|---|---|---|---|---|---|---|
+| $r_i$ | 1 | 2 | 3 | 4 | 5 | 6 |
+
+</Do>
+
+<Do title="Subtract">
+
+| $d_i$ | 3 | 4 | 5 | 9 | 10 | 14 |
+|---|---|---|---|---|---|---|
+| $g_i = d_i - r_i$ | 2 | 2 | 2 | 5 | 5 | 8 |
+
+From 5 to 9, three days are missing (6, 7 and 8), and the label rises by $5 - 2 = 3$.
+
+</Do>
+
+<Do title="Group by the label">
+
+The runs are 3 to 5, 9 to 10, and 14. Their lengths are 3, 2 and 1.
+
+</Do>
+
+<Do title="Check with a query">
+
+`VALUES` creates a small table without storing it.
+
+```sql
+WITH t(d) AS (VALUES (3), (4), (5), (9), (10), (14)),
+labelled AS (
+  SELECT d, d - ROW_NUMBER() OVER (ORDER BY d) AS g FROM t
+)
+SELECT MIN(d) AS first, MAX(d) AS last, COUNT(*) AS length
+FROM labelled
+GROUP BY g
+ORDER BY length DESC
+```
+
+| first | last | length |
+| --- | --- | --- |
+| 3 | 5 | 3 |
+| 9 | 10 | 2 |
+| 14 | 14 | 1 |
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+Most of these patterns have the same three steps.
+
+<Algo>
+
+<Line title="Bring the data to the right rows">
+
+One row per day, per order or per customer and month.
+
+```sql
+SELECT DISTINCT day FROM orders
+```
+
+</Line>
+
+<Line title="Give each row a label">
+
+A number, a rank or an island is calculated with a window function.
+
+```sql
+SELECT day, julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS island
+```
+
+</Line>
+
+<Line title="Filter or group by the label">
+
+```sql
+GROUP BY island
+```
+
+</Line>
+
+<Line title="Check with an independent method">
+
+The program finds the runs again with a loop: a day either continues the last run or starts a new one.
+
+```python
+if runs and day - runs[-1][-1] == datetime.timedelta(days=1):
+    runs[-1].append(day)
+else:
+    runs.append([day])
+```
+
+</Line>
+
+</Algo>
+
+**Cost.** Each pattern sorts the rows once or twice, which takes about $N \log N$ steps, and reads them once more. A version that compares every row with every other row would take about $N^2$.
+
+### Complete program
+
+```python
+import sqlite3
+
+# The invented shop: 7 customers, 12 orders and 12 order items
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount INTEGER);
+CREATE TABLE items (order_id INTEGER, product TEXT, quantity INTEGER, price INTEGER);
+INSERT INTO customers VALUES
+  (1, 'Asha', 'Chennai', '2026-01-05'), (2, 'Ben', 'Leeds', '2026-01-12'),
+  (3, 'Chitra', 'Chennai', '2026-01-20'), (4, 'Dan', 'Leeds', '2026-02-03'),
+  (5, 'Elif', NULL, '2026-02-10'), (6, 'Farid', 'Pune', '2026-02-15'),
+  (7, 'Grace', 'Pune', '2026-03-01');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01-06', 40), (2, 2, '2026-01-12', 25), (3, 1, '2026-01-20', 60),
+  (4, 3, '2026-02-02', 25), (5, 1, '2026-02-03', 30), (6, 4, '2026-02-04', 80),
+  (7, 2, '2026-02-16', NULL), (8, 5, '2026-02-17', 40), (9, NULL, '2026-02-18', 15),
+  (10, 6, '2026-03-02', 50), (11, 6, '2026-03-02', 50), (12, 1, '2026-03-03', 40);
+INSERT INTO items VALUES
+  (1, 'pot', 1, 30), (1, 'tea', 2, 5), (2, 'cup', 1, 10), (2, 'tea', 3, 5),
+  (3, 'pot', 2, 30), (4, 'tea', 5, 5), (5, 'cup', 3, 10), (6, 'pot', 2, 30),
+  (6, 'cup', 2, 10), (8, 'cup', 4, 10), (9, 'tea', 3, 5), (12, 'tea', 8, 5);
+""")
+
+def show(title, sql):
+    result = db.execute(sql)
+    table = [[column[0] for column in result.description]]
+    table += [["NULL" if value is None else str(value) for value in row] for row in result]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    print(title)
+    for row in table:
+        print("  " + "  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+    print()
+
+show("1. The two largest orders of each customer", """
+WITH ranked AS (
+  SELECT customer_id, id, amount,
+         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY amount DESC, id) AS r
+  FROM orders
+  WHERE customer_id IS NOT NULL AND amount IS NOT NULL
+)
+SELECT customer_id, id, amount, r
+FROM ranked
+WHERE r <= 2
+ORDER BY customer_id, r
+""")
+islands = """
+WITH days AS (
+  SELECT DISTINCT day FROM orders
+),
+numbered AS (
+  SELECT day, julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS island
+  FROM days
+)
+SELECT MIN(day) AS first_day, MAX(day) AS last_day, COUNT(*) AS days
+FROM numbered
+GROUP BY island
+ORDER BY first_day
+"""
+show("2. Runs of consecutive days with an order", islands)
+median = """
+WITH sorted AS (
+  SELECT amount,
+         ROW_NUMBER() OVER (ORDER BY amount) AS r,
+         COUNT(*) OVER () AS n
+  FROM orders
+  WHERE amount IS NOT NULL
+)
+SELECT AVG(amount) AS median
+FROM sorted
+WHERE 2 * r BETWEEN n AND n + 2
+"""
+show("3. Median of the known amounts", median)
+retention = """
+WITH cohort AS (
+  SELECT id, substr(joined, 1, 7) AS month,
+         12 * substr(joined, 1, 4) + substr(joined, 6, 2) AS m
+  FROM customers
+),
+active AS (
+  SELECT DISTINCT customer_id, 12 * substr(day, 1, 4) + substr(day, 6, 2) AS m
+  FROM orders
+),
+age AS (
+  SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2
+)
+SELECT c.month AS cohort, age.k, COUNT(*) AS size, COUNT(a.customer_id) AS active,
+       ROUND(100.0 * COUNT(a.customer_id) / COUNT(*), 1) AS percent
+FROM cohort AS c
+JOIN age ON c.m + age.k <= 12 * 2026 + 3
+LEFT JOIN active AS a ON a.customer_id = c.id AND a.m = c.m + age.k
+GROUP BY c.month, age.k
+ORDER BY c.month, age.k
+"""
+show("4. Retention by cohort, data until March 2026", retention)
+
+# Checks with plain Python
+import datetime
+import statistics
+day_list = sorted({datetime.date.fromisoformat(row[0]) for row in db.execute("SELECT day FROM orders")})
+runs = []
+for day in day_list:
+    if runs and day - runs[-1][-1] == datetime.timedelta(days=1):
+        runs[-1].append(day)
+    else:
+        runs.append([day])
+assert [(str(run[0]), str(run[-1]), len(run)) for run in runs] == db.execute(islands).fetchall()
+known = [row[0] for row in db.execute("SELECT amount FROM orders WHERE amount IS NOT NULL")]
+assert statistics.median(known) == db.execute(median).fetchone()[0]
+print("5. Python finds the same", len(runs), "runs and the same median", statistics.median(known))
+```
+
+```text
+1. The two largest orders of each customer
+  customer_id  id  amount  r
+  1            3   60      1
+  1            1   40      2
+  2            2   25      1
+  3            4   25      1
+  4            6   80      1
+  5            8   40      1
+  6            10  50      1
+  6            11  50      2
+
+2. Runs of consecutive days with an order
+  first_day   last_day    days
+  2026-01-06  2026-01-06  1
+  2026-01-12  2026-01-12  1
+  2026-01-20  2026-01-20  1
+  2026-02-02  2026-02-04  3
+  2026-02-16  2026-02-18  3
+  2026-03-02  2026-03-03  2
+
+3. Median of the known amounts
+  median
+  40.0
+
+4. Retention by cohort, data until March 2026
+  cohort   k  size  active  percent
+  2026-01  0  3     2       66.7
+  2026-01  1  3     3       100.0
+  2026-01  2  3     1       33.3
+  2026-02  0  3     2       66.7
+  2026-02  1  3     1       33.3
+  2026-03  0  1     0       0.0
+
+5. Python finds the same 6 runs and the same median 40
+```
+
+## Common mistakes
+
+- **LIMIT for the top n per group.** `LIMIT 2` returns two rows in total, and not two per group.
+- **Deleting duplicates without a definition.** Two equal rows can be two real events.
+- **A funnel without order in time.** Counting everybody who has done step 2 at any time includes people who did it before step 1.
+- **A denominator that changes.** Retention divides by all customers of the cohort, and not by those who were active in the month before. That is another measure, and it needs another name.
+- **0% for the future.** Leave out periods that are not finished.
+- **A large percentage from a small base.** A change from 2 to 6 orders is +200%. Show the absolute numbers too.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For each product, find the order with the largest quantity. If two orders are equal, take the smaller order id.</summary>
+
+```sql
+WITH ranked AS (
+  SELECT product, order_id, quantity,
+         ROW_NUMBER() OVER (PARTITION BY product ORDER BY quantity DESC, order_id) AS r
+  FROM items
+)
+SELECT product, order_id, quantity
+FROM ranked
+WHERE r = 1
+ORDER BY product
+```
+
+| product | order_id | quantity |
+| --- | --- | --- |
+| cup | 8 | 4 |
+| pot | 3 | 2 |
+| tea | 12 | 8 |
+
+The pot was sold twice with quantity 2, in orders 3 and 6. The smaller id decides.
+
+</details>
+
+<details class="check">
+<summary>2. The revenue of three weeks is 200, 250 and 200. Calculate the two changes in percent. Why is their sum not 0?</summary>
+
+The changes are $50/200 = +25\%$ and $-50/250 = -20\%$. They have different bases, 200 and 250, so they cannot be added. The factors must be multiplied: $1.25 \times 0.8 = 1$, which means no change in total.
+
+</details>
+
+<details class="check">
+<summary>3. Calculate the median order amount of each month.</summary>
+
+```sql
+WITH sorted AS (
+  SELECT substr(day, 1, 7) AS month, amount,
+         ROW_NUMBER() OVER (PARTITION BY substr(day, 1, 7) ORDER BY amount) AS r,
+         COUNT(*) OVER (PARTITION BY substr(day, 1, 7)) AS n
+  FROM orders
+  WHERE amount IS NOT NULL
+)
+SELECT month, AVG(amount) AS median
+FROM sorted
+WHERE 2 * r BETWEEN n AND n + 2
+GROUP BY month
+ORDER BY month
+```
+
+| month | median |
+| --- | --- |
+| 2026-01 | 40.0 |
+| 2026-02 | 30.0 |
+| 2026-03 | 50.0 |
+
+February has the known values 15, 25, 30, 40 and 80. The middle one is 30, while the mean is 38. The single large order raises the mean but not the median.
+
+</details>
+
+<details class="check">
+<summary>4. A cohort has 200 customers. In month 1, 80 are active, and in month 2, 60 are active. A colleague divides 60 by 80 and reports a retention of 75% for month 2. What is the retention by the definition above, and what does 75% mean?</summary>
+
+$R = 60/200 = 30\%$. The ratio $60/80$ compares the numbers of two months. It is not even the share of the 80 who stayed, because some of the 60 may have been inactive in month 1. To find that share, count the customers who were active in *both* months.
+
+</details>
+
+## Further reading
+
+- **PostgreSQL documentation**, [Window functions](https://www.postgresql.org/docs/current/functions-window.html) and [Aggregate functions](https://www.postgresql.org/docs/current/functions-aggregate.html), with `percentile_cont`.
+- **SQLite documentation**, [Date and time functions](https://www.sqlite.org/lang_datefunc.html), with `julianday` and `date`.
+
+Next lesson: [Time and memory complexity](/topics/complexity/).

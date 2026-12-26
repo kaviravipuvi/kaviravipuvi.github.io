@@ -1,0 +1,579 @@
+---
+title: "Joins"
+summary: "Combine the rows of two tables, keep the rows without a partner when they matter, and predict how many rows come back."
+notes: true
+date: 2026-12-26
+remember:
+  - "A join forms pairs of rows for which the condition in ON is true."
+  - "INNER keeps only pairs. LEFT also keeps left rows without a partner and fills the other columns with NULL."
+  - "Rows of an inner join: $\\sum_k a_k b_k$, where key $k$ occurs $a_k$ times on the left and $b_k$ times on the right."
+  - "After a LEFT JOIN, a condition on the right table belongs in ON. In WHERE, it removes the rows without a partner."
+example: "Nine orders are worth 355 dollars. After a join with their 12 items, the same SUM gives 500 dollars, because three orders appear twice."
+questions:
+  - q: "What is the difference between an inner join and a left join?"
+    a: "An inner join returns only pairs of matching rows. A left join returns the same pairs and also each left row without a match once, with NULL in the columns of the right table."
+  - q: "How can a join return more rows than each of its tables?"
+    a: "If a key occurs a times on the left and b times on the right, it gives a times b rows. With repeated keys on both sides, the result can be much larger than both tables."
+  - q: "What is an anti join, and how can it be written?"
+    a: "It returns the rows of one table that have no match in the other. Write a LEFT JOIN and keep the rows in which the key of the right table IS NULL, or use NOT EXISTS."
+  - q: "Do two NULL keys match in a join?"
+    a: "No. The comparison NULL = NULL is unknown, and a join keeps only pairs for which the condition is true."
+  - q: "What is a self join?"
+    a: "A join of a table with itself. Two aliases separate the two roles, for example two customers of the same city. A condition such as a.id < b.id prevents a row from being paired with itself and each pair from appearing twice."
+tough:
+  - kind: Case
+    q: "A report joins `orders` with `items` to show the number of pieces and the total `SUM(o.amount)`. The total is 500 dollars, but the accounts say 355. A colleague repairs it with **`SUM(DISTINCT o.amount)` and gets 250**. Explain both wrong numbers, and give a correct query."
+    hints:
+      - "How often does an order with two items appear after the join?"
+      - "What does DISTINCT remove: repeated orders, or repeated values?"
+      - "Bring both tables to one row per order before you join them."
+    a: "**500:** each order appears once for each of its items. Orders 1, 2 and 6 have two items each, so their amounts 40, 25 and 80 are counted twice. The excess is $40 + 25 + 80 = 145$, and $355 + 145 = 500$.\n\n**250:** `SUM(DISTINCT o.amount)` adds each different *value* once. Several different orders have the amount 40, and two have 25. They are real orders and must all be counted. DISTINCT works on the values and does not know the orders.\n\n**Correct:** aggregate the items first, so that each order has one row.\n\n```sql\nSELECT SUM(o.amount) AS total, SUM(t.pieces) AS pieces\nFROM orders AS o\nJOIN (SELECT order_id, SUM(quantity) AS pieces\n      FROM items\n      GROUP BY order_id) AS t ON t.order_id = o.id\n```\n\nNow the join is one to one, and the total is 355.\n\n**A further point:** `COUNT(DISTINCT o.id)` is correct after the join, because the id identifies an order. This makes the error harder to notice: the number of orders is right while the total is wrong. A good test is to compare `COUNT(*)` before and after each join."
+  - kind: Why
+    q: "You want a list of **all** customers with the number of their orders of at least 50 dollars, including customers with 0. The query uses `LEFT JOIN orders AS o ON o.customer_id = c.id WHERE o.amount >= 50` and groups by customer. Customers with 0 are missing. Why? A colleague moves the condition to ON and uses `COUNT(*)`. Now **nobody has 0**. What is still wrong?"
+    hints:
+      - "What does the left join write into `o.amount` for a customer without a match?"
+      - "Is `NULL >= 50` true?"
+      - "How many result rows does a customer without a match have after the left join?"
+    a: "**First error.** For a customer without an order, the left join sets `o.amount` to NULL. WHERE is evaluated after the join. `NULL >= 50` is unknown, so the row is removed. The same happens to customers who have only small orders. The left join then works like an inner join.\n\n**Second error.** With the condition in ON, every customer stays. But a customer without a match still has *one* row, filled with NULL. `COUNT(*)` counts rows and returns 1. Count a column of the right table that is never NULL in a real match:\n\n```sql\nSELECT c.name, COUNT(o.id) AS large_orders\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id AND o.amount >= 50\nGROUP BY c.id, c.name\n```\n\n`COUNT(o.id)` ignores the NULL and returns 0.\n\n**A further point:** for sums, the same row gives NULL and not 0. Write `COALESCE(SUM(o.amount), 0)`. A condition on the *left* table behaves differently: in WHERE it removes customers, while in ON it only prevents matches and keeps every customer."
+---
+
+## Definition
+
+<Definition>
+
+A **join** combines two tables. It forms pairs of one row from the left table and one row from the right table, and keeps the pairs for which the condition after `ON` is true. The kind of join decides what happens to rows without a partner.
+
+</Definition>
+
+A database stores each fact once, in the table where it belongs. [SQL databases](/topics/sql-databases/) explains the reasons, and also the primary and foreign keys that link the tables. A join brings the facts together again for one question.
+
+<details class="check">
+<summary>The three tables of the shop</summary>
+
+`customers`
+
+| id | name | city | joined |
+| --- | --- | --- | --- |
+| 1 | Asha | Chennai | 2026-01-05 |
+| 2 | Ben | Leeds | 2026-01-12 |
+| 3 | Chitra | Chennai | 2026-01-20 |
+| 4 | Dan | Leeds | 2026-02-03 |
+| 5 | Elif | NULL | 2026-02-10 |
+| 6 | Farid | Pune | 2026-02-15 |
+| 7 | Grace | Pune | 2026-03-01 |
+
+`orders`
+
+| id | customer_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | 40 |
+| 2 | 2 | 2026-01-12 | 25 |
+| 3 | 1 | 2026-01-20 | 60 |
+| 4 | 3 | 2026-02-02 | 25 |
+| 5 | 1 | 2026-02-03 | 30 |
+| 6 | 4 | 2026-02-04 | 80 |
+| 7 | 2 | 2026-02-16 | NULL |
+| 8 | 5 | 2026-02-17 | 40 |
+| 9 | NULL | 2026-02-18 | 15 |
+| 10 | 6 | 2026-03-02 | 50 |
+| 11 | 6 | 2026-03-02 | 50 |
+| 12 | 1 | 2026-03-03 | 40 |
+
+`items`
+
+| order_id | product | quantity | price |
+| --- | --- | --- | --- |
+| 1 | pot | 1 | 30 |
+| 1 | tea | 2 | 5 |
+| 2 | cup | 1 | 10 |
+| 2 | tea | 3 | 5 |
+| 3 | pot | 2 | 30 |
+| 4 | tea | 5 | 5 |
+| 5 | cup | 3 | 10 |
+| 6 | pot | 2 | 30 |
+| 6 | cup | 2 | 10 |
+| 8 | cup | 4 | 10 |
+| 9 | tea | 3 | 5 |
+| 12 | tea | 8 | 5 |
+
+</details>
+
+## The kinds of join
+
+```sql
+SELECT c.name, o.id AS order_id, o.amount
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
+WHERE c.city = 'Chennai'
+ORDER BY o.id
+```
+
+| name | order_id | amount |
+| --- | --- | --- |
+| Asha | 1 | 40 |
+| Asha | 3 | 60 |
+| Chitra | 4 | 25 |
+| Asha | 5 | 30 |
+| Asha | 12 | 40 |
+
+`c` and `o` are short names for the tables. Write them before every column, so that the reader sees where it comes from. `JOIN` without another word means `INNER JOIN`.
+
+| Join | Returns |
+|---|---|
+| `INNER JOIN` | Only the matching pairs |
+| `LEFT JOIN` | The matching pairs, and each left row without a match once, with NULL on the right |
+| `RIGHT JOIN` | The same with the sides exchanged |
+| `FULL JOIN` | The matching pairs, and the rows without a match from both sides |
+| `CROSS JOIN` | Every pair, without a condition |
+| Anti join (a pattern, not a keyword) | The left rows without a match |
+
+The figure uses three customers and four orders. Choose a join, and go through its result row by row.
+
+<JoinLines />
+
+PostgreSQL has all these joins. SQLite has `RIGHT JOIN` and `FULL JOIN` since version 3.39 (2022). The grammar in the MySQL manual has no `FULL JOIN`. There, combine a left join with the unmatched rows of the other side by `UNION ALL`.
+
+## How many rows come back?
+
+Let the key $k$ occur $a_k$ times in the left table and $b_k$ times in the right table. Each of the $a_k$ rows meets each of the $b_k$ rows.
+
+<Key>
+
+$$
+\begin{aligned}
+\text{inner} &= \sum_k a_k\, b_k \\
+\text{left} &= \sum_k a_k \max(b_k, 1) \\
+\text{cross} &= N \cdot M
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $k$ | A value of the join key, for example a customer id |
+| $a_k$ | Number of left rows with this key |
+| $b_k$ | Number of right rows with this key |
+| $N, M$ | Number of rows of the left and the right table |
+
+</Key>
+
+A left row with the key NULL has no match. It is also kept once by the left join.
+
+- **One to many.** If $a_k = 1$ for every key, the inner join has at most $M$ rows. This is the normal case of a primary key on the left and a foreign key on the right.
+- **Many to many.** If keys are repeated on both sides, the result can be very large. A key that occurs 1,000 times on both sides gives a million rows.
+
+**Row multiplication changes sums.** An order with two items appears twice after a join with the items. Its amount is then added twice.
+
+```sql
+SELECT o.id AS order_id, o.amount, i.product, i.quantity * i.price AS item_total
+FROM orders AS o
+JOIN items AS i ON i.order_id = o.id
+WHERE o.id IN (1, 2, 3)
+ORDER BY o.id, i.product
+```
+
+| order_id | amount | product | item_total |
+| --- | --- | --- | --- |
+| 1 | 40 | pot | 30 |
+| 1 | 40 | tea | 10 |
+| 2 | 25 | cup | 10 |
+| 2 | 25 | tea | 15 |
+| 3 | 60 | pot | 60 |
+
+The sum of `item_total` is correct, because each row is one item. The sum of `amount` is wrong, because the amount belongs to the order and not to the item. Before each `SUM`, ask: what does one row stand for now?
+
+## Conditions in ON and in WHERE
+
+For an inner join, it makes no difference to the result whether a condition stands in `ON` or in `WHERE`. For a left join, it does. `ON` decides which rows are *partners*. `WHERE` is evaluated after the join and decides which *result rows* stay.
+
+**In `ON`:** every customer is kept. Only orders of at least 50 dollars count as partners.
+
+```sql
+SELECT c.name, o.id AS order_id, o.amount
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id AND o.amount >= 50
+ORDER BY c.id, o.id
+```
+
+| name | order_id | amount |
+| --- | --- | --- |
+| Asha | 3 | 60 |
+| Ben | NULL | NULL |
+| Chitra | NULL | NULL |
+| Dan | 6 | 80 |
+| Elif | NULL | NULL |
+| Farid | 10 | 50 |
+| Farid | 11 | 50 |
+| Grace | NULL | NULL |
+
+**In `WHERE`:** for customers without a partner, `o.amount` is NULL. The condition is unknown, and the rows are removed.
+
+```sql
+SELECT c.name, o.id AS order_id, o.amount
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id
+WHERE o.amount >= 50
+ORDER BY c.id, o.id
+```
+
+| name | order_id | amount |
+| --- | --- | --- |
+| Asha | 3 | 60 |
+| Dan | 6 | 80 |
+| Farid | 10 | 50 |
+| Farid | 11 | 50 |
+
+The second result is the same as that of an inner join. There is one important exception: `WHERE o.id IS NULL` after a left join is used on purpose. It is the anti join.
+
+## Anti join and self join
+
+**Which customers have never ordered?** The left join keeps them with NULL, and `WHERE` selects exactly these rows. Test a column that is never NULL in a real match, such as the primary key.
+
+```sql
+SELECT c.id, c.name
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id
+WHERE o.id IS NULL
+```
+
+| id | name |
+| --- | --- |
+| 7 | Grace |
+
+**Which products are bought together?** Here, two rows of the *same* table are compared. The table appears twice with two aliases.
+
+```sql
+SELECT a.product AS first, b.product AS second, COUNT(*) AS orders
+FROM items AS a
+JOIN items AS b ON b.order_id = a.order_id AND a.product < b.product
+GROUP BY a.product, b.product
+ORDER BY first, second
+```
+
+| first | second | orders |
+| --- | --- | --- |
+| cup | pot | 1 |
+| cup | tea | 1 |
+| pot | tea | 1 |
+
+The condition `a.product < b.product` does two things. It prevents a product from being paired with itself, and it keeps only one of the two orders (cup, pot) and (pot, cup).
+
+The condition in `ON` need not be an equality. Joins with `<` or `BETWEEN` match, for example, sensor values to time intervals.
+
+## Assumptions
+
+- **The key means the same in both tables.** The equality of two numbers does not prove that they refer to the same thing.
+- **You know whether the key is unique.** Check it with `COUNT(*)` and `COUNT(DISTINCT key)`. The formula above shows what happens if it is not.
+- **NULL keys do not match.** The guest order 9 is not in an inner join with the customers.
+- **Types and spelling agree.** The text '7' and the number 7 are compared by the rules of the database. Two spellings of a city do not match.
+
+## Solved example
+
+**Problem.** Without running a query, find the number of rows of the inner, left, full and cross join of `customers` and `orders`. Which rows make the difference?
+
+<Solve>
+
+<Do title="Count the keys">
+
+Each customer id occurs once in `customers`, so $a_k = 1$. In `orders`:
+
+| Customer $k$ | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| $b_k$ | 4 | 2 | 1 | 1 | 1 | 2 | 0 |
+
+One order has the key NULL.
+
+</Do>
+
+<Do title="Inner join">
+
+$$
+4 + 2 + 1 + 1 + 1 + 2 + 0 = 11
+$$
+
+</Do>
+
+<Do title="Left join">
+
+Grace has $b_7 = 0$ and is kept once: $11 + 1 = 12$.
+
+</Do>
+
+<Do title="Full join">
+
+The guest order 9 is also kept once: $12 + 1 = 13$.
+
+</Do>
+
+<Do title="Cross join">
+
+$$
+7 \times 12 = 84
+$$
+
+</Do>
+
+<Do title="Draw a conclusion">
+
+The left join and the table `orders` both have 12 rows, but this is a coincidence. One row was lost (order 9) and one was added (Grace). Equal numbers of rows do not prove that a join is correct.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+A database has several methods for the same join. The **hash join** is easy to understand. It works for conditions with equality.
+
+<Algo>
+
+<Line title="Build a hash table from one table">
+
+The key is the join key. The value is the list of the rows with this key.
+
+```python
+names.setdefault(id, []).append(name)
+```
+
+</Line>
+
+<Line title="Look up each row of the other table">
+
+Each lookup finds all partners at once.
+
+```python
+for name in names.get(customer_id, []):      # NULL is not in the table, so it finds no partner
+    pairs.append((name, order))
+```
+
+</Line>
+
+<Line title="Check">
+
+Every pair that is added has equal keys. Every matching pair is found, because all left rows with the key are in its list. So the result is complete and has no extra pairs.
+
+```python
+assert sorted(pairs) == sorted(db.execute(query).fetchall())
+```
+
+</Line>
+
+</Algo>
+
+| Method | Steps | Needs |
+|---|---|---|
+| Nested loop: compare every pair | About $N \cdot M$ | Nothing, and it works for every condition |
+| Nested loop with an index on the inner table | About $N \log M$ plus the result | An index on the join key |
+| Hash join | About $N + M$ plus the result | An equality, and memory for one table |
+| Merge join | About $N + M$ plus the result, after sorting | An equality, and both tables in the order of the key |
+
+The planner of the database chooses the method. An index on the foreign key often helps, see [SQL databases](/topics/sql-databases/).
+
+### Complete program
+
+```python
+import sqlite3
+
+# The invented shop: 7 customers, 12 orders and 12 order items
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount INTEGER);
+CREATE TABLE items (order_id INTEGER, product TEXT, quantity INTEGER, price INTEGER);
+INSERT INTO customers VALUES
+  (1, 'Asha', 'Chennai', '2026-01-05'), (2, 'Ben', 'Leeds', '2026-01-12'),
+  (3, 'Chitra', 'Chennai', '2026-01-20'), (4, 'Dan', 'Leeds', '2026-02-03'),
+  (5, 'Elif', NULL, '2026-02-10'), (6, 'Farid', 'Pune', '2026-02-15'),
+  (7, 'Grace', 'Pune', '2026-03-01');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01-06', 40), (2, 2, '2026-01-12', 25), (3, 1, '2026-01-20', 60),
+  (4, 3, '2026-02-02', 25), (5, 1, '2026-02-03', 30), (6, 4, '2026-02-04', 80),
+  (7, 2, '2026-02-16', NULL), (8, 5, '2026-02-17', 40), (9, NULL, '2026-02-18', 15),
+  (10, 6, '2026-03-02', 50), (11, 6, '2026-03-02', 50), (12, 1, '2026-03-03', 40);
+INSERT INTO items VALUES
+  (1, 'pot', 1, 30), (1, 'tea', 2, 5), (2, 'cup', 1, 10), (2, 'tea', 3, 5),
+  (3, 'pot', 2, 30), (4, 'tea', 5, 5), (5, 'cup', 3, 10), (6, 'pot', 2, 30),
+  (6, 'cup', 2, 10), (8, 'cup', 4, 10), (9, 'tea', 3, 5), (12, 'tea', 8, 5);
+""")
+
+def show(title, sql):
+    result = db.execute(sql)
+    table = [[column[0] for column in result.description]]
+    table += [["NULL" if value is None else str(value) for value in row] for row in result]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    print(title)
+    for row in table:
+        print("  " + "  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+    print()
+
+# Part 1: how many rows does each join return?
+print("1. Number of rows")
+for name, source in (
+    ("inner", "customers AS c JOIN orders AS o ON o.customer_id = c.id"),
+    ("left", "customers AS c LEFT JOIN orders AS o ON o.customer_id = c.id"),
+    ("full", "customers AS c FULL JOIN orders AS o ON o.customer_id = c.id"),
+    ("cross", "customers AS c CROSS JOIN orders AS o"),
+):
+    print(f"  {name:5} {db.execute('SELECT COUNT(*) FROM ' + source).fetchone()[0]}")
+
+# The same numbers from the formula, with a = rows on the left and b = rows on the right for each key
+left = [row[0] for row in db.execute("SELECT id FROM customers")]
+right = [row[0] for row in db.execute("SELECT customer_id FROM orders")]
+keys = set(left) | {key for key in right if key is not None}
+inner = sum(left.count(key) * right.count(key) for key in keys)
+outer = sum(left.count(key) * max(right.count(key), 1) for key in keys)
+print(f"  formula: inner {inner}, left {outer}")
+print()
+
+# Part 2: the same join in plain Python, with a hash table for the smaller table
+names = {}
+for id, name in db.execute("SELECT id, name FROM customers"):
+    names.setdefault(id, []).append(name)
+pairs = []
+for order, customer_id in db.execute("SELECT id, customer_id FROM orders"):
+    for name in names.get(customer_id, []):      # NULL is not in the table, so it finds no partner
+        pairs.append((name, order))
+query = "SELECT c.name, o.id FROM customers AS c JOIN orders AS o ON o.customer_id = c.id"
+assert sorted(pairs) == sorted(db.execute(query).fetchall())
+print("2. The hash join in Python returns the same", len(pairs), "rows")
+print()
+
+show("3. Customers without an order", """
+SELECT c.id, c.name
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id
+WHERE o.id IS NULL
+""")
+show("4. Wrong: the amounts are repeated for each item", """
+SELECT COUNT(*) AS result_rows, SUM(o.amount) AS total
+FROM orders AS o
+JOIN items AS i ON i.order_id = o.id
+""")
+show("5. Right: first one row per order, then the join", """
+SELECT COUNT(*) AS result_rows, SUM(o.amount) AS total, SUM(t.pieces) AS pieces
+FROM orders AS o
+JOIN (SELECT order_id, SUM(quantity) AS pieces
+      FROM items
+      GROUP BY order_id) AS t ON t.order_id = o.id
+""")
+```
+
+```text
+1. Number of rows
+  inner 11
+  left  12
+  full  13
+  cross 84
+  formula: inner 11, left 12
+
+2. The hash join in Python returns the same 11 rows
+
+3. Customers without an order
+  id  name
+  7   Grace
+
+4. Wrong: the amounts are repeated for each item
+  result_rows  total
+  12           500
+
+5. Right: first one row per order, then the join
+  result_rows  total  pieces
+  9            355    36
+```
+
+Part 1 confirms the numbers of the solved example. Parts 4 and 5 show the error with the repeated amounts. In part 4, there are 12 rows for 9 orders. The total of 355 in part 5 is the correct value for the orders whose items were recorded.
+
+## Common mistakes
+
+- **Summing a column of the "one" side after a one-to-many join.** Aggregate the "many" side first.
+- **A condition on the right table in WHERE after a LEFT JOIN.** The left join then works like an inner join.
+- **COUNT(\*) after a left join.** A customer without orders gets 1. Use `COUNT(o.id)`.
+- **Joining two "many" tables to the same row.** A customer with 4 orders and 3 complaints gives 12 rows. Aggregate each table on its own before joining.
+- **A missing or incomplete join condition.** If the key has two columns, both belong in `ON`.
+- **NATURAL JOIN.** It joins by all columns with the same name. A new column can silently change the result.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A left table has the keys 1, 1, 2, 3. A right table has the keys 1, 1, 1, 3, 4. How many rows do the inner, the left and the full join return?</summary>
+
+Key 1 gives $2 \times 3 = 6$ rows, and key 3 gives 1. The inner join has 7 rows. The left join adds key 2 and has 8. The full join also adds key 4 and has 9.
+
+</details>
+
+<details class="check">
+<summary>2. Show for every customer the number of orders and the total amount, with 0 for customers without orders.</summary>
+
+```sql
+SELECT c.name, COUNT(o.id) AS orders, COALESCE(SUM(o.amount), 0) AS total
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id
+GROUP BY c.id, c.name
+ORDER BY c.id
+```
+
+| name | orders | total |
+| --- | --- | --- |
+| Asha | 4 | 170 |
+| Ben | 2 | 25 |
+| Chitra | 1 | 25 |
+| Dan | 1 | 80 |
+| Elif | 1 | 40 |
+| Farid | 2 | 100 |
+| Grace | 0 | 0 |
+
+`COUNT(o.id)` returns 0 for Grace. `COUNT(*)` would return 1. Grouping by the id as well as the name keeps two customers with the same name apart.
+
+</details>
+
+<details class="check">
+<summary>3. Find all pairs of customers who live in the same city, each pair once. Why is Elif not in the result?</summary>
+
+```sql
+SELECT a.name AS first, b.name AS second, a.city
+FROM customers AS a
+JOIN customers AS b ON b.city = a.city AND a.id < b.id
+ORDER BY a.id
+```
+
+| first | second | city |
+| --- | --- | --- |
+| Asha | Chitra | Chennai |
+| Ben | Dan | Leeds |
+| Farid | Grace | Pune |
+
+The city of Elif is NULL. A comparison with NULL is never true, so Elif has no partner.
+
+</details>
+
+<details class="check">
+<summary>4. For which orders with recorded items does the amount differ from the sum of the items? Which orders have no recorded items? Answer both with one query.</summary>
+
+First calculate one row per order from the items. Then use a left join, so that orders without items stay.
+
+```sql
+SELECT o.id AS order_id, o.amount, t.total
+FROM orders AS o
+LEFT JOIN (SELECT order_id, SUM(quantity * price) AS total
+           FROM items
+           GROUP BY order_id) AS t ON t.order_id = o.id
+WHERE t.order_id IS NULL OR t.total <> o.amount
+ORDER BY o.id
+```
+
+| order_id | amount | total |
+| --- | --- | --- |
+| 7 | NULL | NULL |
+| 10 | 50 | NULL |
+| 11 | 50 | NULL |
+
+No order with recorded items has a difference. Orders 7, 10 and 11 have no recorded items. A test of this kind is a useful part of [data validation](/topics/data-validation/).
+
+</details>
+
+## Further reading
+
+- **PostgreSQL documentation**, [Table expressions](https://www.postgresql.org/docs/current/queries-table-expressions.html). It explains each kind of join and the difference between `ON` and `WHERE`.
+- **SQLite**, [Release 3.39.0](https://www.sqlite.org/releaselog/3_39_0.html), which added the right and the full join.
+- **MySQL documentation**, [JOIN clause](https://dev.mysql.com/doc/refman/8.4/en/join.html).
+
+Next lesson: [Subqueries and common table expressions](/topics/sql-subqueries/).

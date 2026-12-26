@@ -1,0 +1,36 @@
+---
+// Consistent hashing: servers and keys on a ring, virtual nodes, and the keys that move when a server is added.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="hashring" title="Consistent hashing on a ring" box="0 0 600 400" alt="A ring with the points of the servers and 60 keys, and the number of keys per server">
+  <Fragment slot="controls">
+    <Slide k="v" label="Points per server" min={1} max={40} value={1} />
+    <label><input type="checkbox" data-k="e" /> Add server E</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, dot, trace, seg, C } from '../../lib/fig.js';
+  figure('hashring', (el, $) => {
+    const names = ['A', 'B', 'C', 'D', 'E'], cols = [C.main, C.gold, C.red, C.purple, '#1c8a6a'];
+    const h = (s) => { let a = 2166136261; for (const c of s) a = Math.imul(a ^ c.charCodeAt(0), 16777619); a ^= a >>> 16; a = Math.imul(a, 0x85ebca6b); a ^= a >>> 13; a = Math.imul(a, 0xc2b2ae35); a ^= a >>> 16; return (a >>> 0) / 4294967296; };
+    const keys = Array.from({ length: 60 }, (_, i) => h('key' + i * 7)), P = (q, r) => [200 + r * Math.sin(2 * Math.PI * q), 200 - r * Math.cos(2 * Math.PI * q)];
+    const ring = (n, m) => names.slice(0, n).flatMap((_, s) => Array.from({ length: m }, (_, j) => [h(`server-${names[s]}-${j}`), s])).sort((a, b) => a[0] - b[0]), own = (r, q) => (r.find((p) => p[0] >= q) || r[0])[1];
+    legend(el, [['Point of a server', C.muted, 'box'], ['Key', C.muted], ['Key that moved to E', C.ink, 'ring']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const n = v.e ? 5 : 4, r = ring(n, v.v), old = ring(4, v.v), cnt = Array(n).fill(0); let s = '', moved = 0;
+      r.forEach(([q, k], i) => { const from = i ? r[i - 1][0] : r[r.length - 1][0] - 1, m = Math.max(2, Math.ceil((q - from) * 120)); s += trace(Array.from({ length: m + 1 }, (_, j) => P(from + ((q - from) * j) / m, 150)), cols[k], 12, 'opacity="0.35"'); });
+      r.forEach(([q, k]) => { const [x, y] = P(q, 150), w = v.v > 8 ? 9 : 26; s += rect(x - w / 2, y - w / 2, w, w, cols[k], 'rx="4"') + (v.v > 8 ? '' : label(x, y + 6, names[k], '#fff', 16, 'font-weight="600"')); });
+      keys.forEach((q) => { const k = own(r, q), mv = k !== own(old, q), [x, y] = P(q, 180); cnt[k]++; moved += mv; s += dot(x, y, mv ? 7 : 5, cols[k], mv ? `stroke="${C.ink}" stroke-width="2.5"` : ''); });
+      s += label(200, 196, 'clockwise to', C.muted, 15) + label(200, 222, 'the next point', C.muted, 15);
+      s += text(420, 60, 'Keys per server', 'class="axis"');
+      const mx = Math.max(...cnt), W = 105 / Math.max(mx, 1);
+      cnt.forEach((q, i) => { const y = 82 + i * 48; s += label(430, y + 23, names[i], cols[i], 18, 'font-weight="600"') + rect(448, y, q * W, 32, cols[i], 'rx="4"') + label(580, y + 22, q); });
+      s += seg(448 + (60 / n) * W, 74, 448 + (60 / n) * W, 82 + n * 48 - 8, C.ink, 2, 'stroke-dasharray="4 4"') + text(420, 350, `equal: ${60 / n} each`);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = v.e ? `${moved} of 60 keys moved, and all of them moved to E. An equal share would be 12. With “hash modulo number of servers”, about 48 of 60 keys would have moved.` : `The fullest server has ${mx} keys, and an equal share is 15. ${v.v < 5 ? 'With few points, the arcs have very different lengths. Give each server more points.' : 'Many points per server make the shares more equal.'}`;
+    }
+    draw();
+  });
+</script>

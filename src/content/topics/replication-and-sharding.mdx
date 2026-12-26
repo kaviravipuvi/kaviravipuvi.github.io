@@ -1,0 +1,398 @@
+---
+title: "Replication and sharding"
+summary: "Copies of the data make reads faster and failures survivable. Splitting the data makes room for more writes."
+notes: true
+date: 2026-12-25
+remember:
+  - "**Replication** keeps the same data on several servers. **Sharding** puts different data on different servers."
+  - "Replicas add capacity for reads only: $R = n\\,(c - w)$, because every server must repeat all writes."
+  - "With asynchronous replication, a confirmed write can be lost when the primary fails."
+  - "Consistent hashing moves about $\\frac{1}{n+1}$ of the keys when a server is added. Hash modulo $n$ moves about $\\frac{n}{n+1}$."
+example: "Adding a fifth server moves 80% of 20,000 keys with hash modulo n, and 20% with consistent hashing and 100 points per server."
+questions:
+  - q: "What is the difference between replication and sharding?"
+    a: "Replication stores the same data on several servers, for safety and for more reads. Sharding splits the data, so that each server stores only a part, for more data and more writes. Large systems use both: every shard has its own replicas."
+  - q: "What is replication lag, and how does a user notice it?"
+    a: "It is the time until a change on the primary reaches a replica. A user who has just changed a profile may read from a replica and see the old version."
+  - q: "What is split brain?"
+    a: "Two servers believe that they are the primary, and both accept writes. The data then diverge. The old primary must be stopped safely before the new one starts."
+  - q: "Why do virtual nodes help?"
+    a: "Each server gets many points on the ring instead of one. Its share is the sum of many small arcs, so the shares are more equal. If a server fails, its load is spread over many others."
+  - q: "What makes a good shard key?"
+    a: "It has many different values, spreads data and requests evenly, and appears in most queries, so that a query needs only one shard."
+tough:
+  - kind: Case
+    q: "A chat service stores messages in 20 shards. The shard is chosen by the **date** of the message, so that messages of one day are together. The service has 20 servers, but it can write no more messages than with one server. Why? Suggest a better key, and say what it makes harder."
+    hints:
+      - "Which shards receive the new messages of today?"
+      - "Which question does the program ask most often: all messages of a day, or the last messages of one conversation?"
+      - "What happens to a conversation with a million members?"
+    a: "All new messages have the date of today, so they all go to **one shard**. The other 19 store old data and are almost idle. This is a **hot shard**.\n\nA better choice is the shard from the hash of the **conversation**, and inside the shard a sorting by time. Then the writes of many conversations are spread evenly. The most frequent question, the last 50 messages of a conversation, needs one shard and reads neighbouring rows.\n\n**What becomes harder:** a question over all conversations, such as the number of messages per day, must now ask all 20 shards and add the results. Such numbers are better calculated in a separate system for analysis.\n\nOne very large conversation can still be too much for its shard. Its key can be divided further, for example conversation and hour, or conversation and a number from 0 to 9. A reader must then combine several parts.\n\n**A further point:** the shard key is very hard to change later, because all data must be moved. Write down the five most frequent queries and their rates first, and check for each one how many shards it needs."
+  - kind: Maths
+    q: "A shop has one server that can do 5,000 operations per second. It gets 3,000 reads and 1,500 writes per second. Both numbers **double every year**. The team plans to add a replica whenever the load is too high. For how long does this plan work?"
+    hints:
+      - "Every server must repeat all writes. What remains for reads on one server?"
+      - "Calculate reads and writes after one year and after two years."
+      - "What happens when the writes alone are more than 5,000 per second?"
+    a: "Reads per server are $5000 - w$, so $n$ servers can do $n(5000 - w)$ reads.\n\n- **Today:** $w = 1500$. One server has $3500$ for reads, and $3000$ are needed. One server is enough.\n- **After one year:** $w = 3000$, reads $6000$. Each server has $2000$ left, so $6000 / 2000 = 3$ servers are needed.\n- **After two years:** $w = 6000$. This is more than one server can do. No number of replicas helps, because every one of them must do all the writes.\n\nThe limit is reached when $1500 \\cdot 2^t = 5000$, so $t = \\log_2(3.33) = 1.7$ years. Shortly before that, the number of servers grows very quickly, because almost nothing is left for reads.\n\n**A further point:** splitting takes months of work, so it must be prepared well before this date. First check the cheaper steps: a cache for reads, fewer or grouped writes, a larger server, or moving one large table to its own database."
+---
+
+## Definition
+
+<Definition>
+
+**Replication** keeps copies of the same data on several servers. **Sharding** divides the data into parts, and each server stores only its own part.
+
+</Definition>
+
+Both are used when one [database](/topics/sql-databases/) server is no longer enough, but they solve different problems.
+
+| Problem | Replication | Sharding |
+|---|---|---|
+| A server fails | Another copy takes over | Only one part fails, but it has no copy |
+| Too many reads | Reads are divided among the copies | Reads are divided among the parts |
+| Too many writes | No help | Writes are divided among the parts |
+| Too much data for one disk | No help | Each server stores less |
+
+Large systems combine them: the data are split into shards, and each shard has several replicas.
+
+## Primary and replica
+
+One server, the **primary**, accepts all writes. It records each change in a log and sends the log to the **replicas**. The replicas repeat the changes in the same order and answer reads only. Older texts call the two roles master and slave.
+
+The copy needs time. The delay is the **replication lag**. The figure shows one write. The times are invented.
+
+<ReplicaLag />
+
+There are two ways to confirm a write to the user:
+
+- **Asynchronous:** the primary confirms at once. Writing is fast. If the primary fails before the change is sent, a confirmed write is lost.
+- **Synchronous:** the primary waits until at least one replica has the change. No confirmed write is lost as long as this replica survives. Each write takes longer, and if the replica does not answer, writes must wait.
+
+**Reading your own writes.** A user changes a price and then reads from a replica that does not have the change yet. For the user, the change seems to be lost. Common solutions are to read from the primary for a short time after a write, or to ask only replicas that have already reached the position of this write in the log.
+
+### Failover
+
+If the primary fails, a replica takes its place. This is called **failover**.
+
+1. **Notice the failure.** The servers send regular signs of life. If they are missing for a certain time, the primary counts as failed. If the time is short, a slow network causes false alarms. If it is long, the service is unavailable for longer.
+2. **Choose the new primary.** The replica with the most recent data is the best choice.
+3. **Redirect the writes** to the new primary.
+4. **Stop the old primary.** If it comes back and still accepts writes, there are two primaries. This is **split brain**, and the data diverge.
+
+### Several primaries
+
+Some systems allow writes on more than one server, for example one in each region. Writes are then possible even if one region fails. But two users can change the same row at the same time in different places. The system needs a rule for such conflicts, and every simple rule loses something. Use this only if there is a strong reason.
+
+### How much do replicas help?
+
+<Key>
+
+$$
+R = n\,(c - w)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $R$ | Reads per second that all servers can answer together |
+| $n$ | Number of servers, the primary included |
+| $c$ | Operations per second that one server can do |
+| $w$ | Writes per second, which every server must repeat |
+
+</Key>
+
+If $w$ comes close to $c$, more replicas are almost useless. Then the writes must be divided.
+
+## Federation
+
+**Federation** splits the database by function: users in one database, products in a second, and forum posts in a third. Each database gets less traffic. This is often the easiest first step. A join between two of the databases is no longer possible inside the database, and one transaction cannot easily include both. It does not help if one single table is the problem.
+
+## Sharding
+
+Sharding splits one table by rows. A **shard key** decides where a row is stored.
+
+| Method | Example | Advantage | Problem |
+|---|---|---|---|
+| By range | Names A to F on shard 1 | A range query needs few shards | Uneven parts, and new data often go to one shard |
+| By hash | Hash of the user number | Even parts | A range query must ask all shards |
+| By a table | A list says: user 7 is on shard 3 | Every row can be moved | The list must always be available and fast |
+
+**What becomes harder.** The program must know where each row is. Joins and transactions over several shards are slow and complicated. Some queries must ask all shards and wait for the slowest one.
+
+**Hot shards.** Even with a good hash, all requests for *one* key go to one shard. A famous person's profile can overload it. A [cache](/topics/caching/) helps with reads. For writes, the key can be stored in several parts under different names, which must be combined when reading.
+
+## Consistent hashing
+
+A simple rule for $n$ servers is: server = hash(key) mod $n$. The problem appears when $n$ changes. Almost every key gets a new server, and the data must be moved.
+
+**Consistent hashing** (Karger and others, 1997) places servers and keys on a ring with the help of a hash function. A key belongs to the first server point that follows in clockwise direction. A new server takes over only the keys in the arc before its point. All other keys stay where they are.
+
+With one point per server, the arcs are very unequal. So each server gets many points, which are called **virtual nodes**. Start with one point per server, increase the number, and then add server E.
+
+<HashRing />
+
+<Key>
+
+$$
+\text{moved}_{\text{ring}} \approx \frac{1}{n + 1}, \qquad \text{moved}_{\text{mod}} = \frac{n}{n + 1}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of servers before one is added |
+| $\text{moved}_{\text{ring}}$ | Share of the keys that move with consistent hashing: the fair share of the new server |
+| $\text{moved}_{\text{mod}}$ | Share of the keys that move with hash modulo the number of servers |
+
+</Key>
+
+**Why $n/(n+1)$?** A key stays only if its hash has the same remainder for $n$ and for $n + 1$. Among $n(n+1)$ consecutive numbers, this is true for exactly $n$, namely the first ones, $0$ to $n - 1$. So the share that stays is $\frac{1}{n+1}$.
+
+Another common method is to create many fixed shards from the start, for example 1,000 shards for 10 servers. A new server then takes over some complete shards. No key changes its shard.
+
+## Assumptions
+
+- **The formula for $R$** assumes that a write costs a replica as much as the primary, that a read costs the same as a write, and that reads are divided equally.
+- **The hash function** spreads the keys evenly. This holds for the number of keys, but not for the number of requests per key.
+- **Failures are noticed correctly.** From outside, a slow server and a failed server look the same.
+- **Replicas are not backups.** A wrong `DELETE` is copied to all replicas at once. Backups are needed in addition.
+
+## Solved example
+
+**Problem.** A service expects 9 TB of data, 12,000 writes and 40,000 reads per second. Assume that one server can store 2 TB and do 5,000 operations per second. How many shards and servers are needed?
+
+<Solve>
+
+<Do title="Shards for the data">
+
+$$
+\frac{9}{2} = 4.5 \quad\Rightarrow\quad 5 \text{ shards}
+$$
+
+</Do>
+
+<Do title="Shards for the writes">
+
+$$
+\frac{12{,}000}{5{,}000} = 2.4 \quad\Rightarrow\quad 3 \text{ shards}
+$$
+
+The larger number counts, so at least 5 shards are needed.
+
+</Do>
+
+<Do title="Load of one shard">
+
+With an even split, each shard gets 2,400 writes and 8,000 reads per second.
+
+</Do>
+
+<Do title="Servers for each shard">
+
+$$
+8{,}000 \le n\,(5{,}000 - 2{,}400) = 2{,}600\,n \quad\Rightarrow\quad n = 4
+$$
+
+These are 20 servers in total, with every shard on one primary and three replicas.
+
+</Do>
+
+<Do title="Check the reserve">
+
+If one of the four servers fails, $3 \times 2{,}600 = 7{,}800$ reads are possible, which is a little too few. The data also fill 90% of the disks from the beginning. A real plan would take more shards, for example 8. Each shard then has 1,500 writes and 5,000 reads per second and needs 2 servers, or 3 with a reserve for one failure.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Repeat the log on the replica">
+
+A change is applied after the lag, and always in the order of the log.
+
+```python
+while self.position < len(log) and log[self.position][0] + lag <= now:
+```
+
+</Line>
+
+<Line title="Place many points per server on the ring">
+
+```python
+self.ring = sorted((place(f"{s}#{i}"), s) for s in servers for i in range(points))
+```
+
+</Line>
+
+<Line title="Find the owner of a key">
+
+A binary search finds the next point. After the last point, the search continues with the first one. This is the reason for the remainder.
+
+```python
+i = bisect.bisect_left(self.places, place(key)) % len(self.ring)   # next point clockwise
+return self.ring[i][1]
+```
+
+</Line>
+
+<Line title="Divide a hot key">
+
+```python
+key = f"star#{rng.randrange(16)}"                  # 16 copies under different names
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Time is simulated. The hash function is SHA-256, because Python's own `hash` gives different values for texts in each run.
+
+```python
+import bisect
+import hashlib
+import math
+import random
+from collections import Counter
+
+# Part 1: replication. Every server repeats all writes, and only the rest is free for reads.
+def read_capacity(servers, capacity, writes):
+    return servers * (capacity - writes)
+for servers in (1, 3, 5, 10):
+    print(f"{servers} servers: {read_capacity(servers, 5000, 1000):,} reads per second at 1,000 writes, "
+          f"{read_capacity(servers, 5000, 4500):,} at 4,500 writes")
+
+# Part 2: a primary and one replica that applies the log later
+class Replica:
+    def __init__(self):
+        self.data, self.position = {}, 0
+    def apply(self, log, now, lag):
+        while self.position < len(log) and log[self.position][0] + lag <= now:
+            _, key, value = log[self.position]
+            self.data[key] = value
+            self.position += 1
+
+log, replica = [(0, "price", 10), (1000, "price", 12)], Replica()     # time in ms, key, value
+for now in (900, 1050, 1200):
+    replica.apply(log, now, lag=120)
+    print(f"time {now} ms: replica says {replica.data['price']}, changes missing: {sum(t <= now for t, *_ in log) - replica.position}")
+
+# Part 3: consistent hashing with virtual nodes
+def place(text):
+    return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big")
+
+class Ring:
+    def __init__(self, servers, points):
+        self.ring = sorted((place(f"{s}#{i}"), s) for s in servers for i in range(points))
+        self.places = [p for p, _ in self.ring]
+    def owner(self, key):
+        i = bisect.bisect_left(self.places, place(key)) % len(self.ring)   # next point clockwise
+        return self.ring[i][1]
+
+keys = [f"user{i}" for i in range(20000)]
+four, five = ["A", "B", "C", "D"], ["A", "B", "C", "D", "E"]
+
+moved = sum(place(k) % 4 != place(k) % 5 for k in keys)
+print(f"hash modulo servers: {moved / len(keys):.1%} of the keys move")
+for points in (1, 10, 100, 1000):
+    before, after = Ring(four, points), Ring(five, points)
+    owners = [(before.owner(k), after.owner(k)) for k in keys]
+    share = Counter(a for a, _ in owners)
+    moved = [b for a, b in owners if a != b]
+    print(f"{points:4} points: fullest server has {max(share.values()) / (len(keys) / 4):.2f} times the mean, "
+          f"{len(moved) / len(keys):.1%} move, all to {sorted(set(moved))}")
+
+# Part 4: a hot key. All requests for one key go to one shard.
+rng = random.Random(0)
+ring = Ring(four, 1000)
+def load(split):
+    count = Counter()
+    for i in range(20000):
+        key = "star" if rng.random() < 0.4 else rng.choice(keys)
+        if key == "star" and split:
+            key = f"star#{rng.randrange(16)}"                  # 16 copies under different names
+        count[ring.owner(key)] += 1
+    return ", ".join(f"{s} {count[s] / 20000:.0%}" for s in four)
+print("40% of requests for one key:", load(False))
+print("the same key in 16 copies:  ", load(True))
+
+# Part 5: how many shards? (assumed limits per server)
+def shards(data_tb, writes, tb_per_server=2, writes_per_server=5000):
+    return max(math.ceil(data_tb / tb_per_server), math.ceil(writes / writes_per_server))
+print("shards for 9 TB and 12,000 writes per second:", shards(9, 12000))
+```
+
+```text
+1 servers: 4,000 reads per second at 1,000 writes, 500 at 4,500 writes
+3 servers: 12,000 reads per second at 1,000 writes, 1,500 at 4,500 writes
+5 servers: 20,000 reads per second at 1,000 writes, 2,500 at 4,500 writes
+10 servers: 40,000 reads per second at 1,000 writes, 5,000 at 4,500 writes
+time 900 ms: replica says 10, changes missing: 0
+time 1050 ms: replica says 10, changes missing: 1
+time 1200 ms: replica says 12, changes missing: 0
+hash modulo servers: 80.1% of the keys move
+   1 points: fullest server has 1.83 times the mean, 27.8% move, all to ['E']
+  10 points: fullest server has 1.43 times the mean, 13.7% move, all to ['E']
+ 100 points: fullest server has 1.10 times the mean, 20.4% move, all to ['E']
+1000 points: fullest server has 1.03 times the mean, 19.6% move, all to ['E']
+40% of requests for one key: A 15%, B 15%, C 16%, D 55%
+the same key in 16 copies:   A 25%, B 35%, C 23%, D 17%
+shards for 9 TB and 12,000 writes per second: 5
+```
+
+**What the output shows.**
+
+- At 4,500 writes per second, ten servers can answer only 5,000 reads.
+- Hash modulo $n$ moves 80% of the keys, which is $4/5$. The ring moves about 20% if there are enough points. With 1 or 10 points, the shares differ strongly from the ideal value.
+- One popular key makes server D much busier than the others. Sixteen copies divide the load, but not perfectly, because 16 is a small number.
+
+## Common mistakes
+
+- **Sharding too early.** First try indexes, a cache, a larger server and replicas. Sharding makes almost every later change harder.
+- **Using replicas against too many writes.** Every replica must do all the writes too.
+- **Reading an old value and writing it back.** If a program reads from a replica and then writes to the primary, it may overwrite a newer value.
+- **Testing failover only in an emergency.** Practise it, and measure how long it takes.
+- **Choosing the shard key by the data and not by the queries.** A key that does not appear in the frequent queries forces them to ask all shards.
+- **One replica on the same machine or in the same rack.** Both copies then fail together. See [availability](/topics/availability/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. A server does 8,000 operations per second. There are 2,000 writes and 20,000 reads per second. How many servers are needed?</summary>
+
+Each server has $8{,}000 - 2{,}000 = 6{,}000$ operations left for reads. $20{,}000 / 6{,}000 = 3.33$, so 4 servers are needed: one primary and three replicas.
+
+</details>
+
+<details class="check">
+<summary>2. A cache with 9 servers gets a tenth one. How many of the keys move with hash modulo n, and how many with consistent hashing?</summary>
+
+Modulo: $\frac{9}{10} = 90\%$. Consistent hashing: about $\frac{1}{10} = 10\%$. For a cache, the first case is dangerous. Almost all entries are suddenly missing, and the requests go to the database at the same time.
+
+</details>
+
+<details class="check">
+<summary>3. The replication lag is 2 seconds, and there are 300 writes per second. The primary is lost. How many confirmed writes are lost with asynchronous replication?</summary>
+
+About $2 \times 300 = 600$ writes, if the most recent replica is 2 seconds behind.
+
+</details>
+
+<details class="check">
+<summary>4. Customers are split among shards by the first letter of the name. What is wrong, and what is better?</summary>
+
+The letters have very different frequencies, so the parts are unequal. There are also at most 26 parts with the Latin alphabet, and names in other scripts do not fit. A hash of the customer number is better. For a search by name, a separate index is needed.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **D. Karger and others**, "Consistent Hashing and Random Trees: Distributed Caching Protocols for Relieving Hot Spots on the World Wide Web", STOC 1997.
+- **G. DeCandia and others**, "Dynamo: Amazon's Highly Available Key-value Store", SOSP 2007. Consistent hashing with virtual nodes in a real system.
+- **Martin Kleppmann**, *Designing Data-Intensive Applications*, 2017, chapters 5 and 6.
+
+Next lesson: [NoSQL databases](/topics/nosql-databases/).

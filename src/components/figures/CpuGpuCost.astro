@@ -1,0 +1,26 @@
+---
+// Cost of 1,000 predictions on CPU replicas and on GPU replicas, for different loads.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="cpugpucost" title="From which load is a GPU cheaper?" box="0 0 600 380" alt="Cost of 1,000 predictions against requests per second for CPU and GPU machines">
+  <Fragment slot="controls">
+    <Slide k="r" label="Requests per second" min={5} max={600} step={5} value={100} />
+    <Slide k="g" label="GPU price per hour" min={0.5} max={4} step={0.1} value={1.5} dp={2} />
+    <Slide k="t" label="Target load" min={30} max={90} step={5} value={60} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, C } from '../../lib/fig.js';
+  figure('cpugpucost', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['CPU, $0.10 per hour', C.main, 'line'], ['GPU', C.gold, 'line']]);
+    function draw() {
+      const c = chart({ h: 380, x: [0, 600], y: [0, 1], xl: 'Requests per second', yl: 'Cents per 1,000 predictions', xt: [0, 150, 300, 450, 600], yt: [0, 0.25, 0.5, 0.75, 1] }), N = (r, s) => Math.max(1, Math.ceil((r * s) / (v.t / 100) - 1e-9)), cents = (n, p, r) => (1e5 * n * p) / (3600 * r), cpu = (r) => cents(N(r, 0.04), 0.1, r), gpu = (r) => cents(N(r, 0.00045), v.g, r), from = (f) => { let r = 1; while (f(r) > 1) r++; return r; };
+      const pt = (f, k) => (f(v.r) <= 1 ? dot(c.X(v.r), c.Y(f(v.r)), 7, k) : '');
+      $('[data-main]').innerHTML = c.base + plot(c, cpu, from(cpu), 600, C.main, 2.5, '', 600) + plot(c, gpu, from(gpu), 600, C.gold, 3, '', 600) + pt(cpu, C.main) + pt(gpu, C.gold);
+      const a = N(v.r, 0.04), b = N(v.r, 0.00045), x = cpu(v.r), y = gpu(v.r);
+      $('[data-says]').textContent = `${v.r} requests per second need ${a} CPU ${a > 1 ? 'machines' : 'machine'} (${x.toFixed(2)} cents per 1,000) or ${b} GPU ${b > 1 ? 'machines' : 'machine'} (${y.toFixed(2)} cents per 1,000). ${Math.abs(x - y) < 1e-9 ? 'Both cost the same.' : (x < y ? 'The CPU' : 'The GPU') + ' is cheaper.'} All prices and times are invented.`;
+    }
+    draw();
+  });
+</script>

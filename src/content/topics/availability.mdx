@@ -1,0 +1,370 @@
+---
+title: "Availability"
+summary: "What 99.9% means in minutes, how parts in series and in parallel combine, and why copies fail together."
+notes: true
+date: 2026-12-25
+remember:
+  - "Availability is the share of time in which a service works: $A = \\frac{\\text{MTBF}}{\\text{MTBF} + \\text{MTTR}}$."
+  - "Three nines (99.9%) allow 8.8 hours of downtime a year, and four nines allow 53 minutes."
+  - "Parts in series: multiply the availabilities. Copies in parallel: multiply the chances of failure."
+  - "The formula for copies assumes independent failures. A shared cause sets a limit that more copies cannot pass."
+example: "Two web servers with 99% each reach 99.99% together. With one database of 99% behind them, the whole service has only 98.98%."
+questions:
+  - q: "How much downtime does 99.9% allow in a year?"
+    a: "0.1% of 8,760 hours, which is about 8.8 hours."
+  - q: "What is the difference between active-passive and active-active?"
+    a: "Active-passive: one server works, and the other one waits and takes over after a failure. Active-active: all servers work at the same time, and the others take the load of a failed one. They then need enough reserve for it."
+  - q: "Why does a service with many dependencies have a low availability?"
+    a: "If all of them are needed, the availabilities are multiplied. Ten parts with 99.9% each give only about 99%."
+  - q: "What is a single point of failure?"
+    a: "A part without a replacement whose failure stops the whole service, for example the only database or the only load balancer."
+  - q: "What are two ways to improve availability?"
+    a: "Fewer failures, for example through tests and small releases, and shorter failures, for example through quick alarms and automatic failover. The second is often easier."
+tough:
+  - kind: Maths
+    q: "A service needs **four servers** to carry its load. Each server works 99% of the time. A manager says: \"We have five servers, so one can fail. Two failures at once are nearly impossible, so we have at least four nines.\" Is this right? What would six servers give?"
+    hints:
+      - "The service works if zero servers or one server is down. Calculate both chances."
+      - "How many different pairs of servers are there among five?"
+      - "Compare the result with the chance that exactly two of six are down, which is harmless with six."
+    a: "**Five servers.** The service works with 0 or 1 failed server:\n\n$$0.99^5 + 5 \\cdot 0.01 \\cdot 0.99^4 = 0.95099 + 0.04803 = 0.99902$$\n\nThis is only **three nines**, or 8.6 hours of downtime a year. Two failures at once are not so rare, because there are 10 different pairs: $10 \\cdot 0.01^2 \\approx 0.001$.\n\n**Six servers.** Now two may fail. The service stops with three or more failures, and there are 20 groups of three: $20 \\cdot 0.01^3 = 0.00002$. The exact value is $99.998\\%$, or about 10 minutes a year.\n\nSo the sixth server improves the downtime by a factor of about 50.\n\n**A further point:** the calculation again assumes independent failures. A faulty software version on all six servers stops them all, and no spare server helps. For this reason, a new version should first run on one server only. With real numbers, such releases are often a more important cause than defective machines."
+---
+
+## Definition
+
+<Definition>
+
+The **availability** of a service is the share of time in which it works correctly for its users.
+
+</Definition>
+
+It is often given in "nines". A service with 99.99% has four nines.
+
+| Availability | Downtime per year | Downtime per day |
+|---|---|---|
+| 99% | 3.7 days | 14.4 minutes |
+| 99.9% | 8.8 hours | 1.4 minutes |
+| 99.99% | 52.6 minutes | 8.6 seconds |
+| 99.999% | 5.3 minutes | 0.9 seconds |
+
+The table uses 365 days. Each further nine allows only a tenth of the downtime. With 99.99%, a person cannot even read the alarm, find the cause and repair it within the time for one month, which is about 4 minutes. So everything must happen automatically.
+
+**Targets.** A *service level indicator* is what is measured, for example the share of successful requests. A *service level objective* is the internal target, for example 99.9% in 30 days. A *service level agreement* is a contract with consequences if the target is missed. The allowed rest, here 0.1%, is called the **error budget**. If it is used up, the team stops risky changes for a while.
+
+## Failures and repairs
+
+<Key>
+
+$$
+A = \frac{\text{MTBF}}{\text{MTBF} + \text{MTTR}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $A$ | Availability |
+| $\text{MTBF}$ | Mean working time between two failures |
+| $\text{MTTR}$ | Mean time to repair, from the failure until the service works again |
+
+</Key>
+
+There are two ways to a higher value: fewer failures or faster repairs. If the repair takes half the time, the downtime is halved, exactly as if there were half as many failures.
+
+## Series and parallel
+
+<Key>
+
+$$
+A_{\text{series}} = A_1 \cdot A_2 \cdots A_k, \qquad A_{\text{parallel}} = 1 - (1 - A)^n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $A_1, \dots, A_k$ | Availabilities of parts that are **all** needed |
+| $A$ | Availability of one copy |
+| $n$ | Number of copies, of which **one** is enough |
+| $(1 - A)^n$ | Chance that all copies are down at the same time |
+
+</Key>
+
+**In series,** the service works only if all parts work. The result is lower than the weakest part. Two parts with 99.9% give 99.8%.
+
+**In parallel,** the service fails only if all copies fail. Two copies with 99% give $1 - 0.01^2 = 99.99\%$.
+
+Start with one database, and then add a second one.
+
+<AvailabilityChain />
+
+It is not useful to improve a strong stage while a weak one remains. The rule also applies to services that you do not operate yourself. If each request needs an external payment service with 99.9%, your own service cannot be better than that. Treynor and others (2017) recommend that critical dependencies should have one nine more than the service itself.
+
+**Make dependencies optional.** If the service for recommendations fails, the shop can show a fixed list. The part is then no longer in series. This is called **graceful degradation**.
+
+## Failover
+
+Copies help only if the system switches to them.
+
+| Pattern | Operation | Advantage | Disadvantage |
+|---|---|---|---|
+| **Active-passive** | One server works. The second one receives regular signs of life and takes over if they stop | Simple, one server decides | The reserve is idle, and switching takes time |
+| **Active-active** | All servers work, and a load balancer leaves out the failed one | No waiting, all servers are used | Writes in several places are difficult |
+
+A *hot* reserve is already running and has current data. It takes over in seconds. A *cold* reserve must first be started, which takes minutes or longer.
+
+In an active-active pair, each server should have a load below 50%. Otherwise the second one is overloaded when the first one fails, and then both are down.
+
+Failover has its own risks. If data are copied [asynchronously](/topics/replication-and-sharding/), the last writes can be lost. If the old server still works, there may be two active ones. And a mechanism that is never tested often fails when it is needed.
+
+## When failures are not independent
+
+The formula for copies multiplies the chances. This is correct only if the failures are **independent**. Real copies share many things: the same building, the same power supply, the same software version, the same configuration, the same expired certificate.
+
+A simple model divides the failures into two kinds. A share $\beta$ has a common cause and stops all copies. The rest is independent. This is known as the beta factor model.
+
+<Key>
+
+$$
+U \approx \beta u + \big((1 - \beta)\,u\big)^n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $U$ | Share of time in which all copies are down |
+| $u$ | Share of time in which one copy is down, $u = 1 - A$ |
+| $\beta$ | Share of the failures with a common cause |
+| $n$ | Number of copies |
+
+</Key>
+
+The first part, $\beta u$, does not contain $n$. More copies cannot make it smaller.
+
+<SharedCause />
+
+With $u = 1\%$ and $\beta = 10\%$, two copies are down together 0.11% of the time, and not 0.01%. A third copy hardly helps. It is better to reduce $\beta$: use different buildings or regions, install new versions on one copy first, and do not change all configurations at once.
+
+## Assumptions
+
+- **Independent failures** for the simple formulas. See the previous section.
+- **One copy can carry the whole load.** If several are needed, use the formula for "$k$ of $n$" in the program.
+- **Failover is immediate and always works.** In reality, the time for noticing and switching must be added.
+- **A service is either up or down.** Often only some users or some functions are affected. A share of successful requests is then a better measure than time.
+
+## Solved example
+
+**Problem.** A shop has a load balancer (99.99%), two web servers (99% each) and one database (99%). What is the availability? Which improvement is better: a third web server or a second database?
+
+<Solve>
+
+<Do title="Two web servers in parallel">
+
+$$
+1 - (1 - 0.99)^2 = 0.9999
+$$
+
+</Do>
+
+<Do title="All stages in series">
+
+$$
+0.9999 \times 0.9999 \times 0.99 = 0.9898
+$$
+
+This is a downtime of 3.7 days a year. Almost all of it comes from the database.
+
+</Do>
+
+<Do title="A third web server">
+
+$$
+0.9999 \times 0.999999 \times 0.99 = 0.9899
+$$
+
+There is hardly any change.
+
+</Do>
+
+<Do title="A second database">
+
+$$
+0.9999 \times 0.9999 \times 0.9999 = 0.9997
+$$
+
+The downtime falls to 2.6 hours a year. This is the better investment.
+
+</Do>
+
+<Do title="Consider the assumption">
+
+If 10% of the failures of the database have a common cause, the two databases reach about $1 - 0.00108 = 0.9989$ and not $0.9999$. The total is then about 99.87%, or 11 hours a year. This is still a great improvement.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Parts in series">
+
+```python
+def series(*parts):
+    return math.prod(parts)
+```
+
+</Line>
+
+<Line title="Copies in parallel">
+
+```python
+def parallel(*copies):
+    return 1 - math.prod(1 - a for a in copies)
+```
+
+</Line>
+
+<Line title="At least k of n servers">
+
+The chance that exactly $i$ servers work comes from the [binomial distribution](/topics/distributions/).
+
+```python
+return sum(math.comb(n, i) * a**i * (1 - a) ** (n - i) for i in range(k, n + 1))
+```
+
+</Line>
+
+<Line title="Simulate a common cause">
+
+```python
+cause = rng.random() < shared * u
+own = [rng.random() < (1 - shared) * u for _ in range(2)]
+together += cause or all(own)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import math
+import random
+
+YEAR = 365 * 24 * 3600
+
+def duration(seconds):
+    for size, name in ((86400, "days"), (3600, "hours"), (60, "minutes"), (1, "seconds")):
+        if seconds >= size or size == 1:
+            return f"{seconds / size:.1f} {name}"
+
+# Part 1: what the nines mean
+for a in (0.99, 0.999, 0.9999, 0.99999):
+    print(f"{a:.3%}: {duration((1 - a) * YEAR)} per year, {duration((1 - a) * YEAR / 365)} per day")
+
+# Part 2: parts in series and in parallel
+def series(*parts):
+    return math.prod(parts)
+def parallel(*copies):
+    return 1 - math.prod(1 - a for a in copies)
+print(f"series 0.999, 0.999: {series(0.999, 0.999):.6f}")
+print(f"parallel 0.999, 0.999: {parallel(0.999, 0.999):.6f}")
+web, database = parallel(0.99, 0.99), 0.99
+print(f"balancer, two web servers, one database: {series(0.9999, web, database):.4%}")
+print(f"balancer, two web servers, two databases: {series(0.9999, web, parallel(0.99, 0.99)):.4%}")
+
+# Part 3: availability from failures and repairs
+def availability(between, repair):
+    return between / (between + repair)
+print(f"one failure in 30 days, 4 hours of repair: {availability(30 * 24, 4):.3%}")
+print(f"the same failures, failover in 60 seconds: {availability(30 * 24, 60 / 3600):.4%}")
+
+# Part 4: k of n servers must work, because one server cannot carry the whole load
+def k_of_n(k, n, a):
+    return sum(math.comb(n, i) * a**i * (1 - a) ** (n - i) for i in range(k, n + 1))
+for k, n in ((1, 2), (2, 2), (2, 3), (4, 5), (4, 6)):
+    print(f"at least {k} of {n}: {k_of_n(k, n, 0.99):.4%}")
+
+# Part 5: simulation. 10% of the failures have a shared cause that stops both copies.
+rng, u, shared, rounds = random.Random(0), 0.05, 0.10, 400000
+independent = together = 0
+for _ in range(rounds):
+    independent += rng.random() < u and rng.random() < u
+    cause = rng.random() < shared * u
+    own = [rng.random() < (1 - shared) * u for _ in range(2)]
+    together += cause or all(own)
+formula = shared * u + (1 - shared * u) * ((1 - shared) * u) ** 2
+print(f"both copies down, independent: simulated {independent / rounds:.4f}, formula {u * u:.4f}")
+print(f"both copies down, shared cause: simulated {together / rounds:.4f}, formula {formula:.4f}")
+```
+
+```text
+99.000%: 3.7 days per year, 14.4 minutes per day
+99.900%: 8.8 hours per year, 1.4 minutes per day
+99.990%: 52.6 minutes per year, 8.6 seconds per day
+99.999%: 5.3 minutes per year, 0.9 seconds per day
+series 0.999, 0.999: 0.998001
+parallel 0.999, 0.999: 0.999999
+balancer, two web servers, one database: 98.9802%
+balancer, two web servers, two databases: 99.9700%
+one failure in 30 days, 4 hours of repair: 99.448%
+the same failures, failover in 60 seconds: 99.9977%
+at least 1 of 2: 99.9900%
+at least 2 of 2: 98.0100%
+at least 2 of 3: 99.9702%
+at least 4 of 5: 99.9020%
+at least 4 of 6: 99.9980%
+both copies down, independent: simulated 0.0024, formula 0.0025
+both copies down, shared cause: simulated 0.0072, formula 0.0070
+```
+
+**What the output shows.**
+
+- With one failure in 30 days, an automatic failover in 60 seconds raises the availability from 99.4% to 99.998%. This holds only if the failover always works.
+- If two servers are needed and only two exist, the availability is *lower* than with one server: 98.0%. A third server repairs this.
+- In the simulation, one copy is down 5% of the time. A common cause for 10% of the failures makes the failure of both copies almost three times as frequent.
+
+## Common mistakes
+
+- **Counting copies and not stages.** Three web servers do not help if there is one database.
+- **Multiplying without asking for a common cause.** Results such as 99.999999% are a sign of this mistake.
+- **No reserve.** Two servers with a load of 70% each are not a safe pair.
+- **Repeating failed requests at once and without limit.** This increases the load on a service that is already weak. Wait longer after each attempt, as in [message queues](/topics/message-queues/).
+- **Measuring only from inside.** The servers may work while users cannot reach them. Test the service from outside too.
+- **Promising 100%.** Each nine costs much more than the one before. Choose the target from the needs of the users.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A request needs five services, each with 99.95%. What is the total availability?</summary>
+
+$0.9995^5 = 0.9975$, or 99.75%. This is about 22 hours of downtime a year.
+
+</details>
+
+<details class="check">
+<summary>2. How many copies with 95% each are needed for at least 99.99%, with independent failures?</summary>
+
+$0.05^n \le 0.0001$. $0.05^3 = 0.000125$ is still too large, and $0.05^4 = 0.00000625$ is enough. So 4 copies are needed.
+
+</details>
+
+<details class="check">
+<summary>3. A service fails once every 60 days, and each repair takes 90 minutes. What is the availability? Is it better to halve the number of failures or to repair in 30 minutes?</summary>
+
+60 days are 1,440 hours. $A = 1440 / 1441.5 = 99.896\%$. Half as many failures halve the downtime. A repair in 30 minutes divides it by three, so this is better.
+
+</details>
+
+<details class="check">
+<summary>4. Two copies run in the same room. One copy is down 2% of the time, and 25% of the failures affect the whole room. How often are both down? What would be gained by using separate rooms?</summary>
+
+$U \approx 0.25 \times 0.02 + (0.75 \times 0.02)^2 = 0.005 + 0.000225 = 0.52\%$. If separate rooms remove the common cause completely, the value is $0.02^2 = 0.04\%$, which is 13 times better.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **B. Treynor, M. Dahlin, V. Rau and B. Beyer**, [The Calculus of Service Availability](https://queue.acm.org/detail.cfm?id=3096459), *ACM Queue*, 2017.
+- **Martin Kleppmann**, *Designing Data-Intensive Applications*, 2017, chapters 1 and 8.
+
+Next lesson: [Security basics](/topics/security-basics/).

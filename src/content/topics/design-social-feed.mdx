@@ -1,0 +1,377 @@
+---
+title: "Design a social feed"
+summary: "Build each feed when somebody posts or when somebody reads, and treat accounts with many followers differently."
+notes: true
+date: 2026-12-25
+remember:
+  - "Fan-out on write copies each new post into the feeds of all followers. Reading is then fast."
+  - "Fan-out on read merges the lists of all followed accounts at every read. Posting is then cheap."
+  - "Work on write: posts per second times followers. Work on read: reads per second times followed accounts."
+  - "In a mixed design, posts of large accounts are not copied. They are merged when the feed is read."
+example: "With 58 posts and 2,315 feed reads per second and 200 followers on average, copying needs 11,574 inserts per second. Merging at every read would need 463,000 list reads per second (assumed numbers)."
+questions:
+  - q: "What is fan-out on write?"
+    a: "When somebody posts, the service copies the number of the post into the prepared feed of each follower. A read then needs only one list. The cost is many inserts for each post."
+  - q: "What is fan-out on read?"
+    a: "A post is stored once, in the list of its author. When a person opens the feed, the service reads the lists of all followed accounts and merges them. Writing is cheap, but each read needs many lists."
+  - q: "Why are accounts with many followers a problem?"
+    a: "One post causes as many inserts as there are followers. With millions of followers, the copying takes many seconds. Some followers see the post late, and replies can arrive before the post."
+  - q: "How does a mixed design work?"
+    a: "Posts of ordinary accounts are copied into the feeds. Posts of accounts above a limit are only stored in the list of the author. At a read, the service merges the prepared feed with the lists of the few large accounts that the reader follows."
+  - q: "Why does a feed store only the numbers of posts and not the texts?"
+    a: "A number needs a few bytes, so the copies stay small. An edited or deleted post must be changed in one place only. The texts are loaded when the feed is read, usually from a cache."
+tough:
+  - kind: Case
+    q: "A feed service copies every post into the feeds of **all** followers. There are 10 million accounts, but only 2 million people open the app on a given day, and 4 million have not opened it **for a month**. The memory for the feeds is the largest cost.\n\nHow do you reduce the cost without making the feed slower for the active people? Which new problem do you create?"
+    hints:
+      - "How often is a copy read that was written into the feed of a person who never comes?"
+      - "Can a feed be calculated again from the lists of the authors?"
+      - "What does a person experience who returns after two months? What happens if many of them return on the same day?"
+    a: "**Idea:** keep prepared feeds only for people who were active in the last 30 days. For the others, neither memory nor inserts are needed. This follows from the cost rule: copying is worthwhile only if the feed is read often enough compared with the number of posts.\n\n**Saving:** with 500 entries of 20 bytes, a feed needs 10 KB. For 10 million accounts this is 100 GB. Without the 4 million inactive accounts it is 60 GB. If followers are spread equally over active and inactive accounts, the number of inserts also falls by 40%.\n\n**When a person returns:** the feed is missing. Build it once with fan-out on read: read the lists of the followed accounts, merge them, and store the result. With 200 lists this takes longer than usual, but it happens only once. Show the newest entries first and complete the rest in the background.\n\n**The new problem:** the work comes back when many people return together, for example after a message to all inactive accounts. If 1 million people return within an hour, there are 278 rebuilds per second with 200 lists each, which is about 56,000 additional list reads per second. Send such messages over several days, and limit the number of rebuilds at the same time.\n\n**A further point:** deleting the prepared feed is safe only because it is *derived* data. The lists of the authors are the original. Never let the prepared feed become the only place where something is stored, such as a note that a post was hidden by the reader."
+---
+
+## Definition
+
+<Definition>
+
+A **social feed** (home timeline) shows a person the newest posts of all accounts that they follow. **Fan-out** is the work of bringing one post to all followers.
+
+</Definition>
+
+The feed is a query over many lists: take the posts of all followed accounts, sort them by time, and return the first 20. The main question is when this work is done. This lesson follows the [four steps](/topics/system-design-method/).
+
+## Step 1: Requirements
+
+**Use cases:** a person posts a short text with an optional picture, opens the home feed, and opens the page of one author. **Left out:** search, direct messages, advertisements, and ranking by interest. The newest post comes first.
+
+| Assumption | Value |
+|---|---|
+| Daily users | 10 million |
+| Feed reads per user and day | 20 |
+| Posts per user and day | 0.5 |
+| Mean number of followers | 200 |
+| A new post is visible to followers | Usually within 5 seconds |
+| Order | Small errors for a few seconds are acceptable |
+
+This gives 2,315 feed reads and 58 posts per second on average. There are 40 reads for each post. The mean number of followers equals the mean number of followed accounts, because each connection is counted once on both sides.
+
+## Step 2: High-level design
+
+There are two basic strategies and a mixture of both. Choose a strategy, then compare the moment of posting with the moment of reading. Do this for a small and a large account.
+
+<FeedFanOut />
+
+The other parts are ordinary: a table of posts, a table of connections (who follows whom), a store for pictures with a [content delivery network](/topics/dns-and-cdn/), and a [queue](/topics/message-queues/) between the post service and the workers that copy the posts. With the queue, the author does not wait until all copies are written.
+
+## Step 3: Core components
+
+### Compare the work
+
+<Key>
+
+$$
+W_{\text{write}} = p \cdot F, \qquad W_{\text{read}} = r \cdot G
+$$
+
+$$
+\text{copy if} \quad r_u \, c_r > p_a \, c_w
+$$
+
+$$
+T = \frac{F_a}{w}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $p$, $r$ | Posts and feed reads per second in the whole service |
+| $F$, $G$ | Mean number of followers, and mean number of followed accounts |
+| $W_{\text{write}}$, $W_{\text{read}}$ | Inserts per second for copying, and list reads per second for merging |
+| $r_u$, $p_a$ | How often reader $u$ opens the feed, and how often author $a$ posts |
+| $c_w$, $c_r$ | Cost of one insert into a feed, and of reading one list |
+| $T$ | Time until a post has reached all $F_a$ followers of its author |
+| $w$ | Inserts per second that the workers can do |
+
+</Key>
+
+The second line decides for a single pair of reader and author. Copying costs one insert for every post, and merging costs one list read for every visit. So copying is better if the reader comes often and the author posts rarely. Silberstein and others (2010) show that deciding for each pair separately minimises the total cost of the system.
+
+Here, readers open the feed 40 times more often than authors post, so copying is much cheaper in total. It has one weakness: the time $T$ grows with the number of followers.
+
+### Accounts with many followers
+
+The mixed design sets a limit. Posts of accounts below the limit are copied. Posts of larger accounts stay in the list of the author and are merged at each read. In the figure, the numbers of followers have a Pareto distribution with the exponent 1.5 and the mean 200. This is an assumption: most accounts are small, and a few are very large.
+
+<FeedLimit />
+
+A low limit gives fast deliveries but many lists for each read. A high limit does the opposite. With a limit of 100,000 and 50,000 inserts per second, the longest delivery takes 2 seconds, and a read merges about 5 additional lists. Only about 172 accounts are above the limit, so all their lists fit easily into a [cache](/topics/caching/).
+
+The mixed design is not chosen because it saves total work. In this example it even adds list reads. It is chosen because it limits the longest delivery and the sudden load after a post.
+
+A talk by Raffi Krikorian, summarised on the site High Scalability in 2013, describes such a development at Twitter: prepared feeds with 800 entries in memory, and a plan to merge the posts of very large accounts at the time of reading.
+
+### What is stored?
+
+| Data | Key | Content | Store |
+|---|---|---|---|
+| Posts | Number of the post | Author, text, time, address of the picture | Database, sharded by post |
+| Posts of an author | Author | Numbers of the posts, newest first | Database and cache |
+| Connections | Follower, and also followed account | The other account | Database with two indexes |
+| Prepared feeds | Reader | The newest 500 numbers of posts and authors | Memory |
+
+The prepared feed holds only numbers. With 20 bytes per entry, 10 million feeds need 100 GB, which must be spread over several servers. The texts are loaded in one request for all 20 posts, usually from a cache.
+
+### API
+
+| Request | Answer |
+|---|---|
+| `POST /posts` | 201 with the number of the post |
+| `GET /feed?limit=20` | The newest 20 posts |
+| `GET /feed?limit=20&before=981` | The 20 posts before number 981 |
+
+The numbers of the posts increase with time, so they also give the order. For the next page, the client sends the last number that it has seen. A page number would be wrong here, because new posts move all entries to later pages.
+
+### Special cases
+
+- **Deleted posts.** The number remains in many feeds. The service leaves it out when it loads the texts. No feed must be cleaned at once.
+- **Unfollowing and blocking.** Filter at the time of reading, and remove old entries later. A blocked person must not see a post, so check the rights at every read.
+- **New connections.** Add the newest posts of the followed account to the prepared feed.
+- **Repeated work.** A queue can deliver a job twice. Inserting the same number again must have no effect, so use a sorted set or ignore double numbers.
+
+## Step 4: Scaling
+
+1. **Queue and workers** for the copies. The length of the queue shows whether the copies are late.
+2. **Prepared feeds on several servers**, divided by the number of the reader. See [replication and sharding](/topics/replication-and-sharding/).
+3. **A limit for large accounts**, as described above.
+4. **Prepared feeds only for active people.** The feed of a person who returns after a month is built once by merging.
+5. **Losing a feed server is not a disaster.** Feeds are derived data and can be built again, but the reads during this time are expensive. A replica avoids this.
+
+## Assumptions
+
+- **All connections are equal.** In reality, some people open the feed every hour and others once a month. The rule for a single pair covers this.
+- **The Pareto distribution** is a model for the size of the accounts. Use the real distribution for a real decision.
+- **The order by time is enough.** If a model ranks the posts, the prepared feed supplies the candidates, and the ranking happens at the read.
+- **Eventual consistency is acceptable.** Two followers may see a post at slightly different times.
+
+## Solved example
+
+**Problem.** Compare both strategies for the assumed service. How long does a post of an account with 3 million followers need, if the workers do 50,000 inserts per second? Should the posts of an author with 0.5 posts per day be copied for a reader who comes once in 30 days, if an insert and a list read cost the same?
+
+<Solve>
+
+<Do title="Load">
+
+$$
+p = \frac{10^7 \times 0.5}{86{,}400} = 57.9, \qquad r = \frac{10^7 \times 20}{86{,}400} = 2{,}315
+$$
+
+</Do>
+
+<Do title="Work on write">
+
+$$
+W_{\text{write}} = 57.9 \times 200 \approx 11{,}574
+$$
+
+This is the number of inserts per second.
+
+</Do>
+
+<Do title="Work on read">
+
+$$
+W_{\text{read}} = 2{,}315 \times 200 \approx 463{,}000
+$$
+
+This is the number of list reads per second. It is 40 times as much, so copying is the better basis.
+
+</Do>
+
+<Do title="The large account">
+
+$$
+T = \frac{3{,}000{,}000}{50{,}000} = 60 \text{ seconds}
+$$
+
+This misses the target of 5 seconds. In addition, all other posts wait in the queue during this time. So this account must not be copied.
+
+</Do>
+
+<Do title="The rare reader">
+
+In 30 days, copying costs $30 \times 0.5 = 15$ inserts, and merging costs 1 list read. For this pair, merging is better.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="On a post: copy it, unless the account is too large">
+
+```python
+if len(followers[user]) <= limit:
+    for reader in followers[user]:
+        ready[reader].appendleft(post_id)
+```
+
+</Line>
+
+<Line title="On a read: collect the lists">
+
+The lists of the large accounts, and the prepared feed.
+
+```python
+sources = [own[a] for a in follows[user] if len(followers[a]) > limit]
+if limit >= 0:
+    sources.append(ready[user])
+```
+
+</Line>
+
+<Line title="Merge the sorted lists and keep the newest posts">
+
+Each list is already sorted. For $k$ lists, a heap finds each next post in about $\log_2 k$ steps.
+
+```python
+merged = heapq.merge(*sources, reverse=True)
+feeds.append([p for p, _ in zip(merged, range(LENGTH))])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Part 3 simulates 2,000 accounts, each of which follows 30 others. Popular accounts are chosen more often. All three strategies are special cases of the same function: a limit above every account means "on write", and a limit of −1 means "on read".
+
+```python
+import heapq
+from collections import deque
+import numpy as np
+
+# Part 1: load of a feed service (all numbers are assumptions)
+USERS, READS, POSTS, FOLLOW = 10_000_000, 20, 0.5, 200   # per user and day; accounts that a user follows
+DAY, WRITER, KEEP, ENTRY = 86400, 50_000, 500, 20        # inserts per second, entries per feed, bytes per entry
+reads, posts = USERS * READS / DAY, USERS * POSTS / DAY
+print(f"feed reads/s {reads:,.0f}, posts/s {posts:.1f}")
+print(f"on write: {posts * FOLLOW:,.0f} inserts/s. On read: {reads * FOLLOW:,.0f} list reads/s")
+print(f"memory for ready feeds: {USERS * KEEP * ENTRY / 1e9:.0f} GB")
+
+# Part 2: large accounts. Followers have a Pareto distribution with exponent 1.5 and mean 200
+A = 1.5
+SMALLEST = FOLLOW * (A - 1) / A
+for limit in (1_000, 10_000, 100_000, 1_000_000):
+    accounts = USERS * (SMALLEST / limit) ** A
+    share = (SMALLEST / limit) ** (A - 1)     # share of all "follows" that point to larger accounts
+    print(f"limit {limit:>9,}: {accounts:>9,.0f} large accounts, {share * FOLLOW:4.1f} lists to merge per read, "
+          f"longest delivery {limit / WRITER:5.2f} s")
+
+# Part 3: the three strategies on a simulated network
+rng = np.random.default_rng(1)
+N, LENGTH = 2000, 20
+weight = rng.pareto(A, N) + 1
+weight /= weight.sum()
+follows = [set(rng.choice(N, 30, replace=False, p=weight)) - {u} for u in range(N)]
+followers = [[] for _ in range(N)]
+for u in range(N):
+    for author in follows[u]:
+        followers[author].append(u)
+print(f"\nmean followers {np.mean([len(f) for f in followers]):.0f}, largest account {max(len(f) for f in followers)}")
+
+def simulate(limit):
+    own = [deque(maxlen=LENGTH) for _ in range(N)]      # posts of each author, newest first
+    ready = [deque(maxlen=LENGTH) for _ in range(N)]    # prepared feed of each reader
+    inserts = lists = largest = 0
+    feeds = []
+    events = np.random.default_rng(2)
+    for post_id in range(40_000):                       # one post for every ten feed reads
+        user = int(events.integers(N))
+        if post_id % 11 == 0:                           # a post
+            own[user].appendleft(post_id)
+            if len(followers[user]) <= limit:
+                for reader in followers[user]:
+                    ready[reader].appendleft(post_id)
+                inserts += len(followers[user])
+                largest = max(largest, len(followers[user]))
+        else:                                           # a feed read
+            sources = [own[a] for a in follows[user] if len(followers[a]) > limit]
+            if limit >= 0:
+                sources.append(ready[user])
+            lists += len(sources)
+            merged = heapq.merge(*sources, reverse=True)
+            feeds.append([p for p, _ in zip(merged, range(LENGTH))])
+    return inserts, lists / len(feeds), largest, feeds
+
+base = None
+for name, limit in (("on write", N), ("on read", -1), ("mixed", 200)):
+    inserts, lists, largest, feeds = simulate(limit)
+    base = base or feeds
+    print(f"{name:<8}: {inserts:>7,} inserts, {lists:4.1f} lists per read, largest post {largest:>4} inserts, same feeds: {feeds == base}")
+```
+
+```text
+feed reads/s 2,315, posts/s 57.9
+on write: 11,574 inserts/s. On read: 462,963 list reads/s
+memory for ready feeds: 100 GB
+limit     1,000:   172,133 large accounts, 51.6 lists to merge per read, longest delivery  0.02 s
+limit    10,000:     5,443 large accounts, 16.3 lists to merge per read, longest delivery  0.20 s
+limit   100,000:       172 large accounts,  5.2 lists to merge per read, longest delivery  2.00 s
+limit 1,000,000:         5 large accounts,  1.6 lists to merge per read, longest delivery 20.00 s
+
+mean followers 30, largest account 1553
+on write: 111,659 inserts,  1.0 lists per read, largest post 1553 inserts, same feeds: True
+on read :       0 inserts, 30.0 lists per read, largest post    0 inserts, same feeds: True
+mixed   :  91,057 inserts,  6.1 lists per read, largest post  200 inserts, same feeds: True
+```
+
+All strategies show exactly the same feeds, but they do different work. In the mixed design, the largest post causes at most 200 inserts instead of 1,553, and a read merges about 6 lists instead of 30.
+
+## Common mistakes
+
+- **Choosing one strategy for all accounts** without looking at the distribution of the followers. The mean of 200 hides the accounts with millions.
+- **Copying the full text into each feed.** This needs much memory, and a correction must be made in every copy.
+- **Copying inside the request of the author.** The author would wait for all inserts. Use a queue.
+- **Treating the prepared feed as the original.** It must be possible to delete it and build it again.
+- **Using page numbers.** New posts shift the pages, and the reader sees posts twice.
+- **Checking the rights only when the post is copied.** Connections and blocks change later.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A service has 100 posts and 500 feed reads per second. The mean number of followers is 80. Compare the work of both strategies.</summary>
+
+On write: $100 \times 80 = 8{,}000$ inserts per second. On read: $500 \times 80 = 40{,}000$ list reads per second. Copying needs a fifth of the operations.
+
+</details>
+
+<details class="check">
+<summary>2. A news service has 1,000 automatic accounts that post every minute. A reader follows 50 of them and opens the feed 5 times a day. Copy or merge?</summary>
+
+Copying costs $50 \times 1{,}440 = 72{,}000$ inserts a day for this reader. Merging costs $50 \times 5 = 250$ list reads. Merging is better by far. If most readers are like this one, build the feed on read.
+
+</details>
+
+<details class="check">
+<summary>3. Posts must reach all followers within 5 seconds, and the workers do 80,000 inserts per second. Which limit for large accounts is possible at most? Why should the real limit be lower?</summary>
+
+$F = 5 \times 80{,}000 = 400{,}000$ followers. This holds only if no other post is waiting. The workers also do the ordinary copies, and several large accounts can post at the same time. So choose a lower limit, for example 100,000.
+
+</details>
+
+<details class="check">
+<summary>4. A reply sometimes appears in a feed before the post that it answers. How does this happen, and what helps?</summary>
+
+The author of the post has more followers than the author of the reply, so the post is still being copied when the reply arrives. The service can check at the read whether the original is present. If not, it loads the original by its number, or it hides the reply until the original arrives.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Silberstein, Terrace, Cooper and Ramakrishnan**, "Feeding Frenzy: Selectively Materializing Users' Event Feeds", 2010. The cost rule for each pair of reader and author.
+- **High Scalability**, [The Architecture Twitter Uses to Deal with 150M Active Users](https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/), 2013. A summary of the talk by Raffi Krikorian.
+
+Next lesson: [Design a web crawler](/topics/design-web-crawler/).

@@ -1,0 +1,330 @@
+---
+title: "Scaling up and out"
+summary: "Larger servers or more servers, why servers should not keep state, and what limits the gain."
+notes: true
+date: 2026-12-25
+remember:
+  - "Vertical scaling uses a larger server. Horizontal scaling uses more servers."
+  - "Servers can be added and replaced freely only if they are stateless. Keep sessions and files in a shared store."
+  - "Amdahl's law: with a serial share $s$, the speed-up is $1 / (s + (1 - s)/n)$ and never more than $1/s$."
+  - "Plan for the peak with a reserve, and add at least one spare server."
+example: "If 5% of the work is serial, 16 servers are only 9.1 times as fast as one, and no number of servers gives more than a factor of 20."
+questions:
+  - q: "What is the difference between vertical and horizontal scaling?"
+    a: "Vertical scaling replaces a server by a more powerful one. Horizontal scaling adds more servers that share the work. The first is simple but limited, and the second has a higher limit but needs a load balancer and servers without state."
+  - q: "What is a stateless server?"
+    a: "A server that keeps no data about a user between two requests. Everything it needs is in the request or in a shared store. So any server can answer any request."
+  - q: "Where can sessions be stored if the servers are stateless?"
+    a: "In a shared store, such as a database or a cache with persistence, or in a signed token that the client sends with each request."
+  - q: "What does Amdahl's law say?"
+    a: "The part of the work that cannot be divided limits the speed-up. If a share s is serial, even an unlimited number of servers gives at most a speed-up of 1 divided by s."
+  - q: "Why does adding web servers sometimes make a system slower?"
+    a: "All web servers use the same database. More servers open more connections and send more parallel queries. If the database is the bottleneck, the waiting time there grows."
+tough:
+  - kind: Case
+    q: "An online shop runs on **one large server** with the web application, the database, the sessions in memory and the uploaded pictures on its disk. The server reaches 85% load every evening. The owner wants to buy a server that is twice as large.\n\nWould you agree? Describe the steps towards several servers, in a sensible order."
+    hints:
+      - "What does the larger server solve, and what does it not solve?"
+      - "Which data on the server prevent you from starting a second copy of the application?"
+      - "Which step gives a benefit even before there is a second web server?"
+    a: "**The larger server** is a good short-term solution. It needs no change to the program and brings the load down to about 43%. It does not solve the second problem: if the server fails, the whole shop is closed. There is also a largest available size, and very large servers often cost more per unit of performance.\n\n**Steps in order:**\n\n1. *Measure* which part causes the load: the application, the database or the pictures.\n2. *Move the database to its own server.* Both parts can then grow independently, and each has its own memory.\n3. *Move the pictures to a file store* with a content delivery network. This removes most of the bandwidth from the server.\n4. *Move the sessions to a shared store.* Now the application is stateless.\n5. *Start a second application server* behind a load balancer. From now on, one server can fail or be updated without closing the shop.\n6. *Add a replica of the database*, first for failures and then for reads.\n\nEach step is useful alone, and each can be undone.\n\n**A further point:** two application servers with a load of 60% each look safe, but they are not. If one fails, the other gets 120%. For protection against one failure, two servers may have a load of at most 50% each. With more servers, the reserve becomes cheaper: with five, 80% is the limit."
+---
+
+## Definition
+
+<Definition>
+
+**Scaling** means adding resources so that a system can handle more load. **Vertical scaling** (scaling up) replaces a server by a more powerful one. **Horizontal scaling** (scaling out) adds more servers that share the work.
+
+</Definition>
+
+A system is **scalable** if its performance grows in proportion to the added resources. This lesson shows what is needed for this and what limits it.
+
+| | Vertical | Horizontal |
+|---|---|---|
+| Change to the program | Usually none | Servers must be stateless |
+| Limit | The largest available machine | Much higher, set by the shared parts |
+| Failure of a server | The whole service stops | The others continue |
+| Other parts | None | Load balancer, shared store |
+| Cost | Very large machines are expensive | Ordinary machines, but more administration |
+
+Vertical scaling is often the right first step, especially for a database. Horizontal scaling becomes necessary when a single machine is too small, or when the service must survive the failure of a machine.
+
+## Stateless servers
+
+<Definition>
+
+A server is **stateless** if it keeps no data of a user between two requests. Every request contains, or points to, everything that is needed to answer it.
+
+</Definition>
+
+The most common state is the **session**, for example the information that a person is signed in. There are four ways to handle it:
+
+1. **In the memory of each server.** This works only with a single server.
+2. **Sticky sessions.** The [load balancer](/topics/load-balancers/) always sends the same person to the same server. If this server fails, the session is lost, and the load can become uneven.
+3. **A shared store**, such as a database or a [cache](/topics/caching/) like Redis. Every server can read every session. The store must itself survive failures.
+4. **A signed token** that the client sends with each request. No store is needed, but a token cannot easily be cancelled before it expires.
+
+<SessionPlace />
+
+The same rule holds for uploaded files. They belong in a shared file store, and not on the disk of one server. The program version and the settings should be identical on all servers, so that a new one can be started automatically.
+
+## The limits of the gain
+
+### Amdahl's law
+
+Some work cannot be divided, for example a step that all requests must pass one after the other. This serial part limits the gain.
+
+<Key>
+
+$$
+S(n) = \frac{1}{s + \dfrac{1 - s}{n}}, \qquad S(n) < \frac{1}{s}
+$$
+
+$$
+S(n) = \frac{n}{1 + s\,(n - 1) + k\,n\,(n - 1)}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $S(n)$ | **Speed-up**: performance with $n$ servers divided by the performance with one |
+| $n$ | Number of servers |
+| $s$ | **Serial share**: part of the work that cannot be divided |
+| $k$ | Cost of coordination between each pair of servers |
+
+</Key>
+
+The first formula is **Amdahl's law**. The second is the **universal scalability law** of Neil Gunther. It adds a cost for keeping the servers consistent with each other. For $k = 0$, both formulas are the same.
+
+<SpeedUpLimit />
+
+Without coordination cost, the curve approaches the limit $1/s$. With coordination cost, it reaches a highest point and then falls: more servers make the system slower. So the shared parts, such as locks, a common database or messages between all servers, matter more than the number of servers.
+
+### How many servers?
+
+For $\lambda_{\text{peak}}$ requests per second at the peak, a capacity $\mu$ of one server, a planned load $u$ and $f$ spare servers:
+
+<Key>
+
+$$
+n = \left\lceil \frac{\lambda_{\text{peak}}}{\mu\,u} \right\rceil + f
+$$
+
+</Key>
+
+**Autoscaling** changes $n$ during the day according to a measured value, for example the load. New servers need some minutes to start, so the reserve must cover the growth of the load during this time.
+
+## Assumptions
+
+- **Amdahl's law** assumes that the amount of work is fixed and that the rest of it can be divided perfectly.
+- **The universal scalability law** has two parameters that must be fitted to measurements. It describes the trend, but it does not explain the cause.
+- **The number of servers** assumes that the load balancer spreads the requests evenly and that the servers are the bottleneck, and not the database behind them.
+
+## Solved example
+
+**Problem.** In a service, 5% of the work is serial. How much faster are 16 servers than one? What is the limit? How many servers does the notice board need for 926 requests per second, if one server handles 200, the planned load is 70% and one server may fail?
+
+<Solve>
+
+<Do title="Speed-up with 16 servers">
+
+$$
+S(16) = \frac{1}{0.05 + \frac{0.95}{16}} = \frac{1}{0.1094} \approx 9.1
+$$
+
+</Do>
+
+<Do title="Efficiency">
+
+Each server reaches only $9.1 / 16 = 57\%$ of its possible performance.
+
+</Do>
+
+<Do title="Limit">
+
+$$
+\frac{1}{s} = \frac{1}{0.05} = 20
+$$
+
+</Do>
+
+<Do title="Reduce the serial share instead">
+
+With $s = 2.5\%$, 16 servers give $1 / (0.025 + 0.975/16) \approx 11.6$. Halving the serial share brings more than eight additional servers, because $S(24) \approx 11.2$ with $s = 5\%$.
+
+</Do>
+
+<Do title="Number of web servers">
+
+$$
+n = \left\lceil \frac{926}{200 \times 0.7} \right\rceil + 1 = 7 + 1 = 8
+$$
+
+If one of the 8 servers fails, the other 7 have a load of $926 / 1{,}400 = 66\%$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Speed-up">
+
+$$
+\frac{n}{1 + s(n-1) + k\,n(n-1)}
+$$
+
+```python
+return n / (1 + s * (n - 1) + k * n * (n - 1))
+```
+
+</Line>
+
+<Line title="Number of servers with a spare">
+
+```python
+return ceil(peak / (capacity * load)) + spare
+```
+
+</Line>
+
+<Line title="Own memory or shared store">
+
+```python
+self.sessions = {} if store is None else store
+```
+
+</Line>
+
+<Line title="Send each request to the next server">
+
+```python
+refused += not pool[(turn + number) % len(pool)].page(person)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Part 3 simulates 300 people who sign in and then open 10 pages each. Three servers take turns. After 5 pages, one server fails.
+
+```python
+from math import ceil
+
+# Part 1: speed-up with n servers, for a serial share s and a coordination cost k
+def speedup(n, s, k=0.0):
+    return n / (1 + s * (n - 1) + k * n * (n - 1))
+for n in (1, 2, 4, 16, 64, 1000):
+    print(f"{n:4d} servers: s = 5% gives {speedup(n, 0.05):5.2f}, with coordination {speedup(n, 0.05, 0.001):5.2f}")
+best = max(range(1, 1001), key=lambda n: speedup(n, 0.05, 0.001))
+print(f"with coordination, {best} servers are the best choice")
+
+# Part 2: how many servers? One spare server for a failure
+def servers(peak, capacity, load=0.70, spare=1):
+    return ceil(peak / (capacity * load)) + spare
+print(f"servers for 926 requests per second: {servers(926, 200)}")
+
+# Part 3: sessions in the memory of each server or in a shared store
+class Server:
+    def __init__(self, store=None):
+        self.sessions = {} if store is None else store
+    def login(self, person):
+        self.sessions[person] = {"name": person}
+    def page(self, person):
+        return person in self.sessions   # False: the person must sign in again
+
+def run(shared, people=300, pages=10, fail_at=5):
+    store = {} if shared else None
+    pool = [Server(store) for _ in range(3)]
+    turn = refused = 0
+    for person in range(people):         # round robin over the servers
+        pool[turn % len(pool)].login(person)
+        turn += 1
+    for number in range(pages):
+        if number == fail_at:
+            pool.pop(0)                  # one server fails
+        for person in range(people):
+            refused += not pool[(turn + number) % len(pool)].page(person)
+            turn += 1
+    return refused, people * pages
+for name, shared in (("memory of each server", False), ("shared store", True)):
+    refused, total = run(shared)
+    print(f"session in the {name}: {refused} of {total} pages refused")
+```
+
+```text
+   1 servers: s = 5% gives  1.00, with coordination  1.00
+   2 servers: s = 5% gives  1.90, with coordination  1.90
+   4 servers: s = 5% gives  3.48, with coordination  3.44
+  16 servers: s = 5% gives  9.14, with coordination  8.04
+  64 servers: s = 5% gives 15.42, with coordination  7.82
+1000 servers: s = 5% gives 19.63, with coordination  0.95
+with coordination, 31 servers are the best choice
+servers for 926 requests per second: 8
+session in the memory of each server: 1900 of 3000 pages refused
+session in the shared store: 0 of 3000 pages refused
+```
+
+With a serial share of 5% and a small coordination cost, 31 servers are the best choice, and 1,000 servers would be slower than a single one. If the sessions are in the memory of the servers, almost two thirds of the pages are refused, because the requests often reach a server that does not know the person. With the shared store, neither the change of server nor the failure is noticed.
+
+## Splitting the application
+
+Scaling out becomes easier if different kinds of work are separated:
+
+- **Web layer and application layer.** The web layer receives requests, and the application layer contains the logic. Each can get its own number of servers.
+- **Workers** do slow work, such as resizing pictures, outside the request. They take their tasks from a [message queue](/topics/message-queues/).
+- **Microservices** are small services that are developed and installed independently, for example for profiles, search and pictures. A system called **service discovery** keeps a list of the addresses at which each service can be reached.
+
+Microservices allow teams to work independently, but every call between them goes over the network and can fail. For a small team, a single application with clear internal parts is usually simpler.
+
+## Common mistakes
+
+- **Keeping state on the servers.** Sessions, uploaded files and scheduled tasks on one server prevent scaling out.
+- **Scaling the wrong part.** Find the [bottleneck](/topics/system-design-method/) first.
+- **Forgetting the parts behind.** Ten times as many web servers open ten times as many database connections.
+- **No reserve for a failure.** Two servers at 70% cannot replace each other.
+- **Scaling out too early.** One larger server is often cheaper than a distributed system, as long as a short failure is acceptable.
+- **Expecting a proportional gain.** Measure the speed-up with 1, 2 and 4 servers before you plan 40.
+
+## Practice problems
+
+<details class="check">
+<summary>1. In a job, 10% of the work is serial. What is the speed-up with 10 servers, and what is the limit?</summary>
+
+$1 / (0.1 + 0.9/10) = 1 / 0.19 \approx 5.3$. The limit is $1 / 0.1 = 10$.
+
+</details>
+
+<details class="check">
+<summary>2. With 8 servers, a system is 6 times as fast as with one. Estimate the serial share with Amdahl's law.</summary>
+
+$1/6 = s + (1 - s)/8$ gives $0.1667 = 0.125 + 0.875\,s$. So $s \approx 4.8\%$, and the limit is about 21.
+
+</details>
+
+<details class="check">
+<summary>3. A service needs 2,000 requests per second at the peak. One server handles 300. How many servers are needed with a planned load of 60% and one spare server?</summary>
+
+$2{,}000 / (300 \times 0.6) = 11.1$, so 12 servers, and with the spare one 13.
+
+</details>
+
+<details class="check">
+<summary>4. After an update, users are sometimes signed out. It happens only since a second server was added. What is the probable cause, and how do you solve it?</summary>
+
+The sessions are in the memory of the server that handled the login. A request that reaches the other server finds no session. Store the sessions in a shared store. Sticky sessions hide the problem, but the users of a server are still signed out when it fails or is updated.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Gene Amdahl**, "Validity of the single processor approach to achieving large scale computing capabilities", AFIPS Conference Proceedings 30, 1967.
+- **Neil Gunther**, "Guerrilla Capacity Planning", Springer. Explains the universal scalability law.
+- **Werner Vogels**, [A Word on Scalability](https://www.allthingsdistributed.com/2006/03/a_word_on_scalability.html), 2006.
+
+Next lesson: [DNS and content delivery networks](/topics/dns-and-cdn/).

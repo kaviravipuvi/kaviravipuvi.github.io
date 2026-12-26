@@ -1,0 +1,416 @@
+---
+title: "Data validation"
+summary: "Check every new file before a model sees it, and choose limits that do not cause constant false alarms."
+notes: true
+date: 2026-12-25
+remember:
+  - "Check the structure, the values, missing entries, unique keys, the number of rows and the age of the data."
+  - "Single bad rows are **set aside**. If the error concerns the whole file, **stop** and keep the last good state."
+  - "With $m$ independent checks, the false alarm rate is $1 - (1 - \\alpha)^m$."
+  - "To keep the total rate below $\\alpha_{\\text{total}}$, use $\\alpha_{\\text{total}}/m$ for each check."
+example: "30 checks with an error rate of 1% each cause a false alarm on 26% of the healthy days, which are about 65 of 250 working days."
+questions:
+  - q: "What is a schema?"
+    a: "A description of how the data must look: the names and types of the columns, the allowed values, whether a value may be missing, and which column is a unique key."
+  - q: "When do you set rows aside, and when do you stop the pipeline?"
+    a: "Set rows aside if a few single rows are wrong and the rest can be trusted. Stop if the error probably concerns the whole file, such as a missing column, a wrong unit, an old file or an unusually large number of bad rows."
+  - q: "Why is a check of the value range not enough?"
+    a: "Wrong values can lie inside the allowed range. A waiting time in hours or a file from last week can look completely plausible row by row. Checks of the distribution, the number of rows and the date find such errors."
+  - q: "Why do many checks cause many false alarms?"
+    a: "Each statistical check has a small chance of an alarm on healthy data. With many checks, the chance that at least one of them gives an alarm becomes large. People then start to ignore the alarms."
+  - q: "What is the difference between data validation and drift monitoring?"
+    a: "Validation asks whether a new file is correct and usable, before it is used. Drift monitoring asks whether correct data slowly move away from the training data. The methods overlap, but the reactions differ: repair the source, or train the model again."
+tough:
+  - kind: Maths
+    q: "A pipeline runs **40 independent checks** a day, each with a false alarm rate of **1%**. A real data error occurs on **2%** of the days, and the checks detect it with a probability of **95%**.\n\nAn alarm appears. How likely is it that the data are really wrong? A colleague proposes stricter limits: a false alarm rate of 0.05% per check, and then only 85% of the real errors are found. Is this better?"
+    hints:
+      - "First calculate how often a healthy day gives at least one alarm."
+      - "Use Bayes' theorem. Imagine 10,000 days."
+      - "Compare the two proposals by the number of false alarms and of missed errors in a year with 250 days."
+    a: "**Today:** a healthy day gives an alarm with probability $1 - 0.99^{40} = 33.1\\%$. Of 10,000 days, 200 have a real error, and 190 of these are found. The other 9,800 days give about 3,244 false alarms.\n\n$$P(\\text{error} \\mid \\text{alarm}) = \\frac{190}{190 + 3244} = 5.5\\%$$\n\n**Proposal:** the false alarm rate per day is $1 - 0.9995^{40} = 1.98\\%$. Now 170 errors are found, with 194 false alarms:\n\n$$P(\\text{error} \\mid \\text{alarm}) = \\frac{170}{170 + 194} = 47\\%$$\n\n**In a year with 250 days:** today there are 81 false alarms, and 0.25 of 5 errors are missed. With the proposal, there are about 5 false alarms, and 0.75 errors are missed.\n\nThe proposal is usually better. With 81 false alarms a year, people stop reading them, and then the detection rate of 95% exists only on paper. If a missed error is extremely expensive, keep the sensitive check for the few most important columns.\n\n**A further point:** not all checks need a statistical limit. \"The column exists\" or \"the key is unique\" never fails on correct data, so such checks add no false alarms. Count only the statistical checks in $m$."
+---
+
+## Definition
+
+<Definition>
+
+**Data validation** means checking new data against fixed expectations before they are used for training or prediction. The checks run automatically, and their result decides whether the data are used, partly set aside or rejected.
+
+</Definition>
+
+Software usually fails visibly if its input is wrong. A model does not. If the waiting time suddenly arrives in hours instead of days, the model still calculates a probability for each patient. The numbers look normal, and only the call list is wrong. The check before the model is therefore the best place to notice such an error.
+
+In the [pipeline of the clinic](/topics/what-is-mlops/), every morning a file with the 200 visits of the day arrives. This lesson builds the gate for this file.
+
+## What to check
+
+| Check | Question | Example at the clinic |
+|---|---|---|
+| Schema | Do all columns exist, with the right type? | `wait` is a number |
+| Range | Are the values possible? | The age lies between 0 and 120 |
+| Missing values | Are there more gaps than usual? | At most 11 of 200 ages are missing |
+| Unique key | Does every row exist only once? | Each `visit_id` appears once |
+| Volume | Is the number of rows plausible? | 150 to 250 visits |
+| Freshness | Are the data recent? | The newest row is at most one day old |
+| Distribution | Do typical values look as usual? | The median wait is 7 to 14 days |
+| Relations | Do columns and tables fit together? | The booking date is before the visit |
+
+Some rules describe what is **possible**, such as the range or the unique key. They follow from the meaning of the data. Other rules describe what is **usual**, such as the distribution or the share of gaps. For this, you need earlier data and a limit. An impossible value is always wrong. An unusual value may be correct, for example during a holiday week.
+
+## Three decisions
+
+- **Use.** All checks are passed.
+- **Set aside (quarantine).** Some rows are wrong. Move them to a separate place with the reason, use the others, and have somebody look at them.
+- **Stop.** The error probably concerns the whole file. Do not use any row, inform a person, and continue with the last good state: yesterday's data, the model in use or the simple rule.
+
+Choose a file in the figure.
+
+<ValidationGate />
+
+The file of last week is an important case. Each row in it is correct, so no check of single values can find the problem.
+
+**Never delete bad rows silently.** If rows disappear without a record, the model learns from a selected part of the patients, and nobody knows why. An unusual number of rejected rows is a warning in itself, so set a limit for it too.
+
+## Limits for the share of missing values
+
+Suppose that a share $p_0$ of the values is normally missing. In a file with $n$ rows, the number of missing values varies by chance:
+
+<Key>
+
+$$
+\text{limit} = n p_0 + z \sqrt{n p_0 (1 - p_0)}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of rows in the file |
+| $p_0$ | Normal share of missing values |
+| $n p_0$ | Expected number of missing values |
+| $\sqrt{n p_0 (1-p_0)}$ | Its standard deviation, if the gaps are independent |
+| $z$ | Number of standard deviations, for example 3 |
+
+</Key>
+
+A fixed rule such as "at most 3% may be missing" ignores the size of the file. It gives constant false alarms for small files, and it overlooks real problems in very large ones. The formula uses the [normal approximation](/topics/central-limit/). It is rough if $n p_0$ is below about 10. The program therefore uses the exact binomial distribution.
+
+## Many checks, many false alarms
+
+Every check of what is usual has a small probability $\alpha$ of an alarm on healthy data. This is the same problem as with many [significance tests](/topics/p-values/).
+
+<Key>
+
+$$
+P(\text{at least one false alarm}) = 1 - (1 - \alpha)^m
+$$
+
+$$
+\alpha = \frac{\alpha_{\text{total}}}{m}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\alpha$ | False alarm rate of one check |
+| $m$ | Number of independent statistical checks |
+| $\alpha_{\text{total}}$ | Highest accepted false alarm rate for all checks together |
+
+The second line is the **Bonferroni correction**. It keeps the total rate at or below $\alpha_{\text{total}}$, even if the checks depend on each other.
+
+</Key>
+
+<AlarmRate />
+
+Too many false alarms are not only annoying. People get used to them and also ignore the real ones. This is called **alarm fatigue**. Stricter limits have a price: small real errors are found later or not at all. So choose limits by the damage that an error can cause.
+
+## Assumptions
+
+- **The expectations are right.** A limit that was calculated from faulty data accepts the same fault in the future.
+- **Checks are independent** in the formula for the false alarm rate. In practice, related columns give alarms together. The true rate is then usually lower than the formula says.
+- **Rows are independent** in the limit for missing values. If one computer at the reception never records the age, gaps come in groups, and the true variation is larger.
+- **What is normal does not change.** A new branch or a new season changes the usual values. Review the limits from time to time.
+
+## Solved example
+
+**Problem.** The daily file has 200 rows, and normally 2% of the ages are missing. (a) From which number of missing ages should an alarm be given, with $z = 3$? (b) The pipeline has 30 statistical checks with $\alpha = 1\%$. On how many of 250 working days is there a false alarm? (c) Which $\alpha$ keeps the total rate at 1%?
+
+<Solve>
+
+<Do title="Expected number and standard deviation">
+
+$$
+n p_0 = 200 \times 0.02 = 4
+$$
+
+$$
+\sqrt{200 \times 0.02 \times 0.98} = \sqrt{3.92} = 1.98
+$$
+
+</Do>
+
+<Do title="Limit">
+
+$$
+4 + 3 \times 1.98 = 9.9
+$$
+
+Give an alarm from 10 missing ages. The exact binomial probability of 10 or more is 0.75%, and not 0.13% as for a normal distribution. The approximation is rough here, because $n p_0$ is only 4. For a false alarm rate below 0.1%, the exact calculation gives an alarm from 12.
+
+</Do>
+
+<Do title="False alarms with 30 checks">
+
+$$
+1 - 0.99^{30} = 0.260
+$$
+
+$$
+250 \times 0.260 = 65 \text{ days a year}
+$$
+
+</Do>
+
+<Do title="Stricter limit for each check">
+
+$$
+\alpha = \frac{0.01}{30} = 0.033\%
+$$
+
+There is then a false alarm on at most 1% of the days, which are 2 or 3 days a year.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write the schema as data">
+
+Type, smallest and largest value, and whether a gap is allowed. The rules are separate from the code, so everybody can read and change them.
+
+```python
+"wait": ("float64", 0, 365, False),  # days between booking and visit
+"age": ("float64", 0, 120, True),
+```
+
+</Line>
+
+<Line title="Mark rows with impossible values">
+
+```python
+bad |= df[name] < low
+if high is not None:
+    bad |= df[name] > high
+if not empty:
+    bad |= df[name].isna()
+```
+
+</Line>
+
+<Line title="Limit for missing values">
+
+The smallest count that is exceeded with a probability of at most $\alpha$.
+
+```python
+return int(stats.binom.ppf(1 - alpha, n, p))
+```
+
+</Line>
+
+<Line title="Check the age and the distribution">
+
+```python
+if (today - df["exported"].max()).days > 1:
+    stop.append(f"newest row is {(today - df['exported'].max()).days} days old")
+if not 7 <= df["wait"].median() <= 14:
+    stop.append(f"median wait is {df['wait'].median():.1f}")
+```
+
+</Line>
+
+<Line title="Decide">
+
+```python
+if stop:
+    return "stop", stop, df[:0], df
+return "quarantine" if bad.any() else "pass", stop, df[~bad], df[bad]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The visits are simulated, and the errors are built in on purpose. The value `today` is fixed, so that the output is always the same.
+
+```python
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+SCHEMA = {                               # column: type, smallest and largest allowed value, may be empty
+    "visit_id": ("int64", 1, None, False),
+    "wait": ("float64", 0, 365, False),  # days between booking and visit
+    "missed_before": ("int64", 0, 100, False),
+    "age": ("float64", 0, 120, True),
+}
+MISSING_AGE = 0.02                       # normal share of rows without an age
+
+def day_file(day, n=200):                # simulated visits of one day
+    rng = np.random.default_rng(day)
+    age = rng.integers(18, 90, n).astype(float)
+    age[rng.random(n) < MISSING_AGE] = np.nan
+    return pd.DataFrame({"visit_id": day * 1000 + np.arange(n), "wait": rng.exponential(14, n).round(1),
+                         "missed_before": rng.poisson(0.4, n), "age": age,
+                         "exported": pd.Timestamp("2026-12-01") + pd.Timedelta(days=day)})
+
+def most_missing(n, p, alpha=0.001):     # largest count that is still normal
+    return int(stats.binom.ppf(1 - alpha, n, p))
+
+def validate(df, today):
+    stop, bad = [], pd.Series(False, index=df.index)
+    for name, (kind, low, high, empty) in SCHEMA.items():
+        if name not in df:
+            stop.append(f"column {name} is missing")
+        elif str(df[name].dtype) != kind:
+            stop.append(f"column {name} has type {df[name].dtype}")
+        else:                            # rows with impossible values
+            bad |= df[name] < low
+            if high is not None:
+                bad |= df[name] > high
+            if not empty:
+                bad |= df[name].isna()
+    if stop:
+        return "stop", stop, df[:0], df
+    if not 150 <= len(df) <= 250:
+        stop.append(f"{len(df)} rows")
+    if (today - df["exported"].max()).days > 1:
+        stop.append(f"newest row is {(today - df['exported'].max()).days} days old")
+    if df["age"].isna().sum() > most_missing(len(df), MISSING_AGE):
+        stop.append(f"{df['age'].isna().sum()} ages are missing")
+    if not 7 <= df["wait"].median() <= 14:
+        stop.append(f"median wait is {df['wait'].median():.1f}")
+    bad |= df.duplicated("visit_id")     # keep the first row of each visit
+    if bad.mean() > 0.05:
+        stop.append(f"{bad.sum()} bad rows")
+    if stop:
+        return "stop", stop, df[:0], df
+    return "quarantine" if bad.any() else "pass", stop, df[~bad], df[bad]
+
+day, today = 20, pd.Timestamp("2026-12-21")
+good = day_file(day)
+files = {"healthy file": good,
+         "waiting time in hours": good.assign(wait=good["wait"] * 24),
+         "column renamed": good.rename(columns={"wait": "wait_days"}),
+         "file of last week": day_file(13),
+         "3 rows sent twice": pd.concat([good, good[:3]], ignore_index=True),
+         "2 ages of 999": good.assign(age=good["age"].where(good.index > 1, 999.0)),
+         "12 ages missing": good.assign(age=good["age"].where(good.index > 11))}
+for name, df in files.items():
+    decision, reasons, clean, rejected = validate(df, today)
+    print(f"{name}: {decision}, {len(clean)} rows usable, {len(rejected)} set aside", *reasons, sep=" | ")
+print("most missing ages that are normal in 200 rows:", most_missing(200, MISSING_AGE))
+alarms = sum(validate(day_file(d), pd.Timestamp("2026-12-01") + pd.Timedelta(days=d))[0] != "pass" for d in range(1000))
+print(f"false alarms of these checks on 1000 healthy days: {alarms}")
+
+# How often do healthy data cause an alarm if 30 checks run every day?
+rng = np.random.default_rng(0)
+days, checks = 100_000, 30
+p_values = rng.random((days, checks))    # independent checks on healthy data
+for alpha in (0.05, 0.01, 0.001):
+    alarm = (p_values < alpha).any(axis=1).mean()
+    print(f"alpha {alpha}: alarm on {alarm:.1%} of the days, formula {1 - (1 - alpha) ** checks:.1%}")
+```
+
+```text
+healthy file: pass, 200 rows usable, 0 set aside
+waiting time in hours: stop, 0 rows usable, 200 set aside | median wait is 217.2 | 62 bad rows
+column renamed: stop, 0 rows usable, 200 set aside | column wait is missing
+file of last week: stop, 0 rows usable, 200 set aside | newest row is 7 days old
+3 rows sent twice: quarantine, 200 rows usable, 3 set aside
+2 ages of 999: quarantine, 198 rows usable, 2 set aside
+12 ages missing: stop, 0 rows usable, 200 set aside | 15 ages are missing
+most missing ages that are normal in 200 rows: 11
+false alarms of these checks on 1000 healthy days: 2
+alpha 0.05: alarm on 78.5% of the days, formula 78.5%
+alpha 0.01: alarm on 25.9% of the days, formula 26.0%
+alpha 0.001: alarm on 3.0% of the days, formula 3.0%
+```
+
+Each built-in error leads to the right decision. The error "12 ages missing" gives 15 missing ages, because 3 others were missing already. On 1,000 healthy days, the checks gave 2 false alarms, which is about one in two years of work. The last part confirms the formula by simulation.
+
+## Where to put the checks
+
+1. **At the source**, before the data are stored. The people who produce the data can correct the error.
+2. **Before the training**, so that a faulty file never becomes part of a model.
+3. **Before the prediction**, with the same schema. A row that fails gets the fallback, for example the simple rule.
+
+Use one schema for training and prediction. If the two differ, the model gets inputs in daily use that it never saw in training.
+
+The schema is also an agreement between the team that supplies the data and the team that uses them. Such a written agreement is often called a **data contract**. It names the columns, their meaning and units, the time of delivery and a person to contact.
+
+### Libraries
+
+You do not have to write all checks yourself. Known open-source libraries are Pandera, Great Expectations and TensorFlow Data Validation. With Pandera, a schema looks like this. This example was not run for this lesson.
+
+```py
+import pandera.pandas as pa
+
+schema = pa.DataFrameSchema({
+    "visit_id": pa.Column(int, unique=True),
+    "wait": pa.Column(float, pa.Check.in_range(0, 365)),
+    "age": pa.Column(float, pa.Check.in_range(0, 120), nullable=True),
+})
+clean = schema.validate(visits, lazy=True)   # lazy: collect all errors, then raise them
+```
+
+A library supplies the checks, but not the limits or the decisions. These depend on your data and on the damage that an error causes.
+
+## Common mistakes
+
+- **Checking only types and ranges.** Wrong units, old files and copied rows then pass.
+- **Filling gaps before checking.** If missing ages are first replaced by the mean, the check finds no gaps any more. Validate first, then transform.
+- **Deleting bad rows without a record.**
+- **Setting limits by feeling.** Test new checks on several months of earlier data and count the alarms before you switch them on.
+- **Treating all alarms alike.** A missing column must stop the pipeline. A slightly unusual median may only need a note.
+- **Alarms without an addressee.** Each alarm needs a responsible person and a description of what to do.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A pipeline has 50 independent checks with a false alarm rate of 0.5% each. On what share of the healthy days is there an alarm?</summary>
+
+$1 - 0.995^{50} = 22.2\%$.
+
+</details>
+
+<details class="check">
+<summary>2. A file has 10,000 rows, and normally 1% of the phone numbers are missing. Today 140 are missing. Is this unusual at three standard deviations?</summary>
+
+Expected are 100, with the standard deviation $\sqrt{10{,}000 \times 0.01 \times 0.99} = 9.95$. The limit is $100 + 3 \times 9.95 = 129.8$. So 140 is unusual, although a share of 1.4% looks harmless.
+
+</details>
+
+<details class="check">
+<summary>3. For each case, decide between use, set aside and stop: (a) one of 200 rows has a negative waiting time; (b) the file has 20 rows instead of 200; (c) 90 of 200 rows have a negative waiting time.</summary>
+
+(a) Set the row aside and use the others. (b) Stop, because the file is probably incomplete. The rows that are present may be a selection, for example of one department only. (c) Stop. With 45% bad rows, the cause is probably a systematic error, and the remaining rows cannot be trusted either.
+
+</details>
+
+<details class="check">
+<summary>4. During the holidays, the median wait rises to 16 days, and the pipeline stops for three days. The data were correct. What should be changed?</summary>
+
+The limit describes an ordinary week. Possible changes are to compare with the same week of the last year, to widen the limit for known holidays, or to turn this check into a warning that a person confirms. The limit should not simply be removed, because it is the only check that notices a wrong unit with values inside the allowed range.
+
+</details>
+
+## Further reading
+
+- **Polyzotis, Zinkevich, Roy, Breck and Whang**, ["Data Validation for Machine Learning"](https://mlsys.org/paper_files/paper/2019/hash/928f1160e52192e3e0017fb63ab65391-Abstract.html), 2019. The system used at Google.
+- **Schelter and others**, "Automating Large-Scale Data Quality Verification", Proceedings of the VLDB Endowment, 2018.
+- **Breck and others**, "The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction", 2017. It contains a section on tests for data.
+- **Pandera documentation**, [DataFrame schemas](https://pandera.readthedocs.io/en/stable/dataframe_schemas.html).
+
+Next lesson: [Experiment tracking](/topics/experiment-tracking/).

@@ -1,0 +1,28 @@
+---
+// Lineage graph: files, data versions, code versions and models. Follow it backwards from a model or forwards from an error.
+import Fig from '../Fig.astro';
+---
+<Fig name="modellineage" title="Follow the lineage in both directions" box="0 0 600 440" alt="Graph with files on the left, data and code versions in the middle and four models on the right. The chosen question highlights the connected parts.">
+  <Fragment slot="controls">
+    <label>Question <select data-k="q"><option value="m3">What is in model 3?</option><option value="m4">What is in model 4?</option><option value="oct">Old October file is wrong</option><option value="c2">Code c2 has an error</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, arrow, rect, label, C } from '../../lib/fig.js';
+  figure('modellineage', (el, $) => {
+    const P = { sep: [6, 8, 'Sep adc2'], oct: [6, 80, 'Oct 54c0'], fix: [6, 152, 'Oct 251a'], nov: [6, 224, 'Nov 1a6d'], dec: [6, 296, 'Dec c2f4'], d1: [232, 8, 'data v1'], d2: [232, 95, 'data v2'], d3: [232, 182, 'data v3'], c1: [232, 300, 'code c1'], c2: [232, 380, 'code c2'], m1: [458, 30, 'model 1'], m2: [458, 130, 'model 2'], m3: [458, 230, 'model 3'], m4: [458, 330, 'model 4'] };
+    const E = ['sep d1', 'oct d1', 'nov d1', 'sep d2', 'oct d2', 'nov d2', 'dec d2', 'sep d3', 'fix d3', 'nov d3', 'dec d3', 'd1 m1', 'c1 m1', 'd2 m2', 'c1 m2', 'd2 m3', 'c2 m3', 'd3 m4', 'c2 m4'].map((e) => e.split(' ')), W = 136, H = 50;
+    legend(el, [['Start', C.ink, 'box'], ['Connected', C.main, 'box'], ['Affected model', C.red, 'box'], ['Not connected', C.pale, 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const back = v.q[0] === 'm', on = new Set([v.q]), hit = new Set(), todo = [v.q];
+      while (todo.length) { const k = todo.pop(); E.forEach(([a, b], i) => { if ((back ? b : a) === k) { hit.add(i); const o = back ? a : b; if (!on.has(o)) { on.add(o); todo.push(o); } } }); }
+      const line = (i) => { const [a, b] = E[i]; return arrow(P[a][0] + W, P[a][1] + H / 2, P[b][0] - 3, P[b][1] + H / 2, hit.has(i) ? C.ink : C.pale, hit.has(i) ? 3 : 1.5); };
+      let s = E.map((_, i) => (hit.has(i) ? '' : line(i))).join('') + [...hit].map(line).join('');
+      s += Object.entries(P).map(([k, [x, y, t]]) => { const f = k === v.q ? C.ink : !on.has(k) ? C.pale : !back && k[0] === 'm' ? C.red : C.main; return rect(x, y, W, H, f, 'rx="7"') + label(x + W / 2, y + 31, t, f === C.pale ? C.muted : '#fff', 17, 'font-weight="600"'); }).join('');
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = { m3: 'Backwards: model 3 was trained with data version 2 and code version c2. Version 2 consists of four files, among them the old October file.', m4: 'Backwards: model 4 was trained with data version 3, which contains the corrected October file, and with code version c2.', oct: 'Forwards: the wrong file is in the data versions 1 and 2. The models 1, 2 and 3 were trained with them and must be checked. Model 4 is not affected.', c2: 'Forwards: the models 3 and 4 were trained with this code. The models 1 and 2 are not affected by this error.' }[v.q];
+    }
+    draw();
+  });
+</script>

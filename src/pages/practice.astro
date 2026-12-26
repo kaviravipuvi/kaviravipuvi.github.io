@@ -1,0 +1,102 @@
+---
+import Base from '../layouts/Base.astro';
+import { getQuestions, getTree, allGroups } from '../lib/content';
+const questions = await getQuestions();
+const groups = allGroups(await getTree());
+const topics = [...new Set(questions.flatMap((q) => q.topics))];
+const depth = (t: string) => groups.find((g) => g.title === t)?.trail.length ?? 0;
+---
+<Base title="Quick questions" description="The short questions of all lessons, one at a time.">
+  <div class="wrap">
+    <nav class="trail" aria-label="Breadcrumb"><a href="/tests/">Tests</a></nav>
+    <h1>Quick questions, one at a time</h1>
+    <p class="lede">Answer out loud first, then check. Questions you miss come back tomorrow. Ones you know come back later each time.</p>
+    <div class="filters">
+      <label>Topic
+        <select data-topic>
+          <option value="">All topics</option>
+          {topics.map((t) => <option value={t}>{'\u00a0\u00a0\u00a0'.repeat(depth(t)) + t}</option>)}
+        </select>
+      </label>
+      <label><input type="checkbox" data-all /> Include questions not due yet</label>
+    </div>
+  </div>
+  <div class="wrap"><section class="recall" aria-label="Practice" data-practice data-questions={JSON.stringify(questions)}>
+    <p class="prompt" data-count aria-live="polite"></p>
+    <p class="question" data-q></p>
+    <div class="answer" data-answer hidden>
+      <p data-a></p>
+      <p class="small">From <a data-src></a></p>
+    </div>
+    <div class="btn-row">
+      <button class="btn" type="button" data-show>Show answer</button>
+      <button class="btn" type="button" data-know hidden>I knew it</button>
+      <button class="btn plain" type="button" data-miss hidden>Ask me tomorrow</button>
+    </div>
+  </section></div>
+  <div class="wrap">
+    <h2>All questions</h2>
+    <p class="muted small">Your progress is saved only in this browser.</p>
+    <div class="pair">{questions.map((x) => (
+      <details class="check" data-topic-row={x.topics.join('|')}><summary>{x.q}</summary><p>{x.a} <a href={x.url}>Read more</a></p></details>
+    ))}</div>
+  </div>
+</Base>
+
+<script>
+  const DAY = 86400000;
+  const KEY = 'review-v1';
+  const box = document.querySelector('[data-practice]') as HTMLElement;
+  const list: any[] = JSON.parse(box.dataset.questions!);
+  const $ = (s: string) => document.querySelector(s) as any;
+
+  // { question: { gap: days until next review, due: timestamp } }
+  let saved: Record<string, { gap: number; due: number }> = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} };
+
+  let queue: any[] = [];
+  const show = () => {
+    const x = queue[0];
+    $('[data-answer]').hidden = $('[data-know]').hidden = $('[data-miss]').hidden = true;
+    $('[data-show]').hidden = !x;
+    $('[data-count]').textContent = x ? `${queue.length} ${queue.length === 1 ? 'question' : 'questions'} to go` : '';
+    $('[data-q]').textContent = x ? x.q : 'Nothing left to review. Tick "Include questions not due yet" to keep going.';
+    if (!x) return;
+    $('[data-a]').textContent = x.a;
+    $('[data-src]').textContent = x.source;
+    $('[data-src]').href = x.url;
+  };
+  const build = () => {
+    const topic = $('[data-topic]').value;
+    const all = $('[data-all]').checked;
+    queue = list
+      .filter((x) => (!topic || x.topics.includes(topic)) && (all || !saved[x.q] || saved[x.q].due <= Date.now()))
+      .map((x) => ({ x, r: Math.random() }))
+      .sort((a, b) => a.r - b.r)
+      .map((o) => o.x);
+    document.querySelectorAll('[data-topic-row]').forEach((el: any) => {
+      el.hidden = !!topic && !el.dataset.topicRow.split('|').includes(topic);
+    });
+    show();
+  };
+  const grade = (knew: boolean) => {
+    const x = queue.shift();
+    const gap = knew ? Math.min(120, (saved[x.q]?.gap ?? 1.5) * 2) : 1;
+    saved[x.q] = { gap, due: Date.now() + gap * DAY };
+    save();
+    show();
+    $('[data-show]').focus();
+  };
+
+  $('[data-show]').addEventListener('click', () => {
+    $('[data-answer]').hidden = $('[data-know]').hidden = $('[data-miss]').hidden = false;
+    $('[data-show]').hidden = true;
+    $('[data-know]').focus();
+  });
+  $('[data-know]').addEventListener('click', () => grade(true));
+  $('[data-miss]').addEventListener('click', () => grade(false));
+  $('[data-topic]').addEventListener('change', build);
+  $('[data-all]').addEventListener('change', build);
+  build();
+</script>

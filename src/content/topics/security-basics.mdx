@@ -1,0 +1,379 @@
+---
+title: "Security basics"
+summary: "Encryption, passwords, permissions, safe use of input and limits on requests: the minimum for every design."
+notes: true
+date: 2026-12-25
+remember:
+  - "**Authentication** asks who you are. **Authorisation** asks what you may do. Check both on the server for every request."
+  - "Store passwords only as the result of a slow hash function with a different random **salt** for each user."
+  - "Never build a command by joining text with user input. Pass the input as a **parameter**."
+  - "A token bucket with rate $r$ and size $b$ allows at most $b + r\\,t$ requests in the time $t$."
+example: "In a small test table, the input x' OR '1'='1 returns all 3 rows if it is joined to the query, and no row if it is a parameter."
+questions:
+  - q: "What is the difference between encryption and hashing?"
+    a: "Encrypted data can be read again with the key. A hash cannot be turned back. Passwords are hashed, because the server only needs to compare them and never to read them."
+  - q: "What is a salt for?"
+    a: "It is a random value that is different for each user and is stored next to the hash. Equal passwords then have different hashes, and an attacker must attack each user separately."
+  - q: "Why must the function for passwords be slow?"
+    a: "An attacker with a stolen table must try very many passwords. If each attempt costs a noticeable time or much memory, this takes far longer. For one login, the delay is small."
+  - q: "How does a parameter prevent SQL injection?"
+    a: "The command is fixed before the input is added. The database treats the input only as a value and never as a part of the command."
+  - q: "What does least privilege mean?"
+    a: "Each person and each program gets only the permissions that the task needs. If one account is taken over, the damage is smaller."
+tough:
+  - kind: Case
+    q: "A shop shows invoices at the address `/invoice?id=7`. A user must log in, and the connection is encrypted. A customer changes the number to 8 and sees **the invoice of another person**. Which protection is missing? A developer suggests using long random numbers instead of 7 and 8. Is this enough?"
+    hints:
+      - "The server knows who the user is. Which second question did it not ask?"
+      - "Where else might a long address be seen: the history of the browser, forwarded e-mails, log files?"
+      - "Can the check be made a part of the database query?"
+    a: "The **authorisation** is missing. The server checked *who* asks, but not whether this person *may* read invoice 8. Encryption does not help, because the request comes from a proper user.\n\nRandom numbers make guessing difficult, and this is a useful addition. But they are **not a permission check**. An address can be forwarded, stored in the browser history or written to a log, and anybody who has it could then open the invoice.\n\n**Solution:** check the owner on the server for every request. The safest way is to make it a part of the query:\n\n`SELECT * FROM invoice WHERE id = ? AND customer_id = ?`\n\nThe second value comes from the session on the server and not from the request. If no row is found, the answer is \"not found\", which also does not reveal whether the invoice exists.\n\n**A further point:** such errors return whenever a developer forgets the check on one page. Put the check in one central place that all requests pass, and refuse by default. Add a test that logs in as customer A and tries to open the data of customer B, for each type of data."
+---
+
+## Definition
+
+<Definition>
+
+**Security** in system design means protecting data and services so that only permitted people can read and change them, and so that the service stays usable for everybody else.
+
+</Definition>
+
+The three classic goals are **confidentiality** (nobody reads without permission), **integrity** (nobody changes data unnoticed) and **availability**. This lesson gives the basics for a design. It does not replace a specialist for systems with a high risk.
+
+A design starts with three questions: What must be protected? From whom? What happens if one protection fails? The last question leads to several independent layers.
+
+## Encryption
+
+- **In transit.** Data that travel through a network are protected with **TLS**, which is the S in HTTPS. It hides the content, detects changes and proves with a certificate that the server is the right one. Use it also between internal services and to the database, not only at the edge.
+- **At rest.** Data on disks and in backups are encrypted, so a stolen disk is useless without the key. This does not help against somebody who breaks into the running program, because the program can read the data.
+
+The keys must be kept apart from the data, in a service for secrets. A password or key must never be in the source code. Do not invent your own encryption. Use a well-tested library.
+
+## Authentication and authorisation
+
+| | Authentication | Authorisation |
+|---|---|---|
+| Question | Who are you? | May you do this? |
+| Example | Password, second factor, certificate | Owner of the invoice, role "accountant" |
+| HTTP status if it fails | 401 | 403, or 404 to hide that the thing exists |
+
+After the login, the server gives the browser a random session number or a signed token, and the browser sends it with each request. The server must check the permission for **every** request. Hiding a button in the page is not a protection, because anybody can send a request without the page.
+
+**Least privilege.** Each account gets only what it needs. A program that makes reports needs to read some tables, but not to delete them. Refuse by default and allow single things, not the other way round.
+
+### Storing passwords
+
+A server must never store the password itself. It stores the result of a **hash function**, which cannot be turned back. At the login, it calculates the hash of the input and compares.
+
+An ordinary fast hash such as SHA-256 is not enough. After a theft of the table, an attacker can try billions of passwords per second. Two measures help:
+
+- **Salt.** A random value for each user is added before hashing. Equal passwords get different results, and prepared lists of hashes are useless.
+- **A slow function** that also needs much memory, such as Argon2id or scrypt.
+
+The Open Worldwide Application Security Project (OWASP) recommends Argon2id with at least 19 MiB of memory, 2 passes and 1 lane. For scrypt, it lists several settings of equal strength. These values change with the hardware, so check the present ones.
+
+<Key>
+
+$$
+t = \frac{c^{\,\ell}}{2\,g}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $t$ | Mean time to find a randomly chosen password |
+| $c$ | Number of possible characters |
+| $\ell$ | Length of the password |
+| $g$ | Guesses per second, which a slow function makes small |
+
+</Key>
+
+The formula shows two ways to increase $t$. A longer password increases it exponentially. A slower function reduces $g$. Real passwords are often *not* random, and then they are found much earlier. So check new passwords against lists of known stolen ones, and offer a second factor.
+
+## Input from users
+
+All input can be wrong or hostile: form fields, addresses, file names, headers and also data from other systems.
+
+**SQL injection.** If a program joins the input to the text of a query, the input can become a part of the command. The figure shows this for a small table with three users.
+
+<QueryParameter />
+
+The solution is a query with a **parameter**. The database receives the command and the value separately. This also repairs the honest case of the name O'Brien. Removing certain characters by hand is not a reliable protection.
+
+Names of tables and columns cannot be parameters. If a user may choose the column for sorting, compare the input with a fixed list of allowed names.
+
+**Cross-site scripting (XSS).** If the text of one user is shown to others without preparation, it can contain program code that runs in their browsers. Convert special characters when *writing* the text into the page. Most modern template systems do this automatically.
+
+**Checks.** Test type, length and range of every input on the server. This finds errors early, but it is an addition to the two rules above and not a replacement.
+
+## Rate limiting
+
+A limit on the number of requests protects against guessing of passwords, faulty programs and overload. A common method is the **token bucket**. A bucket holds at most $b$ tokens. New tokens arrive at the constant rate $r$. Each request takes one token. If the bucket is empty, the request is refused.
+
+<Key>
+
+$$
+n(t) \le b + r\,t
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n(t)$ | Number of accepted requests in any period of length $t$ |
+| $b$ | Size of the bucket: the largest burst |
+| $r$ | New tokens per second: the rate in the long run |
+
+</Key>
+
+<TokenBucket />
+
+The two numbers have different tasks. The size $b$ allows a short burst, for example a page that loads five things. The rate $r$ limits the long run.
+
+The answer to a refused request has the HTTP status 429, and it may contain a header `Retry-After` with the waiting time. For logins, count per account *and* per address. If there are several servers, they need a common counter, for example in a [shared cache](/topics/caching/).
+
+## Assumptions
+
+- **The random numbers are really unpredictable.** Use a function made for this purpose, such as Python's `secrets`, and not `random`.
+- **The formula for $t$** assumes passwords that are chosen at random.
+- **The token bucket** treats one identity as one client. An attacker with many addresses gets many buckets.
+- **Each layer can fail.** This is why several layers are used.
+
+## Solved example
+
+**Problem.** An attacker has stolen a table of password hashes and can calculate $10^{10}$ fast hashes or $10^4$ slow hashes per second. These rates are assumptions. How long does it take on average to find a random password with 8 small letters? How many guesses does a login page allow in one day with $b = 5$ and one new token per minute?
+
+<Solve>
+
+<Do title="Number of passwords">
+
+$$
+26^8 = 208{,}827{,}064{,}576 \approx 2.1 \times 10^{11}
+$$
+
+</Do>
+
+<Do title="Fast hash">
+
+On average, half of them must be tried.
+
+$$
+t = \frac{2.1 \times 10^{11}}{2 \times 10^{10}} \approx 10 \text{ seconds}
+$$
+
+</Do>
+
+<Do title="Slow hash">
+
+$$
+t = \frac{2.1 \times 10^{11}}{2 \times 10^{4}} \approx 10^7 \text{ seconds} \approx 121 \text{ days}
+$$
+
+This is a million times longer, but still possible for one important account. The password is too short.
+
+</Do>
+
+<Do title="Guesses through the login page">
+
+$$
+n = 5 + 1 \times 1{,}440 = 1{,}445 \text{ per day}
+$$
+
+A random password cannot be found this way. But 1,445 attempts are enough for very common passwords. So a second factor and an alarm are still useful.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Protect a password">
+
+```python
+salt = secrets.token_bytes(16)                   # new random bytes for every user
+return salt, hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=5)
+```
+
+</Line>
+
+<Line title="Compare without revealing the time">
+
+An ordinary comparison stops at the first difference. The time could then tell an attacker how many characters were right.
+
+```python
+return hmac.compare_digest(attempt, stored)      # takes the same time for every wrong value
+```
+
+</Line>
+
+<Line title="Pass the input as a parameter">
+
+```python
+return db.execute("SELECT name FROM user WHERE name = ?", (name,)).fetchall()
+```
+
+</Line>
+
+<Line title="Fill the bucket and take a token">
+
+There is no need for a timer. The new tokens are calculated from the time that has passed.
+
+```python
+self.tokens = min(self.size, self.tokens + (now - self.last) * self.rate)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The unsafe query is used only on a small table in memory, to show the difference. The salt is random, so the program prints only comparisons and not the hashes. The scrypt settings are one of the combinations in the OWASP list.
+
+```python
+import hashlib
+import hmac
+import html
+import secrets
+import sqlite3
+
+# Part 1: store passwords with a salt and a slow function
+def protect(password):
+    salt = secrets.token_bytes(16)                   # new random bytes for every user
+    return salt, hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=5)
+def check(password, salt, stored):
+    attempt = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=5)
+    return hmac.compare_digest(attempt, stored)      # takes the same time for every wrong value
+
+first, second = protect("blue-lamp-42"), protect("blue-lamp-42")
+print("same password, same stored value:", first[1] == second[1])
+print("right password:", check("blue-lamp-42", *first), "| wrong password:", check("blue-lamp-43", *first))
+plain = [hashlib.sha256(b"blue-lamp-42").hexdigest() for _ in range(2)]
+print("without a salt, same stored value:", plain[0] == plain[1])
+
+# Part 2: SQL injection, only in this small database in memory, and the solution
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE user (name TEXT, city TEXT)")
+db.executemany("INSERT INTO user VALUES (?, ?)", [("asha", "Chennai"), ("ben", "Leeds"), ("O'Brien", "Lima")])
+def unsafe(name):
+    return db.execute(f"SELECT name FROM user WHERE name = '{name}'").fetchall()
+def safe(name):
+    return db.execute("SELECT name FROM user WHERE name = ?", (name,)).fetchall()
+for text in ("asha", "O'Brien", "x' OR '1'='1"):
+    try:
+        result = len(unsafe(text))
+    except sqlite3.OperationalError:
+        result = "error"
+    print(f"input {text!r}: joined text gives {result}, parameter gives {len(safe(text))}")
+
+# Part 3: text from users is shown as text and not as part of the page
+print("for the page:", html.escape("<b>hello</b> & welcome"))
+
+# Part 4: least privilege. A program that only reads gets a connection that can only read.
+db.commit()
+db.execute("PRAGMA query_only = ON")
+try:
+    db.execute("DELETE FROM user")
+except sqlite3.OperationalError as error:
+    print("refused:", error)
+
+# Part 5: first who, then what
+owners, roles = {"invoice 7": "asha"}, {"asha": "customer", "ben": "customer", "eli": "accountant"}
+def may_read(person, document):
+    return person is not None and (owners.get(document) == person or roles.get(person) == "accountant")
+print("may read invoice 7:", {str(p): may_read(p, "invoice 7") for p in ("asha", "ben", "eli", None)})
+
+# Part 6: a token bucket. The time is given, so the result does not depend on a clock.
+class Bucket:
+    def __init__(self, rate, size):
+        self.rate, self.size, self.tokens, self.last = rate, size, size, 0.0
+    def allow(self, now):
+        self.tokens = min(self.size, self.tokens + (now - self.last) * self.rate)
+        self.last = now
+        if self.tokens < 1:
+            return False
+        self.tokens -= 1
+        return True
+bucket = Bucket(rate=1, size=5)
+times = [1 + i / 8 for i in range(12)] + [7 + i / 8 for i in range(6)]
+answers = "".join("+" if bucket.allow(t) else "-" for t in times)
+print("burst at 1 s:", answers[:12], "| burst at 7 s:", answers[12:])
+
+# Part 7: how long does it take to try half of all passwords?
+def readable(seconds):
+    return f"{seconds:.0f} seconds" if seconds < 60 else f"{seconds / 86400:,.0f} days"
+for name, choices, length in (("8 small letters", 26, 8), ("12 letters and digits", 62, 12)):
+    for kind, guesses in (("fast hash", 1e10), ("slow hash", 1e4)):
+        print(f"{name}, {kind}: {readable(choices**length / 2 / guesses)}")
+```
+
+```text
+same password, same stored value: False
+right password: True | wrong password: False
+without a salt, same stored value: True
+input 'asha': joined text gives 1, parameter gives 1
+input "O'Brien": joined text gives error, parameter gives 1
+input "x' OR '1'='1": joined text gives 3, parameter gives 0
+for the page: &lt;b&gt;hello&lt;/b&gt; &amp; welcome
+refused: attempt to write a readonly database
+may read invoice 7: {'asha': True, 'ben': False, 'eli': True, 'None': False}
+burst at 1 s: +++++---+--- | burst at 7 s: +++++-
+8 small letters, fast hash: 10 seconds
+8 small letters, slow hash: 121 days
+12 letters and digits, fast hash: 1,867,053 days
+12 letters and digits, slow hash: 1,867,052,524,536 days
+```
+
+**What the output shows.**
+
+- Two users with the same password have different stored values. With the plain hash, the values are equal, and this reveals that the passwords are equal.
+- The joined query gives an error for O'Brien and all rows for the last input. The parameter gives the right answer in all three cases.
+- Ben is logged in but may not read the invoice of Asha. This is the difference between authentication and authorisation.
+- In the first burst, the bucket allows five requests at once and one more after a new token has arrived.
+
+## Common mistakes
+
+- **Checking permissions only in the browser.** The server must check again.
+- **Secrets in the source code.** They stay in the history even after they are deleted. Replace such a secret at once.
+- **One database account with all rights for all programs.** One error then opens everything.
+- **Old libraries.** Known errors are used by automatic attacks. Install security updates regularly.
+- **Personal data and passwords in log files.** Logs are read by many people and are kept for a long time.
+- **Error messages with details.** Show the user a short message and write the details to the log.
+- **No plan for an incident.** Decide in advance who is informed, how keys are replaced and how backups are restored.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A client has a bucket with b = 20 and r = 2 per second. What is the largest number of accepted requests in one minute?</summary>
+
+$20 + 2 \times 60 = 140$, if the bucket is full at the beginning.
+
+</details>
+
+<details class="check">
+<summary>2. A password has 10 characters, each chosen at random from 62. How many times more possibilities are there than with 8 such characters?</summary>
+
+$62^2 = 3{,}844$ times. Each additional character multiplies the work of the attacker by 62.
+
+</details>
+
+<details class="check">
+<summary>3. A program sorts a list by a column that the user chooses. A developer writes the name of the column directly into the query. What is the risk, and how is it solved?</summary>
+
+This is again SQL injection. A parameter is not possible for the name of a column. Use a fixed list, for example name, city and date. If the input is not in the list, use a standard column or refuse the request.
+
+</details>
+
+<details class="check">
+<summary>4. A program that makes monthly reports uses the same database account as the shop. Suggest a better solution.</summary>
+
+Create a separate account that may only read the tables it needs, or better a view without personal data. Let it use a replica, so that a slow report does not disturb the shop. If the account is stolen, nothing can be changed or deleted.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **OWASP**, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) and [SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+- **IETF**, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446), TLS 1.3, 2018, and [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585), which defines the status 429, 2012.
+
+Next lesson: [Design a URL shortener](/topics/design-url-shortener/).

@@ -1,0 +1,48 @@
+---
+// Breadth-first and depth-first search on the same small graph.
+import Fig from '../Fig.astro';
+import StepButtons from '../StepButtons.astro';
+---
+<Fig name="graphvisit" title="The same graph, searched in two ways" box="0 0 600 380" alt="A graph with eight nodes, the order of the visits and the waiting nodes">
+  <Fragment slot="controls">
+    <label>Search <select data-k="m"><option value="bfs">Breadth-first</option><option value="dfs">Depth-first</option></select></label>
+    <StepButtons />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, dot, rect, label, text, C } from '../../lib/fig.js';
+  import { stepper } from '../../lib/steps.js';
+  figure('graphvisit', (el, $) => {
+    const P = { A: [46, 130], B: [160, 50], C: [160, 210], D: [290, 50], E: [290, 210], F: [410, 130], G: [540, 60], H: [540, 200] };
+    const N = { A: 'BC', B: 'AD', C: 'AE', D: 'BEF', E: 'CD', F: 'D', G: 'H', H: 'G' };
+    function bfs() {
+      const d = { A: 0 }, tree = [], F = [{ d: { ...d }, w: ['A'], done: [], tree: [], say: 'The search starts at A with distance 0. A waits in the queue.' }], q = ['A'], done = [];
+      while (q.length) {
+        const u = q.shift(), nw = [...N[u]].filter((v) => !(v in d)); nw.forEach((v) => { d[v] = d[u] + 1; q.push(v); tree.push(u + v); }); done.push(u);
+        F.push({ d: { ...d }, w: [...q], done: [...done], now: u, tree: [...tree], say: `Take ${u} from the front of the queue. ${nw.length ? `New: ${nw.join(' and ')}, with distance ${d[u] + 1}. ${nw.length > 1 ? 'They go' : 'It goes'} to the end of the queue.` : 'All its neighbours are already known.'}${q.length ? '' : ' The queue is empty. G and H cannot be reached from A.'}` });
+      }
+      return F;
+    }
+    function dfs() {
+      const d = {}, tree = [], st = [], done = [], F = []; let n = 0;
+      const save = (now, say) => F.push({ d: { ...d }, w: [...st], done: [...done], now, tree: [...tree], say });
+      const go = (u) => {
+        d[u] = ++n; st.push(u); save(u, `Go to ${u}. It is visit number ${n}. ${n > 1 ? `The stack holds the path from A to ${u}.` : 'The search starts here.'}`);
+        for (const v of N[u]) if (!(v in d)) { tree.push(u + v); go(v); }
+        st.pop(); done.push(u); save(u, `${u} has no more unvisited neighbours. ${st.length ? `Go back to ${st.at(-1)}.` : 'The stack is empty. G and H were not reached.'}`);
+      };
+      go('A'); return F;
+    }
+    const [v] = controls(el, () => st.restart()), draw = (f) => {
+      const b = v.m === 'bfs'; let s = '';
+      legend(el, [['Current node', C.gold], [b ? 'In the queue' : 'On the stack', C.main], ['Finished', C.ink], ['Not found', C.pale], ['Edge that found a node', C.main, 'line']]);
+      for (const a in N) for (const c of N[a]) if (a < c) { const on = f.tree.includes(a + c) || f.tree.includes(c + a); s += seg(...P[a], ...P[c], on ? C.main : C.pale, on ? 6 : 3); }
+      for (const a in P) { const known = a in f.d, col = f.now === a ? C.gold : f.w.includes(a) ? C.main : f.done.includes(a) ? C.ink : '#eeeeea', [x, y] = P[a]; s += dot(x, y, 25, col, known ? '' : `stroke="${C.pale}" stroke-width="2"`) + label(x, y + 7, a, known ? '#fff' : C.ink, 20, 'font-weight="600"') + (known ? label(x, 'CE'.includes(a) ? y + 45 : y - 32, (b ? 'dist. ' : 'no. ') + f.d[a], C.ink, 16) : ''); }
+      s += text(8, 296, b ? 'Queue, the front is on the left' : 'Stack, the top is on the right', 'class="axis"');
+      f.w.forEach((a, i) => { s += rect(8 + i * 70, 314, 62, 50, C.main, 'rx="6"') + label(39 + i * 70, 346, a, '#fff', 20, 'font-weight="600"'); });
+      if (!f.w.length) s += text(8, 346, 'empty', 'font-size="16"');
+      $('[data-main]').innerHTML = s;
+    };
+    const st = stepper(el, () => (v.m === 'bfs' ? bfs() : dfs()), draw);
+  });
+</script>

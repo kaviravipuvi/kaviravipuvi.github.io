@@ -1,0 +1,408 @@
+---
+title: "Safe rollout"
+summary: "Give a new version to a few users first, compare it with the old one, and go back at the first clear sign of harm."
+notes: true
+date: 2026-12-25
+remember:
+  - "**Shadow:** nobody sees the new answers. **Canary:** a few users see them. **Blue-green:** all users change at once. **A/B test:** measures a benefit."
+  - "Write down the rollback rule before the release, and let a program apply it."
+  - "The number of requests that a canary needs grows with $1/(p_1 - p_0)^2$. Half the difference needs about four times as many."
+  - "Each additional look is another chance of a false alarm, so use a stricter limit."
+example: "To notice that the error rate has risen from 1% to 2%, a canary needs about 800 requests. For a rise from 1% to 1.1%, it needs about 63,000."
+questions:
+  - q: "What is the difference between a shadow release and a canary release?"
+    a: "In a shadow release, the new version receives copies of real requests, but its answers are only stored. In a canary release, a small part of the users really receives the new answers, so their reactions become visible, and so do the consequences of errors."
+  - q: "What is the difference between a canary release and an A/B test?"
+    a: "A canary asks whether the new version causes harm. It is short and starts with a small share. An A/B test asks whether the new version is better. It runs for a period that was planned in advance and needs enough users in both groups."
+  - q: "Why should a user always be sent to the same version?"
+    a: "Otherwise the answers change from one request to the next, and the effect on this user cannot be assigned to one version. A hash of the user number gives a stable and practically random assignment."
+  - q: "Why is the canary compared with the old version at the same time and not with yesterday?"
+    a: "Traffic and errors differ between hours and days. Two versions that run at the same time meet the same conditions, so the difference comes from the version."
+  - q: "Why does checking the canary every minute cause false alarms?"
+    a: "Each look has its own chance of a false alarm, and these chances add up. With ten looks at the usual 5% limit, about 17% of the good versions are stopped in the simulation of this lesson."
+tough:
+  - kind: Maths
+    q: "A service receives **1,000 requests per second**. The old version makes **1** call to the database for each request, and the new version makes **3**. The database can process **2,000** calls per second, and other programs already use **800**.\n\nThe canary with 5% of the traffic shows no problem at all. What happens at 25%? What is the largest safe share, and why does the comparison of the two versions not show the problem?"
+    hints:
+      - "If the share $s$ uses the new version, the service makes $1000(1 - s) + 3000s$ calls per second."
+      - "Add the 800 calls of the other programs and compare with 2,000."
+      - "Who suffers when a shared database is overloaded?"
+    a: "**The calls:** $1000(1 - s) + 3000s + 800 = 1800 + 2000s$ per second.\n\n**At 5%:** $1800 + 100 = 1900$. The database is at 95% of its capacity and still works.\n\n**At 25%:** $1800 + 500 = 2300$. This is more than 2,000, so the queue grows and all requests become slow or fail.\n\n**The largest share:** $1800 + 2000s \\le 2000$ gives $s \\le 10\\%$. A reserve is also necessary, because the waiting time already grows sharply before 100%.\n\n**Why the comparison is blind:** both versions use the same database. When it is overloaded, the old version also becomes slow. The difference between the two groups stays small, while the whole service fails. A canary finds errors *inside* the new version, but not the damage to shared parts.\n\n**Correction:** for each version, also measure the use of resources per request: calls, computing time and memory. Here, the factor of 3 is visible at a share of 1%. Multiply it by the full traffic before each step. In addition, set absolute limits for shared parts.\n\n**A further point:** other parts behave differently at full size too. A cache may be filled mostly by the old version, or the new model may influence the data on which it is later trained."
+  - kind: Case
+    q: "An automatic rule compares each canary with **yesterday's** error rate of 0.9%. Today the canary has 96 errors in 8,000 requests, so 1.2%. The rule calculates $z = 2.8$ and goes back to the old version. In the same hour, the old version had 1.15% errors in 152,000 requests.\n\nWas the rollback justified by the data? What do you change?"
+    hints:
+      - "Which comparison isolates the effect of the version?"
+      - "Calculate the standard error of the difference between the two groups of today."
+      - "What does the rise from 0.9% to 1.15% in the old version mean?"
+    a: "**The comparison with yesterday** mixes two effects: the new version and the new day. The expected number is $8000 \\times 0.009 = 72$ errors with a standard deviation of 8.4, so $z = 24/8.4 = 2.8$. The calculation is correct, but the question is wrong.\n\n**The comparison within today:** the difference is $1.2\\% - 1.15\\% = 0.05$ points. Its standard error is about\n\n$$\n\\sqrt{0.0115 \\times 0.9885 \\left(\\tfrac{1}{8000} + \\tfrac{1}{152000}\\right)} = 0.12\\%\n$$\n\nSo $z = 0.4$. There is no sign that the new version is worse.\n\n**The rollback** did little harm, and going back in case of doubt is a sensible rule. But the real problem remains: today, the whole service has more errors than yesterday, and nobody looks for the cause, because the release seems to explain it.\n\n**Changes:** compare with the old version at the same time and with the same kind of users. Keep a second, absolute alarm for the error rate of the whole service.\n\n**A further point:** large old versions have advantages that are not caused by their code, such as filled caches and long-running processes. For a fair comparison, start a small new group of servers with the *old* version at the same time as the canary."
+---
+
+## Definition
+
+<Definition>
+
+A **rollout** is the process in which a new version replaces the old one for the users. A **safe rollout** limits how many users an error can affect, compares both versions with measured values, and always keeps a fast way back, called a **rollback**.
+
+</Definition>
+
+[Automated tests](/topics/ml-testing-and-release/) use stored data. They do not show the real load, the real inputs of today or the reaction of people. So the first real use is also a test, and it should be planned like one.
+
+## Four methods
+
+Choose a method and a moment in the figure.
+
+<RolloutKinds />
+
+| Method | Who gets the new answers? | Answers the question | Price |
+|---|---|---|---|
+| **Shadow** | Nobody | Does it work with real inputs and the real load? How often do the versions disagree? | Twice the calculation |
+| **Canary** | First a few users, then more | Does it cause harm? | Two versions run together for some time |
+| **Blue-green** | Everyone at once | It is a method for changing and returning quickly | Two complete environments |
+| **A/B test** | A random part, often half | Is it better for the user or the business? | Time, and many users |
+
+The methods are often combined: first shadow, then a canary in steps of 1%, 5%, 25% and 100%, and an [A/B test](/topics/ab-testing/) if a benefit must be proven.
+
+- **Shadow** needs care with side effects. The copy of a request must not send a second message to the patient or write into the real database.
+- **Blue-green** has a difficult point in the database. It must work with both versions, otherwise a return is not possible.
+- **Feature flags** are switches in the program that choose the version without a new installation. They are a common way to build a canary.
+
+### The same user, the same version
+
+A user should not get another version at each request. Calculate a [hash](/topics/data-and-model-versioning/) of the user number and the name of the release, and convert it into a number from 0 to 9,999. If the number is below 500, the user belongs to the 5% with the new version. When the share grows to 25%, the limit becomes 2,500, and everyone from the first group keeps the new version. The name of the release makes sure that each release has another first group.
+
+## How many requests does a canary need?
+
+Let $p_0$ be the usual error rate and $p_1$ a higher one that we want to notice. After $n$ requests, the measured rate still varies by chance. We go back to the old version if it is so high that it would occur in only 5% of the cases with a good version. A version with the rate $p_1$ should be found with a probability of 80%.
+
+<Key>
+
+$$
+n = \left(\frac{z_\alpha\sqrt{p_0(1-p_0)} + z_\beta\sqrt{p_1(1-p_1)}}{p_1 - p_0}\right)^2
+$$
+
+$$
+t = \frac{n}{s\,\lambda}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $p_0$ | Usual error rate of the old version |
+| $p_1$ | Error rate that the canary should notice |
+| $z_\alpha$ | 1.645 for a false alarm in 5% of the cases (one-sided) |
+| $z_\beta$ | 0.842 for a [power](/topics/statistical-power/) of 80% |
+| $n$ | Number of requests that the canary must receive |
+| $s$ | Share of the traffic that goes to the canary |
+| $\lambda$ | Requests per second of the whole service |
+| $t$ | Duration of the canary |
+
+</Key>
+
+In the figure, the blue curve shows which rates a good version with 1% errors produces by chance. The other curve belongs to the bad version. Change the number of requests until the two curves separate.
+
+<CanaryDetection />
+
+| Error rate | Requests needed |
+|---|---|
+| 1% to 2% | 793 |
+| 1% to 1.5% | 2,830 |
+| 1% to 1.1% | 63,225 |
+
+A canary finds large errors quickly and small ones only slowly. For completely new kinds of errors, there is a simpler formula. To see at least one error with a probability of 95%, a rate $p$ needs
+
+$$
+n = \frac{\ln 0.05}{\ln(1 - p)} \approx \frac{3}{p}
+$$
+
+requests. This is the **rule of three**. For $p = 1\%$, it gives about 300.
+
+### How much harm does a canary allow?
+
+Until the decision, the canary causes about $n(p_1 - p_0)$ additional errors. For 1% and 2%, this is $793 \times 0.01 \approx 8$. This number does not depend on the share $s$. A small share only makes the test longer, which gives people time to react, and it limits the damage if the error is much worse than expected.
+
+## Looking several times
+
+It would be wrong to wait for 793 requests if the first 100 all fail. So a program checks the canary regularly. But each look has its own chance of a false alarm. The program below simulates 10 looks, one after every 200 requests:
+
+| Limit for $z$ | Good version stopped | Bad version (2%) stopped | Requests until then, on average |
+|---|---|---|---|
+| 1.645 at each look | 17.4% | 99.1% | 540 |
+| 2.576 at each look | 4.0% | 94.5% | 834 |
+
+The second row divides the allowed 5% among the ten looks, so each look uses 0.5%. This is the Bonferroni correction. It is simple and safe, but a little stricter than necessary, because the looks are related. Special **sequential tests** use the information better. Some of them allow a look at any time.
+
+For a canary, false alarms are less serious than for an A/B test. An unnecessary rollback costs some work, while a missed error harms users. Many teams therefore accept more false alarms here. This should be a conscious choice.
+
+## The rollback rule
+
+Write the rule down before the release. A good rule contains:
+
+1. **The measures:** the error rate, the 99th percentile of the [latency](/topics/model-serving/), and the share of positive predictions.
+2. **The limits,** relative to the old version at the same time, and absolute limits for the whole service.
+3. **The smallest number of requests** before a decision for "good" is allowed.
+4. **The action:** a program sends all traffic to the old version. A person is informed, but the return does not wait for this person.
+5. **The state of the data:** the old version must be able to read everything that the new one has written.
+
+Practise the rollback before you need it.
+
+### Models need an additional look
+
+A model can return wrong numbers without any error message, and the truth is often known only days later. So a canary for a model also compares the distribution of the predictions. If the old version predicts a missed visit for 12% of the patients and the new one for 25%, something needs an explanation, even if all requests were answered with the status 200.
+
+The clinic of the running example has only 200 appointments a day. A canary with 5% would get 10 of them a day and would need 79 days for 793 cases. For such a small service, a shadow release for some weeks is the better choice. Both models predict all visits, and after each visit the results of both can be compared on the same rows. The calls themselves influence the result, so record who was called.
+
+## Assumptions
+
+- **The canary is a random part of the users.** Employees or a single region are not representative.
+- **The requests are independent.** If one user with a broken device sends 50 failing requests, count users instead of requests.
+- **The usual rate $p_0$ is known.** This is a good approximation if the old version receives most of the traffic. If both groups have the same size, about twice as many requests are needed in each.
+- **The normal approximation is suitable.** At least about 5 to 10 errors should be expected. For fewer, use the binomial distribution.
+- **The versions do not influence each other.** Shared databases and caches can violate this.
+
+## Solved example
+
+**Problem.** A booking service with 100 requests per second has a usual error rate of 1%. A canary with 5% of the traffic should notice a rate of 2%. How many requests and how much time does it need? At how many errors does the rule go back? The numbers are invented.
+
+<Solve>
+
+<Do title="The two standard deviations for one request">
+
+$$
+\begin{aligned}
+\sqrt{0.01 \times 0.99} &= 0.0995 \\
+\sqrt{0.02 \times 0.98} &= 0.1400
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Number of requests">
+
+$$
+\begin{aligned}
+n &= \left(\frac{1.645 \times 0.0995 + 0.842 \times 0.1400}{0.02 - 0.01}\right)^2 \\
+&= 28.16^2 \approx 793
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Time">
+
+$$
+t = \frac{793}{0.05 \times 100} = 159 \text{ s} \approx 2.6 \text{ minutes}
+$$
+
+</Do>
+
+<Do title="Limit for the rollback">
+
+A good version produces $793 \times 0.01 = 7.9$ errors on average, with a standard deviation of $\sqrt{793 \times 0.01 \times 0.99} = 2.8$.
+
+$$
+7.9 + 1.645 \times 2.8 = 12.5
+$$
+
+So the rule goes back at 13 or more errors.
+
+</Do>
+
+<Do title="Interpret">
+
+The statistics need less than 3 minutes, but some problems need time to appear, for example a memory that slowly fills up or a report that runs once an hour. So a canary usually runs longer than the formula demands. The formula gives the lower limit.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Assign each user to a stable number">
+
+```python
+return int(hashlib.sha256(f"{salt}:{key}".encode()).hexdigest(), 16) % 10000
+```
+
+</Line>
+
+<Line title="Choose the version">
+
+```python
+return "new" if bucket(key) < 10000 * share else "old"
+```
+
+</Line>
+
+<Line title="Compare the errors with the usual rate">
+
+$$
+z = \frac{k - np_0}{\sqrt{np_0(1-p_0)}}
+$$
+
+Here, $k$ is the number of errors.
+
+```python
+z = (errors - requests * P0) / np.sqrt(requests * P0 * (1 - P0))
+```
+
+</Line>
+
+<Line title="Go back if the limit is exceeded">
+
+With four steps, each step uses a quarter of the allowed 5%.
+
+```python
+if z > norm.isf(0.05 / 4):
+    print("  rollback: all traffic goes to the old version")
+    return
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The errors are simulated. No real service is used.
+
+```python
+import hashlib
+import numpy as np
+from scipy.stats import norm
+
+# Part 1: the same request always goes to the same version
+def bucket(key, salt="release-1.5.0"):
+    """A stable number from 0 to 9999 for each user."""
+    return int(hashlib.sha256(f"{salt}:{key}".encode()).hexdigest(), 16) % 10000
+
+def version(key, share):
+    return "new" if bucket(key) < 10000 * share else "old"
+
+users = [f"user-{i}" for i in range(20000)]
+at_5 = {u for u in users if version(u, 0.05) == "new"}
+at_25 = {u for u in users if version(u, 0.25) == "new"}
+print(f"share with the new version: {len(at_5) / 20000:.3f}, then {len(at_25) / 20000:.3f}")
+print("everyone of the first group stays with the new version:", at_5 <= at_25)
+
+# Part 2: how many requests must the canary receive?
+def canary_size(p0, p1, alpha=0.05, power=0.80):
+    """One-sided test of a canary with error rate p1 against the known rate p0."""
+    za, zb = norm.isf(alpha), norm.isf(1 - power)
+    return int(np.ceil(((za * np.sqrt(p0 * (1 - p0)) + zb * np.sqrt(p1 * (1 - p1))) / (p1 - p0)) ** 2))
+
+for p1 in (0.02, 0.015, 0.011):
+    n = canary_size(0.01, p1)
+    print(f"error rate 1.0% against {p1:.1%}: {n:,} requests, {n / (0.05 * 100) / 60:.1f} minutes at 5% of 100 per second")
+print(f"at least one error with 95% chance at a rate of 1%: {int(np.ceil(np.log(0.05) / np.log(0.99)))} requests")
+
+# Part 3: looking 10 times. Simulated canaries, one look after every 200 requests
+rng = np.random.default_rng(0)
+RUNS, LOOKS, STEP, P0 = 40000, 10, 200, 0.01
+n = STEP * np.arange(1, LOOKS + 1)
+
+def stopped(p, limit):
+    """Share of canaries that are stopped, and the mean number of requests until then."""
+    errors = rng.binomial(STEP, p, (RUNS, LOOKS)).cumsum(axis=1)
+    z = (errors - n * P0) / np.sqrt(n * P0 * (1 - P0))
+    alarm = z > limit
+    any_alarm = alarm.any(axis=1)
+    first = np.where(any_alarm, n[alarm.argmax(axis=1)], n[-1])
+    return any_alarm.mean(), first.mean(), alarm[:, -1].mean()
+
+for name, limit in (("limit 1.645", 1.645), ("limit 2.576", norm.isf(0.05 / LOOKS))):
+    good, _, last = stopped(0.01, limit)
+    bad, requests, _ = stopped(0.02, limit)
+    print(f"{name}: good version stopped {good:.1%} (only the last look {last:.1%}), "
+          f"bad version stopped {bad:.1%} after {requests:.0f} requests on average")
+
+# Part 4: the rollout with a rollback rule
+def rollout(error_rate, seed):
+    rng = np.random.default_rng(seed)
+    for share, requests in ((0.01, 500), (0.05, 2000), (0.25, 5000), (1.0, 20000)):
+        errors = rng.binomial(requests, error_rate)
+        z = (errors - requests * P0) / np.sqrt(requests * P0 * (1 - P0))
+        print(f"  {share:4.0%} of the traffic: {errors} errors in {requests} requests, z = {z:+.2f}")
+        if z > norm.isf(0.05 / 4):
+            print("  rollback: all traffic goes to the old version")
+            return
+    print("  release complete")
+print("good version, error rate 1%")
+rollout(0.01, 3)
+print("bad version, error rate 2%")
+rollout(0.02, 3)
+```
+
+```text
+share with the new version: 0.049, then 0.257
+everyone of the first group stays with the new version: True
+error rate 1.0% against 2.0%: 793 requests, 2.6 minutes at 5% of 100 per second
+error rate 1.0% against 1.5%: 2,830 requests, 9.4 minutes at 5% of 100 per second
+error rate 1.0% against 1.1%: 63,225 requests, 210.8 minutes at 5% of 100 per second
+at least one error with 95% chance at a rate of 1%: 299 requests
+limit 1.645: good version stopped 17.4% (only the last look 5.2%), bad version stopped 99.1% after 540 requests on average
+limit 2.576: good version stopped 4.0% (only the last look 0.7%), bad version stopped 94.5% after 834 requests on average
+good version, error rate 1%
+    1% of the traffic: 2 errors in 500 requests, z = -1.35
+    5% of the traffic: 17 errors in 2000 requests, z = -0.67
+   25% of the traffic: 59 errors in 5000 requests, z = +1.28
+  100% of the traffic: 192 errors in 20000 requests, z = -0.57
+  release complete
+bad version, error rate 2%
+    1% of the traffic: 6 errors in 500 requests, z = +0.45
+    5% of the traffic: 38 errors in 2000 requests, z = +4.05
+  rollback: all traffic goes to the old version
+```
+
+- **Part 1:** the assignment needs no table, and nobody changes back when the share grows.
+- **Part 3:** with one look at the end, about 5% of the good versions are stopped, as planned. With ten looks and the same limit, it is 17.4%.
+- **Part 4:** the bad version passes the first step. 500 requests are too few to distinguish 1% from 2% reliably. The second step finds it, before 95% of the traffic has seen the new version. This shows why several steps are useful.
+
+## Common mistakes
+
+- **No tested way back.** A rollback that was never tried often fails when it is needed.
+- **Deciding after a few requests that all is well.** No error in 50 requests is still likely at a rate of 2%: $0.98^{50} = 36\%$.
+- **Comparing with last week.** Use the old version at the same time.
+- **Looking all the time with the limit for a single look.** See the table above.
+- **Watching only technical errors.** A model can be wrong with the status 200.
+- **Using a canary to prove a benefit.** Small improvements need the size and duration of an A/B test.
+- **Changing several things in one release.** If it fails, nobody knows which change was the cause.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A service with 40 requests per second gives 10% of them to a canary. The canary needs 2,830 requests. How long does it run?</summary>
+
+$2830/(0.10 \times 40) = 707.5$ s, about 12 minutes.
+
+</details>
+
+<details class="check">
+<summary>2. The usual error rate is 2%. How many requests does a canary need to notice a rate of 4%, with a false alarm rate of 5% and a power of 80%?</summary>
+
+$\sqrt{0.02 \times 0.98} = 0.1400$ and $\sqrt{0.04 \times 0.96} = 0.1960$. So $n = \left(\frac{1.645 \times 0.1400 + 0.842 \times 0.1960}{0.02}\right)^2 = 19.76^2 \approx 391$.
+
+</details>
+
+<details class="check">
+<summary>3. A canary had no error in 600 requests. Which error rates can you exclude with 95% confidence?</summary>
+
+By the rule of three, rates above about $3/600 = 0.5\%$. Smaller rates remain possible.
+
+</details>
+
+<details class="check">
+<summary>4. Which method do you choose: a) a new version of a library without any change of the predictions, b) a completely new model whose behaviour under real inputs is unknown, c) a new model that should reduce the number of missed visits?</summary>
+
+a) A canary or blue-green, because only technical errors are expected. The predictions of both versions should be equal, which a short shadow phase can confirm. b) First shadow, then a canary in small steps. c) After these steps, an A/B test, because only a random comparison shows whether fewer visits are missed.
+
+</details>
+
+## Further reading
+
+- **Warner, Davidovič and others**, [Canarying Releases](https://sre.google/workbook/canarying-releases/), chapter 16 of *The Site Reliability Workbook*, 2018.
+- **Fowler**, [BlueGreenDeployment](https://martinfowler.com/bliki/BlueGreenDeployment.html), 2010.
+- **Armitage, McPherson and Rowe**, "Repeated Significance Tests on Accumulating Data", *Journal of the Royal Statistical Society, Series A*, 1969.
+- **Johari and others**, "Peeking at A/B Tests: Why It Matters, and What to Do About It", KDD 2017.
+
+Next lesson: [Drift and monitoring](/topics/drift-and-monitoring/).

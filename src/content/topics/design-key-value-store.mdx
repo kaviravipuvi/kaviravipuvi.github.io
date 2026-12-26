@@ -1,0 +1,493 @@
+---
+title: "Design a key-value store"
+summary: "Store a value under a key on many machines: LRU cache, partitions, copies, quorums and conflicting versions."
+notes: true
+date: 2026-12-25
+remember:
+  - "An LRU cache joins a hash map and a doubly linked list. Reading, writing and removing take constant time."
+  - "Consistent hashing chooses the nodes of a key, and the value is stored on the next $N$ nodes."
+  - "With $W + R > N$, every read asks at least one node that confirmed the last write."
+  - "Two writes at the same time create two versions. The store must detect this, and the application must join them."
+example: "With 3 copies, a node availability of 99% and quorums of 2, a key can be used 99.97% of the time (independent failures)."
+questions:
+  - q: "Why does an LRU cache need both a hash map and a linked list?"
+    a: "The hash map finds an entry by its key. The doubly linked list keeps the order of use. Moving an entry to the front and removing the last one need only a few changes of links, so every operation takes constant time."
+  - q: "What do N, W and R mean?"
+    a: "N is the number of copies of a value. W is the number of nodes that must confirm a write before it counts as successful. R is the number of nodes that must answer a read."
+  - q: "How do you choose W and R?"
+    a: "If W plus R is larger than N, a read meets the last confirmed write. A small R makes reads fast and robust, and a small W does the same for writes. A common choice is N = 3 and W = R = 2."
+  - q: "What is a vector clock?"
+    a: "It is a list with one counter for each node that has changed the value. If all counters of one version are at least as large as those of another, the first contains the second. If neither is the case, the two versions were written independently and are in conflict."
+  - q: "What is hinted handoff?"
+    a: "If a node of a key has failed, another node accepts the write for it and stores a note about the right owner. When the owner is back, the value is handed over. So writes continue during short failures."
+tough:
+  - kind: Case
+    q: "A shop stores each shopping basket in a key-value store with $N = 3$. The team chose $W = 1$ and $R = 1$, because this was the fastest in a test. The store resolves conflicts by **last write wins**, using the clock of each server.\n\nCustomers complain that articles **disappear** from their baskets. Find two different causes, and propose a design."
+    hints:
+      - "Can a read after a write ask a node that does not have the write yet?"
+      - "A customer adds tea on the phone and rice on the computer, both starting from the same basket. What remains?"
+      - "What happens if the clock of one server is five seconds ahead?"
+    a: "**Cause 1: old reads.** $W + R = 2$ is not larger than 3. After a write that only node 1 has confirmed, a read can ask node 3 and get the old basket. The next change starts from this old basket and writes it back. The article is lost.\n\n**Cause 2: last write wins.** Two devices change the same basket at the same time. Both versions are valid, but the store keeps only the one with the later time and silently deletes the other. This happens with any choice of $W$ and $R$.\n\nWrong clocks make it worse. If the clock of server A is five seconds ahead, its old version beats a newer one from server B.\n\n**Design:**\n\n- Take $W = 2$ and $R = 2$. A read now meets the last confirmed write, and one node may fail.\n- Give each version a vector clock. If two versions are in conflict, the store returns both.\n- The application joins them. For a basket, take all articles of both versions.\n\n**The price:** each request waits for the second fastest node. If two of the three nodes fail, the basket cannot be changed.\n\n**A further point:** joining by taking all articles brings back articles that were *removed* on one device. The shop can accept this, because an extra article is noticed before payment. If not, store every change as an own entry (\"add tea\", \"remove milk\") and calculate the basket from the entries. Then a removal is also information that survives the join."
+---
+
+## Definition
+
+<Definition>
+
+A **key-value store** saves a value under a key and offers three operations: `put(key, value)`, `get(key)` and `delete(key)`. A **distributed** key-value store divides the keys over many machines and keeps several copies of each value.
+
+</Definition>
+
+The lesson on [NoSQL databases](/topics/nosql-databases/) shows when such a store is suitable. This lesson builds one. It starts with a cache on a single machine and extends it to a cluster. The ideas for the cluster come mainly from the Dynamo paper of Amazon (DeCandia and others, 2007). The order is that of the [four steps](/topics/system-design-method/).
+
+## Step 1: Requirements
+
+**Use cases:** read, write and delete a small value by its key. The store must accept requests when a machine fails, and it must grow by adding machines. **Left out:** searching by content, changes of several keys in one transaction.
+
+| Assumption | Value |
+|---|---|
+| Entries | 1 billion |
+| Size of an entry | 1 KB |
+| Load at the peak | 50,000 reads and 10,000 writes per second |
+| Copies of each value | 3 |
+| Capacity of a node | 10,000 operations per second, 70% planned |
+
+## Step 2: High-level design
+
+| Question | Answer of this design |
+|---|---|
+| Where is a key stored? | [Consistent hashing](/topics/replication-and-sharding/): on the next $N$ nodes of the ring |
+| Who handles a request? | Any node can be the **coordinator**. It asks the nodes of the key |
+| When is a request successful? | After $W$ confirmations for a write, or $R$ answers for a read |
+| What happens to conflicting versions? | They are recognised with vector clocks and joined by the application |
+| What does a node do inside? | A log for safety, sorted files on disk, and a cache in memory |
+
+No node has a special role. So there is no single point of failure, but each node must know the others. In Dynamo, the nodes regularly exchange their knowledge in pairs (**gossip**).
+
+Try the design with three copies. First repeat the suggested test. Then set $W = 1$ and $R = 1$ and do it again.
+
+<StoreReplicas />
+
+## Step 3: Core components
+
+### A cache on one machine: LRU
+
+The memory of a node holds only a part of the data. If it is full, the least recently used entry leaves. The [caching](/topics/caching/) lesson explains why this rule often works. Here we need a structure that does everything in constant time:
+
+- A **hash map** leads from the key to the entry.
+- A **doubly linked list** contains the entries in the order of their last use. An entry that is used moves to the front. The last entry is removed.
+
+<LruSteps />
+
+With a single linked list, removing an entry from the middle would need a search for the one before it. With the links in both directions, a fixed small number of link changes is enough, however large the cache is.
+
+### Copies and quorums
+
+<Key>
+
+$$
+W + R > N
+$$
+
+$$
+A(k) = \sum_{i=k}^{N} \binom{N}{i}\, p^i (1-p)^{N-i}
+$$
+
+$$
+\text{operations} = N \lambda_w + R \lambda_r
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | Number of copies of a value |
+| $W$ | Number of confirmations that a write needs |
+| $R$ | Number of answers that a read needs |
+| $p$ | Availability of a single node |
+| $A(k)$ | Chance that at least $k$ of the $N$ nodes work. Use $k = W$ for writes and $k = R$ for reads |
+| $\lambda_w$, $\lambda_r$ | Writes and reads per second |
+
+</Key>
+
+The first line is the quorum condition. The lesson on [CAP and consistency](/topics/cap-and-consistency/) proves it and shows its limits. The second line is the [binomial distribution](/topics/distributions/). The third line counts the work for the nodes: a write goes to all $N$ copies, and a read goes to $R$ of them.
+
+| $N = 3$ | Good for | Weakness |
+|---|---|---|
+| $W = 2$, $R = 2$ | Most uses | Each request waits for two nodes |
+| $W = 3$, $R = 1$ | Many reads, few writes | No write if one node fails |
+| $W = 1$, $R = 3$ | Many writes | No read if one node fails, and a new value can be lost with one node |
+| $W = 1$, $R = 1$ | Counts and caches | Reads can be old |
+
+The Dynamo paper calls $(N, R, W) = (3, 2, 2)$ a common configuration.
+
+### Conflicting versions
+
+Two clients can change the same value at the same time through different nodes. There are two ways to handle this:
+
+- **Last write wins.** Keep the version with the latest time. This is simple, but it deletes one of the changes, and the clocks of machines are never exactly equal.
+- **Vector clocks.** Each version carries counters of the nodes that handled its changes. The store sees whether one version contains the other.
+
+| Version 1 | Version 2 | Result |
+|---|---|---|
+| T: 3 | T: 2 | Version 1 contains version 2, so version 2 can be deleted |
+| T: 3 | T: 2, R: 1 | Neither contains the other: a conflict |
+| T: 4, R: 1 | T: 2, R: 1 | Version 1 contains version 2 |
+
+After a conflict, the next read returns both versions. The client joins them and writes the result with a clock that contains both. How to join depends on the meaning of the value. For a shopping basket, taking all articles is reasonable. For an account balance, it is not, and a [relational database](/topics/sql-databases/) with transactions is the better choice.
+
+### Failures
+
+| Method | Purpose |
+|---|---|
+| **Hinted handoff** | During a short failure, another node accepts the write and hands it over later |
+| **Read repair** | A read that finds an old copy writes the new version there |
+| **Comparison in the background** | Two nodes compare hashes of whole key ranges (Merkle trees) and copy only the ranges that differ |
+
+With hinted handoff, a write can be confirmed by a node that does not belong to the key. This is called a **sloppy quorum**. Then $W + R > N$ no longer guarantees that a read meets the last write.
+
+A **deletion** must also be a version, a so-called tombstone. If a node simply removed the value, the next comparison with an old copy would bring it back.
+
+### Storage on one node
+
+A node writes each change to the end of a log file first, so that nothing is lost in a crash. Then it changes a sorted table in memory. When this table is large enough, it is written to disk as a sorted file. A background job merges old files. A read looks in memory first and then in the files, from the newest to the oldest. A [Bloom filter](/topics/design-web-crawler/) for each file avoids most useless reads. This structure is called a **log-structured merge tree**. It makes writes fast because the disk is written in sequence.
+
+## Step 4: Scaling
+
+1. **More nodes.** A new node takes over some ranges of the ring. With virtual nodes, it receives a little from many others.
+2. **Popular keys.** One key always goes to the same $N$ nodes. If it gets too many reads, keep it for a short time in the memory of the application, or store more copies.
+3. **Different places.** Put the $N$ copies into different buildings, so that a power failure cannot stop all of them.
+4. **Slow nodes.** A read waits for the slowest of its $R$ answers. Send the request to all $N$ nodes and use the first $R$ answers. This lowers the [slowest times](/topics/latency-and-throughput/) and increases the load.
+
+## Assumptions
+
+- **Nodes fail independently** in the formula for $A(k)$. A common power supply or a faulty program version breaks this assumption.
+- **Nodes are honest.** They can fail, but they do not send wrong data on purpose.
+- **Values are small.** Put large files into a file store, and save only their address here.
+- **A strict quorum and no conflict** are needed for reading the last write. Even then, a read during a write can give the old or the new value.
+- **Each node handles the changes of a key one after the other** and compares the clock sent by the client with its stored versions. Otherwise two changes through the same node can get the same clock.
+
+## Solved example
+
+**Problem.** How much data and how many nodes does the cluster need for $N = 3$ and $W = R = 2$? How often is a key available if each node works 99% of the time?
+
+<Solve>
+
+<Do title="Data">
+
+$$
+3 \times 10^9 \times 1 \text{ KB} = 3 \text{ TB}
+$$
+
+</Do>
+
+<Do title="Operations at the peak">
+
+$$
+3 \times 10{,}000 + 2 \times 50{,}000 = 130{,}000
+$$
+
+</Do>
+
+<Do title="Number of nodes">
+
+$$
+\left\lceil \frac{130{,}000}{10{,}000 \times 0.7} \right\rceil = \lceil 18.6 \rceil = 19
+$$
+
+Each node stores $3 \text{ TB} / 19 \approx 158$ GB.
+
+</Do>
+
+<Do title="Availability with quorums of 2">
+
+$$
+\begin{aligned}
+A(2) &= 3 \times 0.99^2 \times 0.01 + 0.99^3 \\
+&= 0.029403 + 0.970299 = 0.999702
+\end{aligned}
+$$
+
+A key cannot be used in about 0.03% of the time. A single node has 1%.
+
+</Do>
+
+<Do title="Compare with W = 3">
+
+$A(3) = 0.99^3 = 97.03\%$. Writes would fail about 100 times as often as with $W = 2$. Waiting for all copies makes the store less available than a single node.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="LRU: remove an entry from the list">
+
+Connect its two neighbours.
+
+```python
+e.before.after, e.after.before = e.after, e.before
+```
+
+</Line>
+
+<Line title="LRU: put it at the front">
+
+```python
+e.before, e.after = self.head, self.head.after
+self.head.after.before = e
+self.head.after = e
+```
+
+</Line>
+
+<Line title="Does version a contain version b?">
+
+All counters of $a$ must be at least as large as those of $b$.
+
+```python
+return all(a.get(node, 0) >= count for node, count in b.items())
+```
+
+</Line>
+
+<Line title="Write: count up and send to the nodes that work">
+
+```python
+if len(up) < self.w:
+    return "write refused"
+clock = dict(clock or {})
+name = up[coordinator].name
+clock[name] = clock.get(name, 0) + 1
+```
+
+</Line>
+
+<Line title="Read: keep the newest versions and repair">
+
+```python
+result = newest([v for node in up for v in node.data.get(key, [])])
+for node in up:                                  # read repair
+    node.data[key] = list(result)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The nodes are objects in one program, so there is no real network. The popularity of the keys in the cache test is simulated: the key with rank $r$ is requested with a probability proportional to $1/r$.
+
+```python
+import hashlib
+from math import ceil, comb
+import numpy as np
+
+# Part 1: size of the cluster (all numbers are assumptions)
+ENTRIES, SIZE, READS, WRITES = 1_000_000_000, 1000, 50_000, 10_000   # entries, bytes, per second at the peak
+N, W, R, NODE = 3, 2, 2, 10_000                                      # copies, quorums, operations per node
+operations = N * WRITES + R * READS
+print(f"data {N * ENTRIES * SIZE / 1e12:.0f} TB, {operations:,} operations/s, {ceil(operations / (NODE * 0.7))} nodes")
+def works(needed, p=0.99, n=3):
+    return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(needed, n + 1))
+print("share of keys that can be used:", {f"{k} of 3": round(works(k), 6) for k in (1, 2, 3)})
+
+# Part 2: LRU cache from a dictionary and a doubly linked list
+class Entry:
+    __slots__ = ("key", "value", "before", "after")
+
+class LRU:
+    def __init__(self, capacity):
+        self.capacity, self.find = capacity, {}
+        self.head, self.tail = Entry(), Entry()          # two empty entries mark the ends
+        self.head.after, self.tail.before = self.tail, self.head
+
+    def _remove(self, e):
+        e.before.after, e.after.before = e.after, e.before
+
+    def _to_front(self, e):
+        e.before, e.after = self.head, self.head.after
+        self.head.after.before = e
+        self.head.after = e
+
+    def get(self, key):
+        e = self.find.get(key)
+        if e is None:
+            return None
+        self._remove(e)
+        self._to_front(e)
+        return e.value
+
+    def put(self, key, value):
+        if key in self.find:
+            self._remove(self.find[key])
+        elif len(self.find) == self.capacity:
+            oldest = self.tail.before
+            self._remove(oldest)
+            del self.find[oldest.key]
+        e = self.find[key] = Entry()
+        e.key, e.value = key, value
+        self._to_front(e)
+
+    def keys(self):
+        e, out = self.head.after, []
+        while e is not self.tail:
+            out.append(e.key)
+            e = e.after
+        return out
+
+cache = LRU(3)
+for key in "ABCADB":
+    result = "hit" if cache.get(key) else "miss"
+    if result == "miss":
+        cache.put(key, key.lower())
+    print(key, result, cache.keys())
+
+rng = np.random.default_rng(0)
+chance = 1 / np.arange(1, 10_001)                        # popularity falls like 1/rank
+requests = rng.choice(10_000, 100_000, p=chance / chance.sum())
+for capacity in (100, 1000, 3000):
+    cache, hits = LRU(capacity), 0
+    for key in requests.tolist():
+        if cache.get(key) is None:
+            cache.put(key, True)
+        else:
+            hits += 1
+    print(f"cache for {capacity / 10_000:.0%} of the keys: hit rate {hits / len(requests):.0%}")
+
+# Part 3: replicas with quorums and vector clocks
+class Node:
+    def __init__(self, name):
+        self.name, self.up, self.data = name, True, {}
+
+def covers(a, b):                                        # does version a contain everything of version b?
+    return all(a.get(node, 0) >= count for node, count in b.items())
+
+def newest(versions):                                    # drop every version that another one covers
+    unique = [v for i, v in enumerate(versions) if v not in versions[:i]]
+    return [v for v in unique if not any(v is not o and covers(o[0], v[0]) for o in unique)]
+
+class Store:
+    def __init__(self, names, n=3, w=2, r=2):
+        self.nodes, self.n, self.w, self.r = [Node(x) for x in names], n, w, r
+
+    def places(self, key):                               # the N nodes that follow the key on the ring
+        place = lambda s: int(hashlib.md5(s.encode()).hexdigest(), 16)
+        ring = sorted(self.nodes, key=lambda node: (place(node.name) - place(key)) % 2 ** 128)
+        return ring[:self.n]
+
+    def put(self, key, value, clock=None, coordinator=0):
+        up = [node for node in self.places(key) if node.up]
+        if len(up) < self.w:
+            return "write refused"
+        clock = dict(clock or {})
+        name = up[coordinator].name
+        clock[name] = clock.get(name, 0) + 1
+        for node in up:
+            node.data[key] = newest(node.data.get(key, []) + [(clock, value)])
+        return "ok"
+
+    def get(self, key):
+        up = [node for node in self.places(key) if node.up][-self.r:]     # the last R nodes: the hardest case
+        if len(up) < self.r:
+            return "read refused"
+        result = newest([v for node in up for v in node.data.get(key, [])])
+        for node in up:                                  # read repair
+            node.data[key] = list(result)
+        return result
+
+store = Store("PQRST")
+home = store.places("basket:7")
+print("\nbasket:7 is stored on", [node.name for node in home])
+store.put("basket:7", ["milk"])
+home[2].up = False
+clock = store.get("basket:7")[0][0]
+print("one node down, write:", store.put("basket:7", ["milk", "bread"], clock))
+home[2].up = True
+print("the returned node has", home[2].data["basket:7"][0][1])
+print("a read with R = 2 gives", store.get("basket:7")[0][1], "and repairs it:", home[2].data["basket:7"][0][1])
+
+clock = store.get("basket:7")[0][0]                      # two clients change the same version
+store.put("basket:7", ["milk", "bread", "tea"], clock, coordinator=0)
+store.put("basket:7", ["milk", "bread", "rice"], clock, coordinator=1)
+versions = store.get("basket:7")
+print("two versions:", versions)
+merged = {k: max(v[0].get(k, 0) for v in versions) for v in versions for k in v[0]}
+store.put("basket:7", sorted(set(versions[0][1]) | set(versions[1][1])), merged)
+print("merged:", store.get("basket:7"))
+home[0].up = home[1].up = False
+print("two nodes down:", store.put("basket:7", []), "/", store.get("basket:7"))
+```
+
+```text
+data 3 TB, 130,000 operations/s, 19 nodes
+share of keys that can be used: {'1 of 3': 0.999999, '2 of 3': 0.999702, '3 of 3': 0.970299}
+A miss ['A']
+B miss ['B', 'A']
+C miss ['C', 'B', 'A']
+A hit ['A', 'C', 'B']
+D miss ['D', 'A', 'C']
+B miss ['B', 'D', 'A']
+cache for 1% of the keys: hit rate 39%
+cache for 10% of the keys: hit rate 67%
+cache for 30% of the keys: hit rate 82%
+
+basket:7 is stored on ['T', 'R', 'Q']
+one node down, write: ok
+the returned node has ['milk']
+a read with R = 2 gives ['milk', 'bread'] and repairs it: ['milk', 'bread']
+two versions: [({'T': 3}, ['milk', 'bread', 'tea']), ({'T': 2, 'R': 1}, ['milk', 'bread', 'rice'])]
+merged: [({'T': 4, 'R': 1}, ['bread', 'milk', 'rice', 'tea'])]
+two nodes down: write refused / read refused
+```
+
+A cache for 10% of the keys already answers 67% of the requests, because a few keys are very popular. In the last part, the node that had failed is repaired by the first read. The two changes at the same time are recognised as a conflict, and after the join, the basket contains tea and rice.
+
+## Common mistakes
+
+- **Reading $W + R > N$ as full consistency.** Conflicting writes, sloppy quorums and reads during a write need separate rules.
+- **Using last write wins for valuable data.** Changes disappear without an error message.
+- **Choosing $W = N$ for safety.** One failed node then stops all writes.
+- **Deleting without a tombstone.** Old copies bring the value back.
+- **Forgetting the cost of copies.** Three copies need three times the disk space, and each write is done three times.
+- **Giving an LRU cache only a hash map with times.** Finding the oldest entry then needs a search through all entries.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An LRU cache has 2 places. The requests are A, B, A, C, B. Which are hits, and what does the cache contain at the end?</summary>
+
+A and B are misses. The second A is a hit, and the order is A, B. C is a miss and removes B. B is a miss and removes A. One hit of five, and the cache contains B and C.
+
+</details>
+
+<details class="check">
+<summary>2. For N = 5, which values of W and R with W = R satisfy the condition, and how many failed nodes are possible?</summary>
+
+$2W > 5$ gives $W = R = 3$. Two of the five nodes may fail, and both reads and writes still work.
+
+</details>
+
+<details class="check">
+<summary>3. Compare the versions (P: 2, Q: 1), (P: 1, Q: 1) and (P: 1, Q: 2). Which ones can be deleted?</summary>
+
+The first contains the second, because $2 \ge 1$ and $1 \ge 1$. So the second can be deleted. The first and the third are in conflict: P is larger in one, and Q in the other. Both must be kept until they are joined. The new version needs at least (P: 2, Q: 2), and one of the counters goes up by one.
+
+</details>
+
+<details class="check">
+<summary>4. The load changes to 5,000 reads and 40,000 writes per second. How many operations arise with N = 3 and R = 2? Would R = 1 and W = 3 help?</summary>
+
+$3 \times 40{,}000 + 2 \times 5{,}000 = 130{,}000$ operations, as before. With $R = 1$, it is 125,000, which saves only 4%, because the writes dominate. But with $W = 3$, a single failed node stops the writes to its keys. This is a bad choice for a store with many writes.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **DeCandia and others**, "Dynamo: Amazon's Highly Available Key-value Store", 2007. The source of most ideas for the cluster.
+- **Martin Kleppmann**, "Designing Data-Intensive Applications", 2017. Chapter 3 on storage and chapter 5 on replication.
+
+Next lesson: [Scale a service to millions of users](/topics/design-scaling-to-millions/).

@@ -1,0 +1,486 @@
+---
+title: "Sorting"
+summary: "Insertion, merge, quick and counting sort: how they work, what they cost, and why no comparison sort can beat n log n."
+notes: true
+date: 2026-12-26
+remember:
+  - "Merge sort needs $\\Theta(n \\log n)$ steps for every input and $O(n)$ memory. Quicksort works in place, with $\\Theta(n \\log n)$ on average and $\\Theta(n^2)$ in the worst case."
+  - "A sort is stable if rows with equal keys keep their order. This allows sorting by several columns one after the other."
+  - "Any method that only compares needs at least $\\log_2(n!) \\approx n \\log_2 n - 1.44\\,n$ comparisons in the worst case. Counting sort avoids the limit, because it uses the key as a position."
+  - "For the median or the $k$ smallest values, a complete sort is not necessary. Quickselect needs $O(n)$ steps on average."
+example: "For 1,000 random values, insertion sort makes 246,236 comparisons and merge sort 8,695. No method can guarantee fewer than 8,530."
+questions:
+  - q: "What does it mean that a sorting method is stable?"
+    a: "Rows with equal keys stay in the order they had before. If orders are sorted by date first and then by city with a stable method, the orders of each city are still sorted by date."
+  - q: "Compare merge sort and quicksort."
+    a: "Merge sort always needs about n log n steps and is stable, but it needs a second array. Quicksort needs only a little additional memory and is often faster in practice, but it is not stable in its usual form, and bad pivots lead to quadratic time. A random pivot makes this very unlikely."
+  - q: "Why can counting sort be faster than n log n?"
+    a: "The lower bound holds only for methods that learn about the values by comparing them. Counting sort uses the key directly as an index of an array. It needs n plus k steps for k possible keys, so it is suitable only if k is not much larger than n."
+  - q: "How do you find the median without sorting everything?"
+    a: "Quickselect partitions the array around a pivot, as quicksort does, and continues only with the part that contains the middle position. With random pivots this takes linear time on average."
+  - q: "When is insertion sort a good choice?"
+    a: "For short arrays and for data that are almost sorted. Its time is proportional to n plus the number of pairs in the wrong order. Many library functions use it for short parts of the array."
+tough:
+  - kind: Case
+    q: "A log file has **100 GB**, and the computer has **8 GB** of memory. The lines must be sorted by time. The disk reads and writes 500 MB per second.\n\nDescribe a method. How long do reading and writing take at least with it?"
+    hints:
+      - "What can you do with the part that fits into the memory?"
+      - "How do you combine several sorted files, if you may look only at the front of each?"
+      - "How often is each byte read and written in total?"
+    a: "**Step 1, sorted parts:** read about 6 GB at a time, so that some memory is left for the program. Sort this part in memory and write it to a file of its own. This gives $100 / 6 \\approx 17$ sorted files.\n\n**Step 2, merge:** open all 17 files and read a buffer from the front of each, for example 200 MB. The smallest of the 17 front lines is the next line of the result. A [heap](/topics/trees-and-heaps/) finds it with about $\\log_2 17 \\approx 4$ comparisons per line. When a buffer is empty, read the next piece of this file.\n\n**Memory:** 17 buffers of 200 MB are 3.4 GB, plus a buffer for writing. This fits.\n\n**Time for the disk:** every byte is read twice and written twice, so 400 GB are moved:\n\n$$\n\\frac{400{,}000 \\text{ MB}}{500 \\text{ MB/s}} = 800 \\text{ s} \\approx 13 \\text{ minutes}\n$$\n\nThe time for the comparisons is added to this. Large buffers are important, because many small reads at different places are much slower.\n\n**A further point:** log lines are usually almost in order already, for example if a line is at most one minute late. Then a small heap with the lines of the last minute is enough. One pass over the file writes the smallest line as soon as no earlier line can arrive. So ask about the disorder of the data before choosing a method."
+  - kind: Maths
+    q: "Quicksort with **random pivots** sorts $n$ different values. Show that the expected number of comparisons is at most $2n \\ln n$ for $n \\ge 2$.\n\nHint for the start: number the values by size, $z_1 < z_2 < \\dots < z_n$, and look at one pair."
+    hints:
+      - "When are z_i and z_j compared? Think of the first pivot that is chosen among the values from z_i to z_j."
+      - "This group has j - i + 1 values, and each is equally likely to be the first pivot."
+      - "Add the chances over all pairs. The sum 1/2 + 1/3 + ... + 1/n is smaller than ln n."
+    a: "**One pair:** values are compared only with a pivot, and each pair at most once. As long as no value from $z_i$ to $z_j$ is a pivot, all of them stay in the same part. Consider the first pivot from this group.\n\n- If it is $z_i$ or $z_j$, the two are compared.\n- If it lies between them, they go to different sides and are never compared.\n\nAll $j - i + 1$ values are equally likely to be first, so\n\n$$\nP(z_i, z_j \\text{ are compared}) = \\frac{2}{j - i + 1}\n$$\n\n**All pairs:** expected values can be added, even though the events depend on each other. With the distance $d = j - i$, there are $n - d$ pairs:\n\n$$\nE = \\sum_{d=1}^{n-1} (n - d) \\frac{2}{d + 1} \\le 2n \\sum_{d=1}^{n-1} \\frac{1}{d+1} = 2n \\left(\\frac{1}{2} + \\dots + \\frac{1}{n}\\right) \\le 2n \\ln n\n$$\n\n**In base 2:** $2n \\ln n = 1.39\\, n \\log_2 n$. On average, quicksort makes at most 39% more comparisons than $n \\log_2 n$.\n\n**A further point:** the chance comes only from the choice of the pivots. So the result holds for **every** input with different values, also for sorted data. If the first element is always the pivot, the result holds only for inputs in random order."
+---
+
+## Definition
+
+<Definition>
+
+**Sorting** arranges the elements of a sequence so that their keys do not decrease. The **key** is the value that decides the order, for example the amount of an order.
+
+</Definition>
+
+Sorting is the preparation for many other tasks. In sorted data, [binary search](/topics/binary-search/) finds a value in a few steps, equal values are neighbours, and quantiles can be read off directly.
+
+A sorting method is **stable** if elements with equal keys keep their original order. It works **in place** if it needs only a little additional memory.
+
+## Overview and lower bound
+
+<Key>
+
+| Method | Average time | Worst case | Additional memory | Stable |
+|---|---|---|---|---|
+| Insertion sort | $\Theta(n^2)$ | $\Theta(n^2)$ | $O(1)$ | yes |
+| Merge sort | $\Theta(n \log n)$ | $\Theta(n \log n)$ | $O(n)$ | yes |
+| Quicksort, random pivot | $\Theta(n \log n)$ | $\Theta(n^2)$ | $O(\log n)$ | no |
+| Counting sort | $\Theta(n + k)$ | $\Theta(n + k)$ | $O(n + k)$ | yes |
+
+$$
+\text{comparisons in the worst case} \ge \log_2(n!) \approx n \log_2 n - 1.44\,n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of elements |
+| $k$ | Number of possible keys, for counting sort |
+| $n!$ | Number of possible orders of $n$ different elements |
+
+</Key>
+
+**Why there is a lower bound.** A method that only compares elements learns one of two outcomes per comparison. After $c$ comparisons, it can distinguish at most $2^c$ cases. But $n$ different elements can arrive in $n!$ orders, and each one needs a different rearrangement. So $2^c \ge n!$, and therefore $c \ge \log_2(n!)$.
+
+For 5 elements, $\log_2 120 = 6.9$, so at least 7 comparisons are needed in the worst case. The growth $n \log n$ of merge sort is therefore the best possible for a method that only compares.
+
+## Insertion sort
+
+The left part of the array is always sorted. Take the next element, move all larger elements of the left part one place to the right, and put the element into the gap.
+
+| Step | Array | Moves |
+|---|---|---|
+| Start | **7** 3 9 4 | |
+| Insert 3 | **3 7** 9 4 | 1 |
+| Insert 9 | **3 7 9** 4 | 0 |
+| Insert 4 | **3 4 7 9** | 2 |
+
+**Invariant:** before each round, the first $i$ elements are the original first $i$ elements in sorted order. At the end, $i = n$.
+
+The number of moves equals the number of pairs in the wrong order. For a sorted array this is 0, and the method needs only $n - 1$ comparisons. For a reversed array it is $\frac{n(n-1)}{2}$. In a random order, half of all pairs are wrong on average.
+
+## Merge sort
+
+Split the array into two halves, sort each half in the same way, and **merge** the two sorted halves. To merge, compare the two front elements and take the smaller one. In the figure, the letters show the order of the input. Change the rule for equal values and watch the order of the three values 20.
+
+<MergeSteps />
+
+**Why it is correct.** Both halves are sorted, so the smallest remaining value is at the front of one of them. The merge always takes it. By induction over the length, the whole method is correct: an array with 0 or 1 elements is sorted, and longer arrays are merged from shorter ones that are sorted.
+
+**Cost.** A merge of $n$ elements needs at most $n - 1$ comparisons. The recurrence is $T(n) = 2\,T(n/2) + n$, and the [master theorem](/topics/complexity/) gives $\Theta(n \log n)$. There are $\log_2 n$ levels, and each moves all $n$ elements. This holds for every input.
+
+**Stability.** For equal values, the element from the left half must come first.
+
+## Quicksort
+
+Choose an element as the **pivot**. Move all smaller elements to the left and all larger ones to the right. This is called a **partition**. The elements equal to the pivot are then in their final place. Then sort the left part and the right part in the same way.
+
+<PartitionSteps />
+
+**Invariant of the partition:** the array consists of four parts, one after the other: smaller, equal, not looked at, larger. Each comparison shortens the third part by one element.
+
+**Cost.** A partition of $n$ elements takes $n$ comparisons. If the pivot divides the array roughly in the middle, there are about $\log_2 n$ levels. If the pivot is always the smallest or largest element, each level removes only one element, and the total is about $\frac{n^2}{2}$.
+
+- A **random pivot** makes the bad case very unlikely for every input. The expected number of comparisons is at most $1.39\, n \log_2 n$ for different values.
+- The **part for equal values** is important for data with many repetitions. Without it, an array with only equal values can take quadratic time.
+- If the program calls itself only for the **shorter part** and continues with the longer one in a loop, the depth of the recursion is at most about $\log_2 n$.
+
+### Quickselect
+
+To find only the element at position $k$ of the sorted order, the full sort is not necessary. After a partition, the position $k$ is in one of the three parts. Continue only with this part. If the array were halved each time, the cost would be $n + \frac{n}{2} + \frac{n}{4} + \dots < 2n$. With random pivots, the average is $O(n)$ too, with a larger constant. The worst case is $\Theta(n^2)$, but very unlikely.
+
+In NumPy, [`np.partition`](https://numpy.org/doc/stable/reference/generated/numpy.partition.html) does this task. According to its documentation, it needs $O(n)$ steps even in the worst case.
+
+## Counting sort
+
+If the keys are whole numbers from 0 to $k - 1$, no comparison is needed:
+
+1. Count how often each key occurs.
+2. Calculate for each key the number of elements with a smaller key. This is the first position for this key in the result.
+3. Go through the elements in their order, and put each one at the next free position of its key.
+
+For example, orders with the priorities 2, 0, 2, 1, 0 have the counts 2, 1, 2. The priority 0 starts at position 0, priority 1 at position 2, and priority 2 at position 3. Because step 3 keeps the input order, the method is stable.
+
+It is suitable for hours, ages, ratings or categories. For keys up to a billion, the count array would be far too large. Such numbers can be sorted digit by digit with a stable counting sort, beginning with the last digit. This is called **radix sort**.
+
+## Assumptions
+
+- **The keys can be ordered completely.** A missing number, `nan`, breaks this: every comparison with it is false, and Python's `sorted` can then return a wrong order. Remove missing values first.
+- **The data fit into the memory.** For larger files, sort parts and merge them from the disk.
+- **A comparison takes constant time.** For long texts, this is not true.
+- **Average cost of quicksort:** the pivots are random, or the input is in random order.
+
+## Solved example
+
+**Problem.** Sort the delivery times 38, 12, 27, 9, 45, 12, 30, 21 (in minutes, invented numbers) with merge sort, and count the comparisons. How close is this to the lower bound?
+
+<Solve>
+
+<Do title="Merge single values to pairs">
+
+[12, 38], [9, 27], [12, 45], [21, 30]
+
+Each pair needs one comparison, so there are 4.
+
+</Do>
+
+<Do title="Merge pairs to groups of four">
+
+[9, 12, 27, 38] needs the comparisons 12 and 9, 12 and 27, 38 and 27. Then only 38 is left.
+
+[12, 21, 30, 45] needs 12 and 21, 45 and 21, 45 and 30. Together there are 6.
+
+</Do>
+
+<Do title="Merge both groups of four">
+
+| Left front | Right front | Take |
+|---|---|---|
+| 9 | 12 | 9 |
+| 12 | 12 | 12 from the left, because of the tie |
+| 27 | 12 | 12 |
+| 27 | 21 | 21 |
+| 27 | 30 | 27 |
+| 38 | 30 | 30 |
+| 38 | 45 | 38 |
+
+The 45 is left and is copied. There are 7 comparisons.
+
+</Do>
+
+<Do title="Compare with the lower bound">
+
+The total is $4 + 6 + 7 = 17$. The lower bound is $\log_2(8!) = \log_2(40{,}320) = 15.3$, so at least 16 comparisons are needed in the worst case. Merge sort is close to the optimum.
+
+</Do>
+
+<Do title="Check the edge cases">
+
+An empty array and an array with one element are returned unchanged. The two values 12 stay in their original order.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Insertion sort: make a gap">
+
+```python
+while j > 0 and less(x, a[j - 1]):
+    a[j] = a[j - 1]              # move larger values one place to the right
+    j -= 1
+a[j] = x
+```
+
+</Line>
+
+<Line title="Merge: take the smaller front element">
+
+For equal values, the left one goes first.
+
+```python
+if less(right[j], left[i]):      # only a strictly smaller value from the right goes first
+    out.append(right[j])
+    j += 1
+else:
+    out.append(left[i])
+    i += 1
+```
+
+</Line>
+
+<Line title="Partition into three parts">
+
+```python
+if a[i] < p:
+    a[lt], a[i] = a[i], a[lt]
+    lt, i = lt + 1, i + 1
+elif a[i] > p:
+    gt -= 1
+    a[i], a[gt] = a[gt], a[i]
+else:
+    i += 1
+```
+
+</Line>
+
+<Line title="Quickselect: continue in one part only">
+
+```python
+if k < lt:
+    hi = lt
+elif k >= gt:
+    lo = gt
+else:
+    return a[k]
+```
+
+</Line>
+
+<Line title="Counting sort: first position of each key">
+
+```python
+for v in range(size):
+    start[v + 1] += start[v]         # start[v] = number of rows with a smaller key
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+All methods are tested against a slow method that takes out the smallest value again and again. Then the program counts comparisons for different kinds of input.
+
+```python
+import math
+import random
+
+class Counter:
+    steps = 0                            # number of comparisons
+
+def less(x, y):
+    Counter.steps += 1
+    return x < y
+
+def insertion_sort(a):
+    a = list(a)
+    for i in range(1, len(a)):
+        x, j = a[i], i
+        while j > 0 and less(x, a[j - 1]):
+            a[j] = a[j - 1]              # move larger values one place to the right
+            j -= 1
+        a[j] = x
+    return a
+
+def merge_sort(a):
+    if len(a) <= 1:
+        return list(a)
+    mid = len(a) // 2
+    left, right = merge_sort(a[:mid]), merge_sort(a[mid:])
+    out, i, j = [], 0, 0
+    while i < len(left) and j < len(right):
+        if less(right[j], left[i]):      # only a strictly smaller value from the right goes first
+            out.append(right[j])
+            j += 1
+        else:
+            out.append(left[i])
+            i += 1
+    return out + left[i:] + right[j:]
+
+def partition(a, lo, hi, p):
+    lt, i, gt = lo, lo, hi               # smaller | equal | not looked at | larger
+    while i < gt:
+        Counter.steps += 1               # one comparison with three outcomes
+        if a[i] < p:
+            a[lt], a[i] = a[i], a[lt]
+            lt, i = lt + 1, i + 1
+        elif a[i] > p:
+            gt -= 1
+            a[i], a[gt] = a[gt], a[i]
+        else:
+            i += 1
+    return lt, gt
+
+def quick_sort(a, pick=random.randrange):
+    a = list(a)
+    def sort(lo, hi):
+        while hi - lo > 1:
+            lt, gt = partition(a, lo, hi, a[pick(lo, hi)])
+            if lt - lo < hi - gt:        # recursion only for the shorter side
+                sort(lo, lt)
+                lo = gt
+            else:
+                sort(gt, hi)
+                hi = lt
+    sort(0, len(a))
+    return a
+
+def quick_select(a, k):
+    a, lo, hi = list(a), 0, len(a)
+    while True:
+        lt, gt = partition(a, lo, hi, a[random.randrange(lo, hi)])
+        if k < lt:
+            hi = lt
+        elif k >= gt:
+            lo = gt
+        else:
+            return a[k]
+
+def counting_sort(rows, key, size):
+    start = [0] * (size + 1)
+    for r in rows:
+        start[key(r) + 1] += 1
+    for v in range(size):
+        start[v + 1] += start[v]         # start[v] = number of rows with a smaller key
+    out = [None] * len(rows)
+    for r in rows:
+        out[start[key(r)]] = r
+        start[key(r)] += 1
+    return out
+
+def slow_sort(a):                        # take out the smallest value again and again
+    a, out = list(a), []
+    while a:
+        out.append(a.pop(a.index(min(a))))
+    return out
+
+random.seed(5)
+for _ in range(2000):
+    a = [random.randint(0, 9) for _ in range(random.randint(0, 12))]
+    right = slow_sort(a)
+    assert insertion_sort(a) == merge_sort(a) == quick_sort(a) == right
+    assert counting_sort(a, lambda x: x, 10) == right
+    if a:
+        k = random.randrange(len(a))
+        assert quick_select(a, k) == right[k]
+    rows = [(x, i) for i, x in enumerate(a)]        # i shows the order of the input
+    assert counting_sort(rows, lambda r: r[0], 10) == slow_sort(rows)
+print("all methods agree with the slow method on 2000 random lists")
+
+def count(method, *args):
+    Counter.steps = 0
+    method(*args)
+    return Counter.steps
+
+n = 1000
+inputs = {"random": random.sample(range(n), n), "sorted": list(range(n)),
+          "reversed": list(range(n))[::-1], "all equal": [7] * n}
+print("comparisons, n = 1000   insertion   merge   quick   quick, first as pivot")
+for name, a in inputs.items():
+    q1 = count(quick_sort, a, lambda lo, hi: lo)
+    print(f"{name:21s}{count(insertion_sort, a):12d}{count(merge_sort, a):8d}{count(quick_sort, a):8d}{q1:14d}")
+print("lower bound for the worst case:", math.ceil(math.log2(math.factorial(n))))
+mean = sum(count(quick_select, inputs["random"], n // 2) for _ in range(300)) / 300
+print(f"median with quickselect: {mean:.0f} comparisons on average")
+
+# Sorting with a key
+orders = [("Pune", 40), ("Delhi", 25), ("Pune", 10), ("Chennai", 30), ("Delhi", 60)]
+print(sorted(orders, key=lambda r: (r[0], -r[1])))
+by_amount = sorted(orders, key=lambda r: r[1], reverse=True)
+print(sorted(by_amount, key=lambda r: r[0]))        # the same result, because sorting is stable
+```
+
+```text
+all methods agree with the slow method on 2000 random lists
+comparisons, n = 1000   insertion   merge   quick   quick, first as pivot
+random                     246236    8695   11888         11461
+sorted                        999    4932   11367         36164
+reversed                   499500    5044   11684        500499
+all equal                     999    4932    1000          1000
+lower bound for the worst case: 8530
+median with quickselect: 3320 comparisons on average
+[('Chennai', 30), ('Delhi', 60), ('Delhi', 25), ('Pune', 40), ('Pune', 10)]
+[('Chennai', 30), ('Delhi', 60), ('Delhi', 25), ('Pune', 40), ('Pune', 10)]
+```
+
+How to read the output:
+
+- Insertion sort is best for sorted data and worst for reversed data. For random data, it needs about $\frac{n^2}{4} = 250{,}000$ comparisons.
+- Merge sort is close to the lower bound of 8,530 for random data.
+- Quicksort with random pivots needs between 11,000 and 12,000 comparisons for different values, whatever their order. For equal values, one partition is enough.
+- With the first element as the pivot, the reversed array leads to about $\frac{n^2}{2} = 500{,}000$ comparisons. For the sorted array, this program needs fewer, because its exchanges mix the larger values.
+- Quickselect found the median with about a third of the comparisons of a complete quicksort.
+
+## Sorting with a key in Python
+
+The function `sorted(a)` returns a new list, and `a.sort()` changes the list itself. Both use Timsort, a stable method that makes use of parts that are already sorted.
+
+```py
+sorted(orders, key=lambda r: r[1])                 # by the second column
+sorted(orders, key=lambda r: (r[0], -r[1]))        # by city, then by falling amount
+sorted(orders, key=lambda r: r[1], reverse=True)   # falling, and still stable
+```
+
+The [documentation](https://docs.python.org/3/howto/sorting.html) states that the key function is called exactly once per element. It is therefore no problem if it takes some time.
+
+If the minus sign is not possible, for example for texts, use the stability: sort by the **less important** column first, and then by the more important one. The last two lines of the program show that both ways give the same result.
+
+In NumPy, the default method of `np.sort` is not stable. Use `kind="stable"` if the order of equal values matters.
+
+## Common mistakes
+
+- **Writing `a = a.sort()`.** The method returns `None`, and the list is lost.
+- **Sorting inside a loop.** If one element is added at a time, use a [heap](/topics/trees-and-heaps/), or sort once at the end.
+- **Sorting everything for a small part.** For the 10 largest of a million values, use `heapq.nlargest(10, a)`. For the median, use `np.median` or a partition.
+- **Sorting numbers that are stored as text.** The text "100" comes before "20". Use `key=int`.
+- **Losing the connection between columns.** Sort the rows as a whole, or sort the positions with `np.argsort`.
+- **Relying on an order that was never requested.** The rows of an [SQL query](/topics/sql-select/) have no fixed order without `ORDER BY`.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Sort 5, 1, 4, 2 with insertion sort. Write down each step and the number of moves. Compare the moves with the pairs in the wrong order.</summary>
+
+Insert 1: 1, 5, 4, 2 with 1 move. Insert 4: 1, 4, 5, 2 with 1 move. Insert 2: 1, 2, 4, 5 with 2 moves. The total is 4 moves.
+
+The pairs in the wrong order are (5, 1), (5, 4), (5, 2) and (4, 2). These are also 4.
+
+</details>
+
+<details class="check">
+<summary>2. You have 2 million orders with a rating from 1 to 5. Which sorting method is suitable, and how many steps does it need compared with n log₂ n?</summary>
+
+Counting sort with $k = 5$ keys. It passes over the data twice, once to count and once to place, so it takes about 4 million steps plus 5 for the positions. For comparison, $n \log_2 n = 2{,}000{,}000 \times 20.9 \approx 42$ million. Subtract 1 from each rating so that the keys start at 0. The result is stable, so orders with the same rating keep their order.
+
+</details>
+
+<details class="check">
+<summary>3. A list has been sorted. Then 5 new values were added at the end, and the list must be sorted again. The list has 100,000 values. How many steps does insertion sort need?</summary>
+
+For the sorted part, one comparison per element is enough, about 100,000 in total. Each of the 5 new values may have to move over up to 100,004 elements, so at most about 500,000 steps are added. The total is at most about 600,000 steps, which is linear for a fixed number of new values. Merge sort without a special rule for sorted parts would move about $100{,}000 \times 17 = 1.7$ million elements.
+
+</details>
+
+<details class="check">
+<summary>4. Quickselect searches for the median of 7, 2, 9, 4, 8, and the first random pivot is 7. Describe the steps. What changes if the first pivot is 9?</summary>
+
+There are 5 values, so the median is at position 2 of the sorted order, counted from 0. The pivot 7 gives two smaller values (2 and 4), then 7 itself, then two larger ones (9 and 8). So 7 is at position 2, and the median is found after one partition.
+
+With the pivot 9, there are 4 smaller values at the positions 0 to 3. The search continues only there, still for position 2.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. The part on sorting and order statistics, with the lower bound and the analysis of quicksort.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. Chapter 2 is about sorting, with many experiments.
+- **C. A. R. Hoare**, "Quicksort", *The Computer Journal*, volume 5, 1962. The original description.
+- **Python documentation**, [Sorting Techniques](https://docs.python.org/3/howto/sorting.html).
+
+Next lesson: [Stacks, queues and linked lists](/topics/stacks-queues-lists/).

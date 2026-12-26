@@ -1,0 +1,413 @@
+---
+title: "Scale a service to millions of users"
+summary: "Start with one machine, measure, find the bottleneck, change one thing, and repeat."
+notes: true
+date: 2026-12-25
+remember:
+  - "Repeat four steps: measure, find the bottleneck, change one thing, measure again."
+  - "Capacity of the whole system: the smallest value of $\\mu_i / v_i$ over all parts. Only a change to this part helps."
+  - "After each change, another part is the bottleneck. So the order of the changes follows from the numbers."
+  - "Caches and replicas help reads. Only sharding, or fewer writes, helps a primary that has too many writes."
+example: "With assumed capacities, one machine carries 30,000 daily users. Six changes later, the same service carries 48 million."
+questions:
+  - q: "How do you find the bottleneck of a system?"
+    a: "Measure the load of every part at the peak, or calculate it: the work per request divided by the capacity. The part with the highest load is the bottleneck. A load test in a copy of the system shows it before the users do."
+  - q: "Why should you change only one thing at a time?"
+    a: "If you change several things, you do not know which one helped and which one created a new problem. A single change can also be undone easily."
+  - q: "What is usually the first step away from a single machine?"
+    a: "Move the database to its own machine. The web server and the database then no longer compete for memory and processor time, and each can be scaled in the way that suits it."
+  - q: "Why do read replicas not help with too many writes?"
+    a: "Every replica must repeat every write. So replicas divide the reads, but the primary and each replica still do all the writes. Sharding divides the writes."
+  - q: "What must be true before web servers can be added and removed automatically?"
+    a: "They must be stateless. Sessions and uploaded files must be in a shared store. In addition, there must be a health check, a load balancer, and a program that sets up a new server without manual work."
+tough:
+  - kind: Case
+    q: "A service with 400,000 daily users becomes slow every evening. The team **doubles the web servers** from 6 to 12. Afterwards, the evening is **even slower**. Before the change, the web servers had a load of 45% and the database one of 88%. Each web server opens up to 100 connections to the database.\n\nWhat happened? What do you measure, and what do you change first?"
+    hints:
+      - "Which part was the bottleneck before the change?"
+      - "How many connections can reach the database now?"
+      - "Which changes reduce the work of the database, and which one is the easiest to undo?"
+    a: "**What happened?** The database was the bottleneck with 88%. The web servers had enough reserve, so new ones could not help. But they made things worse: instead of 600, up to 1,200 connections now reach the database. More queries run at the same time, compete for memory, processor and locks, and each becomes slower. Near full load, the waiting time grows very fast.\n\n**First:** go back to 6 web servers, or limit the connections per server to 50. This restores the old state within minutes.\n\n**Then measure in the database:** which queries use the most time in total (time per query multiplied by the number of queries)? Is the load made of reads or writes? Is the limit the processor, the memory or the disk?\n\n**Changes in this order, one at a time:**\n\n- Improve the most expensive query, for example with an index. This costs little and often helps most.\n- Put often requested results into a cache. If 85% of the work are reads and the cache answers 80% of them, the load falls from 88% to $88 \\times (0.15 + 0.85 \\times 0.2) \\approx 28\\%$.\n- Add read replicas if the reads are still too many.\n\n**After each change:** compare the load and the slowest 5% of the answers at the same time of day.\n\n**A further point:** the evening peak will return as the service grows. Calculate now at how many users each part reaches 70%. Then the next change can be planned weeks ahead and does not have to happen in an evening full of errors."
+---
+
+## Definition
+
+<Definition>
+
+**Iterative scaling** means that a system starts simple and grows in small steps. In each step, the part that limits the system is found by measurement and changed.
+
+</Definition>
+
+The lesson [Scaling up and out](/topics/scaling/) explains the ways to add capacity. This lesson shows their order for one service, from one machine to 10 million daily users. The large design at the end is not a good start: it would cost much and slow down every change while there are only a few users.
+
+## Step 1: Requirements
+
+**Use cases:** a person opens pages and sometimes saves something. The data are relational.
+
+| Assumption | Value |
+|---|---|
+| Daily users at the end | 10 million |
+| Pages per user and day | 333 (100 billion per month) |
+| Writes | 1 for every 100 pages |
+| New data | 1 KB per write, about 1 TB per month |
+| Peak factor | 3 |
+
+At the end, there are 115,625 pages and 1,156 writes per second at the peak. For the calculation, we also need the capacity of a machine. These numbers are assumed and must be measured in a real project:
+
+| Part | Capacity per machine | Work for one page |
+|---|---|---|
+| Web server | 2,000 units per second | 1 for the page, 1 for its pictures and scripts |
+| Database | 5,000 units per second | 5 for the reads, and 5 for each write |
+
+## Step 2: The method
+
+1. **Measure** the load of each part at the peak, or run a load test.
+2. **Find the bottleneck**, the part with the highest load.
+3. **Change one thing** that reduces its load, and name the price.
+4. **Measure again.** The bottleneck is now usually somewhere else.
+
+<Key>
+
+$$
+X_{\max} = \min_i \frac{\mu_i}{v_i}, \qquad U_{\max} = \frac{u \cdot X_{\max}}{r\,p / 86{,}400}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mu_i$ | Capacity of part $i$ in units of work per second |
+| $v_i$ | Work for one page on part $i$ |
+| $X_{\max}$ | Highest number of pages per second for the whole system |
+| $u$ | Planned load at the peak, here 70% |
+| $r$, $p$ | Pages per user and day, and the peak factor |
+| $U_{\max}$ | Daily users that the design can carry |
+
+</Key>
+
+**Why the minimum?** Every page needs all parts. If one part can finish only 1,000 pages per second, the others have to wait for it, however fast they are.
+
+Increase the number of users until a part is overloaded. Then make the next change, and continue.
+
+<GrowingDesign />
+
+## Step 3: The changes one by one
+
+### One machine
+
+The web server and the database run on the same machine. This is cheap and easy to understand. From the first day, the service needs a domain name, encrypted connections, backups on another machine, and basic measurements. Open only the network ports that are needed. See [security](/topics/security-basics/).
+
+As long as a larger machine is affordable, using one is the simplest change. It does not help if the machine fails.
+
+### Change 1: the database on its own machine
+
+Both programs compete for the same processor and memory. After the split, each can get the machine that suits it. Place the database in a private network, so that only the web server can reach it.
+
+*Price:* each query now travels over the network, and there are two machines to look after.
+
+### Change 2: a cache
+
+There are 100 reads for each write, so most work of the database is repeated reading. First check slow queries and missing [indexes](/topics/sql-databases/), because this needs no new part. Then put a [cache](/topics/caching/) in front of the database.
+
+*Price:* data can be old for a short time, and the program must delete or renew entries after a write.
+
+In the calculation, this change alone hardly increases the number of users, from 59,941 to 60,541. The web server has almost the same load as the database and now becomes the bottleneck. This is normal. It is a reason to look at the second highest load too.
+
+### Change 3: pictures and scripts to a CDN
+
+Files that are the same for everyone do not need the web server. They go to a file store and are delivered by a [content delivery network](/topics/dns-and-cdn/). The web server then does half of the work per page.
+
+*Price:* a changed file needs a new name, or the old copy must expire first.
+
+### Change 4: several web servers
+
+A [load balancer](/topics/load-balancers/) spreads the requests over several servers. The servers must be stateless, so the sessions move to the cache or the database. Now one server can fail without an interruption.
+
+Servers can also be added and removed automatically during the day (**autoscaling**). This saves money if the load changes much. A new server needs some minutes to start, so the reserve must cover this time. Set a lower and an upper limit for the number of servers.
+
+*Price:* the load balancer must not become a new single point of failure, and all servers must be set up by a program.
+
+### Change 5: read replicas
+
+[Replicas](/topics/replication-and-sharding/) answer the reads that the cache does not have. The primary does only the writes. If the primary fails, a replica can take over its role.
+
+*Price:* a replica is a little behind the primary. A person who has just saved something should read from the primary for a moment.
+
+### Change 6: sharding
+
+Every replica repeats all writes. If the writes alone fill a machine, only a division of the data helps. Sharding is the last change, because it is the most difficult to undo. Before that, consider these possibilities:
+
+- Move old data to cheaper storage, or move whole areas such as search or messages to an own database.
+- Move large, simple data to a [NoSQL database](/topics/nosql-databases/).
+- Do slow work later: put jobs into a [queue](/topics/message-queues/), for example the creation of small versions of a picture.
+
+*Price:* queries and transactions over several shards become difficult.
+
+## Step 4: Compare the designs
+
+The bars show how many users each design carries. The bar ends at the smaller of the two limits. From the fourth change on, web servers can be added as needed, so only the limit of the database remains.
+
+<CapacitySteps />
+
+For 100,000 users, three changes are enough. The remaining parts would only cost money and could fail.
+
+## What to measure
+
+| Quantity | Question |
+|---|---|
+| Load of processor, memory, disk and network for each machine | Which part is nearly full? |
+| Requests per second | Does the load grow, or has something changed? |
+| [Answer time](/topics/latency-and-throughput/) of the slowest 5% and 1% | What do the users notice? |
+| Share of failed requests | Does something break? |
+| Hit rate of the cache, delay of the replicas, length of the queue | Do the added parts work? |
+
+The book by Google on the operation of large services recommends four signals above all: latency, traffic, errors and saturation (how full a part is).
+
+## Assumptions
+
+- **The work per page is constant.** In reality, new functions and more data make pages more expensive.
+- **The capacity is known.** Measure it with a load test that resembles the real use.
+- **Loads can be added.** On one machine, the web server and the database share the resources without disturbing each other. Reality is often worse.
+- **The cache answers 90% of the reads.** The database must survive the time after a restart of the cache, when this share is much lower.
+- **The load is spread evenly** over web servers, replicas and shards.
+
+## Solved example
+
+**Problem.** How many users does one machine carry? How many after the database has moved to its own machine? Which part is then the bottleneck?
+
+<Solve>
+
+<Do title="Pages per second for one user">
+
+$$
+\frac{r\,p}{86{,}400} = \frac{333 \times 3}{86{,}400} = 0.01156
+$$
+
+</Do>
+
+<Do title="Work per page as a share of a machine">
+
+Web server: $2 / 2{,}000 = 0.001$.
+
+Database: reads need 5 units, and writes need $0.01 \times 5 = 0.05$ units, so the share is $5.05 / 5{,}000 = 0.00101$.
+
+</Do>
+
+<Do title="One machine">
+
+Both shares add up to 0.00201.
+
+$$
+U_{\max} = \frac{0.7}{0.00201 \times 0.01156} \approx 30{,}100
+$$
+
+</Do>
+
+<Do title="Two machines">
+
+Now the larger share counts, 0.00101 for the database.
+
+$$
+U_{\max} = \frac{0.7}{0.00101 \times 0.01156} \approx 59{,}900
+$$
+
+</Do>
+
+<Do title="Look ahead">
+
+The limit of the web server is $0.7 / (0.001 \times 0.01156) \approx 60{,}500$ users. It is almost the same. So the next two changes, for the database and for the web server, should be planned together, but still be made one after the other.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the bottleneck">
+
+$$
+\max_i \frac{v_i}{\mu_i}
+$$
+
+```python
+parts = work(state)
+bottleneck = max(parts, key=parts.get)
+```
+
+</Line>
+
+<Line title="Calculate how many users the design carries">
+
+```python
+limit = RESERVE / parts[bottleneck] / peak_pages(1)     # users at a load of 70%
+```
+
+</Line>
+
+<Line title="Stop as soon as the design is large enough">
+
+```python
+if limit >= target:
+    return state, steps
+```
+
+</Line>
+
+<Line title="Otherwise make one change to the bottleneck">
+
+```python
+key, value, change = next(c for c in CHANGES[bottleneck] if state[c[0]] != c[1])
+state[key] = value
+```
+
+</Line>
+
+<Line title="Count the replicas">
+
+A replica can use only the capacity that the writes leave free.
+
+```python
+replicas = ceil(reads / (DATABASE * RESERVE - writes))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program chooses the changes itself. For each bottleneck, it has a list of possible changes, from the simplest to the most difficult.
+
+```python
+from math import ceil
+
+# Assumptions: pages per user and day, peak factor, writes per page, and the capacity of one machine
+PAGES, PEAK, WRITES = 333, 3, 0.01
+WEB, DATABASE, RESERVE = 2000, 5000, 0.70     # units of work per second, and the planned load
+READ_WORK, WRITE_WORK = 5, 5                  # database work for a page and for a write
+
+def peak_pages(users):
+    return users * PAGES / 86400 * PEAK
+
+def work(state):
+    """Work for one page on each part that has a fixed size, as a share of one machine."""
+    web = (1 if state["cdn"] else 2) / WEB                      # the page itself, and its pictures and scripts
+    reads = READ_WORK * (0.1 if state["cache"] else 1)          # a cache answers 90%
+    writes = WRITES * WRITE_WORK / state["shards"]
+    if state["replicas"]:
+        database = writes / DATABASE                            # replicas answer the reads
+    else:
+        database = (reads + writes) / DATABASE
+    if not state["split"]:
+        return {"machine": web + database}
+    parts = {"database": database}
+    if not state["many_web"]:
+        parts["web server"] = web
+    return parts
+
+CHANGES = {                                   # the next change for each bottleneck, in this order
+    "machine": [("split", True, "database on its own machine")],
+    "web server": [("cdn", True, "pictures and scripts to a CDN"), ("many_web", True, "load balancer, several web servers")],
+    "database": [("cache", True, "cache for 90% of the reads"), ("replicas", True, "read replicas"), ("shards", 8, "8 shards")],
+}
+
+def grow(target):
+    state = {"split": False, "cdn": False, "many_web": False, "cache": False, "replicas": False, "shards": 1}
+    steps, change = [], "one machine"
+    while True:
+        parts = work(state)
+        bottleneck = max(parts, key=parts.get)
+        limit = RESERVE / parts[bottleneck] / peak_pages(1)     # users at a load of 70%
+        steps.append((change, limit, bottleneck))
+        if limit >= target:
+            return state, steps
+        key, value, change = next(c for c in CHANGES[bottleneck] if state[c[0]] != c[1])
+        state[key] = value
+
+target = 10_000_000
+print(f"{target:,} users: {peak_pages(target):,.0f} pages/s and {peak_pages(target) * WRITES:,.0f} writes/s at the peak\n")
+state, steps = grow(target)
+print(f"{'design after the change':<36}{'users at 70% load':>18}   bottleneck")
+for change, limit, bottleneck in steps:
+    print(f"{change:<36}{limit:>18,.0f}   {bottleneck}")
+
+def machines(users, shards):
+    pages = peak_pages(users)
+    web = ceil(pages / WEB / RESERVE) + 1                       # one spare server
+    writes = pages * WRITES * WRITE_WORK / shards               # each replica repeats all writes of its shard
+    reads = pages * READ_WORK * 0.1 / shards
+    replicas = ceil(reads / (DATABASE * RESERVE - writes))
+    return web, shards, shards * replicas
+print()
+for shards in (2, 4, 8):
+    web, primaries, replicas = machines(target, shards)
+    print(f"{shards} shards: {web} web servers, {primaries} primaries, {replicas} replicas")
+```
+
+```text
+10,000,000 users: 115,625 pages/s and 1,156 writes/s at the peak
+
+design after the change              users at 70% load   bottleneck
+one machine                                     30,120   machine
+database on its own machine                     59,941   database
+cache for 90% of the reads                      60,541   web server
+pictures and scripts to a CDN                  121,081   web server
+load balancer, several web servers             550,369   database
+read replicas                                6,054,054   database
+8 shards                                    48,432,432   database
+
+2 shards: 84 web servers, 2 primaries, 96 replicas
+4 shards: 84 web servers, 4 primaries, 32 replicas
+8 shards: 84 web servers, 8 primaries, 24 replicas
+```
+
+The order of the changes was not given in advance. It follows from the assumed capacities. Other numbers give another order: a service with many large pictures would need the CDN first.
+
+The last part compares the numbers of shards for 10 million users. With 2 shards, the writes fill 58% of every database machine, so little room is left for reads, and 96 replicas are needed. With 8 shards, 24 are enough. The number of machines for reads thus also depends on how the writes are divided.
+
+## Common mistakes
+
+- **Starting with the final design.** Most services never have 10 million users. Every additional part costs time from the first day.
+- **Changing a part that is not the bottleneck.** The system does not become faster, and sometimes it becomes slower.
+- **Changing several things at once.** Nobody knows afterwards what helped.
+- **Looking only at the average load.** The peak decides, and one hot machine can hide in a good average.
+- **Waiting until the load is 100%.** Waiting times grow long before that, and a change needs weeks.
+- **Forgetting the failures.** From the time when an interruption is expensive, each part needs a second one, even if the load does not require it. See [availability](/topics/availability/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. A page needs 1 unit on the web server (capacity 800 per second) and 4 units on the database (capacity 2,000 per second). How many pages per second are possible? What is the bottleneck?</summary>
+
+Web server: $800 / 1 = 800$. Database: $2{,}000 / 4 = 500$. The system can do 500 pages per second, and the database is the bottleneck.
+
+</details>
+
+<details class="check">
+<summary>2. A cache answers 75% of the database work of problem 1. What is the new limit?</summary>
+
+The database needs $4 \times 0.25 = 1$ unit per page and can do 2,000 pages per second. The web server is now the bottleneck with 800. The gain is a factor of 1.6, and not 4.
+
+</details>
+
+<details class="check">
+<summary>3. The writes of a service need 3,000 units per second on a primary with 5,000 units. The reads that are not in the cache need 6,000 units. How many replicas are needed at a planned load of 70%? What do you suggest?</summary>
+
+Each replica has $3{,}500 - 3{,}000 = 500$ units for reads, so $6{,}000 / 500 = 12$ replicas are needed. Most of their work is repeating writes. With 2 shards, each replica has $3{,}500 - 1{,}500 = 2{,}000$ units free, and each shard needs $3{,}000 / 2{,}000$, rounded up to 2 replicas. This gives 4 replicas in total. Sharding is worthwhile, or first a reduction of the writes.
+
+</details>
+
+<details class="check">
+<summary>4. A small service has 5,000 daily users on one machine. A colleague wants to divide it into 20 services on a cluster, "to be ready for growth". What do you answer?</summary>
+
+One machine is far from its limit, about 30,000 users in the example of this lesson. The division would add network calls, more possible failures and more work for each change, without any gain today. Better preparations are: stateless web servers, automatic setup, backups and good measurements. They are cheap and make all later steps easier.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Google**, [Site Reliability Engineering](https://sre.google/sre-book/monitoring-distributed-systems/), 2016. Chapter 6 describes the four signals.
+- **Martin Kleppmann**, "Designing Data-Intensive Applications", 2017.
+
+This was the last lesson of the section. To repeat the method, go back to [Answering a system design question](/topics/system-design-method/).

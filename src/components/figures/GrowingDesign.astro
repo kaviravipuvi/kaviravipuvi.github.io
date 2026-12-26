@@ -1,0 +1,44 @@
+---
+// The parts of a service after each change, with the load of every part for a chosen number of users.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="growingdesign" title="A design that grows with its users" box="0 0 600 400" alt="The parts of the service as boxes with arrows and the load of each part">
+  <Fragment slot="controls">
+    <Slide k="e" label="Users, 10 to the power" min={4} max={7} step={0.1} value={4.4} dp={1} />
+    <Slide k="s" label="Changes made" min={0} max={6} value={0} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('growingdesign', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Load up to 70%', C.main, 'box'], ['70% to 100%', C.gold, 'box'], ['Overloaded', C.red, 'box'], ['Other parts', C.muted, 'box']]);
+    const NAME = ['one machine', 'database on its own machine', 'cache for 90% of the reads', 'pictures and scripts to a CDN', 'load balancer and several web servers', 'read replicas', '8 shards'];
+    const col = (q) => (q > 1 ? C.red : q > 0.705 ? C.gold : C.main), pc = (q) => (100 * q).toFixed(q < 0.1 ? 1 : 0) + '%';
+    const part = (x, y, w, a, b, fill, ink = '#fff') => rect(x, y, w, 88, fill, 'rx="8"') + label(x + w / 2, y + 38, a, ink, 17, 'font-weight="600"') + label(x + w / 2, y + 66, b, ink, 16);
+    const loaded = (x, y, w, a, q, b = pc(q)) => part(x, y, w, a, b, col(q), q > 0.705 && q <= 1 ? C.ink : '#fff');
+    function draw() {
+      const n = v.s, users = 10 ** v.e, p = (users * 333 * 3) / 86400, sh = n >= 6 ? 8 : 1, web = p * (n >= 3 ? 1 : 2) / 2000, wr = (p * 0.05) / sh, rd = (p * 5 * (n >= 2 ? 0.1 : 1)) / sh, db = (n >= 5 ? wr : wr + rd) / 5000;
+      const line = (...a) => arrow(...a, C.grey, 3); let s = '', worst, name;
+      if (n === 0) { const q = web + db; s = part(20, 156, 130, 'Users', '', '#e6e8e3', C.ink) + line(156, 200, 224, 200) + loaded(230, 156, 280, 'Web server + database', q); worst = q; name = 'the machine'; }
+      else {
+        const many = n >= 4, k = Math.ceil(p / 1400) + 1, wq = many ? p / 2000 / k : web, x = many ? 224 : 196;
+        s = part(4, 156, 84, 'Users', '', '#e6e8e3', C.ink);
+        s += many ? line(90, 200, 104, 200) + part(108, 156, 88, 'Load', 'balancer', C.muted) + line(198, 200, 220, 200) : line(92, 200, 190, 200);
+        s += loaded(x, 156, 146, many ? 'Web servers' : 'Web server', wq, many ? `${k} × ${pc(wq)}` : pc(wq));
+        if (n >= 3) s += part(108, 20, 150, 'CDN', 'static files', C.muted) + line(60, 152, 118, 112);
+        if (n >= 2) s += part(440, 20, 156, 'Cache', '90% of reads', C.muted) + line(x + 120, 152, 436, 82);
+        s += line(x + 150, 200, 434, 200);
+        const dbx = loaded(440, 156, 156, sh > 1 ? '8 primaries' : n >= 5 ? 'Primary' : 'Database', db);
+        s += dbx; let full = db;
+        if (n >= 5) { const room = 3500 - wr, r = room > 0 ? Math.ceil(rd / room) : 0; full = room > 0 ? db : Math.max(db, 1.01); s += line(518, 246, 518, 292) + (r ? loaded(440, 296, 156, sh > 1 ? `8 × ${r}` : `${r}`, (wr + rd / r) / 5000, r * sh > 1 ? 'replicas' : 'replica') : part(440, 296, 156, 'Replicas', 'no room', C.red)) + line(x + 120, 248, 436, 330); }
+        const webWorse = !many && web > db; worst = webWorse ? web : full; name = webWorse ? 'the web server' : 'the database';
+      }
+      s += label(170, 370, Math.round(p).toLocaleString('en') + ' pages/s at the peak', C.ink, 18, 'font-weight="600"');
+      $('[data-main]').innerHTML = s;
+      const u = (+users.toPrecision(2)).toLocaleString('en');
+      $('[data-says]').textContent = `${u} users. ${n ? `Last change: ${NAME[n]}. ` : ''}${worst > 0.705 ? `The bottleneck is ${name}.${n < 6 ? ' Make the next change.' : ''}` : `The design is large enough, with a planned load of at most 70%.${n ? ' Check whether fewer changes would also do.' : ' No change is needed.'}`}`;
+    }
+    draw();
+  });
+</script>

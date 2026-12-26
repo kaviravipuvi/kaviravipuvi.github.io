@@ -1,0 +1,502 @@
+---
+title: "Automated testing and release"
+summary: "Test the code, the data and the model after each change, and release only what passes."
+notes: true
+date: 2026-12-25
+remember:
+  - "Test three things: the **code**, the **data** and the **model**."
+  - "Compare the new model with the old one on the same rows, and look at the interval $\\bar d \\pm 1.96\\,s_d/\\sqrt n$, not only at the mean."
+  - "The new model passes if the whole interval lies above the allowed loss $-m$."
+  - "Repeat the comparison for each important group. A good mean can hide a large loss in a small group."
+example: "A candidate is as good as the old model over all visits, but clearly worse for new patients. The test of this group stops the release (simulated data)."
+questions:
+  - q: "Why are tests of the code not enough for a machine learning system?"
+    a: "The behaviour also depends on the data and on the training. The code can be correct while a column has another unit, or while the trained model is worse for a group of people."
+  - q: "What is a slice test?"
+    a: "It measures the quality separately for a part of the data, such as new patients or one region. It finds losses that the mean over all rows hides."
+  - q: "Why do you compare two models on the same rows?"
+    a: "Both models then meet the same easy and difficult cases, so this part of the chance cancels in the difference. The comparison needs far fewer rows than two separate samples."
+  - q: "What is the difference between continuous integration and continuous delivery?"
+    a: "Continuous integration merges small changes often and tests each of them automatically. Continuous delivery also keeps the software ready for release at any time. If each passing change is released without a person deciding, it is called continuous deployment."
+  - q: "What does it mean if the interval of a regression test contains the allowed loss?"
+    a: "The data do not decide the question. The loss may be small or too large. Collect more rows, and keep the old model until then."
+tough:
+  - kind: Maths
+    q: "A release is stopped if any of **20 slices** shows a significant loss, tested one-sided with an error of 2.5% each. The new model is in truth exactly as good as the old one in all slices.\n\nHow often is a good release stopped? You correct the limit so that the total error is at most 2.5%. What does this cost for a slice with a real loss of 3 standard errors?"
+    hints:
+      - "Treat the slices as independent. What is the chance that none of them gives a false alarm?"
+      - "The Bonferroni correction uses the error $0.025/20 = 0.00125$ for each slice. This needs a value of 3.02 standard errors instead of 1.96."
+      - "The measured value of the bad slice varies around 3 with a standard deviation of 1."
+    a: "**False alarms:** $1 - 0.975^{20} = 39.7\\%$. Four of ten good releases are stopped. The team will soon ignore the test.\n\n**With the correction:** the limit rises from 1.96 to 3.02 standard errors, and at most 2.5% of the good releases are stopped.\n\n**The cost:** without the correction, the bad slice is found with the probability $P(Z > 1.96 - 3) = 85\\%$. With the correction, it is $P(Z > 3.02 - 3) = 49\\%$. So half of these real losses now pass.\n\n**A better plan:**\n\n- Choose a few important slices in advance, for example five. The limit is then 2.58 instead of 3.02.\n- Treat an alarm as a reason for a second test of this slice with new rows, not as a final result.\n- Collect more rows for small but important groups, because this is the only way to reduce both errors.\n\n**A further point:** slices overlap in practice, so their results are related and the true rate of false alarms is below 39.7%. The Bonferroni correction remains valid in this case, but it is stricter than necessary."
+  - kind: Case
+    q: "In one month, a team tests **60 candidates** on the same test set of 2,000 visits. The standard error of a difference is 0.55 percentage points. The best candidate is **1.2 points** better than the old model, passes the regression test and is released. In use, it is no better than the old model.\n\nAll tests worked as planned. What went wrong?"
+    hints:
+      - "What does the best of 60 results look like if no candidate is really better?"
+      - "The mean of the largest of 60 independent standard normal values is about 2.3."
+      - "Which data did not take part in the choice?"
+    a: "**The best of many results is lucky.** If all 60 candidates are exactly as good as the old model, the best measured difference is on average about $2.3 \\times 0.55 = 1.3$ points. So a gain of 1.2 points is what pure chance produces here. The interval $1.2 \\pm 1.1$ looks significant, but it is valid only for a single candidate that was chosen in advance.\n\nThe test set was used for choosing, so it has become a part of the training.\n\n**Correction:** choose among candidates with a validation set or with cross-validation. Use the test set only for the final candidate. Write down how often it was used, and replace it regularly with new visits. For the clinic, last month's visits are a natural new test set.\n\n**A further point:** the candidates of one team resemble each other, so their results are related, and the effect is smaller than with 60 independent ones. It does not disappear. The most reliable check is a comparison on future data, for example in shadow mode or in an A/B test."
+---
+
+## Definition
+
+<Definition>
+
+**Automated testing** means that a program checks every change of the code, the data or the model against fixed expectations. An **automated release** builds, tests and delivers a new version with the same steps each time, and stops if a test fails.
+
+</Definition>
+
+An ordinary program is determined by its code. A machine learning system is determined by three things: its code, its data and its trained model. Each of them can change alone, and each can be wrong while the other two are correct.
+
+The two parts have common names:
+
+- **Continuous integration (CI):** all developers merge small changes often, and each change is built and tested automatically.
+- **Continuous delivery (CD):** the software is always in a state in which it can be released. If each passing change is released without a person deciding, this is **continuous deployment**.
+
+## Three kinds of tests
+
+| Object | Example for the clinic | Speed |
+|---|---|---|
+| **Code** | From 27 February to 2 March 2026 there are 3 days | Seconds |
+| **Data** | No missing values, age from 0 to 120, between 5% and 25% missed visits | Seconds to minutes |
+| **Model** | A longer waiting time never lowers the chance of a missed visit | Minutes |
+
+Tests of the data are the subject of [data validation](/topics/data-validation/). Tests of the model need some explanation, because nobody knows the correct prediction for a single patient. Four kinds of tests work without this knowledge or deal with the uncertainty:
+
+- **Direction:** if one input changes, the prediction must move in a known direction, or at least not in the opposite one.
+- **Invariance:** a change that has no meaning, such as another order of the rows, must not change the prediction.
+- **Simple cases:** for a few very clear inputs, the answer is known.
+- **Regression test:** the new model must not be worse than the old one. Here, "regression" means going back in quality, and not the statistical method.
+
+The fast tests run first, because they stop most errors at a low price. Choose an error in the figure.
+
+<ReleaseStages />
+
+## The regression test
+
+Let both models predict the same $n$ test rows. For each row, calculate how much smaller the error of the new model is. The mean of these differences is a random number, because another test set would give another value. So we need its [confidence interval](/topics/confidence-intervals/).
+
+<Key>
+
+$$
+\bar d \pm 1.96\,\frac{s_d}{\sqrt{n}}
+$$
+
+$$
+\text{pass if} \quad \bar d - 1.96\,\frac{s_d}{\sqrt{n}} > -m
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $d_i$ | Error of the old model minus error of the new model for row $i$. Positive means that the new model is better |
+| $\bar d$ | Mean of the differences |
+| $s_d$ | Standard deviation of the differences |
+| $n$ | Number of test rows |
+| $m$ | Largest loss that we accept, chosen **before** the test |
+
+</Key>
+
+There are three possible results:
+
+| Interval | Result |
+|---|---|
+| Completely above $-m$ | **Pass**: a loss of more than $m$ is unlikely |
+| Completely below $-m$ | **Fail**: the model is worse than allowed |
+| Contains $-m$ | **Not enough data**: collect more rows, and keep the old model |
+
+If quality is measured with the accuracy, only the rows on which the models disagree matter. Let $b$ be the number of rows on which only the new model is right, and $c$ the number on which only the old one is right. Then
+
+$$
+\bar d = \frac{b - c}{n}
+$$
+
+$$
+\text{standard error} = \frac{1}{n}\sqrt{b + c - \frac{(b-c)^2}{n}}
+$$
+
+<RegressionInterval />
+
+### How many test rows?
+
+Suppose that both models are equally good and disagree on the share $u$ of the rows. The test should then pass in 80% of the cases. This needs about
+
+<Key>
+
+$$
+n \approx \frac{(1.96 + 0.84)^2\,u}{m^2}
+$$
+
+</Key>
+
+For $u = 6\%$ and $m = 0.5$ percentage points, this is $7.84 \times 0.06 / 0.005^2 \approx 18{,}800$ rows. With half the allowed loss, it would be four times as many.
+
+## Slice tests
+
+A **slice** is a part of the data with a common property, for example new patients, people older than 70 or one branch of the clinic. The mean over all rows can stay the same while a small slice becomes much worse:
+
+$$
+\bar d = \sum_g w_g\,\bar d_g
+$$
+
+Here, $w_g$ is the share of slice $g$, and $\bar d_g$ is its mean difference. With $w_g = 10\%$, a loss of 5 points in this slice changes the total by only 0.5 points, and a gain of 0.6 points in the other 90% hides it completely.
+
+Choose a few important slices before the test. Each additional slice increases the chance of a false alarm, and small slices have wide intervals.
+
+## Assumptions
+
+- **The test rows are independent.** If one patient has many visits, count patients instead of visits, or draw whole patients in a [bootstrap](/topics/bootstrap/).
+- **The test data resemble the future.** Use the latest visits, and not a random part of old ones.
+- **The test set was not used for choosing the candidate.** See [cross-validation](/topics/cross-validation/).
+- **The slice contains enough rows** for the normal approximation. As a rough rule, the models should disagree on at least 10 to 20 rows.
+- **The measure fits the decision.** A better mean error does not guarantee a better list of 50 calls, so also test the precision of this list.
+
+## Solved example
+
+**Problem.** The old and the new model predict the same 2,000 visits. On 70 visits only the new model is right, on 50 only the old one. The allowed loss is $m = 0.5$ percentage points. Among them are 200 visits of new patients, with 4 and 14 such visits. May the new model be released? The numbers are invented.
+
+<Solve>
+
+<Do title="Difference over all visits">
+
+$$
+\bar d = \frac{70 - 50}{2000} = +1.0\%
+$$
+
+</Do>
+
+<Do title="Standard error">
+
+$$
+\frac{1}{2000}\sqrt{120 - \frac{20^2}{2000}} = \frac{10.95}{2000} = 0.55\%
+$$
+
+</Do>
+
+<Do title="Interval and result">
+
+$$
+1.0\% \pm 1.96 \times 0.55\% = [-0.07\%,\ 2.07\%]
+$$
+
+The whole interval lies above $-0.5\%$, so the test over all visits is passed. An improvement is not proven, because the interval contains 0.
+
+</Do>
+
+<Do title="New patients">
+
+$$
+\begin{aligned}
+\bar d &= \frac{4 - 14}{200} = -5.0\% \\
+\text{standard error} &= \frac{1}{200}\sqrt{18 - \frac{10^2}{200}} = 2.09\%
+\end{aligned}
+$$
+
+The interval is $[-9.1\%,\ -0.9\%]$. It lies completely below $-0.5\%$, so this test fails.
+
+</Do>
+
+<Do title="Decide">
+
+The new model is not released, although it looks better on average. The next step is to find out why new patients are different. Perhaps they are missing in the training data.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Test the code with a known result">
+
+```python
+assert days_between(dt.date(2026, 2, 27), dt.date(2026, 3, 2)) == 3
+```
+
+</Line>
+
+<Line title="Test the direction of the model">
+
+```python
+longer = X_test.copy()
+longer[:, WAIT] += 10
+assert (model.chance(longer) >= model.chance(X_test)).all()
+```
+
+</Line>
+
+<Line title="Difference of the errors for each row">
+
+$$
+d_i = (\hat p_i^{\text{old}} - y_i)^2 - (\hat p_i^{\text{new}} - y_i)^2
+$$
+
+```python
+error_old = (old.chance(X_test[rows]) - y_test[rows]) ** 2
+error_new = (new.chance(X_test[rows]) - y_test[rows]) ** 2
+d = error_old - error_new
+```
+
+</Line>
+
+<Line title="Interval">
+
+$$
+\bar d \pm 1.96\,\frac{s_d}{\sqrt{n}}
+$$
+
+```python
+half = 1.96 * d.std(ddof=1) / np.sqrt(len(d))
+low, high = d.mean() - half, d.mean() + half
+```
+
+</Line>
+
+<Line title="Decide">
+
+```python
+verdict = "pass" if low > -margin else "fail" if high < -margin else "not enough data"
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The visits are simulated. The candidate uses a useful new column: whether the patient has confirmed the visit. In the first attempt, an error in the preparation of the data has removed all new patients from its training data. The error measure is the squared difference between the predicted chance and the result, called the [Brier score](/topics/calibration-and-imbalance/).
+
+```python
+import datetime as dt
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+# The code under test: one feature of the clinic
+def days_between(booked, visit):
+    days = (visit - booked).days
+    if days < 0:
+        raise ValueError("the visit is before the booking")
+    return days
+
+def test_days():
+    assert days_between(dt.date(2026, 2, 27), dt.date(2026, 3, 2)) == 3
+    assert days_between(dt.date(2026, 3, 2), dt.date(2026, 3, 2)) == 0
+
+def test_days_refuses_wrong_order():
+    try:
+        days_between(dt.date(2026, 3, 2), dt.date(2026, 3, 1))
+    except ValueError:
+        return
+    raise AssertionError("no error for a visit before the booking")
+
+# Simulated visits. For new patients, earlier missed visits are unknown (0), and their risk is higher.
+def visits(n, seed):
+    rng = np.random.default_rng(seed)
+    new = rng.random(n) < 0.15
+    wait = rng.exponential(14, n)
+    before = np.where(new, 0, rng.poisson(0.4, n))
+    age = rng.uniform(18, 90, n)
+    confirmed = rng.random(n) < 0.5                    # the patient has confirmed the visit
+    z = -2.9 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50) + 1.2 * new - 1.0 * confirmed
+    missed = rng.random(n) < 1 / (1 + np.exp(-z))
+    return np.column_stack([wait, before, age, new, confirmed]), missed
+
+X, y = visits(20000, 0)
+X_test, y_test = visits(12000, 1)
+WAIT, BEFORE, AGE, NEW, CONFIRMED = range(5)
+
+class Model:
+    def __init__(self, columns, rows):
+        self.columns = columns
+        self.fitted = LogisticRegression(max_iter=1000).fit(X[rows][:, columns], y[rows])
+    def chance(self, X):
+        return self.fitted.predict_proba(X[:, self.columns])[:, 1]
+
+old = Model([WAIT, BEFORE, AGE, NEW], np.ones(len(X), bool))
+# The candidate has a useful new column, but an error in a join has removed all new patients from its data
+broken = Model([WAIT, BEFORE, AGE, NEW, CONFIRMED], X[:, NEW] == 0)
+repaired = Model([WAIT, BEFORE, AGE, NEW, CONFIRMED], np.ones(len(X), bool))
+
+def test_data():
+    assert np.isfinite(X).all()
+    assert (X[:, WAIT] >= 0).all() and X[:, AGE].min() >= 0 and X[:, AGE].max() <= 120
+    assert 0.05 < y.mean() < 0.25
+
+def test_longer_wait_never_lowers_the_chance(model):
+    longer = X_test.copy()
+    longer[:, WAIT] += 10
+    assert (model.chance(longer) >= model.chance(X_test)).all()
+
+def test_order_of_rows_does_not_matter(model):
+    assert np.allclose(model.chance(X_test[::-1])[::-1], model.chance(X_test))
+
+def gate(new, old, rows, margin):
+    """Compare two models on the same visits. A positive difference means that the new one is better."""
+    error_old = (old.chance(X_test[rows]) - y_test[rows]) ** 2
+    error_new = (new.chance(X_test[rows]) - y_test[rows]) ** 2
+    d = error_old - error_new
+    half = 1.96 * d.std(ddof=1) / np.sqrt(len(d))
+    low, high = d.mean() - half, d.mean() + half
+    verdict = "pass" if low > -margin else "fail" if high < -margin else "not enough data"
+    return d.mean(), low, high, verdict
+
+def run(name, test, *args):
+    try:
+        test(*args)
+        print(f"  pass  {name}")
+        return True
+    except AssertionError as error:
+        print(f"  FAIL  {name} {error}")
+        return False
+
+def pipeline(model):
+    ok = [run("code: days between booking and visit", test_days),
+          run("code: wrong order is refused", test_days_refuses_wrong_order),
+          run("data: complete, in range, plausible share", test_data),
+          run("model: a longer wait never lowers the chance", test_longer_wait_never_lowers_the_chance, model),
+          run("model: the order of the rows does not matter", test_order_of_rows_does_not_matter, model)]
+    slices = {"all visits": np.ones(len(X_test), bool), "new patients": X_test[:, NEW] == 1,
+              "known patients": X_test[:, NEW] == 0, "older than 70": X_test[:, AGE] > 70}
+    for name, rows in slices.items():
+        d, low, high, verdict = gate(model, old, rows, margin=0.002)
+        print(f"  {verdict:4}  {name:14} n = {rows.sum():5}, difference {d:+.4f}, interval {low:+.4f} to {high:+.4f}")
+        ok.append(verdict == "pass")
+    print("  release" if all(ok) else "  stop: the old model stays")
+
+print(f"share of missed visits: {y.mean():.3f}")
+print("candidate trained without new patients")
+pipeline(broken)
+print("candidate after the correction")
+pipeline(repaired)
+
+# The solved example: count only the visits on which the two models disagree
+def paired(only_new_right, only_old_right, n):
+    d = (only_new_right - only_old_right) / n
+    se = np.sqrt(only_new_right + only_old_right - (only_new_right - only_old_right) ** 2 / n) / n
+    return d, se, d - 1.96 * se, d + 1.96 * se
+for name, args in (("all", (70, 50, 2000)), ("new patients", (4, 14, 200))):
+    d, se, low, high = paired(*args)
+    print(f"{name}: d = {d:+.2%}, standard error {se:.2%}, interval {low:+.2%} to {high:+.2%}")
+```
+
+```text
+share of missed visits: 0.117
+candidate trained without new patients
+  pass  code: days between booking and visit
+  pass  code: wrong order is refused
+  pass  data: complete, in range, plausible share
+  pass  model: a longer wait never lowers the chance
+  pass  model: the order of the rows does not matter
+  pass  all visits     n = 12000, difference -0.0000, interval -0.0009 to +0.0009
+  fail  new patients   n =  1800, difference -0.0128, interval -0.0175 to -0.0080
+  pass  known patients n = 10200, difference +0.0023, interval +0.0015 to +0.0030
+  pass  older than 70  n =  3409, difference -0.0002, interval -0.0018 to +0.0013
+  stop: the old model stays
+candidate after the correction
+  pass  code: days between booking and visit
+  pass  code: wrong order is refused
+  pass  data: complete, in range, plausible share
+  pass  model: a longer wait never lowers the chance
+  pass  model: the order of the rows does not matter
+  pass  all visits     n = 12000, difference +0.0027, interval +0.0019 to +0.0034
+  pass  new patients   n =  1800, difference +0.0050, interval +0.0023 to +0.0077
+  pass  known patients n = 10200, difference +0.0023, interval +0.0015 to +0.0030
+  pass  older than 70  n =  3409, difference +0.0016, interval +0.0005 to +0.0028
+  release
+all: d = +1.00%, standard error 0.55%, interval -0.07% to +2.07%
+new patients: d = -5.00%, standard error 2.09%, interval -9.10% to -0.90%
+```
+
+The first candidate passes all tests of the code, the data and the behaviour. Its mean over all visits is as good as that of the old model. Only the slice of the new patients shows the error. After the correction, the model is better in every slice.
+
+The test of the data could also have found this error earlier, with a rule for the share of new patients in the training data. After each error that reaches a late stage, add a test at the earliest stage that can find it.
+
+## Automatic execution
+
+A service such as GitHub Actions runs the tests after each change. The file below is stored in the folder `.github/workflows`. This example was not run for this lesson.
+
+```yaml
+name: test-model
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - run: pytest tests/code tests/data
+      - run: python train.py
+      - run: pytest tests/model
+```
+
+`on` names the events that start the work, here a change of the main branch and a proposed change. Each `run` line is a command. If one of them fails, the following steps are skipped, and the change is marked as failed. The folders and the file `train.py` are examples of a project structure. The version numbers of the two actions change over time, so check the current ones.
+
+Some rules have proved useful:
+
+- **Fix the random seeds** in the tests. A test that sometimes fails without a reason is soon ignored. With 30 such tests that fail in 1% of the runs, 26% of all runs fail.
+- **Train on a small sample** in the fast tests, only to see that the whole chain works. Train the real model in a separate, slower [pipeline](/topics/training-pipelines/).
+- **Build the image once,** test exactly this image, and release exactly this image.
+- **Keep the old version ready,** so that a return takes minutes.
+
+## What tests cannot show
+
+Tests before a release use stored data. They cannot show how people react to the new predictions, whether the live inputs differ from the stored ones, or how the service behaves under the real load. So the next lesson releases the new model step by step.
+
+## Common mistakes
+
+- **Comparing only two mean values.** "0.812 is more than 0.809" says nothing without an interval.
+- **Reading "not significant" as "equally good".** A small test set finds no difference between very different models. Compare the interval with the allowed loss.
+- **Choosing the allowed loss after seeing the result.**
+- **Looking only at the mean over all rows.** Small groups are then invisible.
+- **Using the same test set for many candidates.** The winner is partly just lucky.
+- **Testing the notebook, but releasing something else.** Test the image that is going to run.
+- **Making a failed test pass by weakening it.** First find out whether the test or the change is wrong.
+
+## Practice problems
+
+<details class="check">
+<summary>1. On 5,000 rows, only the new model is right in 90 cases and only the old one in 110 cases. The allowed loss is 1 percentage point. Does the new model pass?</summary>
+
+$\bar d = -20/5000 = -0.4\%$. The standard error is $\sqrt{200 - 400/5000}/5000 = 14.14/5000 = 0.283\%$. The interval is $-0.4\% \pm 0.55\% = [-0.95\%,\ 0.15\%]$. It lies above $-1\%$, so the model passes, although only just.
+
+</details>
+
+<details class="check">
+<summary>2. Two models disagree on 10% of the rows. How many test rows do you need for an allowed loss of 1 percentage point?</summary>
+
+$n \approx 7.84 \times 0.10/0.01^2 = 7{,}840$ rows.
+
+</details>
+
+<details class="check">
+<summary>3. A slice contains 8% of the rows. The new model is 6 points worse there and 0.7 points better elsewhere. What is the total difference?</summary>
+
+$0.08 \times (-6) + 0.92 \times 0.7 = -0.48 + 0.644 = +0.16$ points. The mean looks slightly better, although one group loses a lot.
+
+</details>
+
+<details class="check">
+<summary>4. Suggest one test of the code, one of the data, one of the model and one of the finished image for a model that predicts the price of a flat.</summary>
+
+Code: the function that converts square feet into square metres returns 92.9 for 1,000. Data: every area lies between 10 and 1,000 square metres, and no price is missing. Model: a larger area with otherwise equal values does not lower the price. This expectation is usually reasonable, but discuss it with an expert first. Image: the container starts, and a stored request returns the stored answer within a small tolerance.
+
+</details>
+
+## Further reading
+
+- **Breck and others**, "The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction", 2017. 28 tests, including one for the quality on important slices.
+- **Ribeiro and others**, "Beyond Accuracy: Behavioral Testing of NLP Models with CheckList", ACL 2020. Tests of behaviour for language models.
+- **Dietterich**, "Approximate Statistical Tests for Comparing Supervised Classification Learning Algorithms", *Neural Computation*, 1998. Compares tests for two models, including the one that counts disagreements.
+- **Fowler**, [Continuous Delivery](https://martinfowler.com/bliki/ContinuousDelivery.html), and **GitHub documentation**, [Building and testing Python](https://docs.github.com/en/actions/tutorials/build-and-test-code/python).
+
+Next lesson: [Safe rollout](/topics/safe-rollout/).

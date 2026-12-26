@@ -1,0 +1,50 @@
+---
+// Dijkstra's algorithm step by step, and a graph with a negative weight where it fails.
+import Fig from '../Fig.astro';
+import StepButtons from '../StepButtons.astro';
+---
+<Fig name="dijkstrasteps" title="The nearest open node is finished first" box="0 0 600 420" alt="A directed graph with weights and the best known distance of every node">
+  <Fragment slot="controls">
+    <label>Graph <select data-k="g"><option value="plus">Positive weights</option><option value="minus">One negative weight</option></select></label>
+    <StepButtons />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, dot, rect, label, text, arrow, C } from '../../lib/fig.js';
+  import { stepper } from '../../lib/steps.js';
+  figure('dijkstrasteps', (el, $) => {
+    const G = {
+      plus: { P: { A: [44, 140], B: [190, 48], C: [190, 232], D: [370, 48], E: [370, 232], F: [540, 140] }, E: [['A', 'B', 4], ['A', 'C', 2], ['B', 'D', 5], ['C', 'B', 1], ['C', 'D', 8], ['C', 'E', 10], ['D', 'E', 2], ['D', 'F', 6], ['E', 'F', 3]] },
+      minus: { P: { A: [80, 140], B: [300, 48], C: [300, 232], D: [520, 48] }, E: [['A', 'B', 2], ['A', 'C', 3], ['B', 'D', 1], ['C', 'B', -2]], real: { B: 1, D: 2 } },
+    };
+    function run(g) {
+      const { P, E, real } = G[g], d = { A: 0 }, from = {}, done = [], F = [{ d: { ...d }, done: [], from: {}, look: [], say: 'A has distance 0. All other distances are unknown.' }];
+      for (;;) {
+        const open = Object.keys(d).filter((x) => !done.includes(x)); if (!open.length) break;
+        const u = open.sort((a, b) => d[a] - d[b])[0], w = [], look = []; done.push(u);
+        E.filter((e) => e[0] === u).forEach(([, v, c]) => {
+          look.push(u + v); const s = d[u] + c, how = `${v}: ${d[u]} ${c < 0 ? '−' : '+'} ${Math.abs(c)} = ${s}`;
+          if (done.includes(v)) w.push(`${how}, but ${v} is already finished with ${d[v]}`); else if (d[v] === undefined) { d[v] = s; from[v] = u; w.push(how); } else if (s < d[v]) { w.push(`${how}, better than ${d[v]}`); d[v] = s; from[v] = u; } else w.push(`${how}, not better than ${d[v]}`);
+        });
+        F.push({ d: { ...d }, done: [...done], from: { ...from }, look, now: u, say: `${u} has the smallest open distance, ${d[u]}, and is finished.${w.length ? ' Distances through ' + u + ' are: ' + w.join('; ') + '.' : ''}` });
+      }
+      F.push({ d: { ...d }, done: [...done], from: { ...from }, look: [], say: real ? 'The result for B is 2, but the way A, C, B costs 3 − 2 = 1. The result for D is wrong too: 3 in place of 2. B was finished too early.' : 'All nodes are finished. The thick edges show the shortest paths from A. The way to F costs 13.' });
+      return F;
+    }
+    legend(el, [['Finished now', C.gold], ['Finished', C.ink], ['Open, may still improve', C.main], ['Not reached', C.pale], ['Best way found so far', C.main, 'line']]);
+    const [v] = controls(el, () => st.restart());
+    const st = stepper(el, () => run(v.g), (f) => {
+      const { P, E } = G[v.g], N = Object.keys(P); let s = '', t = '';
+      for (const [a, b, c] of E) {
+        const [x1, y1] = P[a], [x2, y2] = P[b], L = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / L, uy = (y2 - y1) / L, best = f.from[b] === a, k = a + b === 'CD' ? 0.36 : 0.48, mx = x1 + (x2 - x1) * k, my = y1 + (y2 - y1) * k;
+        s += arrow(x1 + ux * 26, y1 + uy * 26, x2 - ux * 29, y2 - uy * 29, f.look.includes(a + b) ? C.gold : best ? C.main : C.grey, best ? 5 : 2.5);
+        t += rect(mx - 15, my - 13, 30, 26, C.panel, 'rx="5"') + label(mx, my + 6, c < 0 ? '−' + -c : c, c < 0 ? C.red : C.ink, 18, 'font-weight="600"');
+      }
+      N.forEach((a, i) => {
+        const k = f.d[a], col = a === f.now ? C.gold : f.done.includes(a) ? C.ink : k === undefined ? '#eeeeea' : C.main, x = 8 + i * 98, ink = k === undefined ? C.ink : '#fff';
+        t += dot(...P[a], 25, col) + label(P[a][0], P[a][1] + 7, a, ink, 20, 'font-weight="600"') + rect(x, 330, 90, 76, col, 'rx="6"') + label(x + 45, 358, a, ink, 18) + label(x + 45, 390, k === undefined ? '∞' : k, ink, 22, 'font-weight="600"');
+      });
+      $('[data-main]').innerHTML = s + t + text(8, 314, 'Best known distance from A', 'class="axis"');
+    });
+  });
+</script>

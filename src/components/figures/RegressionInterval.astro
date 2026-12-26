@@ -1,0 +1,31 @@
+---
+// The regression test: difference between new and old model with its interval, compared with the allowed loss.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="regressioninterval" title="May the new model replace the old one?" box="0 0 400 250" half alt="The difference in accuracy with its 95% interval on a number line, and the limit of the allowed loss">
+  <Fragment slot="controls">
+    <Slide k="b" label="Only the new model right" min={0} max={150} value={70} />
+    <Slide k="c" label="Only the old model right" min={0} max={150} value={50} />
+    <Slide k="n" label="Visits n" min={500} max={10000} step={500} value={2000} />
+    <Slide k="m" label="Allowed loss m" min={0} max={3} step={0.5} value={0.5} dp={1} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, dot, label, text, clamp, C } from '../../lib/fig.js';
+  figure('regressioninterval', (el, $) => {
+    const [v] = controls(el, () => draw()), f = (q) => `${q < -0.005 ? '−' : q > 0.005 ? '+' : ''}${Math.abs(q).toFixed(2)}%`;
+    legend(el, [['Difference and 95% interval', C.main], ['Largest allowed loss −m', C.red, 'dash'], ['Accepted region', C.pale, 'box']]);
+    function draw() {
+      const { b, c, n, m } = v, d = (100 * (b - c)) / n, h = (196 * Math.sqrt(Math.max(0, b + c - (b - c) ** 2 / n))) / n, lo = d - h, hi = d + h, W = Math.max(4, Math.ceil((Math.max(Math.abs(lo), Math.abs(hi), m) + 0.3) / 2) * 2), X = (q) => 200 + (q / W) * 184;
+      const ok = lo > -m, bad = hi < -m, col = ok ? C.main : bad ? C.red : C.gold, word = ok ? 'pass' : bad ? 'fail' : 'not enough data';
+      let s = rect(X(-m), 62, 384 - X(-m), 110, C.pale, 'opacity=".6"') + seg(16, 172, 384, 172, C.grey, 2) + seg(X(0), 62, X(0), 178, C.muted, 1.5);
+      for (const q of [-W, -W / 2, 0, W / 2, W]) s += seg(X(q), 172, X(q), 179, C.grey, 2) + text(X(q), 199, `${String(q).replace('-', '−')}%`, `text-anchor="${q === W ? 'end' : q === -W ? 'start' : 'middle'}"`);
+      s += seg(X(-m), 62, X(-m), 172, C.red, 3, 'stroke-dasharray="7 5"') + seg(X(lo), 117, X(hi), 117, col, 6) + seg(X(lo), 105, X(lo), 129, col, 4) + seg(X(hi), 105, X(hi), 129, col, 4) + dot(X(d), 117, 8, col, 'stroke="#fff" stroke-width="2"');
+      s += label(200, 34, word, col, 22, 'font-weight="600"') + label(200, 236, 'difference in accuracy, new − old', C.ink, 15);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `The difference is ${f(d)}, with an interval from ${f(lo)} to ${f(hi)}. ` + (ok ? `The whole interval lies above −${m.toFixed(1)}%, so a larger loss is unlikely.` + (lo > 0 ? ' The new model is also proven to be better.' : ' It also contains values of 0 or less, so an improvement is not proven.') : bad ? `The whole interval lies below −${m.toFixed(1)}%. The new model is worse than allowed.` : `The interval contains −${m.toFixed(1)}%. The loss may be too large, so collect more visits.`);
+    }
+    draw();
+  });
+</script>

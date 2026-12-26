@@ -1,0 +1,45 @@
+---
+// A sliding window over hourly loads: fixed length, or as long as possible below a limit.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="windowsteps" title="A window slides over ten hours" box="0 0 600 400" alt="Bars for ten hourly loads with a frame around the current window">
+  <Fragment slot="controls">
+    <label>Task <select data-k="m"><option value="v">longest, up to the limit</option><option value="f">largest 3-hour sum</option></select></label>
+    <Slide k="l" label="Limit" min={3} max={20} value={10} unit=" kWh" />
+    <Slide k="s" label="Step" min={1} max={20} value={1} />
+    <button class="btn" type="button" data-next>Next step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, C } from '../../lib/fig.js';
+  figure('windowsteps', (el, $) => {
+    const a = [4, 2, 1, 6, 3, 2, 2, 5, 1, 1];
+    legend(el, [['In the window', C.main, 'box'], ['Outside', C.pale, 'box'], ['Best window so far', C.gold, 'line']]);
+    const [v, set] = controls(el, (k) => { if (k !== 's') set('s', 1); draw(); });
+    function run() {
+      const out = []; let l = 0, sum = 0, best = null; const fixed = v.m === 'f';
+      a.forEach((q, r) => {
+        sum += q;
+        if (fixed) { let t = `add hour ${r}`; if (r > 2) { sum -= a[l]; t += `, remove hour ${l}`; l++; } if (r >= 2 && (!best || sum > best[2])) best = [l, r, sum]; out.push([l, r, sum, best, t]); return; }
+        const add = `add hour ${r} (${q} kWh)`; if (sum > v.l) out.push([l, r, sum, best, add]); else { if (!best || r - l + 1 > best[1] - best[0] + 1) best = [l, r, sum]; out.push([l, r, sum, best, add]); return; }
+        while (sum > v.l) { sum -= a[l]; l++; if (sum <= v.l && l <= r && (!best || r - l + 1 > best[1] - best[0] + 1)) best = [l, r, sum]; out.push([l, r, sum, best, `remove hour ${l - 1} (${a[l - 1]} kWh)`]); }
+      });
+      return out;
+    }
+    function draw() {
+      const all = run(); $('[data-k="s"]').max = all.length; if (v.s > all.length) set('s', all.length);
+      const [l, r, sum, best, what] = all[v.s - 1], fixed = v.m === 'f', X = (n) => 8 + n * 58.6, w = 52, Y = (q) => 250 - q * 30, over = !fixed && sum > v.l, ready = !fixed || r >= 2; let s = '';
+      s += label(300, 28, what, C.ink, 21, 'font-weight="600"');
+      a.forEach((q, n) => { const on = n >= l && n <= r; s += rect(X(n), Y(q), w, q * 30, on ? C.main : C.pale, 'rx="3"') + label(X(n) + w / 2, Y(q) - 8, q, C.ink, 19) + label(X(n) + w / 2, 276, n, C.muted, 17); });
+      if (l <= r) s += rect(X(l) - 4, 42, X(r) - X(l) + w + 8, 242, 'none', `rx="6" stroke="${over ? C.red : C.ink}" stroke-width="3"`);
+      if (best) s += rect(X(best[0]), 294, X(best[1]) - X(best[0]) + w, 8, C.gold);
+      s += label(300, 340, l > r ? 'the window is empty' : `sum ${sum} kWh${fixed ? '' : over ? ` > ${v.l}: too large` : ` ≤ ${v.l}: allowed`}`, over ? C.red : C.ink, 22, 'font-weight="600"');
+      s += label(300, 380, best ? (fixed ? `largest sum so far: ${best[2]} kWh (hours ${best[0]} to ${best[1]})` : `longest so far: ${best[1] - best[0] + 1} ${best[0] === best[1] ? 'hour' : 'hours'} (from ${best[0]} to ${best[1]})`) : 'no result yet', C.muted, 19);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = fixed ? (ready ? 'The new sum is the old sum plus the hour that enters, minus the hour that leaves.' : 'The first window is not complete yet.') : over ? 'The sum is above the limit. Longer windows with the same left end would be even worse, so the left end must move.' : l > r ? 'This hour alone is above the limit, so no window can contain it.' : 'The window is allowed. It is the longest allowed window that ends at this hour. Now the right end moves on.';
+      if (v.s === all.length) $('[data-says]').textContent += ` Finished after ${all.length} steps.`;
+    }
+    $('[data-next]').addEventListener('click', () => { set('s', v.s >= run().length ? 1 : v.s + 1); draw(); }); draw();
+  });
+</script>

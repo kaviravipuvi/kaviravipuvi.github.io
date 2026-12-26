@@ -1,0 +1,450 @@
+---
+title: "Time and memory complexity"
+summary: "Count the steps of an algorithm, keep the term that grows fastest, and compare algorithms before running them."
+notes: true
+date: 2026-12-26
+remember:
+  - "$f(n) = O(g(n))$: from some size on, $f(n) \\le c \\cdot g(n)$. $\\Omega$ is a lower bound, and $\\Theta$ is both at once."
+  - "Steps in sequence are added, and nested loops are multiplied. Then keep the fastest growing term and drop its factor."
+  - "An append to an array that doubles when it is full costs $O(1)$ on average over all appends, although a single append can cost $O(n)$."
+  - "$T(n) = a\\,T(n/b) + n^d$: compare $a$ with $b^d$ to see which level of the recursion does the most work."
+example: "To find a repeated number among 800 order numbers, comparing all pairs takes 319,600 steps, and one pass with a set takes 800."
+questions:
+  - q: "What is the difference between O, Omega and Theta?"
+    a: "O is an upper bound, Omega is a lower bound, and Theta means that both hold with the same function. Each one ignores constant factors and small inputs. They describe a function, so say which one you mean: the steps in the worst case, on average or in the best case."
+  - q: "Is an O(n) algorithm always faster than an O(n squared) algorithm?"
+    a: "No. The notation hides constant factors, so the second one can be faster for small inputs. For all sizes above some limit, an algorithm with linear growth is faster than one with truly quadratic growth."
+  - q: "Why does an append to a Python list count as O(1), although the list sometimes has to be copied?"
+    a: "When the array is full, extra places are reserved in proportion to its size. A copy of n elements therefore happens only after a number of cheap appends that is proportional to n. Spread over all appends, the cost of each one is constant. This is called the amortised cost."
+  - q: "How do you find the complexity of two nested loops?"
+    a: "Count how often the inner statement runs in total. If the inner loop runs n times for each of n outer steps, the total is n squared. If its length depends on the outer step, add the lengths. Two nested loops are not always quadratic: if the inner index never moves back, the total can be linear."
+  - q: "What does the master theorem describe?"
+    a: "It gives the growth of a recursion that splits a problem of size n into a parts of size n/b and needs n to the power d steps for splitting and combining. If a is smaller than b to the power d, the first level dominates. If they are equal, all levels cost the same, which adds a factor log n. If a is larger, the smallest parts dominate."
+tough:
+  - kind: Case
+    q: "A nightly job removes repeated events from a log. For each event it runs `if event not in result: result.append(event)`, where `result` is a list. With 200,000 different events the job takes **4 minutes**. Next year there will be **2 million** events a night.\n\nHow long will the job take, and what do you change? What does the change cost?"
+    hints:
+      - "How many elements does the test look at for the k-th event?"
+      - "The input grows by a factor of 10. What happens to the number of comparisons?"
+      - "Which collection answers the question \"is it already there?\" without looking at every element?"
+    a: "**Steps now:** if all events are different, the test for the k-th event compares it with $k - 1$ earlier ones. The sum is $\\frac{n(n-1)}{2}$, so the time is $\\Theta(n^2)$.\n\n**Forecast:** ten times the events means about $10^2 = 100$ times the comparisons, so about 400 minutes, or almost 7 hours. The real time may be longer, because a large list no longer fits into the fast cache of the processor.\n\n**Change:** keep a set of the events seen so far next to the result list. The test then takes a constant number of steps on average, and the whole job is $O(n)$ on average. The result list still keeps the order of the events.\n\n**Cost:** the set needs additional memory in proportion to the number of different events. If this is too much, sort the events on disk and compare neighbours. This takes $O(n \\log n)$ steps.\n\n**A further point:** if most events are repeats, the result list stays short, and the old job is much faster than this forecast. With $m$ different events, it needs at most about $n \\cdot m$ comparisons. So count the different events before you extrapolate."
+  - kind: Why
+    q: "An array doubles its number of places when it is full. To save memory, a colleague adds a second rule: when it is **half full** after a removal, the number of places is halved.\n\nWhy can this make every single operation cost $n$ steps? Which rule avoids the problem?"
+    hints:
+      - "Start with a full array of n places, and append one element."
+      - "Now remove two elements, and then append again. What happens each time?"
+      - "How far should the array be from both limits directly after a resize?"
+    a: "**The bad sequence:** the array has $n$ places and is full. An append doubles it to $2n$ places and copies $n$ elements. One removal brings it back to $n$ elements, which is half of $2n$, so it is halved to $n$ places, and $n$ elements are copied again. The array is full, as at the start. Alternating append and removal therefore costs about $n$ steps **every time**.\n\n**A better rule:** halve the array only when it is a **quarter** full. After every resize, the array is then about half full. From there, at least about $n/4$ cheap operations are needed until the next resize, where $n$ is the number of places. These operations pay for the copy, and the amortised cost is constant again.\n\n**The price:** up to three quarters of the places can be empty.\n\n**A further point:** the same idea is used in control. A heating system switches on at one temperature and off at a higher one, so that it does not switch all the time. A gap between two limits like this is called hysteresis."
+---
+
+## Definition
+
+<Definition>
+
+The **time complexity** of an algorithm describes how the number of its steps grows with the size $n$ of the input. The **memory complexity** describes in the same way how much memory it needs.
+
+</Definition>
+
+A **step** is an operation that takes a limited time whatever the input is: an addition, a comparison, or the access to one element of an array. Counting steps has an advantage over measuring seconds. The count does not depend on the computer, and it can be found before the program is written.
+
+The number of steps can also depend on the content of the input. If we search a list from the front, the element may be the first or the last one. We therefore distinguish:
+
+- the **worst case**: the largest number of steps for any input of size $n$,
+- the **average case**: the mean over the inputs, for a stated assumption about how they arise,
+- the **best case**: the smallest number, which is rarely useful for planning.
+
+Without further words, a complexity usually means the worst case.
+
+## Formula: O, Omega and Theta
+
+<Key>
+
+$$
+f(n) = O(g(n)): \quad f(n) \le c \cdot g(n) \ \text{ for all } n \ge n_0
+$$
+
+$$
+f(n) = \Omega(g(n)): \quad f(n) \ge c \cdot g(n) \ \text{ for all } n \ge n_0
+$$
+
+$$
+f(n) = \Theta(g(n)): \quad \text{both hold}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Size of the input, for example the number of rows |
+| $f(n)$ | Number of steps |
+| $g(n)$ | A simple function to compare with, such as $n$ or $n^2$ |
+| $c$ | A positive constant that we may choose. It can differ between the two bounds |
+| $n_0$ | The size from which on the bound must hold |
+
+</Key>
+
+The equals sign is a habit. $O(g)$ is a set of functions, and the statement means that $f$ belongs to it. In the figure, an algorithm needs $f(n) = 3n + 20$ steps. Choose a bound and a constant, and see from which size on the bound holds.
+
+<BigOBound />
+
+The figure shows three facts:
+
+- $3n + 20$ is $O(n)$, for example with $c = 4$ and $n_0 = 20$.
+- $3n + 20$ is also $\Omega(n)$, with $c = 3$. Together this gives $\Theta(n)$.
+- $3n + 20$ is also $O(n^2)$. This is true but not useful. An upper bound can be too generous, so use $\Theta$ when you know the exact growth.
+
+### Rules for counting
+
+| Program | Steps |
+|---|---|
+| A part with $f$ steps, then a part with $g$ steps | $f + g$, which grows like the larger one |
+| A loop with $n$ rounds of $f$ steps each | $n \cdot f$ |
+| A loop whose rounds have different lengths | The sum of the lengths |
+| A value that is halved until it reaches 1 | About $\log_2 n$ |
+
+Then keep only the fastest growing term and leave out its constant factor. For example, $\frac{n^2}{2} - \frac{n}{2} + 7$ is $\Theta(n^2)$.
+
+### Common growth rates
+
+The last column shows what happens if the input becomes twice as large.
+
+| Growth | Name | Example | $n = 1000$ | Input doubled |
+|---|---|---|---|---|
+| $1$ | constant | Read `a[i]` | 1 | the same |
+| $\log_2 n$ | logarithmic | [Binary search](/topics/binary-search/) | 10 | one step more |
+| $n$ | linear | Sum of a list | 1,000 | twice |
+| $n \log_2 n$ | | [Merge sort](/topics/sorting/) | 9,966 | slightly more than twice |
+| $n^2$ | quadratic | Compare all pairs | 1,000,000 | 4 times |
+| $n^3$ | cubic | Product of two $n \times n$ matrices, simple method | $10^9$ | 8 times |
+| $2^n$ | exponential | Try all subsets | about $10^{301}$ | squared |
+
+The base of a [logarithm](/topics/logarithms/) only changes a constant factor, so it is left out inside $O$.
+
+## Amortised cost: the append
+
+A list in CPython is an array of references in one block of memory. The [Python documentation](https://docs.python.org/3/faq/design.html) describes that extra space is reserved when the array must grow, so that the next appends need no resize. The figure shows a simple version of this idea with two rules.
+
+<ArrayGrowth />
+
+With **doubling**, the copies for $n$ appends cost $1 + 2 + 4 + \dots$, and the last number of this sum is smaller than $n$. The sum of such a doubling series is less than twice its last number. So
+
+$$
+\underbrace{n}_{\text{writes}} + \underbrace{1 + 2 + 4 + \dots}_{\text{copies, less than } 2n} < 3n
+$$
+
+Each append costs less than 3 steps on average. This average over a whole sequence of operations is the **amortised cost**. It is a guarantee for every sequence and does not involve chance. A single append can still need $n$ steps, which matters for programs with strict time limits.
+
+If the array grows by a **fixed number** of $k$ places, the copies cost $k + 2k + 3k + \dots$, about $\frac{n^2}{2k}$ in total. The amortised cost is then $\Theta(n)$.
+
+## Memory
+
+Two numbers are of interest: the memory for the input, and the **additional memory** of the algorithm.
+
+| Algorithm | Additional memory |
+|---|---|
+| Sum of a list | $O(1)$: one running total |
+| Set of all values seen so far | $O(n)$ |
+| Table of the distances between all pairs | $O(n^2)$ |
+| Recursion with depth $h$ | At least $O(h)$, because every open call is stored |
+
+Memory is often the first limit. A table of distances between 100,000 points has $10^{10}$ entries. With 8 bytes each, it needs 80 GB. The input itself, with 10 numbers per point, needs only 8 MB.
+
+Time can often be exchanged for memory. The set in the example below uses $O(n)$ memory and reduces the time from $n^2$ to $n$.
+
+## Recursion: the master theorem
+
+A **divide and conquer** algorithm splits a problem into smaller problems of the same kind, solves them, and combines the results. Its number of steps is described by a **recurrence**:
+
+<Key>
+
+$$
+T(n) = a \, T\!\left(\frac{n}{b}\right) + n^d
+$$
+
+| Case | Growth | Where most work is done |
+|---|---|---|
+| $a < b^d$ | $\Theta(n^d)$ | At the first level |
+| $a = b^d$ | $\Theta(n^d \log n)$ | Equally on all levels |
+| $a > b^d$ | $\Theta(n^{\log_b a})$ | At the smallest problems |
+
+| Symbol | Meaning |
+|---|---|
+| $T(n)$ | Steps for a problem of size $n$, with a constant $T(1)$ |
+| $a$ | Number of smaller problems, at least 1 |
+| $b$ | Factor by which they are smaller, greater than 1 |
+| $n^d$ | Steps for splitting and combining, up to a constant factor |
+
+</Key>
+
+**Why it is true.** On level $i$ of the recursion there are $a^i$ problems of size $n / b^i$. Their work is
+
+$$
+a^i \left(\frac{n}{b^i}\right)^d = n^d \left(\frac{a}{b^d}\right)^i
+$$
+
+From one level to the next, the work is multiplied by $\frac{a}{b^d}$. If this ratio is below 1, the first level dominates. If it is 1, each of the about $\log_b n$ levels costs $n^d$. If it is above 1, the last level dominates. It has $a^{\log_b n} = n^{\log_b a}$ problems.
+
+| Recurrence | Example | Result |
+|---|---|---|
+| $T(n) = T(n/2) + 1$ | Binary search | $1 = 2^0$, so $\Theta(\log n)$ |
+| $T(n) = 2\,T(n/2) + n$ | Merge sort | $2 = 2^1$, so $\Theta(n \log n)$ |
+| $T(n) = 4\,T(n/2) + n$ | Four half-size problems | $4 > 2^1$, so $\Theta(n^2)$ |
+
+The full theorem allows more general functions than $n^d$. It is proved in the book by Cormen and others.
+
+## Assumptions
+
+- **Every basic step has the same cost.** In reality, reading from the cache is much faster than reading from the main memory or a disk.
+- **Numbers have a limited length.** Python integers can grow without limit, and the product of two huge integers takes longer than one step.
+- **The input is large.** For small inputs, constant factors decide.
+- **The size is stated clearly.** Some problems need two sizes, such as $n$ rows and $m$ columns, or $n$ events and $k$ different users.
+
+## Solved example
+
+**Problem.** A shop exports $n$ order numbers and wants to know whether one occurs twice. Method A compares every pair. Method B goes through the list once and keeps a set of the numbers seen. How do the steps grow, and what does this mean for a million orders?
+
+<Solve>
+
+<Do title="Count method A">
+
+In the worst case no number occurs twice. The first number is compared with $n - 1$ others, the second with $n - 2$, and so on.
+
+$$
+(n-1) + (n-2) + \dots + 1 = \frac{n(n-1)}{2}
+$$
+
+For $n = 800$ this is $\frac{800 \times 799}{2} = 319{,}600$.
+
+</Do>
+
+<Do title="Find the growth of A">
+
+The fastest growing term is $\frac{n^2}{2}$, so A is $\Theta(n^2)$ in the worst case. It needs $O(1)$ additional memory. If the first two numbers are equal, it stops after one step. This is the best case.
+
+</Do>
+
+<Do title="Count method B">
+
+There is one round per number. A test in a [set](/topics/hashing/) takes a constant number of steps on average. So B is $O(n)$ on average and needs $O(n)$ additional memory.
+
+</Do>
+
+<Do title="Compare for a million orders">
+
+Assume 10 million steps per second, an invented but plausible speed for plain Python.
+
+$$
+\begin{aligned}
+\text{A: } & \frac{10^{12}}{2 \times 10^7} = 50{,}000 \text{ s} \approx 14 \text{ hours} \\[4pt]
+\text{B: } & \frac{10^6}{10^7} = 0.1 \text{ s}
+\end{aligned}
+$$
+
+A step of B may be several times slower than a step of A. This does not change the decision.
+
+</Do>
+
+</Solve>
+
+**Edge cases:** an empty list and a list with one number contain no repetition. Both methods return "no" without a special rule.
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Method A: all pairs">
+
+$$
+\frac{n(n-1)}{2} \text{ steps}
+$$
+
+```python
+for i in range(len(a)):
+    for j in range(i + 1, len(a)):
+        steps += 1
+```
+
+</Line>
+
+<Line title="Method B: remember what was seen">
+
+$n$ rounds. Before each round, the set contains exactly the numbers to the left. So a repeated number is found at its second place.
+
+```python
+for x in a:
+    steps += 1
+    if x in seen:
+        return True, steps
+    seen.add(x)
+```
+
+</Line>
+
+<Line title="Halve until 1 is reached">
+
+$$
+\lfloor \log_2 n \rfloor \text{ steps}
+$$
+
+```python
+while n > 1:
+    n //= 2
+    steps += 1
+```
+
+</Line>
+
+<Line title="Count the steps of a recurrence">
+
+$$
+T(n) = a\,T(n/2) + n^d
+$$
+
+```python
+return 1 if n == 1 else a * recurrence(n // 2, a, d) + n ** d
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program first checks that both methods give the same answer on random lists. Then it counts steps.
+
+```python
+import random
+
+# Part 1: two ways to find out whether an order number occurs twice
+def has_double_pairs(a):
+    steps = 0
+    for i in range(len(a)):
+        for j in range(i + 1, len(a)):
+            steps += 1
+            if a[i] == a[j]:
+                return True, steps
+    return False, steps
+
+def has_double_set(a):
+    seen, steps = set(), 0
+    for x in a:
+        steps += 1
+        if x in seen:
+            return True, steps
+        seen.add(x)
+    return False, steps
+
+random.seed(1)
+for _ in range(2000):                    # both must agree on small random lists
+    a = [random.randint(0, 20) for _ in range(random.randint(0, 9))]
+    assert has_double_pairs(a)[0] == has_double_set(a)[0]
+print("both methods agree on 2000 random lists")
+
+def halvings(n):
+    steps = 0
+    while n > 1:
+        n //= 2
+        steps += 1
+    return steps
+
+print("     n  halving   set    pairs")
+for n in (100, 200, 400, 800):
+    a = list(range(n))                   # no number twice: the worst case
+    print(f"{n:6d}{halvings(n):9d}{has_double_set(a)[1]:6d}{has_double_pairs(a)[1]:9d}")
+
+# Part 2: appending to an array that grows when it is full
+def append_steps(n, grow):
+    capacity, steps = 1, 0
+    for size in range(n):
+        if size == capacity:
+            steps += size                # copy the old elements
+            capacity = grow(capacity)
+        steps += 1                       # write the new element
+    return steps
+
+print("appends   doubling (mean)   100 more places (mean)")
+for n in (1000, 10000, 100000):
+    d, p = append_steps(n, lambda c: 2 * c), append_steps(n, lambda c: c + 100)
+    print(f"{n:7d}{d:11d} ({d / n:.2f}){p:15d} ({p / n:.2f})")
+
+# Part 3: T(n) = a T(n/2) + n^d, counted directly
+def recurrence(n, a, d):
+    return 1 if n == 1 else a * recurrence(n // 2, a, d) + n ** d
+
+print("a  d   T(1024)   T(2048)  factor")
+for a, d in ((1, 0), (1, 1), (2, 1), (3, 1), (4, 1)):
+    x, y = recurrence(1024, a, d), recurrence(2048, a, d)
+    print(f"{a}  {d}{x:10d}{y:10d}  {y / x:.2f}")
+```
+
+```text
+both methods agree on 2000 random lists
+     n  halving   set    pairs
+   100        6   100     4950
+   200        7   200    19900
+   400        8   400    79800
+   800        9   800   319600
+appends   doubling (mean)   100 more places (mean)
+   1000       2023 (2.02)           5510 (5.51)
+  10000      26383 (2.64)         505100 (50.51)
+ 100000     231071 (2.31)       50051000 (500.51)
+a  d   T(1024)   T(2048)  factor
+1  0        11        12  1.09
+1  1      2047      4095  2.00
+2  1     11264     24576  2.18
+3  1    175099    527345  3.01
+4  1   2096128   8386560  4.00
+```
+
+How to read the output:
+
+- When $n$ doubles, halving needs one step more, the set needs twice as many steps, and the pairs need about four times as many.
+- With doubling, an append costs between 2 and 3 steps on average for every length. With 100 more places each time, the average grows in proportion to $n$.
+- The last column agrees with the master theorem. The factors are close to 1 for $\log n$, exactly 2 or slightly above for $n$ and $n \log n$, about 3 for $n^{\log_2 3}$, and about 4 for $n^2$.
+
+## Common mistakes
+
+- **Overlooking hidden loops.** `x in my_list`, `my_list.insert(0, x)`, `my_list.pop(0)` and a slice all take up to $n$ steps. Inside a loop they lead to quadratic time.
+- **Saying O and meaning Theta.** "It is $O(n^2)$" does not exclude that the algorithm is much faster.
+- **Mixing up the worst case and O.** O can bound any case. "The best case is $O(1)$" is a correct statement.
+- **Using one letter for two sizes.** Comparing $n$ orders with $m$ customers takes $n \cdot m$ steps, and not $n^2$.
+- **Ignoring constant factors completely.** If two algorithms have the same growth, only a measurement with realistic data can decide.
+- **Forgetting the memory.** A fast algorithm is of no use if its table does not fit into the memory.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An algorithm needs 5n² + 200n + 1000 steps. Give the growth, and show with a constant c that the upper bound holds.</summary>
+
+It is $\Theta(n^2)$. For $n \ge 1$, we have $200n \le 200n^2$ and $1000 \le 1000n^2$. So $5n^2 + 200n + 1000 \le 1205\,n^2$, with $c = 1205$ and $n_0 = 1$. The lower bound holds with $c = 5$. A smaller $c$ such as 6 also works for the upper bound, but with a larger $n_0$.
+
+</details>
+
+<details class="check">
+<summary>2. A loop runs over n sensor values. For each value, an inner loop starts with k = n and halves k until it reaches 1. How many steps are there?</summary>
+
+The inner loop needs about $\log_2 n$ steps, and this does not depend on the outer round. The total is $\Theta(n \log n)$. For $n = 1024$, it is $1024 \times 10 = 10{,}240$ steps.
+
+</details>
+
+<details class="check">
+<summary>3. An array starts with one place and becomes three times as large when it is full. What do the copies for n appends cost at most?</summary>
+
+The copies cost $1 + 3 + 9 + \dots$, and the last number $L$ is smaller than $n$. The sum is less than $L \left(1 + \frac{1}{3} + \frac{1}{9} + \dots\right) = \frac{3}{2} L < 1.5\,n$. With the $n$ writes, this is less than $2.5\,n$. There are fewer copies than with doubling, but up to two thirds of the places can be empty directly after a resize.
+
+</details>
+
+<details class="check">
+<summary>4. Solve T(n) = 3 T(n/2) + n and T(n) = 3 T(n/2) + n² with the master theorem.</summary>
+
+First recurrence: $a = 3$ and $b^d = 2$. Since $3 > 2$, the smallest problems dominate, and $T(n) = \Theta(n^{\log_2 3}) \approx \Theta(n^{1.585})$.
+
+Second recurrence: $a = 3$ and $b^d = 4$. Since $3 < 4$, the first level dominates, and $T(n) = \Theta(n^2)$.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Growth of functions, recurrences and amortised analysis with proofs.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. The analysis of algorithms with measurements.
+- **Python documentation**, [Design and History FAQ](https://docs.python.org/3/faq/design.html). How lists and dictionaries are built.
+
+Next lesson: [Hash tables](/topics/hashing/).

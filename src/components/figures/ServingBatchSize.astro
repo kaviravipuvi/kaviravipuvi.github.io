@@ -1,0 +1,31 @@
+---
+// Throughput and time of the first request against the batch size.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="servingbatchsize" title="Larger batches: more throughput, longer waiting">
+  <Fragment slot="controls">
+    <Slide k="b" label="Batch size b" min={1} max={32} value={8} />
+    <Slide k="r" label="Requests per second λ" min={20} max={400} step={10} value={200} />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 320" role="img" aria-label="Possible throughput against the batch size, with the arrival rate"></svg>
+    <svg class="half" data-b viewBox="0 0 400 320" role="img" aria-label="Time of the first request of a batch: collecting and calculating"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, dot, trace, label, span, C } from '../../lib/fig.js';
+  figure('servingbatchsize', (el, $) => {
+    legend(el, [['Possible throughput μ(b)', C.main, 'line'], ['Arriving requests λ', C.red, 'dash'], ['Collecting + calculating', C.gold, 'line'], ['Calculating only', C.blue, 'line']]);
+    const A = 8, K = 2, mu = (b) => (1000 * b) / (A + K * b), [v] = controls(el, () => draw());
+    function draw() {
+      const { b, r } = v, a = chart({ w: 400, h: 320, x: [0, 32], y: [0, 500], xl: 'batch size b', yl: 'requests per second', xt: [1, 8, 16, 24, 32], yt: [0, 100, 200, 300, 400, 500], l: 50 });
+      $('[data-a]').innerHTML = a.base + plot(a, mu, 1, 32, C.main, 4) + seg(a.X(0), a.Y(r), a.X(32), a.Y(r), C.red, 3, 'stroke-dasharray="7 5"') + dot(a.X(b), a.Y(mu(b)), 8, C.main, 'stroke="#fff" stroke-width="2"');
+      const col = (q) => ((q - 1) / r) * 1000, calc = (q) => A + K * q, top = Math.max(100, Math.ceil((col(32) + calc(32)) / 100) * 100), step = top > 1000 ? 500 : top > 400 ? 200 : top > 200 ? 100 : 50, yt = []; for (let q = 0; q <= top; q += step) yt.push(q);
+      const c = chart({ w: 400, h: 320, x: [0, 32], y: [0, top], xl: 'batch size b', yl: 'milliseconds, first request', xt: [1, 8, 16, 24, 32], yt, l: 54 });
+      $('[data-b]').innerHTML = c.base + plot(c, calc, 1, 32, C.blue, 3) + plot(c, (q) => col(q) + calc(q), 1, 32, C.gold, 4) + dot(c.X(b), c.Y(col(b) + calc(b)), 8, C.gold, 'stroke="#fff" stroke-width="2"') + dot(c.X(b), c.Y(calc(b)), 6, C.blue, 'stroke="#fff" stroke-width="2"');
+      $('[data-says]').textContent = `μ = ${b}/(8 + 2 × ${b}) per ms = ${mu(b).toFixed(0)} per second. ` + (mu(b) > r ? `This is more than the ${r} that arrive. The first request waits ${col(b).toFixed(0)} ms for the others and then ${calc(b)} ms for the calculation, ${(col(b) + calc(b)).toFixed(0)} ms in total.` : `This is not more than the ${r} that arrive, so the queue grows without limit. ` + (r < mu(32) ? 'Choose a larger batch.' : 'One server is not enough, even with the largest batch shown.'));
+    }
+    draw();
+  });
+</script>

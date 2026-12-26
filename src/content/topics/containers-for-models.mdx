@@ -1,0 +1,420 @@
+---
+title: "Containers for models"
+summary: "Pack a model with its code, its packages and its settings, so that it runs in the same way on every computer."
+notes: true
+date: 2026-12-25
+remember:
+  - "An **image** is a read-only package made of layers. A **container** is a running process that was started from an image."
+  - "If layer $j$ changes, layer $j$ and all layers after it are built again: $T_j = \\sum_{i \\ge j} t_i$."
+  - "Copy the list of packages and install them before you copy the code, because the code changes more often."
+  - "Pin the versions of the packages and of the base image."
+example: "After a change of one line of code, a build takes 92 seconds with one order of the instructions and 1 second with another (invented times)."
+questions:
+  - q: "What is the difference between an image and a container?"
+    a: "An image is a read-only package of files and settings. A container is a running process that was started from an image and has its own thin writable layer. Many containers can be started from one image."
+  - q: "How does a container differ from a virtual machine?"
+    a: "A virtual machine runs a complete operating system with its own kernel. Containers share the kernel of the host, so they are smaller and start faster, but they are less strongly separated from each other."
+  - q: "Why do you copy requirements.txt before the rest of the code?"
+    a: "The slow installation of the packages then depends only on requirements.txt. A change of the code does not touch these layers, so they come from the cache."
+  - q: "Why does an image not become smaller when a later instruction deletes a file?"
+    a: "The file is still stored in the earlier layer. The later layer only marks it as deleted. Delete it in the same instruction that created it, or use a multi-stage build."
+  - q: "Does a container make a model reproducible?"
+    a: "It fixes the environment, but only if the versions are pinned. The training data, the random seeds and the hardware must be recorded separately."
+tough:
+  - kind: Maths
+    q: "Two steps of a build do not depend on each other. Step A compiles a library, needs **120 s** and changes in **10%** of the builds. Step B downloads a word list, needs **10 s** and changes in **2%** of the builds. The changes are independent.\n\nThe usual advice is to put the step that changes less often first. Is this the best order here? Find the general rule."
+    hints:
+      - "The first step is built again only if it changes itself. The second step is built again if either of them changes."
+      - "The chance that at least one changes is $U = 1 - 0.9 \\times 0.98 = 0.118$."
+      - "Write the mean time for both orders with letters and subtract them."
+    a: "**B first:** $0.02 \\times 10 + 0.118 \\times 120 = 0.2 + 14.16 = 14.36$ s on average.\n\n**A first:** $0.10 \\times 120 + 0.118 \\times 10 = 12 + 1.18 = 13.18$ s.\n\nSo A should come first, although it changes five times as often. If B is first, each change of B forces the expensive step A to run again.\n\n**The rule:** A before B is better if $p_A t_A + U t_B < p_B t_B + U t_A$, which means $t_B (U - p_B) < t_A (U - p_A)$. With $U - p_B = p_A(1 - p_B)$ and $U - p_A = p_B(1 - p_A)$, this becomes\n\n$$\n\\frac{p_A}{(1 - p_A)\\,t_A} < \\frac{p_B}{(1 - p_B)\\,t_B}\n$$\n\nSort the steps by the odds of a change divided by the build time, with the smallest value first. Here the values are 0.00093 for A and 0.00204 for B.\n\n**A further point:** the usual advice is right when the times are similar or when the step that changes often is also quick, as with a few lines of code. If two steps are really independent, a multi-stage build can put them into separate stages. Then a change of one does not force the other to run again."
+  - kind: Case
+    q: "A model gives a score of **0.71** on the laptop of its author and **0.64** in the container, for the same input. The container was built today from a Dockerfile with the line `RUN pip install scikit-learn pandas`. Nobody has changed the code.\n\nWhat do you check, and in which order?"
+    hints:
+      - "Which versions are installed on the laptop, and which in the container?"
+      - "Is the input that reaches the model really the same in both places?"
+      - "How would you make sure that this cannot happen again?"
+    a: "**1. The model file.** Compare the hash of the file in both places. An old file in the image is the simplest explanation.\n\n**2. The input of the model.** Print the numbers just before the prediction in both places. If they differ, the preparation of the data differs, for example in the treatment of missing values or in the order of the columns.\n\n**3. The versions.** The Dockerfile names no versions, so today's build installed today's versions. The model was saved with older ones. scikit-learn does not support loading a model that was saved with another version, and it shows a warning when this happens. Look for this warning in the log.\n\n**Correction:** write the exact versions of training into the list of packages, build the image again and compare the scores for a few stored inputs. Make this comparison an automatic test of every image.\n\n**A further point:** train inside the same image that later serves the model. Then training and serving cannot have different packages. Very small differences, such as 0.7100001 against 0.71, can still appear between processors, so compare with a tolerance."
+---
+
+## Definition
+
+<Definition>
+
+A **container image** is a read-only package that contains a program and all files that it needs: the code, the packages, the settings and, in our case, the model. A **container** is a process that was started from an image and runs separated from the other processes of the computer.
+
+</Definition>
+
+A trained model depends on much more than its own file. It needs a version of Python, a version of scikit-learn, sometimes system libraries, and the code that prepares the inputs. If one of these differs on the server, the model may fail or, which is worse, return different numbers. An image keeps all of these parts together under one name.
+
+In the running example, an invented clinic uses a model that predicts missed appointments. The [model registry](/topics/model-registry/) holds the approved model. This lesson packs it into an image, and the next lesson lets it answer requests.
+
+The words that you need are:
+
+| Word | Meaning |
+|---|---|
+| **Dockerfile** | A text file with the instructions for building an image |
+| **Layer** | The changes of the files that one instruction makes |
+| **Image** | All layers together with the settings, for example the start command |
+| **Container** | A running process with the files of the image and a thin writable layer of its own |
+| **Registry** | A server that stores images, so that other computers can download them |
+
+What a container writes into its own layer is lost when the container is removed. So store predictions and logs outside the container.
+
+## Containers and virtual machines
+
+A **virtual machine** imitates a whole computer and starts its own operating system with its own kernel. The kernel is the central part of an operating system that controls the hardware. Containers use the kernel of the host together. Choose the kind and the number of copies in the figure.
+
+<ContainerOrMachine />
+
+The sizes in the figure are invented: 2,000 MB for an operating system, 500 MB for Python and the packages, and 60 MB for the code and the model.
+
+| | Virtual machine | Container |
+|---|---|---|
+| Kernel | Its own | Shared with the host |
+| Start | Must start an operating system | Starts a process, often in about a second |
+| Separation | Stronger | Weaker, because the kernel is shared |
+| Typical use | Divide a server between customers | Run many services in the same way everywhere |
+
+Both are often used together: a rented server is usually a virtual machine that runs many containers.
+
+## The layer cache
+
+Each instruction that changes files creates a layer. The builder keeps finished layers in a **cache** and uses a layer again if nothing that it depends on has changed. For `COPY`, it compares a checksum of the copied files. For `RUN`, it compares only the text of the instruction. When one layer changes, all layers after it must be built again.
+
+<Key>
+
+$$
+T_j = \sum_{i=j}^{m} t_i
+$$
+
+$$
+\bar{T} = \sum_{i=1}^{m} F_i\,t_i
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $m$ | Number of layers |
+| $t_i$ | Time for building layer $i$ |
+| $j$ | First layer that is affected by a change |
+| $T_j$ | Time of the build after this change |
+| $F_i$ | Share of the builds in which layer $i$ or a layer before it is affected |
+| $\bar{T}$ | Mean time of a build |
+
+</Key>
+
+The shares $F_i$ can only grow from the first to the last layer. So a slow instruction should stand early, before the parts that change often. Change a file in the figure and compare both orders.
+
+<ContainerLayerCache />
+
+With "code first", the slow installation comes after `COPY . .`, which copies all files. Every change of any file then repeats the installation. With "packages first", only a change of `requirements.txt` or of the base image does this.
+
+## Image size
+
+The size of an image is the sum of its layers. A smaller image is downloaded faster, for example when a new server starts, and contains fewer programs that could have security problems.
+
+- **Choose a small base image,** such as a "slim" variant.
+- **Delete temporary files in the same instruction** that creates them. If a later instruction deletes a file, the earlier layer still contains it.
+- **List unnecessary files in `.dockerignore`,** for example the training data, the notebooks and the `.git` folder. They are then not sent to the builder.
+- **Use a multi-stage build.** The first stage contains compilers and other tools. The last stage copies only the results.
+
+The same rule matters for passwords. A password that is copied into one layer and deleted in the next can still be read from the image.
+
+## A Dockerfile for the clinic
+
+This example was not run for this lesson.
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY model.joblib .
+COPY serve.py .
+RUN useradd --create-home app
+USER app
+EXPOSE 8000
+CMD ["python", "serve.py"]
+```
+
+| Instruction | Meaning |
+|---|---|
+| `FROM` | Start from an existing image |
+| `WORKDIR` | Set the folder for the following instructions |
+| `COPY` | Copy files from the project into the image |
+| `RUN` | Run a command during the build and store the changes as a layer |
+| `USER` | Run the program without administrator rights |
+| `EXPOSE` | Document the port. It does not open the port |
+| `CMD` | The command that runs when a container starts |
+
+The image is built once and can then be started many times. These commands were not run for this lesson either.
+
+```bash
+docker build -t clinic-model:1.4.0 .
+docker run --rm -p 8000:8000 clinic-model:1.4.0
+```
+
+The option `-t` gives the image a name and a tag, `--rm` removes the container when it stops, and `-p` connects port 8000 of the host with port 8000 of the container. The program in the container must listen on the address `0.0.0.0`. If it listens on `127.0.0.1`, it can be reached only from inside the container.
+
+## Pinned versions
+
+To **pin** a version means to write down exactly which one is used. There are three levels:
+
+| Written as | What can change |
+|---|---|
+| `scikit-learn` | Any new release is installed |
+| `scikit-learn==1.7.2` | This package is fixed, but not the packages that it needs |
+| A lock file with all packages and their hashes | Nothing |
+
+A tag of a base image, such as `python:3.12-slim`, can point to a new image tomorrow. The **digest**, a hash that is written after an `@` sign, always means the same image. The price of pinning is that security corrections do not arrive by themselves, so update the pinned versions regularly and run the tests after each update.
+
+## Assumptions
+
+- **The builds share a cache.** A new build server starts with an empty cache, unless the cache is stored centrally.
+- **The host has a suitable kernel and processor.** An image for one processor type does not run directly on another. A model on a GPU also needs a suitable driver on the host.
+- **The formula adds the times,** which means that the layers are built one after the other.
+- **The environment is only one part.** For full [reproducibility](/topics/reproducible-projects/), the data, the code and the seeds must be fixed too.
+
+## Solved example
+
+**Problem.** An image has five layers: the base image (8 s), the copy of `requirements.txt` (1 s), the installation (90 s), the copy of the model (2 s) and the copy of `serve.py` (1 s). Of 30 builds, 24 follow a change of `serve.py`, 5 a new model and 1 a change of `requirements.txt`. Calculate the mean time of a build. Compare it with the order "copy everything (2 s), then install (90 s)". All times are invented.
+
+<Solve>
+
+<Do title="Time after each kind of change, packages first">
+
+$$
+\begin{aligned}
+T_{\text{serve}} &= 1 \\
+T_{\text{model}} &= 2 + 1 = 3 \\
+T_{\text{req}} &= 1 + 90 + 2 + 1 = 94
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Mean time, packages first">
+
+$$
+\bar{T} = \frac{24 \times 1 + 5 \times 3 + 1 \times 94}{30} = \frac{133}{30} = 4.4 \text{ s}
+$$
+
+</Do>
+
+<Do title="Mean time, code first">
+
+Every change affects the copy of all files, so each build needs $2 + 90 = 92$ s.
+
+</Do>
+
+<Do title="Check with the second formula">
+
+For packages first, the shares are $F = (0, \tfrac{1}{30}, \tfrac{1}{30}, \tfrac{6}{30}, 1)$. This gives
+
+$$
+\frac{1}{30} + \frac{90}{30} + \frac{12}{30} + 1 = 4.4 \text{ s}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+The two images contain the same files, but the better order saves about 88 seconds per build. For 30 builds, this is about 44 minutes.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+The program imitates the cache. Each layer gets an identifier: a [hash](/topics/data-and-model-versioning/) of the identifier of the layer before, the instruction and the copied files. A real builder is more complicated, but it follows the same idea.
+
+<Algo>
+
+<Line title="Start with the layer before and the instruction">
+
+```python
+h = hashlib.sha256((parent + "\n" + instruction).encode())
+```
+
+</Line>
+
+<Line title="For COPY, add the content of the files">
+
+```python
+h.update((name + "\0" + files[name]).encode())
+```
+
+</Line>
+
+<Line title="Look for the identifier in the cache">
+
+```python
+key = layer_id(parent, instruction, files)
+hit = key in cache
+```
+
+</Line>
+
+<Line title="Build only what is missing">
+
+```python
+if not hit:
+    cache.add(key)
+    seconds += SECONDS[instruction]
+```
+
+</Line>
+
+<Line title="Pass the identifier on to the next layer">
+
+This step makes all later layers depend on the present one.
+
+```python
+parent = key                     # the next layer depends on this one
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import hashlib
+
+BASE = "FROM python:3.12-slim"
+SIZE = {BASE: 120, "COPY requirements.txt .": 0, "RUN pip install -r requirements.txt": 380,
+        "COPY model.joblib .": 60, "COPY serve.py .": 0, "COPY . .": 60}             # MB, invented
+SECONDS = {BASE: 8, "COPY requirements.txt .": 1, "RUN pip install -r requirements.txt": 90,
+           "COPY model.joblib .": 2, "COPY serve.py .": 1, "COPY . .": 2}            # invented
+
+files = {"requirements.txt": "scikit-learn==1.7.2\njoblib==1.5.2",
+         "model.joblib": "weights of version 1", "serve.py": "print('version 1')"}
+
+def layer_id(parent, instruction, files):
+    """The id depends on the layer before, on the instruction and on the files that it copies."""
+    h = hashlib.sha256((parent + "\n" + instruction).encode())
+    word = instruction.split()
+    if word[0] == "COPY":
+        for name in sorted(files) if word[1] == "." else [word[1]]:
+            h.update((name + "\0" + files[name]).encode())
+    return h.hexdigest()[:8]
+
+def build(dockerfile, files, cache):
+    parent, seconds, report = "", 0, []
+    for instruction in dockerfile:
+        key = layer_id(parent, instruction, files)
+        hit = key in cache
+        if not hit:
+            cache.add(key)
+            seconds += SECONDS[instruction]
+        report.append((key, "cached" if hit else "built", instruction))
+        parent = key                     # the next layer depends on this one
+    return seconds, report
+
+code_first = [BASE, "COPY . .", "RUN pip install -r requirements.txt"]
+packages_first = [BASE, "COPY requirements.txt .", "RUN pip install -r requirements.txt",
+                  "COPY model.joblib .", "COPY serve.py ."]
+
+# Part 1: the same change of serve.py with two orders of the instructions
+changed = files | {"serve.py": "print('version 2')"}
+for name, dockerfile in (("code first", code_first), ("packages first", packages_first)):
+    cache = set()
+    first, _ = build(dockerfile, files, cache)
+    second, report = build(dockerfile, changed, cache)
+    print(f"{name}: first build {first} s, after a change of serve.py {second} s")
+    for key, state, instruction in report:
+        print(f"   {key}  {state:6}  {instruction}")
+
+# Part 2: mean build time for a mix of changes (30 builds)
+mix = {"serve.py": 24, "model.joblib": 5, "requirements.txt": 1}
+for name, dockerfile in (("code first", code_first), ("packages first", packages_first)):
+    total = 0
+    for file, times in mix.items():
+        cache = set()
+        build(dockerfile, files, cache)
+        total += times * build(dockerfile, files | {file: "new content"}, cache)[0]
+    print(f"{name}: {total / sum(mix.values()):.1f} s per build on average")
+
+# Part 3: a deleted file still counts, because every layer is stored
+print("image size:", sum(SIZE[i] for i in packages_first), "MB")
+layers = [("install packages", 380), ("download data", 500), ("delete data", 0)]
+print("three RUN instructions:", sum(mb for _, mb in layers), "MB; one RUN that also deletes:", 380, "MB")
+
+# Part 4: an unpinned instruction has the same text, so an old layer is used again
+cache = set()
+unpinned = [BASE, "RUN pip install scikit-learn"]
+SECONDS["RUN pip install scikit-learn"] = 60
+build(unpinned, files, cache)
+print("months later:", [state for _, state, _ in build(unpinned, files, cache)[1]])
+```
+
+```text
+code first: first build 100 s, after a change of serve.py 92 s
+   d216209a  cached  FROM python:3.12-slim
+   ccbc0125  built   COPY . .
+   f74f66c0  built   RUN pip install -r requirements.txt
+packages first: first build 102 s, after a change of serve.py 1 s
+   d216209a  cached  FROM python:3.12-slim
+   4cae803b  cached  COPY requirements.txt .
+   3dd2938b  cached  RUN pip install -r requirements.txt
+   9ed6497f  cached  COPY model.joblib .
+   bdeb30e6  built   COPY serve.py .
+code first: 92.0 s per build on average
+packages first: 4.4 s per build on average
+image size: 560 MB
+three RUN instructions: 880 MB; one RUN that also deletes: 380 MB
+months later: ['cached', 'cached']
+```
+
+With "code first", the installation is repeated although its instruction has not changed, because its parent has another identifier.
+
+The last line shows a danger. The text `RUN pip install scikit-learn` is the same months later, so the builder uses the old layer again, while another computer with an empty cache installs a newer version. The same Dockerfile then gives two different images. Pinned versions avoid this.
+
+## Common mistakes
+
+- **Copying all files before the installation.** Every small change then repeats the slowest step.
+- **Not pinning versions.** The image that worked last month cannot be built again.
+- **Using only the tag `latest`.** Nobody can say which version runs, and there is no clear way back. Give each image a version of its own.
+- **Putting passwords into the image.** Pass them to the container when it starts, or use a service for secrets.
+- **Storing results in the container.** They disappear with it.
+- **Packing the training data into the image** that only makes predictions.
+- **Running the program as administrator** (root). An attacker who takes over the program then has more rights than necessary.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The layers of an image need 10, 5, 60, 20 and 3 seconds. A file that belongs to the fourth layer changes. How long does the build take?</summary>
+
+$T_4 = 20 + 3 = 23$ seconds.
+
+</details>
+
+<details class="check">
+<summary>2. One RUN instruction downloads 700 MB of data, the next one processes them into a file of 40 MB, and a third one deletes the 700 MB. How much do the three layers add to the image, and how can you reduce this?</summary>
+
+They add about $700 + 40 = 740$ MB, because the deletion does not change the earlier layer. If one instruction downloads, processes and deletes, only 40 MB remain. A multi-stage build that copies only the 40 MB file has the same effect.
+
+</details>
+
+<details class="check">
+<summary>3. Six services use images that share 450 MB of layers. Each has 30 MB of its own. How much storage does the server need? How much would it be without shared layers?</summary>
+
+With shared layers: $450 + 6 \times 30 = 630$ MB. Without them: $6 \times 480 = 2{,}880$ MB.
+
+</details>
+
+<details class="check">
+<summary>4. The model changes every night, and serve.py changes about once a month. Should the model still be copied before serve.py?</summary>
+
+No, the better order is `serve.py` first and the model last. In this case the difference is small, because copying `serve.py` takes only a second. Another possibility is to leave the model out of the image and to load it from the registry at the start. Then the image does not change every night, but the container needs access to the registry when it starts.
+
+</details>
+
+## Further reading
+
+- **Docker documentation**, [Build cache invalidation](https://docs.docker.com/build/cache/invalidation/), [Building best practices](https://docs.docker.com/build/building/best-practices/) and [Storage drivers](https://docs.docker.com/engine/storage/drivers/), which explains the layers.
+- **scikit-learn documentation**, [Model persistence](https://scikit-learn.org/stable/model_persistence.html), on versions and saved models.
+
+Next lesson: [Model serving](/topics/model-serving/).

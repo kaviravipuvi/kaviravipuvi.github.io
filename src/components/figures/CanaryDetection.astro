@@ -1,0 +1,28 @@
+---
+// How well a canary with n requests distinguishes a higher error rate from the usual one.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="canarydetection" title="Can the canary see the higher error rate?" box="0 0 400 320" half alt="Two bell curves of the measured error rate, for the usual and the higher rate, with the limit for a rollback">
+  <Fragment slot="controls">
+    <Slide k="n" label="Requests n" min={100} max={5000} step={100} value={800} />
+    <Slide k="p" label="New error rate" min={1.1} max={4} step={0.1} value={2} dp={1} unit="%" />
+    <Slide k="s" label="Share of the canary" min={1} max={25} value={5} unit="%" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, C } from '../../lib/fig.js';
+  import { normPdf, normCdf, area } from '../../lib/dist.js';
+  figure('canarydetection', (el, $) => {
+    legend(el, [['Usual rate, 1%', C.blue, 'line'], ['New rate', C.main, 'line'], ['Limit for a rollback', C.ink, 'dash'], ['Rollback of a bad version', C.main, 'box'], ['False alarm', C.red, 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const p0 = 1, sd = (p) => Math.sqrt((p * (100 - p)) / v.n), s0 = sd(p0), s1 = sd(v.p), lim = p0 + 1.645 * s0, top = 1.12 * Math.max(normPdf(0, 0, s0), normPdf(0, 0, s1));
+      const c = chart({ w: 400, h: 320, x: [0, 6], y: [0, top], xl: 'measured error rate', yl: 'density', xt: [0, 1, 2, 3, 4, 5, 6], fx: (q) => `${q}%`, l: 18 }), f0 = (x) => normPdf(x, p0, s0), f1 = (x) => normPdf(x, v.p, s1);
+      $('[data-main]').innerHTML = c.base + area(c, f1, Math.min(6, lim), 6, C.main, 0.35) + area(c, f0, lim, p0 + 4 * s0, C.red, 0.8) + plot(c, f0, 0, 6, C.blue, 3) + plot(c, f1, 0, 6, C.main, 4) + seg(c.X(lim), c.Y(0), c.X(lim), c.Y(top), C.ink, 2.5, 'stroke-dasharray="7 5"');
+      const pow = 1 - normCdf(lim, v.p, s1), t = v.n / v.s, say = t < 100 ? `${t.toFixed(0)} seconds` : t < 7200 ? `${(t / 60).toFixed(1)} minutes` : `${(t / 3600).toFixed(1)} hours`;
+      $('[data-says]').textContent = `A rate above ${lim.toFixed(2)}% causes a rollback. A version with ${v.p.toFixed(1)}% errors is found with a probability of ${(100 * pow).toFixed(0)}%, and a good version is stopped in 5% of cases. At 100 requests per second in total, a canary of ${v.s}% needs ${say}.`;
+    }
+    draw();
+  });
+</script>

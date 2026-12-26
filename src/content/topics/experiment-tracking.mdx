@@ -1,0 +1,392 @@
+---
+title: "Experiment tracking"
+summary: "Record every training run, compare runs fairly, and do not mistake luck for progress."
+notes: true
+date: 2026-12-25
+remember:
+  - "Store the inputs (code, data, parameters, seed) and the results (metrics, model file) of every run."
+  - "The best of $k$ equally good runs scores about $\\mu + \\sigma e_k$, although its true mean is only $\\mu$."
+  - "Compare settings by their mean over several seeds, on the same validation data."
+  - "Report the chosen model with a score from data that were not used for the choice."
+example: "Twenty runs with the same true precision of 0.230 and a noise of 0.010 give a best score of about 0.249. The gain of 0.019 is chance."
+questions:
+  - q: "What should be recorded for a training run?"
+    a: "The version of the code, a hash of the data, all parameters, the seed and the library versions as inputs. The metrics, the model file and useful plots as results. Also the time, the person and a short note on the purpose."
+  - q: "What is the difference between a parameter, a metric and an artefact?"
+    a: "A parameter is chosen before the run, such as the depth of a tree. A metric is a number measured after or during the run, such as the precision. An artefact is a file that the run produces, such as the model."
+  - q: "Why is the best score of many runs too optimistic?"
+    a: "Every score contains noise. By choosing the highest score, we also choose the runs with lucky noise. The expected gain grows with the number of runs and with the size of the noise."
+  - q: "How do you compare two settings when the seed changes the result?"
+    a: "Train each setting with several seeds and compare the means with the standard error of their difference. Use the same data and the same metric for both."
+  - q: "Why is a file name such as model_final2.pkl not enough?"
+    a: "It does not say which code, data and parameters produced the file. A run record connects the file, by its hash, with all its inputs."
+tough:
+  - kind: Maths
+    q: "A team tries **10 settings** of a model. In truth, all have a precision of 0.240. The noise of a measured score has the standard deviation 0.008. For 10 independent normal values, the expected maximum is 1.54 standard deviations above the mean.\n\nWhat best score do you expect? The model in use has a true precision of 0.245. What will the team probably decide, and is it right?"
+    hints:
+      - "The expected best score is the true mean plus a multiple of the noise."
+      - "Compare this score with 0.245, and then compare the true values."
+      - "Which data would show the true value of the chosen setting?"
+    a: "**Expected best score:** 0.240 + 1.54 × 0.008 = 0.252.\n\n**Decision:** the best score of 0.252 looks better than 0.245, so the team will probably replace the model. This is wrong, because every new setting has a true precision of only 0.240. The change loses 0.005.\n\n**Better:** choose the setting on the validation data, and then measure the chosen setting once on separate test data. There, its expected score is 0.240. Measure the old model on the same test data, and compare the two.\n\n**A further point:** the test data are protected only as long as they are not used for choices. If the team goes back and tries ten more settings after every look at the test score, the test data become validation data and the same bias returns."
+---
+
+## Definition
+
+<Definition>
+
+**Experiment tracking** means storing the inputs and the results of every training run in one searchable place, so that runs can be compared and repeated.
+
+</Definition>
+
+A **run** is one execution of the training code. During a project, there are soon hundreds of runs. Without records, nobody knows after a month which data and which settings gave the best model.
+
+This lesson continues with the invented clinic from [Designing a machine learning system](/topics/ml-system-design/). It has 200 appointments a day and can make 50 reminder calls. A model chooses the people to call, and the metric is the **precision at 50**: the share of the 50 people on the list who would really miss their visit. All data are simulated.
+
+## What to record
+
+| Part | Meaning | Example |
+|---|---|---|
+| Code version | The commit of the training code | `7fc04ee` |
+| Data version | A hash or a version of the data, see [versioning](/topics/data-and-model-versioning/) | `a41c09d2` |
+| Parameters | Choices made before the run | depth 3, 10 trees |
+| Environment | Seed and versions of the libraries | seed 6 |
+| Metrics | Numbers measured in the run | precision at 50 on the validation days |
+| Artefacts | Files made by the run | model file, plots, list of errors |
+| Notes | The purpose of the run and the person | "test deeper trees" |
+
+The first four parts are the **inputs**. If they are complete, the run can be [repeated](/topics/reproducible-projects/). Choose a question in the figure to see which parts answer it.
+
+<RunRecord />
+
+Record failed runs and bad results too. They show what has already been tried, and they are needed to count how many runs stand behind the best score.
+
+## The best of many runs
+
+Two runs with the same settings and different seeds give different scores. The validation data are also only a sample. So each measured score is the true mean plus noise. If we try many runs and take the highest score, we also choose lucky noise.
+
+<Key>
+
+$$
+\text{E}[\text{best score}] = \mu + \sigma \, e_k
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\mu$ | True mean score of the runs, here assumed to be the same for all |
+| $\sigma$ | [Standard deviation](/topics/describing-data/) of the noise in one score |
+| $k$ | Number of runs from which the best one is chosen |
+| $e_k$ | Expected maximum of $k$ independent standard normal values |
+
+</Key>
+
+The factor grows slowly with the number of runs:
+
+| $k$ | 1 | 5 | 20 | 100 |
+|---|---|---|---|---|
+| $e_k$ | 0 | 1.16 | 1.87 | 2.51 |
+
+<BestRunBias />
+
+The grey curve shows the score of one run. The other curve shows the best score of $k$ runs. It moves to the right when $k$ grows, although no run is better than another. If the runs really differ, the best score contains a real gain **and** a lucky part. The tracker shows only their sum.
+
+There are two remedies:
+
+1. Choose by the **mean over several seeds**, and not by the best single run.
+2. Measure the chosen model again on **separate test data**. The luck on the validation data does not help there.
+
+## Comparing two settings
+
+Train setting A with $s$ seeds and setting B with $s$ seeds. Compare the difference of the means with its [standard error](/topics/central-limit/).
+
+<Key>
+
+$$
+\text{SE} = \sqrt{\frac{s_A^2}{s} + \frac{s_B^2}{s}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $s_A, s_B$ | Standard deviations of the scores between the seeds |
+| $s$ | Number of seeds for each setting |
+
+</Key>
+
+A difference of less than about two standard errors is not a clear sign. This error covers only the noise from the seeds. All these runs use the same validation days, and other days would give other scores. A precision of 0.22, measured on 1,000 calls, has a standard error of $\sqrt{0.22 \times 0.78/1000} = 0.013$ from the sample of visits alone. More seeds do not reduce this part. More validation days do.
+
+## Assumptions
+
+- **The noise is normal, independent and equally large in all runs.** Runs on the same validation data share a part of their noise. This shared part raises or lowers all scores together, so the real gain by luck is often smaller than the formula says.
+- **The metric and the evaluation data are the same for all compared runs.** If one of them changes, the old scores are no longer comparable.
+- **The record is complete.** A parameter that is written in the code but not recorded cannot be found later.
+- **The seed controls the randomness.** Some calculations on several processors or on a GPU give slightly different results even with the same seed.
+
+## Solved example
+
+**Problem.** The precision at 50 has a true mean of 0.230 for every setting, with a noise of 0.010. A team makes 20 runs. What best score is expected? Two settings then get 4 seeds each: A has the mean 0.236 and $s_A = 0.004$, B has the mean 0.231 and $s_B = 0.003$. Is A clearly better with respect to the seeds? The numbers are invented.
+
+<Solve>
+
+<Do title="Look up the factor">
+
+For $k = 20$, the table gives $e_{20} = 1.87$.
+
+</Do>
+
+<Do title="Calculate the expected best score">
+
+$$
+0.230 + 0.010 \times 1.87 = 0.249
+$$
+
+The gain of 0.019 looks like progress, but it is only luck.
+
+</Do>
+
+<Do title="Standard error for A and B">
+
+$$
+\text{SE} = \sqrt{\frac{0.004^2}{4} + \frac{0.003^2}{4}} = 0.0025
+$$
+
+</Do>
+
+<Do title="Compare">
+
+$$
+\frac{0.236 - 0.231}{0.0025} = 2.0
+$$
+
+The difference is two standard errors. This is a weak sign for A. With only 4 seeds, the standard deviations are also uncertain, so train more seeds before the decision.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+A tracker needs only a table and a folder. The table stores the records, and the folder stores the files.
+
+<Algo>
+
+<Line title="Describe the inputs and derive an identifier">
+
+The same inputs always give the same identifier, so a repeated run does not appear twice.
+
+```python
+inputs = {"params": params, "data": data_hash, "code": "v1"}
+run_id = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:8]
+```
+
+</Line>
+
+<Line title="Store the model file under its hash">
+
+```python
+artefact = hashlib.sha256(file.read_bytes()).hexdigest()
+file.replace(self.folder / artefact)          # the name of the file is the hash of its content
+```
+
+</Line>
+
+<Line title="Store the record">
+
+```python
+self.db.execute("insert or replace into runs values (?, ?, ?)", (run_id, record, metrics["valid"]))
+```
+
+</Line>
+
+<Line title="Compare means over seeds">
+
+$$
+\text{SE} = \sqrt{s_A^2/s + s_B^2/s}
+$$
+
+```python
+se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The first part checks the formula by simulation. The second part trains 21 models for the clinic and records them in a small tracker. The days 0 to 39 are for training, 40 to 59 for validation and 60 to 159 for the test.
+
+```python
+import hashlib, json, sqlite3, tempfile
+from pathlib import Path
+import joblib
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+
+# Part 1: the best of k equal runs, compared with the formula mu + sigma * e_k
+rng = np.random.default_rng(0)
+mu, sigma = 0.230, 0.010
+for k in (2, 5, 20, 100):
+    e_k = rng.standard_normal((100_000, k)).max(axis=1).mean()
+    print(f"best of {k:3d} equal runs: e_k = {e_k:.2f}, expected best score {mu + sigma * e_k:.3f}")
+
+# Part 2: simulated visits, 200 per day for 160 days
+n = 200 * 160
+day = np.repeat(np.arange(160), 200)
+wait, before, age = rng.exponential(14, n), rng.poisson(0.4, n), rng.uniform(18, 90, n)
+z = -3.3 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50)
+missed = rng.random(n) < 1 / (1 + np.exp(-z))
+X = np.column_stack([wait, before, age]).round(3)
+train = day < 40                          # days 0-39 train, 40-59 validation, 60-159 test
+
+def precision_at_50(score, first, last):
+    hits = []
+    for d in range(first, last):
+        today = np.flatnonzero(day == d)
+        hits.append(missed[today[np.argsort(-score[today])[:50]]].mean())
+    return float(np.mean(hits))
+
+class Tracker:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.db = sqlite3.connect(":memory:")
+        self.db.execute("create table runs (id text primary key, record text, valid real)")
+
+    def log(self, params, data_hash, metrics, model):
+        file = self.folder / "model.joblib"
+        joblib.dump(model, file)
+        artefact = hashlib.sha256(file.read_bytes()).hexdigest()
+        file.replace(self.folder / artefact)          # the name of the file is the hash of its content
+        inputs = {"params": params, "data": data_hash, "code": "v1"}
+        run_id = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:8]
+        record = json.dumps({**inputs, "metrics": metrics, "artefact": artefact})
+        self.db.execute("insert or replace into runs values (?, ?, ?)", (run_id, record, metrics["valid"]))
+        return run_id
+
+    def best(self):
+        run_id, record = self.db.execute("select id, record from runs order by valid desc, id limit 1").fetchone()
+        return run_id, json.loads(record)
+
+def build(params):
+    if params["kind"] == "logistic":
+        return LogisticRegression(max_iter=1000)
+    return RandomForestClassifier(params["trees"], max_depth=params["depth"], random_state=params["seed"])
+
+data_hash = hashlib.sha256(X.tobytes() + missed.tobytes()).hexdigest()[:8]
+settings = [{"kind": "logistic"}]
+settings += [{"kind": "forest", "trees": 10, "depth": d, "seed": s} for d in (3, 12) for s in range(10)]
+with tempfile.TemporaryDirectory() as folder:
+    tracker, table = Tracker(folder), {}
+    for params in settings:
+        model = build(params).fit(X[train], missed[train])
+        score = model.predict_proba(X)[:, 1]
+        valid, test = precision_at_50(score, 40, 60), precision_at_50(score, 60, 160)
+        tracker.log(params, data_hash, {"valid": valid}, model)
+        table.setdefault((params["kind"], params.get("depth")), []).append((valid, test))
+
+    print("setting            runs  mean valid  sd between seeds  best valid")
+    for (kind, depth), rows in table.items():
+        v = np.array(rows)[:, 0]
+        sd = f"{v.std(ddof=1):.4f}" if len(v) > 1 else "-"
+        name = kind if depth is None else f"{kind}, depth {depth}"
+        print(f"{name:18s} {len(v):4d}  {v.mean():10.4f}  {sd:>16s}  {v.max():10.4f}")
+
+    run_id, record = tracker.best()
+    again = build(record["params"]).fit(X[train], missed[train])
+    stored = joblib.load(Path(folder) / record["artefact"])
+    p = again.predict_proba(X)[:, 1]
+    print("best run:", record["params"], f"valid {record['metrics']['valid']:.4f}")
+    print("trained again from the record, same predictions:", np.allclose(p, stored.predict_proba(X)[:, 1]))
+    group = np.array(table[record["params"]["kind"], record["params"].get("depth")])
+    lead = group[group[:, 0].argmax()] - group.mean(axis=0)
+    print(f"lead over the mean of its setting: validation {lead[0]:+.4f}, later test days {lead[1]:+.4f}")
+    a, b = np.array(table["forest", 3])[:, 0], np.array(table["forest", 12])[:, 0]
+    se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
+    print(f"depth 3 minus depth 12: {a.mean() - b.mean():.4f}, standard error from the seeds {se:.4f}")
+    print("runs stored:", tracker.db.execute("select count(*) from runs").fetchone()[0])
+```
+
+```text
+best of   2 equal runs: e_k = 0.57, expected best score 0.236
+best of   5 equal runs: e_k = 1.16, expected best score 0.242
+best of  20 equal runs: e_k = 1.87, expected best score 0.249
+best of 100 equal runs: e_k = 2.51, expected best score 0.255
+setting            runs  mean valid  sd between seeds  best valid
+logistic              1      0.2360                 -      0.2360
+forest, depth 3      10      0.2308            0.0065      0.2360
+forest, depth 12     10      0.1977            0.0041      0.2060
+best run: {'kind': 'forest', 'trees': 10, 'depth': 3, 'seed': 9} valid 0.2360
+trained again from the record, same predictions: True
+lead over the mean of its setting: validation +0.0052, later test days +0.0025
+depth 3 minus depth 12: 0.0331, standard error from the seeds 0.0024
+runs stored: 21
+```
+
+The mean over the seeds shows that depth 3 is better than depth 12: the difference is about 13 standard errors. The single best run is a forest with depth 3, but its lead over the simple logistic model is only 0.002, which is less than the noise. The logistic model is easier to explain and has no seed, so it is a good choice here.
+
+The best run leads the other seeds of its setting by 0.0031 on the validation days and by 0.0014 on the later days. Part of its lead was luck. One example does not prove the rule, but the simulation in the first part does show the effect.
+
+The last check matters most. The model was trained again from its record alone, and it gives the same predictions as the stored file.
+
+## A tool for teams
+
+Teams usually use an existing tool, for example MLflow. It offers a server with a web page on which runs can be sorted and compared. This example was not run for this lesson.
+
+```py
+import mlflow
+
+mlflow.set_experiment("missed-visits")
+with mlflow.start_run(run_name="forest, depth 3"):
+    mlflow.log_params({"trees": 10, "depth": 3, "seed": 6})
+    mlflow.set_tag("data_hash", "a41c09d2")
+    mlflow.log_metric("valid_precision_at_50", 0.223)
+    mlflow.log_artifact("model.joblib")       # a file that the training code has written
+```
+
+The ideas are the same as in the small tracker: parameters, tags, metrics and artefacts belong to one run. A tool does not decide what is important. The team must agree on the names of the metrics and on the evaluation data.
+
+## Common mistakes
+
+- **Recording only the good runs.** Then nobody can see how many attempts stand behind the best score.
+- **Comparing runs with different validation data.** Store the hash of the evaluation data with the metric.
+- **Choosing the best seed.** The seed is not a property of the model. Its advantage does not return after the next training.
+- **Reporting the best validation score as the expected quality.** Use separate test data for the report.
+- **Storing personal data in the tracker.** Example rows and error lists can contain names. Store references and hashes, and limit access.
+- **Writing records by hand.** People forget it. The training code should log everything itself.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Which of these are parameters, metrics or artefacts: learning rate, confusion matrix as an image, recall, number of trees?</summary>
+
+The learning rate and the number of trees are parameters, because they are chosen before the run. The recall is a metric. The image of the confusion matrix is an artefact.
+
+</details>
+
+<details class="check">
+<summary>2. All runs have a true score of 0.80 and a noise of 0.02. What is the expected best score for 5 and for 100 runs?</summary>
+
+For 5 runs, it is $0.80 + 0.02 \times 1.16 = 0.823$. For 100 runs, it is $0.80 + 0.02 \times 2.51 = 0.850$.
+
+</details>
+
+<details class="check">
+<summary>3. The standard deviation between seeds is 0.006 for two settings. How many seeds per setting are needed for a standard error of the difference of 0.002?</summary>
+
+$\sqrt{2 \times 0.006^2/s} = 0.002$ gives $s = 2 \times 0.006^2/0.002^2 = 18$ seeds.
+
+</details>
+
+<details class="check">
+<summary>4. A stored model cannot be reproduced, although the code version, the parameters and the seed are recorded. Name two possible reasons.</summary>
+
+The data may have changed, because the record contains only the name of a table and not a hash or a version. The versions of the libraries may also differ, or the calculation may run in parallel without a fixed order.
+
+</details>
+
+## Further reading
+
+- **Xavier Bouthillier and others**, [Accounting for Variance in Machine Learning Benchmarks](https://arxiv.org/abs/2103.03098), 2021. It studies how data sampling, initialisation and the choice of parameters change results.
+- **MLflow documentation**, [Tracking APIs](https://mlflow.org/docs/latest/ml/tracking/tracking-api/).
+- **Chip Huyen**, "Designing Machine Learning Systems", 2022.
+
+Next lesson: [Training pipelines](/topics/training-pipelines/).

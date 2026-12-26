@@ -1,0 +1,34 @@
+---
+// The frame of a window function moves over the orders. The two orders of one day show ROWS against RANGE.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="frameslide" title="The frame of the current row" box="0 0 600 400" alt="Seven orders in the order of their days, with the rows of the current frame marked and the result of each row">
+  <Fragment slot="controls">
+    <label>Frame <select data-k="m"><option value="rows">Running total, ROWS</option><option value="range">Running total, RANGE (default)</option><option value="three">Last 3 rows</option><option value="days">Last 14 days, RANGE</option><option value="all">Whole partition</option></select></label>
+    <Slide k="i" label="Current row" min={1} max={7} value={5} />
+    <button class="btn" type="button" data-next>Next row</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, C } from '../../lib/fig.js';
+  figure('frameslide', (el, $) => {
+    const O = [[5, '02-03', 30, 34], [6, '02-04', 80, 35], [8, '02-17', 40, 48], [9, '02-18', 15, 49], [10, '03-02', 50, 61], [11, '03-02', 50, 61], [12, '03-03', 40, 62]];
+    const F = { rows: (i, j) => j <= i, range: (i, j) => O[j][3] <= O[i][3], three: (i, j) => j <= i && j > i - 3, days: (i, j) => O[j][3] <= O[i][3] && O[j][3] >= O[i][3] - 13, all: () => true };
+    const T = { rows: 'ROWS counts rows. The frame ends exactly at the current row.', range: 'RANGE works with values. The frame ends at the last row with the same day as the current row.', three: 'The frame has the current row and the 2 rows before it, or fewer at the start.', days: 'The frame has all rows from 13 days before the current day up to the current day, however many they are.', all: 'Without ORDER BY, the frame is the whole partition. Every row gets the same total.' };
+    legend(el, [['Current row', C.gold, 'ring'], ['Row in the frame', C.main, 'box']]);
+    const [v, set] = controls(el, () => draw());
+    const t = (x, y, s, col = C.ink, o = '') => `<text x="${x}" y="${y}" font-size="20" fill="${col}" ${o}>${s}</text>`;
+    const E = 'text-anchor="end"';
+    function draw() {
+      const c = v.i - 1, f = F[v.m]; let s = t(24, 28, 'id', C.muted) + t(90, 28, 'day', C.muted) + t(290, 28, 'amount', C.muted, E) + t(576, 28, 'SUM(amount) OVER', C.muted, E), list = [];
+      O.forEach((o, j) => {
+        const y = 44 + j * 50, inn = f(c, j), sum = O.reduce((p, q, k) => p + (f(j, k) ? q[2] : 0), 0); if (inn) list.push(o[2]); const k = inn ? '#fff' : C.ink;
+        s += rect(10, y, 300, 42, inn ? C.main : '#fff', `rx="5" stroke="${j === c ? C.gold : C.pale}" stroke-width="${j === c ? 6 : 1.5}"`) + t(24, y + 28, o[0], k) + t(90, y + 28, o[1], k) + t(290, y + 28, o[2], k, E);
+        s += rect(400, y, 190, 42, '#fff', `rx="5" stroke="${j === c ? C.gold : C.pale}" stroke-width="${j === c ? 6 : 1.5}"`) + t(576, y + 28, j <= c ? sum : '', C.ink, `${E} font-weight="${j === c ? 700 : 400}"`);
+      });
+      $('[data-main]').innerHTML = s; $('[data-says]').textContent = `Order ${O[c][0]}: ${list.join(' + ')} = ${list.reduce((a, b) => a + b, 0)}. ${T[v.m]}`;
+    }
+    $('[data-next]').addEventListener('click', () => { set('i', (v.i % 7) + 1); draw(); }); draw();
+  });
+</script>

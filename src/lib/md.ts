@@ -1,11 +1,11 @@
 import katex from 'katex';
-// Small formatter for questions kept in a lesson's header: **bold**, *italic*, `code`, $maths$, lists and paragraphs.
+// Small formatter for questions kept in a lesson's header: **bold**, *italic*, `code`, $maths$, \$ for a dollar sign, lists and paragraphs.
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 export const inline = (s: string) => {
   // Set maths and code aside first, so that bold text can contain them.
   const kept: string[] = [];
   const keep = (html: string) => `\uE000${kept.push(html) - 1}\uE001`;
-  const text = s.replace(/`([^`]+)`|\$([^$]+)\$/g, (_, code, maths) => keep(code !== undefined ? `<code>${escape(code)}</code>` : katex.renderToString(maths, { throwOnError: true })));
+  const text = s.replace(/\\\$|`([^`]+)`|\$((?:\\.|[^$\\])+)\$/g, (all, code, maths) => keep(all === '\\$' ? '$' : code !== undefined ? `<code>${escape(code)}</code>` : katex.renderToString(maths, { throwOnError: true })));
   return escape(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/\uE000(\d+)\uE001/g, (_, i) => kept[+i]);
 };
 export const md = (s: string) =>

@@ -1,0 +1,377 @@
+---
+title: "Design a URL shortener"
+summary: "Short keys for long addresses: how long a key must be, what to do about collisions, and how redirects and expiry work."
+notes: true
+date: 2026-12-25
+remember:
+  - "A key of $L$ characters from an alphabet of 62 gives $N = 62^L$ possible keys."
+  - "The next random key is already taken with probability $n/N$. A first collision among all keys comes much earlier, after about $1.18\\sqrt{N}$ links."
+  - "Let the primary key of the database refuse a double key, and then try again."
+  - "Status 302 keeps the control and the counts at the shortener. Status 301 saves requests, because browsers may store it."
+example: "360 million links with 7 characters: a new key is taken in only 0.01% of the cases, but the first collision is expected after about 2.2 million links."
+questions:
+  - q: "Why are 7 characters enough for 360 million links?"
+    a: "62 to the power of 7 is about 3.5 trillion keys. With 360 million links, only 0.01% of the keys are used, so a second try is rarely needed. With 6 characters, 0.6% would be used, which also works."
+  - q: "How do you generate a unique short key?"
+    a: "Either draw a random key and insert it into a table where the key is the primary key, and repeat if the insert is refused. Or give every link a number from a counter and write it in base 62. The second way has no collisions, but the keys can be guessed."
+  - q: "Why is it wrong to check first whether a key is free and to insert it afterwards?"
+    a: "Two servers can check the same key at the same time, both find it free, and both insert it. The unique primary key makes the check and the insert one step, so only one of them succeeds."
+  - q: "Should a shortener answer with 301 or 302?"
+    a: "302 is the usual choice if visits are counted or if the target can change, because the browser asks the service again each time. 301 means a permanent move. Browsers may store it, which saves requests but hides later visits."
+  - q: "How are expired links removed?"
+    a: "The service compares the expiry time at every read and refuses expired links. A job deletes the rows later, in small groups. So a link stops working at the right moment, even if the job is late."
+tough:
+  - kind: Case
+    q: "Your shortener makes keys as follows: it calculates the MD5 hash of the long address, writes it in base 62 and keeps the **first 7 characters**. If the key exists, it returns the existing key. A customer reports that their short link opens **the page of somebody else**.\n\nThe service has 20 million links. Explain the error, estimate how many links are affected, and correct the design."
+    hints:
+      - "MD5 has 128 bits. How many different values remain after the cut to 7 characters?"
+      - "How many pairs can be formed from 20 million links, and what is the chance that one pair has the same key?"
+      - "What must be compared before the existing key is returned?"
+    a: "**The error:** two different addresses can have the same first 7 characters. The service assumes that an existing key means the same address. It never compares the addresses, so the second customer gets a link to the page of the first.\n\n**How often?** There are $N = 62^7 \\approx 3.52 \\times 10^{12}$ keys. With $n = 2 \\times 10^7$ links, the expected number of pairs with equal keys is\n\n$$\n\\frac{n^2}{2N} = \\frac{4 \\times 10^{14}}{7.04 \\times 10^{12}} \\approx 57\n$$\n\nSo about 57 customers have a wrong link. The strength of the full MD5 hash does not help, because only about 42 bits of it are kept.\n\n**Correction:** insert the row and let the primary key decide. If the key exists, read the stored address. If it is the same, return the key. If it is different, add a number to the address, calculate a new hash and try again. A random key is simpler, unless equal addresses must share one key.\n\n**Repair:** the old data do not show which addresses were lost. Search the logs of the creation requests, calculate the keys again, and compare them with the table.\n\n**A further point:** ask whether equal addresses should share a key at all. If two customers share a link, they also share its visit counts and its expiry time, and one of them could delete the link of the other. A separate key for each request avoids this and costs only 500 bytes."
+---
+
+## Definition
+
+<Definition>
+
+A **URL shortener** stores a long web address under a short **key**. A request for the short address is answered with a **redirect** to the long one.
+
+</Definition>
+
+The core is a large table from key to address. A service for sharing short texts, like the Pastebin example in the Primer, has the same design. It stores a text instead of an address, so the large contents go to a file store and the table keeps only their location. This lesson follows the [four steps](/topics/system-design-method/).
+
+## Step 1: Requirements
+
+**Use cases:** a person enters a long address and gets a short one, with an optional expiry time. Anyone who opens the short address reaches the long one. The owner sees how often a link was opened, and these counts may be some hours old.
+
+**Left out:** accounts, chosen names, editing.
+
+| Assumption | Value |
+|---|---|
+| New links | 10 million per month |
+| Redirects per new link | 10 |
+| Stored bytes per link, with index | 500 |
+| Time to plan for | 3 years, nothing expires |
+| Peak factor | 5 |
+
+The [load estimate](/topics/load-estimation/) gives 3.9 writes and 38.6 redirects per second on average, and 193 redirects per second at the peak. After 3 years there are 360 million links with 180 GB. One database can handle this. The difficult parts are the keys and a high availability, because every broken link is visible.
+
+## Step 2: High-level design
+
+There are three parts: a stateless link service, a database, and a cache for popular links. Follow the cases step by step.
+
+<ShortLinkPath />
+
+## Step 3: Core components
+
+### The length of the key
+
+The digits 0 to 9 and the letters A to Z and a to z need no special treatment in an address. These are 62 characters. A number written with them is in **base 62**.
+
+<Key>
+
+$$
+N = 62^L
+$$
+
+$$
+P(\text{next key is taken}) = \frac{n}{N}, \qquad \text{tries} = \frac{1}{1 - n/N}
+$$
+
+$$
+P(\text{any collision so far}) \approx 1 - e^{-n^2 / (2N)}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $L$ | Length of the key in characters |
+| $N$ | Number of possible keys |
+| $n$ | Number of stored links |
+| tries | Expected number of random keys until a free one is found |
+
+</Key>
+
+The last formula is the **birthday formula** from the lesson on [counting](/topics/counting/). It holds if $n$ is much smaller than $N$. There are about $n^2/2$ pairs of links, and each pair has the same key with probability $1/N$. It reaches 50% at $n \approx 1.18\sqrt{N}$.
+
+The two probabilities answer different questions. The birthday formula tells you whether the program must be able to handle a collision. The share $n/N$ tells you how much work collisions cause.
+
+<KeyLength />
+
+With 7 characters and 360 million links, a collision has almost certainly happened, but a new link needs a second try in only one case out of 10,000.
+
+### Generating the key
+
+| Method | Advantage | Disadvantage |
+|---|---|---|
+| Random key, insert, repeat if refused | Simple, no shared counter | Rare second tries |
+| First characters of a hash of the address | The same address gives the same key | Collisions between different addresses must be detected |
+| Counter in base 62 | No collisions, short keys | Keys can be guessed, and the counter is a shared part |
+
+A counter can be shared without a request for each link: every server takes a block of, for example, 10,000 numbers. If a server fails, the rest of its block is lost, which does no harm. Multiplying the number by a fixed factor modulo $N$ hides the order. The factor must have no common divisor with $N$, and then every number still gets its own key. This is not a protection, because the factor can be found from a few keys. For keys that must not be guessed, use a secure random generator and longer keys.
+
+This lesson uses random keys. The rule for the insert is important: do not ask first whether the key is free. Two servers could ask at the same moment and both get the answer yes. Insert the row, and let the primary key refuse the second one.
+
+### API and table
+
+| Request | Answer |
+|---|---|
+| `POST /links` with the address and an expiry time | 201 with the short link |
+| `GET /aB3xY9k`, valid | 302 with the long address in the field `Location` |
+| `GET /aB3xY9k`, expired | 410 (gone) |
+| `GET /aB3xY9k`, unknown | 404 (not found) |
+
+The table has the columns `code` (primary key), `url`, `created_at` and `expires_at`. An [index](/topics/sql-databases/) on `expires_at` helps the clean-up job. The service reads only by the key, so a [key-value store](/topics/nosql-databases/) would also be suitable.
+
+### 301 or 302?
+
+Status **301** means that the page has moved permanently. Browsers may store this answer and go directly to the target the next time. Status **302** means that the target is temporary, so the browser normally asks again. RFC 9110 defines both.
+
+Use 302 if visits are counted, if links expire or if a harmful target must be blocked quickly. Use 301 only if fewer requests matter more than these points. With either status, the header `Cache-Control` can set how long the answer may be stored.
+
+### Expiry and counts
+
+The service compares `expires_at` with the current time at every read. A job deletes old rows later, in small groups at quiet times. The entry in the cache must not live longer than the link.
+
+For the counts, the service writes one short event per redirect into a log or a [queue](/topics/message-queues/). A job adds them up every hour. Increasing a counter in the database at every redirect would turn each read into a write.
+
+## Step 4: Scaling
+
+1. **Several link services** behind a [load balancer](/topics/load-balancers/). One would be enough for the load, but one may fail.
+2. **A [cache](/topics/caching/)** for popular links. A link never changes, so old copies are only a problem after a deletion or a block.
+3. **[Read replicas](/topics/replication-and-sharding/)** take over if the primary fails, and they answer reads that miss the cache. A new link may be missing on a replica for a moment, so read from the primary if the replica does not know the key.
+4. **Sharding by the key** only if the data outgrow one server. Every request contains the key, so each one goes to exactly one shard.
+
+At 193 redirects per second, steps 1 and 3 are needed for the availability, and not for the load.
+
+## Assumptions
+
+- **The keys are random and uniform.** If the generator is weak or two servers start it with the same seed, collisions are far more frequent.
+- **$n$ is much smaller than $N$** in the birthday formula.
+- **Links are independent.** One link in a popular message can get most of the traffic. The cache protects against this.
+- **Upper and lower case are different.** If people must type the links, leave out similar characters, such as 0 and O. The alphabet is then smaller.
+
+## Solved example
+
+**Problem.** Are 6 characters enough for 360 million links? After how many links is the first collision more likely than not?
+
+<Solve>
+
+<Do title="Count the keys">
+
+$$
+N = 62^6 \approx 5.68 \times 10^{10}
+$$
+
+</Do>
+
+<Do title="Chance that a new key is taken after 3 years">
+
+$$
+\frac{n}{N} = \frac{3.6 \times 10^8}{5.68 \times 10^{10}} \approx 0.63\%
+$$
+
+A new link needs $1/(1 - 0.0063) \approx 1.006$ tries on average. This is no problem.
+
+</Do>
+
+<Do title="First collision">
+
+Set the birthday formula to 50%:
+
+$$
+\begin{aligned}
+e^{-n^2/(2N)} &= 0.5 \\
+n &= \sqrt{2N \ln 2} \approx 1.18\sqrt{N} \approx 280{,}000
+\end{aligned}
+$$
+
+At 10 million links per month, this happens on the first day.
+
+</Do>
+
+<Do title="Decide">
+
+Six characters are enough if the program handles collisions. Seven characters cost one more character and leave a reserve: the chance falls to 0.01%, and the service can grow by a factor of 60 before it is as full as with six. The design uses 7.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write a number in base 62">
+
+Divide by 62 again and again. The remainders are the digits from right to left.
+
+```python
+number, rest = divmod(number, 62)
+digits = ALPHABET[rest] + digits
+```
+
+</Line>
+
+<Line title="Insert, and let the database decide">
+
+```python
+except sqlite3.IntegrityError:       # the primary key refuses a code that exists
+    continue
+```
+
+</Line>
+
+<Line title="Refuse expired links when they are read">
+
+```python
+if row[1] is not None and row[1] <= now:
+    return 410, None
+return 302, row[0]
+```
+
+</Line>
+
+<Line title="Compare the tries with the formula">
+
+The link after $i$ stored links needs $\frac{N}{N - i}$ tries on average.
+
+```python
+expected = sum(3844 / (3844 - i) for i in range(1922))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program calculates the load and builds a small shortener with a database in memory. Its keys have only 2 characters, so that collisions can be seen. Times are simulated seconds.
+
+```python
+import math
+import random
+import sqlite3
+
+# Part 1: load and key length (all numbers are assumptions)
+NEW, READS, YEARS, ROW, PEAK = 10_000_000, 10, 3, 500, 5   # links per month, reads per link, bytes per link
+MONTH = 30 * 86400
+links = NEW * 12 * YEARS
+print(f"writes/s: {NEW / MONTH:.1f}, redirects/s: {NEW * READS / MONTH:.1f}, at the peak {PEAK * NEW * READS / MONTH:.0f}")
+print(f"links in {YEARS} years: {links:,}, storage {links * ROW / 1e9:.0f} GB")
+for length in (5, 6, 7, 8):
+    space = 62 ** length
+    taken = links / space
+    print(f"length {length}: {space:.2e} keys, chance that a new key is taken {min(taken, 1):.4%}, "
+          f"half chance of a first collision after {1.177 * math.sqrt(space):,.0f} links")
+
+# Part 2: base 62, and a counter whose keys do not look like a counter
+ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+def encode(number, length):
+    digits = ""
+    while number > 0:
+        number, rest = divmod(number, 62)
+        digits = ALPHABET[rest] + digits
+    return digits.rjust(length, "0")
+
+SPACE, FACTOR = 62 ** 7, 2_176_500_000_007      # the two numbers have no common divisor
+assert math.gcd(SPACE, FACTOR) == 1
+print("\ncounter:  ", [encode(i, 7) for i in (125, 126, 127)])
+print("scrambled:", [encode(i * FACTOR % SPACE, 7) for i in (125, 126, 127)])
+
+# Part 3: a small shortener. Keys have only 2 characters, so that collisions really happen.
+random.seed(4)
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE links (code TEXT PRIMARY KEY, url TEXT NOT NULL, expires_at INTEGER)")
+tries = 0
+
+def create(url, now, lifetime=None):
+    global tries
+    while True:
+        tries += 1
+        code = encode(random.randrange(62 ** 2), 2)
+        try:
+            db.execute("INSERT INTO links VALUES (?, ?, ?)", (code, url, now + lifetime if lifetime else None))
+            return code
+        except sqlite3.IntegrityError:       # the primary key refuses a code that exists
+            continue
+
+def follow(code, now):
+    row = db.execute("SELECT url, expires_at FROM links WHERE code = ?", (code,)).fetchone()
+    if row is None:
+        return 404, None
+    if row[1] is not None and row[1] <= now:
+        return 410, None
+    return 302, row[0]
+
+for i in range(1922):                        # fill half of the 3,844 possible keys
+    create(f"https://example.com/page/{i}", now=0)
+expected = sum(3844 / (3844 - i) for i in range(1922))
+print(f"\n1922 links needed {tries} tries, expected {expected:.0f}")
+code = create("https://example.com/offer", now=100, lifetime=60)
+print("at 120:", follow(code, 120), " at 160:", follow(code, 160), " unknown:", follow("???", 160))
+print("deleted by the clean-up job:", db.execute("DELETE FROM links WHERE expires_at <= 200").rowcount)
+```
+
+```text
+writes/s: 3.9, redirects/s: 38.6, at the peak 193
+links in 3 years: 360,000,000, storage 180 GB
+length 5: 9.16e+08 keys, chance that a new key is taken 39.2956%, half chance of a first collision after 35,625 links
+length 6: 5.68e+10 keys, chance that a new key is taken 0.6338%, half chance of a first collision after 280,512 links
+length 7: 3.52e+12 keys, chance that a new key is taken 0.0102%, half chance of a first collision after 2,208,754 links
+length 8: 2.18e+14 keys, chance that a new key is taken 0.0002%, half chance of a first collision after 17,391,747 links
+
+counter:   ['0000021', '0000022', '0000023']
+scrambled: ['FoOi7Xn', 's892JVa', 'URtMVTN']
+
+1922 links needed 2654 tries, expected 2664
+at 120: (302, 'https://example.com/offer')  at 160: (410, None)  unknown: (404, None)
+deleted by the clean-up job: 1
+```
+
+The number of tries agrees well with the formula, although half of all keys are taken at the end. The expired link is refused at time 160, before the clean-up job has deleted it.
+
+## Common mistakes
+
+- **Trusting a hash without comparing.** A cut hash has collisions. An existing key does not mean the same address.
+- **Checking and inserting in two steps.** Under parallel requests, a link can be overwritten.
+- **Using the birthday formula for the cost.** It says that a collision exists, but not that collisions are frequent.
+- **Using 301 and expecting full visit counts.** Repeated visits may never reach the service.
+- **Relying on the clean-up job for expiry.** The time must be checked at every read.
+- **Forgetting misuse.** Short links hide their target. Check addresses against a list of harmful sites, limit the number of new links per client, and make it possible to block a link. See [security](/topics/security-basics/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. How many keys are there with 5 characters in base 62? Is this enough for 360 million links?</summary>
+
+$62^5 \approx 916$ million. After 3 years, 39% of them are used, so a new link needs $1/(1 - 0.39) \approx 1.6$ tries. It works, but a little more growth would fill the space. Take a longer key.
+
+</details>
+
+<details class="check">
+<summary>2. Write the number 126 in base 62 with the alphabet 0–9, A–Z, a–z.</summary>
+
+$126 = 2 \times 62 + 2$, so both digits are 2 and the key is `22`.
+
+</details>
+
+<details class="check">
+<summary>3. Texts of 10 KB are stored instead of addresses. How much data arise in 3 years, and what changes in the design?</summary>
+
+$360 \times 10^6 \times 10 \text{ KB} = 3.6$ TB. Store the texts in a file store under their key, and keep only the key, the times and the location in the database. The database then stays at about 180 GB. Texts can be delivered through a [content delivery network](/topics/dns-and-cdn/).
+
+</details>
+
+<details class="check">
+<summary>4. A link in a television programme gets 50,000 requests per second. Which part has a problem, and what helps?</summary>
+
+All requests ask for the same key. Sharding does not help, because one shard gets everything. Keep the link in the memory of each link service for a few seconds, and add link services behind the load balancer. The shared cache and the database then see only a few requests for it.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **RFC 9110**, [HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html), 2022. Section 15 defines the status codes 301, 302 and 410.
+
+Next lesson: [Design a social feed](/topics/design-social-feed/).

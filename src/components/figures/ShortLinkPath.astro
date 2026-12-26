@@ -1,0 +1,33 @@
+---
+// Requests of a URL shortener between browser, service, cache, database and target page.
+import Fig from '../Fig.astro';
+---
+<Fig name="shortlinkpath" title="Requests through the shortener" box="0 0 600 400" alt="Browser, link service, cache, database and target page with the arrow of the current step">
+  <Fragment slot="controls">
+    <label>Case <select data-k="m"><option value="hit">Redirect, in the cache</option><option value="miss" selected>Redirect, not in the cache</option><option value="gone">Redirect, expired link</option><option value="make">Create a link</option><option value="twice">Create, key is taken</option></select></label>
+    <button class="btn" type="button" data-next>Next step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('shortlinkpath', (el, $) => {
+    const go = ['bt', 'The browser opens the long address. The shortener is not involved any more.'];
+    const M = {
+      hit: [['bs', 'The browser asks for /aB3xY9k.'], ['sc', 'The service asks the cache for the key.'], ['cs', 'The cache has the long address and the expiry time. The link is still valid.'], ['sb', 'The service answers with status 302 and the long address.'], go],
+      miss: [['bs', 'The browser asks for /aB3xY9k.'], ['sc', 'The service asks the cache. The key is not there.'], ['sd', 'The service reads the row by its primary key.'], ['ds', 'The database returns the long address and the expiry time.'], ['sc', 'The service stores the row in the cache, not longer than the link is valid.'], ['sb', 'The service answers with status 302 and the long address.'], go],
+      gone: [['bs', 'The browser asks for an old key.'], ['sc', 'The cache does not have the key.'], ['sd', 'The service reads the row.'], ['ds', 'The expiry time is in the past, although the clean-up job has not deleted the row yet.'], ['sb', 'The service answers with status 410, which means gone. There is no redirect.']],
+      make: [['bs', 'The browser sends the long address.'], ['sd', 'The service draws a random key and inserts the row.'], ['ds', 'The key was free, so the insert succeeds.'], ['sb', 'The service returns the short link with status 201.']],
+      twice: [['bs', 'The browser sends the long address.'], ['sd', 'The service draws a random key and inserts the row.'], ['ds', 'The key exists already. The primary key refuses the row, and no data are overwritten.'], ['sd', 'The service draws another key and inserts again.'], ['ds', 'This key is free.'], ['sb', 'The service returns the short link with status 201.']],
+    };
+    const W = { bs: [140, 112, 212, 112], sb: [212, 142, 140, 142], sc: [366, 96, 436, 70], cs: [436, 96, 366, 124], sd: [330, 176, 440, 286], ds: [440, 318, 296, 176], bt: [70, 176, 70, 280] };
+    legend(el, [['Current step', C.gold, 'line'], ['Earlier step', C.pale, 'line']]);
+    let i = 0; const [v] = controls(el, () => { i = 0; draw(); }), B = C.blue === C.main ? C.purple : C.blue;
+    const part = (x, y, w, a, b, col) => rect(x, y, w, 94, col, 'rx="8"') + label(x + w / 2, y + (b ? 40 : 53), a, '#fff', 18, 'font-weight="600"') + (b ? label(x + w / 2, y + 68, b, '#fff', 16) : '');
+    function draw() {
+      const L = M[v.m], [k, says] = L[i];
+      $('[data-main]').innerHTML = L.slice(0, i).filter((q) => q[0] !== k).map((q) => arrow(...W[q[0]], C.pale, 4)).join('') + arrow(...W[k], C.gold, 5) + part(6, 80, 130, 'Browser', '', C.ink) + part(216, 80, 146, 'Link service', 'stateless', C.main) + part(440, 28, 154, 'Cache', 'popular links', C.main) + part(444, 270, 150, 'Database', 'key → address', B) + part(6, 286, 150, 'Target page', 'other site', C.muted) + label(300, 390, `step ${i + 1} of ${L.length}`, C.muted, 16);
+      $('[data-says]').textContent = `Step ${i + 1}: ${says}`;
+    }
+    $('[data-next]').addEventListener('click', () => { i = (i + 1) % M[v.m].length; draw(); }); draw();
+  });
+</script>

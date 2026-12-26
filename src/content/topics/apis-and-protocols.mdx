@@ -1,0 +1,378 @@
+---
+title: "APIs and network protocols"
+summary: "HTTP methods and safe repetition, TCP and UDP, and the choice between REST and RPC."
+notes: true
+date: 2026-12-25
+remember:
+  - "A request is idempotent if sending it several times has the same intended effect as sending it once. GET, PUT and DELETE are idempotent, POST is not."
+  - "A lost reply looks like a lost request. Repeat a POST only with an idempotency key."
+  - "TCP delivers all bytes in order and waits for lost ones. UDP delivers what arrives."
+  - "Time for a first answer: $T = (k + 1)\\,R + s + 8B/C$, with $k$ round trips for the connection."
+example: "With a round trip of 80 ms, a new secure connection needs 310 ms for an answer, and an open one 150 ms (assumed work and size)."
+questions:
+  - q: "What does idempotent mean?"
+    a: "Sending the same request several times has the same intended effect on the server as sending it once. The reply may differ. For example, a second DELETE can return 404, but the item is still deleted."
+  - q: "What is the difference between a safe and an idempotent method?"
+    a: "A safe method only reads and asks for no change, such as GET. An idempotent method may change something, but repetitions change nothing more, such as PUT and DELETE. Every safe method is idempotent."
+  - q: "What is the difference between TCP and UDP?"
+    a: "TCP sets up a connection, repeats lost data and delivers everything in order. UDP sends single packets without a connection and without a guarantee. UDP suits live sound and video, where late data are useless."
+  - q: "What is the difference between REST and RPC?"
+    a: "REST organises an API around resources with addresses and uses the HTTP methods. RPC organises it around operations that are called like functions. REST is common for public APIs, and RPC for calls between internal services."
+  - q: "What is an idempotency key?"
+    a: "A unique value that the client creates for one operation and sends with every repetition. The server stores it with the result. If the same key arrives again, the server returns the stored result and does not repeat the operation."
+tough:
+  - kind: Case
+    q: "A payment service offers `POST /payments` with an **idempotency key**. The server first looks for the key in a table. If it is missing, the server charges the card and then stores the key with the result.\n\nIn a test, two identical requests arrive within 5 ms, and the card is charged twice. Why does the key not help, and how do you repair the design?"
+    hints:
+      - "What does the second request find in the table while the first is still at work?"
+      - "What must happen before the card is charged?"
+      - "What happens if the server stops between the charge and the storage of the result?"
+    a: "**Cause:** the check and the storage are two separate steps. The second request looks for the key before the first has stored it. Both find nothing, and both charge the card. This is a race condition.\n\n**Repair:** store the key *first*, with the state \"in progress\". A unique constraint in the database makes sure that only one of the two inserts succeeds. The request whose insert fails does not charge the card. It waits for the result or returns status 409 (Conflict), and the client asks again later.\n\n**Failure in between:** if the server stops after the charge, the key remains \"in progress\", and nobody knows whether the card was charged. So the server must pass a key on to the card provider as well. Then the charge itself can be repeated safely. A regular job looks for old entries in this state and completes them.\n\n**Other details:** store a hash of the request content with the key. If the same key arrives with another amount, return an error. Delete old keys after a fixed time, for example 24 hours, and publish this time.\n\n**A further point:** the client must use the same key for all repetitions of one payment, and a new key for a new payment. If a button creates a new key at every click, two clicks are two payments. Create the key when the payment form is opened."
+---
+
+## Definition
+
+<Definition>
+
+An **API** (application programming interface) defines which requests a program accepts and which answers it returns. A **protocol** defines how messages are sent over the network.
+
+</Definition>
+
+The parts of a system talk to each other through APIs. Every message can be delayed or lost, and this must be considered in the design of an API.
+
+The protocols are organised in layers. Each uses the one below it.
+
+| Layer | Example | Task |
+|---|---|---|
+| Application | HTTP | Meaning of requests and answers |
+| Security | TLS | Encryption and proof of identity |
+| Transport | TCP, UDP | Delivery between two programs |
+| Network | IP | Delivery between two computers |
+
+## HTTP methods
+
+HTTP is a protocol of requests and answers. A request has a **method**, an address, headers and sometimes a body. An answer has a **status code**, headers and a body.
+
+| Method | Meaning | Safe | Idempotent |
+|---|---|---|---|
+| GET | Read | Yes | Yes |
+| POST | Create something or start an operation | No | No |
+| PUT | Create or replace the resource at this address | No | Yes |
+| PATCH | Change a part | No | Not in general |
+| DELETE | Delete | No | Yes |
+
+<Key>
+
+$$
+\text{effect}(q, q, \dots, q) = \text{effect}(q)
+$$
+
+A request $q$ is **idempotent** if several identical requests have the same intended effect on the server as one. A request is **safe** if it asks only for reading. Every safe request is idempotent.
+
+</Key>
+
+The definition concerns the effect on the server, and not the answer. A second DELETE may return 404 (not found), but the item is deleted in both cases.
+
+Status codes have five groups: 1xx for information, 2xx for success, 3xx for redirection, 4xx for an error of the client and 5xx for an error of the server.
+
+### Why this matters: lost replies
+
+If no answer arrives, the client cannot know whether the request or the reply was lost. It can only try again or give up.
+
+<LostReply />
+
+RFC 9110 therefore says that a client should not repeat a request with a non-idempotent method automatically, unless it knows that this is harmless. An **idempotency key** makes a POST safe to repeat. It is a unique value that stays the same for all repetitions of one operation. The header `Idempotency-Key` is used by several payment services. It has been described in an IETF draft, but it is not part of the HTTP standard.
+
+If each attempt fails with probability $q$ independently, all of $m$ attempts fail with probability $q^m$. With $q = 1\%$ and $m = 3$, only one operation in a million fails. Wait longer after every failure and add a random time. Otherwise, many clients repeat their requests at the same moment and overload a server that is just recovering.
+
+## TCP and UDP
+
+**TCP** sets up a connection with a handshake. It numbers the data, confirms what has arrived and sends lost parts again. The receiver gets all bytes in the correct order. TCP also adapts its speed to the receiver and to the network.
+
+**UDP** sends single packets, called datagrams, without a connection. Packets can be lost, arrive twice or arrive in another order.
+
+<PacketLoss />
+
+The figure shows the price of the order: packets that have arrived must wait for the missing one. This is called **head-of-line blocking**.
+
+| | TCP | UDP |
+|---|---|---|
+| Connection | Yes, with a handshake | No |
+| Lost data | Sent again | Lost |
+| Order | Kept | Not guaranteed |
+| Adapts to a busy network | Yes | No, the application must do it |
+| Typical use | Web, databases, mail, files | Live sound and video, games, DNS queries |
+
+HTTP/1.1 and HTTP/2 use TCP. HTTP/3 uses **QUIC**, which is built on UDP and provides reliable, encrypted streams itself. If a packet is lost, only the streams with data in this packet must wait.
+
+## The time for an answer
+
+<Key>
+
+$$
+T = (k + 1)\,R + s + \frac{8B}{C}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $R$ | **Round trip time**: time to the server and back |
+| $k$ | Round trips to set up the connection: 1 for TCP and 1 for TLS 1.3, so 2 for a new connection and 0 for an open one |
+| $s$ | Work of the server |
+| $B$ | Size of the answer in bytes |
+| $C$ | Bandwidth in bits per second |
+
+</Key>
+
+For small answers, the round trips dominate. So keep connections open and use them again. For calls to a database, a **connection pool** holds a fixed number of open connections. A more distant user benefits most from an edge server of a [content delivery network](/topics/dns-and-cdn/).
+
+## REST and RPC
+
+**REST** (representational state transfer) is a style for APIs that Roy Fielding described in 2000. The API consists of **resources** with addresses. The methods of HTTP say what to do with them. Each request contains everything that is needed, so the server is [stateless](/topics/scaling/).
+
+**RPC** (remote procedure call) makes a call to another computer look like a call of a function. A program called a **stub** packs the arguments into a message, and a stub on the server unpacks them. A well-known framework is gRPC, which describes the messages with Protocol Buffers and sends them over HTTP/2.
+
+| Operation | REST | RPC |
+|---|---|---|
+| Read a notice | `GET /notices/7` | `getNotice(7)` |
+| List the notices of a city | `GET /cities/3/notices` | `listNotices(city=3)` |
+| Create a notice | `POST /notices` | `createNotice(...)` |
+| Replace a notice | `PUT /notices/7` | `updateNotice(7, ...)` |
+| Delete a notice | `DELETE /notices/7` | `deleteNotice(7)` |
+| Close all old notices of a city | No natural address | `closeOldNotices(city=3)` |
+
+| | REST | RPC |
+|---|---|---|
+| Built around | Resources | Operations |
+| Suitable for | Public APIs, many different clients | Calls between internal services |
+| Caching | Built into HTTP for GET | Must be added |
+| Connection between the two sides | Loose | Closer, often with generated code |
+| Weak point | Several requests for nested data | A call looks local, but it can be slow or fail |
+
+Some rules hold for both. Return long lists in pages. Add new fields without removing old ones, and give a new version to a change that breaks old clients. Set a time limit for every call.
+
+## Assumptions
+
+- **Idempotence is a promise of the server.** The method alone does not guarantee it. A GET that deletes something is an error in the program.
+- **Formula for $T$:** the connection uses its full bandwidth at once. In fact, TCP starts slowly, so large answers over a new connection take longer. DNS is not included.
+- **Independent failures:** if the server is overloaded, repeated attempts fail together.
+
+## Solved example
+
+**Problem.** A user is 80 ms (round trip) away from the server. The server needs 30 ms for an answer of 100 KB. The bandwidth is 20 Mbit/s. Compare a new secure connection with an open one, and with an edge server at a distance of 20 ms that must fetch the answer from the origin.
+
+<Solve>
+
+<Do title="Time for the transfer">
+
+$$
+\frac{8 \times 100{,}000}{20 \times 10^6} = 0.04 \text{ s} = 40 \text{ ms}
+$$
+
+</Do>
+
+<Do title="New connection">
+
+TCP needs one round trip, TLS 1.3 one more, and the request itself the third.
+
+$$
+T = 3 \times 80 + 30 + 40 = 310 \text{ ms}
+$$
+
+</Do>
+
+<Do title="Open connection">
+
+$$
+T = 1 \times 80 + 30 + 40 = 150 \text{ ms}
+$$
+
+</Do>
+
+<Do title="Edge server with an open connection to the origin">
+
+The user needs three short round trips to the edge server. Assume that the edge server has an open and very fast connection to the origin, 80 ms away.
+
+$$
+T = 3 \times 20 + 80 + 30 + 40 = 210 \text{ ms}
+$$
+
+Even without a stored copy, the edge server saves 100 ms, because the connection is set up over a short distance.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Return the stored reply for a known key">
+
+```python
+if key in replies:               # a repeated request: return the stored reply
+    return self.reply(*replies[key])
+```
+
+</Line>
+
+<Line title="PUT writes to a fixed place">
+
+```python
+number = int(self.path.split("/")[-1])
+bookings[number] = self.body()
+```
+
+</Line>
+
+<Line title="Send every request twice">
+
+```python
+answers = [send(method, path, {"seat": 12}, key) for _ in range(2)]
+```
+
+</Line>
+
+<Line title="Time for an answer">
+
+$$
+(k + 1)R + s + \frac{8B}{C}
+$$
+
+```python
+return (setup + 1) * rtt + work + size * 8 / bandwidth * 1000    # ms
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program starts a small HTTP server on your own computer and sends every request twice, as a client does after a lost reply. The last column shows how the number of stored bookings has changed.
+
+```python
+import http.client
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+bookings, replies = {}, {}               # stored bookings, and stored replies by key
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):                   # create a booking with a new number
+        data, key = self.body(), self.headers.get("Idempotency-Key")
+        if key in replies:               # a repeated request: return the stored reply
+            return self.reply(*replies[key])
+        number = len(bookings) + 1
+        bookings[number] = data
+        if key:
+            replies[key] = (201, {"id": number})
+        self.reply(201, {"id": number})
+    def do_PUT(self):                    # write the booking to the given number
+        number = int(self.path.split("/")[-1])
+        status = 200 if number in bookings else 201
+        bookings[number] = self.body()
+        self.reply(status, {"id": number})
+    def do_DELETE(self):
+        found = bookings.pop(int(self.path.split("/")[-1]), None)
+        self.reply(200 if found else 404, {})
+    def body(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+    def reply(self, status, data):
+        content = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+    def log_message(self, *args):
+        pass
+
+server = HTTPServer(("127.0.0.1", 0), Handler)          # a free port on this computer
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+def send(method, path, data=None, key=None):
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+    headers = {"Idempotency-Key": key} if key else {}
+    connection.request(method, path, json.dumps(data or {}), headers)
+    answer = connection.getresponse()
+    result = answer.status, json.loads(answer.read())
+    connection.close()
+    return result
+
+# Send every request twice, as a client does after a lost reply
+tests = [("POST", "/bookings", None), ("POST", "/bookings", "k7"), ("PUT", "/bookings/81", None), ("DELETE", "/bookings/81", None)]
+for method, path, key in tests:
+    before = len(bookings)
+    answers = [send(method, path, {"seat": 12}, key) for _ in range(2)]
+    print(method, path, "with key" if key else "", answers, "change:", len(bookings) - before)
+server.shutdown()
+server.server_close()
+
+# Time for one answer: round trips, work and transfer
+def first_answer(rtt, setup, work, size, bandwidth):
+    return (setup + 1) * rtt + work + size * 8 / bandwidth * 1000    # ms
+for name, setup in (("new connection, TCP + TLS 1.3", 2), ("open connection", 0)):
+    print(f"{name}: {first_answer(80, setup, 30, 100e3, 20e6):.0f} ms")
+```
+
+```text
+POST /bookings  [(201, {'id': 1}), (201, {'id': 2})] change: 2
+POST /bookings with key [(201, {'id': 3}), (201, {'id': 3})] change: 1
+PUT /bookings/81  [(201, {'id': 81}), (200, {'id': 81})] change: 1
+DELETE /bookings/81  [(200, {}), (404, {})] change: -1
+new connection, TCP + TLS 1.3: 310 ms
+open connection: 150 ms
+```
+
+The POST without a key creates two bookings, and the one with a key creates one. PUT and DELETE change the data only once, although their second answers have another status code. A real server must store the keys in a database, so that all servers know them, and must handle two requests that arrive at the same time.
+
+## Common mistakes
+
+- **Repeating a POST without a key.** This creates double orders and payments.
+- **Changing data with GET.** Browsers, caches and search engines may call a GET at any time.
+- **No time limit.** A call to a slow service then blocks the caller as well.
+- **Repeating at once and without limit.** Use increasing waiting times with a random part, and a highest number of attempts.
+- **Treating a remote call like a local one.** It is much slower and can fail after the work has been done.
+- **A new connection for every request.** Keep connections open or use a pool.
+- **Returning 200 for an error.** Clients, caches and monitoring rely on the status code.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Which of these requests may be repeated without risk: GET /orders/5, POST /orders, PUT /orders/5, DELETE /orders/5?</summary>
+
+GET, PUT and DELETE, because they are idempotent. POST only with an idempotency key.
+
+</details>
+
+<details class="check">
+<summary>2. Is "set the price to 20" idempotent? Is "raise the price by 2"?</summary>
+
+The first is idempotent: after any number of repetitions, the price is 20. The second is not, because each repetition raises the price again.
+
+</details>
+
+<details class="check">
+<summary>3. The round trip time is 150 ms, the server needs 20 ms, and the answer is very small. How long do a new secure connection and an open one need?</summary>
+
+New: $3 \times 150 + 20 = 470$ ms. Open: $150 + 20 = 170$ ms.
+
+</details>
+
+<details class="check">
+<summary>4. Would you use TCP or UDP for a video call and for the download of a program? Give a reason.</summary>
+
+UDP for the call: a picture that arrives late is useless, and waiting for it would stop the conversation. TCP for the download: every byte is needed, and a short delay does no harm. QUIC, which is built on UDP and adds reliable delivery, is also suitable for the download.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **R. Fielding, M. Nottingham and J. Reschke**, [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), 2022. Section 9 defines safe and idempotent methods.
+- **W. Eddy**, [RFC 9293: Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293), 2022, and **J. Postel**, [RFC 768: User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768), 1980.
+- **J. Iyengar and M. Thomson**, [RFC 9000: QUIC](https://www.rfc-editor.org/rfc/rfc9000), 2021.
+- **Roy Fielding**, [Architectural Styles and the Design of Network-based Software Architectures](https://ics.uci.edu/~fielding/pubs/dissertation/top.htm), dissertation, 2000.
+- **Andrew Birrell and Bruce Nelson**, "Implementing Remote Procedure Calls", ACM Transactions on Computer Systems 2, 1984.
+
+Next lesson: [CAP theorem and consistency](/topics/cap-and-consistency/).

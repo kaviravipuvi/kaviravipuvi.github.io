@@ -1,0 +1,479 @@
+---
+title: "Hash tables"
+summary: "A function turns each key into a position in an array, so a key is found in a few steps on average, whatever the size of the table."
+notes: true
+date: 2026-12-26
+remember:
+  - "A hash function turns a key into a number, and $h(k) \\bmod m$ gives one of $m$ buckets."
+  - "Load factor $\\alpha = n/m$: with good hashing, a look-up needs on average at most about $1 + \\alpha$ comparisons."
+  - "Doubling the buckets when $\\alpha$ exceeds a limit keeps every operation at $O(1)$ on average. The worst case is $O(n)$."
+  - "Use a set for \"was it there?\", and a dictionary for \"how often?\", \"which group?\" and \"where?\""
+example: "In a table with 1,000 buckets and 1,000 random keys, a look-up compares 1.49 keys on average. If all keys share one bucket, inserting them takes 499,500 comparisons."
+questions:
+  - q: "What is a collision, and how does a hash table handle it?"
+    a: "Two different keys get the same position. With chaining, each position holds a small list, and the look-up compares the keys in this list. With open addressing, the table tries further positions by a fixed rule until it finds the key or a free place."
+  - q: "What is the load factor, and why does it matter?"
+    a: "It is the number of stored keys divided by the number of buckets. With good hashing, it is the average length of a chain. A small load factor means few comparisons but more unused memory."
+  - q: "Why is a look-up in a dictionary called O(1), although the worst case is O(n)?"
+    a: "The constant time is an average, under the assumption that the hash function spreads the keys well and that the table grows with the number of keys. In the worst case, all keys fall into the same bucket, and the look-up is a search through all of them."
+  - q: "Why can a list not be a key of a Python dictionary?"
+    a: "A list can be changed. After a change it would have a different hash value, and the table would search in the wrong place. Convert the list to a tuple, which cannot be changed. The elements of the tuple must also be hashable."
+  - q: "When is a sorted structure better than a hash table?"
+    a: "If you need the order: the smallest key, all keys between two values, or the next larger key. A hash table scatters neighbouring keys, so these questions need a pass through all keys. A sorted array or a search tree answers them directly."
+tough:
+  - kind: Maths
+    q: "A table has $m = 1000$ buckets and a perfect random hash function.\n\n1. You insert only **40 keys**. How likely is at least one collision?\n2. You insert **1000 keys**. How many buckets do you expect to stay empty?\n\nWhat do the answers say about the design of a hash table?"
+    hints:
+      - "Calculate the chance that every key gets a bucket of its own. The second key has 999 free buckets of 1000."
+      - "For part 2, look at one bucket. What is the chance that one key misses it?"
+      - "Expected values can be added, even if the buckets depend on each other."
+    a: "**Part 1.** The chance that all 40 keys get different buckets is\n\n$$\n\\prod_{i=0}^{39} \\left(1 - \\frac{i}{1000}\\right) = 0.454\n$$\n\nSo at least one collision occurs with a chance of **54.6%**, although only 4% of the buckets are needed. The approximation $1 - e^{-40 \\cdot 39 / 2000} = 54.2\\%$ is close.\n\n**Part 2.** One key misses a given bucket with the chance $1 - \\frac{1}{1000}$. All 1000 keys miss it with the chance $\\left(1 - \\frac{1}{1000}\\right)^{1000} \\approx e^{-1} = 36.8\\%$. The expected number of empty buckets is therefore about **368** of 1000.\n\n**What it means:** collisions are normal, even in an almost empty table. A design must handle them and cannot hope to avoid them. And a load factor of 1 does not mean that every bucket is used once. More than a third are empty, and others hold several keys.\n\n**A further point:** the number of keys at which the first collision becomes likely grows only with $\\sqrt{m}$. This matters if a hash value alone is used as an identity. With 32-bit values, about 77,000 random keys are enough for a 50% chance that two different keys share one value."
+  - kind: Case
+    q: "A web service counts requests per address in a hash table of its own, with the public function \"sum of the character codes mod $m$\". In normal use it is fast. One day it becomes extremely slow, although the number of requests has not changed.\n\nWhat can have happened, and what are possible remedies?"
+    hints:
+      - "Which different texts have the same sum of character codes?"
+      - "How many comparisons are needed to insert n keys that all share one bucket?"
+      - "What can an attacker not do if the function contains a secret random number?"
+    a: "**What happened:** the function ignores the order of the characters. The texts \"abc\", \"cab\" and \"bca\" have the same sum. If many addresses are rearrangements of each other, they share one bucket. This can happen by accident with similar addresses, or on purpose, because the function is public.\n\n**Effect:** the k-th new key is compared with $k - 1$ others, so $n$ keys cost about $\\frac{n^2}{2}$ comparisons. For 100,000 keys, this is 5 billion instead of about 100,000.\n\n**Remedies:**\n\n- Use a function in which every character and its position matter, and add a **secret random start value**. An attacker then cannot calculate which keys collide. Python does this for texts: their hash values change from one start of the program to the next.\n- Use the dictionary of the language instead of an own table.\n- Limit the number and length of keys that one request can create.\n- Keep long chains in a search tree, so that the worst case is $O(\\log n)$.\n\n**A further point:** because of the random start value, the result of `hash(text)` in Python must not be stored in a file or used to assign users to test groups. It is different after the next start. Use a fixed function, for example from the module `hashlib`."
+---
+
+## Definition
+
+<Definition>
+
+A **hash table** stores pairs of a key and a value in an array. A **hash function** calculates from the key at which position of the array the pair belongs, so the table does not have to search all pairs.
+
+</Definition>
+
+The [dictionaries and sets of Python](/topics/python-collections/) are hash tables. A set stores only keys. This lesson explains how such a table works, when it becomes slow, and which problems it solves.
+
+The basic operations are:
+
+| Operation | In Python | Average | Worst case |
+|---|---|---|---|
+| Insert or replace | `d[k] = v` | $O(1)$ | $O(n)$ |
+| Look up | `d[k]`, `k in d` | $O(1)$ | $O(n)$ |
+| Remove | `del d[k]` | $O(1)$ | $O(n)$ |
+
+Here $n$ is the number of stored keys. For comparison, a search through an unsorted list takes $O(n)$ steps in the average case too. The notation is explained in the lesson on [complexity](/topics/complexity/).
+
+## Formula: from the key to the bucket
+
+<Key>
+
+$$
+\text{bucket}(k) = h(k) \bmod m
+$$
+
+$$
+\alpha = \frac{n}{m}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $k$ | The key, for example an order number or a name |
+| $h(k)$ | Hash value: a whole number calculated from the key |
+| $m$ | Number of **buckets**, the places of the array |
+| $\bmod$ | Remainder of a division: $17 \bmod 5 = 2$ |
+| $n$ | Number of stored keys |
+| $\alpha$ | **Load factor**: average number of keys per bucket |
+
+</Key>
+
+A good hash function has three properties:
+
+1. **It is consistent.** Equal keys always have the same hash value. Without this property, the table does not find its keys again.
+2. **It spreads the keys evenly** over the buckets, even if the keys look alike.
+3. **It is fast**, because it is calculated for every operation.
+
+For a text, the characters can be combined one after the other:
+
+$$
+h \leftarrow 31 \cdot h + \text{code of the next character}
+$$
+
+Because of the multiplication, the order of the characters matters. The codes of "a" and "b" are 97 and 98, so "ab" has the value $31 \times 97 + 98 = 3105$. In a table with 8 buckets, it belongs in bucket $3105 \bmod 8 = 1$.
+
+## Collisions
+
+Two different keys can get the same bucket. This is a **collision**. It cannot be avoided, because there are more possible keys than buckets. There are two common solutions:
+
+- **Chaining:** each bucket holds a small list, the chain. A look-up goes to the bucket and compares the key with those in the chain.
+- **Open addressing:** each place holds at most one pair. If it is taken by another key, the table tries further places by a fixed rule.
+
+The figure uses chaining with $h(k) = k$. Insert the keys one by one, and then change the number of buckets and the kind of keys.
+
+<HashBuckets />
+
+With 8 buckets and multiples of 4, only the buckets 0 and 4 are used. With 7 buckets, the same keys are spread much better, because 7 and 4 have no common factor. A table with $m = 2^p$ buckets therefore needs a hash function that mixes the digits of the key well, or a rule for collisions that uses all of them.
+
+### How many comparisons?
+
+Assume that each key falls into each bucket with the same chance, independently of the others. A chain then contains $\alpha$ keys on average.
+
+$$
+\text{key is missing: } \alpha, \qquad \text{key is found: } 1 + \frac{n-1}{2m} \approx 1 + \frac{\alpha}{2}
+$$
+
+If the key is missing, the whole chain is compared. If it is present, it is compared itself, and in addition with the keys of the same bucket that were inserted before it. For a random key of the table, there are $\frac{n-1}{2}$ earlier keys on average, and each is in the same bucket with the chance $\frac{1}{m}$.
+
+The cost depends only on $\alpha$, and not on $n$ alone. If the table grows with the number of keys, $\alpha$ stays limited, and the look-up takes $O(1)$ steps on average.
+
+### Resizing
+
+When $\alpha$ exceeds a limit, the table creates twice as many buckets and places all keys again. This is necessary because $h(k) \bmod m$ changes with $m$. One such resize costs $O(n)$. It happens rarely, so the [amortised cost](/topics/complexity/) of an insertion is still $O(1)$ on average.
+
+The memory is $O(n + m)$, which is $O(n)$ if the load factor has a lower limit too.
+
+## Why it is correct
+
+The table keeps one **invariant**, a statement that is true after every operation: *every stored key is in the bucket $h(k) \bmod m$, and no key is stored twice.*
+
+- An insertion adds the key to exactly this bucket, after checking that the key is not yet in the chain.
+- A resize places every key again with the new $m$.
+- So if a key is not in its bucket, it is not in the table at all. The look-up may stop after one chain.
+
+The hash function influences only the speed. Even with a very poor function, the answers stay correct, as long as equal keys have equal hash values.
+
+## Patterns
+
+Many tasks on data need one pass and a hash table. Without it, they need a comparison of all pairs.
+
+| Question | What to store | Python |
+|---|---|---|
+| Was this value there before? | Set of the values seen | `if x in seen` |
+| How often does each value occur? | Value → count | `count[x] = count.get(x, 0) + 1` |
+| Which rows belong together? | Key → list of rows | `groups.setdefault(key, []).append(row)` |
+| Where was this value? | Value → position | `position[x] = i` |
+| Which rows of two tables match? | Key → row of the smaller table | A look-up for each row of the larger table |
+
+The last pattern is called a **hash join**. Databases use it to [join tables](/topics/sql-joins/). For `GROUP BY`, they can use the pattern of counting and grouping.
+
+The key for a group can be calculated. To find all texts that consist of the same letters, use the sorted letters as the key. To group events by hour, use the time divided by 3600 seconds, rounded down.
+
+## Assumptions
+
+- **The hash function spreads the keys.** Then the average holds. An unlucky or malicious choice of keys leads to the worst case.
+- **A key does not change** while it is in the table.
+- **Hashing and comparing take constant time.** For a text with $L$ characters, both need up to $L$ steps.
+- **Order is not needed.** A hash table has no smallest key and no neighbours. Python's dictionaries remember the order of insertion, but they are not sorted by key.
+
+## Solved example
+
+**Problem.** A bank account shows the payments 35, 20, 60, 45, 15 and 80 (invented numbers). Which two payments together settle an invoice of 75? Find the pair with one pass.
+
+<PairLookup />
+
+<Solve>
+
+<Do title="Turn the pair into a look-up">
+
+If the current payment is $x$, its partner must be $75 - x$. So the question "which pair?" becomes "was $75 - x$ there before?"
+
+</Do>
+
+<Do title="Go through the payments">
+
+| Payment $x$ | Partner $75 - x$ | Seen before? | Then store |
+|---|---|---|---|
+| 35 | 40 | no | 35 → 0 |
+| 20 | 55 | no | 20 → 1 |
+| 60 | 15 | no | 60 → 2 |
+| 45 | 30 | no | 45 → 3 |
+| 15 | 60 | yes, at position 2 | |
+
+The pair is at the positions 2 and 4, and $60 + 15 = 75$.
+
+</Do>
+
+<Do title="Check that no pair is missed">
+
+Take any pair with the right sum. When the pass reaches its second member, the first one is already in the dictionary. So the pass finds a pair if one exists.
+
+</Do>
+
+<Do title="Count the steps">
+
+One look-up per payment gives $O(n)$ steps on average and $O(n)$ additional memory. Comparing all pairs needs $\Theta(n^2)$ steps in the worst case.
+
+</Do>
+
+<Do title="Check the edge cases">
+
+An empty list or a single payment gives no pair. For an invoice of 70, the single payment 35 must not be combined with itself. This is correct here, because we look up first and store afterwards. If 35 occurs twice, the second one finds the first.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the chain of a key">
+
+$$
+h(k) \bmod m
+$$
+
+```python
+h = key if isinstance(key, int) else text_hash(key)
+return self.buckets[h % len(self.buckets)]
+```
+
+</Line>
+
+<Line title="Look up: compare only within the chain">
+
+```python
+for k, value in self.chain(key):
+    self.compared += 1
+    if k == key:
+        return value
+return default
+```
+
+</Line>
+
+<Line title="Insert: replace a known key, or add a new one">
+
+```python
+if k == key:
+    chain[i] = (key, value)      # known key: replace the value
+    return
+```
+
+</Line>
+
+<Line title="Grow when the load factor exceeds 1">
+
+$$
+\alpha = \frac{n}{m} > 1
+$$
+
+```python
+if self.resize and self.n > len(self.buckets):
+    self.grow()
+```
+
+</Line>
+
+<Line title="Find a pair with a given sum">
+
+```python
+for i, x in enumerate(a):
+    if target - x in position:
+        return position[target - x], i
+    position[x] = i
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program builds a hash table with chaining and compares it with a simple list of pairs in random tests. Then it counts comparisons.
+
+```python
+import random
+
+def text_hash(s):
+    h = 0
+    for ch in s:
+        h = (h * 31 + ord(ch)) % (2**61 - 1)
+    return h
+
+class HashTable:
+    def __init__(self, buckets=8, resize=True):
+        self.buckets = [[] for _ in range(buckets)]
+        self.n, self.resize = 0, resize
+        self.compared = self.moved = 0       # counters for the experiment
+
+    def chain(self, key):
+        h = key if isinstance(key, int) else text_hash(key)
+        return self.buckets[h % len(self.buckets)]
+
+    def get(self, key, default=None):
+        for k, value in self.chain(key):
+            self.compared += 1
+            if k == key:
+                return value
+        return default
+
+    def put(self, key, value):
+        chain = self.chain(key)
+        for i, (k, _) in enumerate(chain):
+            self.compared += 1
+            if k == key:
+                chain[i] = (key, value)      # known key: replace the value
+                return
+        chain.append((key, value))
+        self.n += 1
+        if self.resize and self.n > len(self.buckets):
+            self.grow()
+
+    def grow(self):
+        pairs = [p for chain in self.buckets for p in chain]
+        self.buckets = [[] for _ in range(2 * len(self.buckets))]
+        for key, value in pairs:             # every key gets a new place
+            self.chain(key).append((key, value))
+            self.moved += 1
+
+    def remove(self, key):
+        chain = self.chain(key)
+        for i, (k, _) in enumerate(chain):
+            if k == key:
+                del chain[i]
+                self.n -= 1
+                return True
+        return False
+
+# Test: the table must behave like a plain list of pairs that is searched from the front
+random.seed(2)
+for _ in range(500):
+    table, slow = HashTable(2), []
+    for _ in range(40):
+        key, action = random.randint(0, 15), random.choice(["put", "get", "remove"])
+        old = [p for p in slow if p[0] == key]
+        if action == "put":
+            table.put(key, 7 * key + len(slow))
+            slow = [p for p in slow if p[0] != key] + [(key, 7 * key + len(slow))]
+        elif action == "get":
+            assert table.get(key) == (old[0][1] if old else None)
+        else:
+            assert table.remove(key) == bool(old)
+            slow = [p for p in slow if p[0] != key]
+        assert table.n == len(slow)
+print("500 random tests passed")
+
+# Comparisons per look-up for different load factors, 1000 buckets, random keys
+print("load   found   missing")
+for load in (0.5, 1, 2, 4):
+    keys = random.sample(range(10**9), int(2000 * load))
+    inside, outside = keys[: len(keys) // 2], keys[len(keys) // 2 :]
+    t = HashTable(1000, resize=False)
+    for k in inside:
+        t.put(k, 0)
+    result = []
+    for group in (inside, outside):
+        t.compared = 0
+        for k in group:
+            t.get(k)
+        result.append(t.compared / len(group))
+    print(f"{load:4}{result[0]:8.2f}{result[1]:10.2f}")
+
+# Bad keys: all of them fall into one bucket
+t = HashTable(1000, resize=False)
+for i in range(1000):
+    t.put(1000 * i, 0)
+print("1000 keys in one bucket:", t.compared, "comparisons to insert them")
+
+# Resizing: how many keys are moved in total?
+t = HashTable(8)
+for i in range(10000):
+    t.put(i, 0)
+print("10000 keys inserted, moved", t.moved, "times, buckets", len(t.buckets))
+
+# Three patterns with Python's own dictionary
+orders = [("Pune", 40), ("Delhi", 25), ("Pune", 10), ("Chennai", 30), ("Delhi", 5), ("Pune", 20)]
+count, groups = {}, {}
+for city, amount in orders:
+    count[city] = count.get(city, 0) + 1
+    groups.setdefault(city, []).append(amount)
+print(count)
+print(groups)
+
+def pair_with_sum(a, target):
+    position = {}
+    for i, x in enumerate(a):
+        if target - x in position:
+            return position[target - x], i
+        position[x] = i
+    return None
+
+print(pair_with_sum([35, 20, 60, 45, 15, 80], 75))
+for _ in range(2000):                        # compare with all pairs
+    a, target = [random.randint(-9, 9) for _ in range(random.randint(0, 7))], random.randint(-9, 9)
+    slow = any(a[i] + a[j] == target for j in range(len(a)) for i in range(j))
+    fast = pair_with_sum(a, target)
+    assert (fast is not None) == slow and (fast is None or (fast[0] < fast[1] and a[fast[0]] + a[fast[1]] == target))
+print("pair search agrees with all pairs on 2000 random lists")
+```
+
+```text
+500 random tests passed
+load   found   missing
+ 0.5    1.25      0.48
+   1    1.49      1.03
+   2    1.99      2.04
+   4    3.00      3.96
+1000 keys in one bucket: 499500 comparisons to insert them
+10000 keys inserted, moved 16387 times, buckets 16384
+{'Pune': 3, 'Delhi': 2, 'Chennai': 1}
+{'Pune': [40, 10, 20], 'Delhi': [25, 5], 'Chennai': [30]}
+(2, 4)
+pair search agrees with all pairs on 2000 random lists
+```
+
+How to read the output:
+
+- The comparisons agree with the formulas. For a load factor of 2, they predict about $1 + \frac{2}{2} = 2$ for a stored key and 2 for a missing key.
+- If all keys fall into one bucket, 1,000 insertions need $\frac{1000 \times 999}{2} = 499{,}500$ comparisons. This is the worst case.
+- With doubling, 10,000 insertions caused 16,387 moves, fewer than 2 per key.
+
+## Hashing in Python
+
+- An object that can be a key is called **hashable**. Numbers, texts and tuples of hashable values are hashable. Lists, sets and dictionaries are not.
+- Python requires that equal objects have equal hash values. Since `1 == 1.0`, both are the same key.
+- The hash values of texts contain a random number that is chosen at the start of the program. According to the [documentation](https://docs.python.org/3/using/cmdline.html), this protects against inputs that are chosen to cause many collisions.
+- `collections.Counter` counts, and `collections.defaultdict(list)` groups. Both are dictionaries with a convenient extension.
+
+## Common mistakes
+
+- **Testing membership in a list inside a loop.** Convert the list to a set once, before the loop.
+- **Converting inside the loop.** `x in set(a)` builds the whole set in every round and needs $O(n)$ steps each time.
+- **Relying on the order of a set.** It is not defined. Sort the values if the order matters.
+- **Using measured decimal numbers as keys.** `0.1 + 0.2` and `0.3` are different numbers. Round them, or use whole units such as cents.
+- **Storing before looking up** in the pair search. Then an element can be paired with itself.
+- **Calling O(1) a guarantee.** It is an average. For a guaranteed limit, use a balanced [search tree](/topics/trees-and-heaps/) with $O(\log n)$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Insert the keys 12, 25, 33, 18 and 40 into a table with 5 buckets and h(k) = k. Give the chains and the load factor.</summary>
+
+The remainders are $12 \to 2$, $25 \to 0$, $33 \to 3$, $18 \to 3$ and $40 \to 0$. The chains are 0: 25, 40; 2: 12; 3: 33, 18. The buckets 1 and 4 are empty. The load factor is $\frac{5}{5} = 1$, and there are two collisions.
+
+</details>
+
+<details class="check">
+<summary>2. A table holds 6,000 keys in 8,000 buckets. How many comparisons does a look-up need on average? What happens with 60,000 keys and no resizing?</summary>
+
+$\alpha = 0.75$. A missing key needs 0.75 comparisons on average, and a stored key needs about $1 + 0.375 = 1.375$. With 60,000 keys, $\alpha = 7.5$, so the averages become 7.5 and about 4.75.
+
+</details>
+
+<details class="check">
+<summary>3. A list of sensor names contains repetitions. Find the first name that occurs only once, in O(n) steps on average.</summary>
+
+Use two passes. The first pass counts every name in a dictionary. The second pass goes through the list again in its order and returns the first name with the count 1. If there is none, or if the list is empty, return `None`. Both passes take $O(n)$ steps on average, and the dictionary needs memory for each different name.
+
+A single pass is not enough, because a name that has occurred once so far can appear again later.
+
+</details>
+
+<details class="check">
+<summary>4. An event log contains pairs (user, minute). For each user, you want to know the number of different minutes with activity. Describe the data structure and its cost.</summary>
+
+Use a dictionary from the user to a set of minutes: `active.setdefault(user, set()).add(minute)`. Repeated events in the same minute do not change the set. At the end, take the size of each set. For $n$ events, this needs $O(n)$ steps on average and memory for each different pair of user and minute.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Hash functions, chaining and open addressing with proofs.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. Implementations of hash tables, with experiments.
+- **Python documentation**, [Design and History FAQ](https://docs.python.org/3/faq/design.html). How dictionaries are implemented, and why keys must not change.
+
+Next lesson: [Two pointers and sliding windows](/topics/two-pointers/).

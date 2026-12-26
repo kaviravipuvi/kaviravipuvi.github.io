@@ -1,0 +1,28 @@
+---
+// The best time between two trainings: loss of an ageing model against the cost of training.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="retraininterval" title="How often should the model be trained again?" box="0 0 600 620" alt="Loss per day of an ageing model over 120 days, and cost per day against the interval between trainings">
+  <Fragment slot="controls">
+    <Slide k="T" label="Interval T" min={4} max={60} value={40} unit=" days" />
+    <Slide k="K" label="Cost of a training K" min={10} max={200} step={5} value={60} />
+    <Slide k="a" label="Slope of the loss a" min={0.05} max={0.6} step={0.05} value={0.3} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, dot, seg, C } from '../../lib/fig.js';
+  figure('retraininterval', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Loss of the old model', C.red, 'box'], ['Training', C.gold, 'line'], ['Total cost', C.main, 'line'], ['Best interval', C.ink, 'ring']]);
+    const usd = (q) => '$' + q;
+    function draw() {
+      const top = Math.max(10, Math.ceil((v.a * v.T) / 10) * 10), A = chart({ h: 270, x: [0, 120], y: [0, top], xl: 'Day', yl: 'Loss per day', xt: [0, 30, 60, 90, 120], yt: [0, top / 2, top], fy: usd }); let s = A.base;
+      for (let d = 0; d < 120; d += v.T) { const e = Math.min(120, d + v.T); s += `<polygon points="${A.X(d)},${A.Y(0)} ${A.X(e)},${A.Y(v.a * (e - d))} ${A.X(e)},${A.Y(0)}" fill="${C.red}" opacity="0.35"/>` + seg(A.X(d), A.Y(0), A.X(e), A.Y(v.a * (e - d)), C.red, 2.5) + (d ? seg(A.X(d), A.Y(0), A.X(d), A.Y(top), C.gold, 2.5) : ''); }
+      const B = chart({ h: 340, x: [0, 60], y: [0, 30], xl: 'Interval T in days', yl: 'Cost per day', xt: [0, 15, 30, 45, 60], yt: [0, 10, 20, 30], fy: usd }), k = (T) => v.K / T, l = (T) => (v.a * T) / 2, f = (T) => k(T) + l(T), best = Math.sqrt((2 * v.K) / v.a), from = (g) => { let T = 0.3; while (g(T) > 30) T += 0.1; return T; };
+      let q = B.base + plot(B, k, from(k), 60, C.gold, 2.5) + plot(B, l, 0, 60, C.red, 2.5) + plot(B, f, from(f), 60, C.main, 3.5) + (best <= 60 ? dot(B.X(best), B.Y(f(best)), 9, C.panel, `stroke="${C.ink}" stroke-width="3"`) : '') + (f(v.T) <= 30 ? dot(B.X(v.T), B.Y(f(v.T)), 6, C.main) : '');
+      $('[data-main]').innerHTML = s + `<g transform="translate(0 280)">${q}</g>`;
+      $('[data-says]').textContent = `T = ${v.T} days: training ${v.K} / ${v.T} = $${k(v.T).toFixed(2)} a day, loss ${v.a.toFixed(2)} × ${v.T} / 2 = $${l(v.T).toFixed(2)} a day, total $${f(v.T).toFixed(2)}. Best interval: √(2 × ${v.K} / ${v.a.toFixed(2)}) = ${best.toFixed(1)} days with $${f(best).toFixed(2)} a day.`;
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,330 @@
+---
+title: "Latency and throughput"
+summary: "How long one request takes, how many are finished per second, and why both get worse close to full load."
+notes: true
+date: 2026-12-25
+remember:
+  - "Latency is the time for one request. Throughput is the number of finished requests per second."
+  - "Report percentiles. The mean hides the slow requests."
+  - "If a page needs $n$ parallel calls and each is slow with probability $p$, then the page is slow with probability $1 - (1 - p)^n$."
+  - "Little's law: $L = \\lambda T$. For one server with random work, $T = s / (1 - \\rho)$."
+example: "Only 1% of the calls are slow. A page that needs 100 of them is slow in 63% of all cases."
+questions:
+  - q: "What is the difference between latency and throughput?"
+    a: "Latency is the time from a request to its answer. Throughput is the number of requests that are finished per second. A system can have a high throughput and still a high latency, for example when it processes requests in large groups."
+  - q: "What does a 95th percentile of 200 ms mean?"
+    a: "95% of the requests are answered within 200 ms, and 5% take longer."
+  - q: "Why is the mean latency a poor target?"
+    a: "The distribution has a long tail. A few very slow requests can raise the mean although most users notice nothing, and a good mean can hide that some users always wait. Percentiles show both."
+  - q: "What does Little's law say, and what is it good for?"
+    a: "The average number of requests in a system is the arrival rate times the average time in the system. It gives, for example, the number of connections or threads that are busy at the same time."
+  - q: "Why should a server not be planned for a load of 95%?"
+    a: "The waiting time grows with 1 divided by the free share of the capacity. At 95%, the mean time is 20 times the time for the work alone in the simple queueing model. Small changes in the load then have large effects."
+tough:
+  - kind: Maths
+    q: "A search page asks **40 servers in parallel** and waits for all of them. The page should be faster than 300 ms in **99%** of all cases.\n\nWhich share of the calls to a single server may take longer than 300 ms? How does the answer change if the page may ignore the slowest 2 servers?"
+    hints:
+      - "The page is fast only if all 40 calls are fast. Write this as a power."
+      - "Solve $(1 - p)^{40} = 0.99$ for $p$."
+      - "With 2 servers ignored, the page is slow only if at least 3 calls are slow. Use the binomial distribution, or the approximation by the Poisson distribution."
+    a: "**All 40 must answer:** $(1 - p)^{40} = 0.99$ gives $p = 1 - 0.99^{1/40} \\approx 0.00025$. Only 0.025% of the calls may be slow. So the target for a single server is the 99.975th percentile, and not the 99th.\n\n**The slowest 2 may be ignored:** the number of slow calls is binomial with $n = 40$. The page is slow if there are at least 3. We need $P(X \\ge 3) = 0.01$. With the Poisson approximation, $P(X \\ge 3) = 1 - e^{-m}(1 + m + m^2/2) = 0.01$ gives $m \\approx 0.436$, so $p \\approx 0.436 / 40 \\approx 1.1\\%$.\n\nThe servers may now be slow about 43 times as often. An ordinary 99th percentile is almost enough.\n\n**The price:** the result can be incomplete, because the answers of up to 2 of 40 servers are missing. This is acceptable for a search, but not for an account balance.\n\n**A further point:** both calculations assume that slow calls are independent. If all servers slow down together, for example because of the same overloaded network, ignoring two of them does not help. Measure the percentiles of the whole page as well, and not only those of the servers."
+---
+
+## Definition
+
+<Definition>
+
+**Latency** is the time from sending a request to receiving its answer. **Throughput** is the number of requests that a system finishes per second.
+
+</Definition>
+
+In general, a system should reach the highest throughput at which the latency is still acceptable. The two are connected: if more requests arrive, they begin to wait for each other, and the latency rises.
+
+A related distinction helps to describe a problem. If the system is slow for a single user, it has a **performance** problem. If it is fast for one user but slow for many, it has a **scalability** problem, which is the topic of the [next lesson](/topics/scaling/).
+
+## Percentiles
+
+The answer times of a real system differ. Most requests are fast, and a few are very slow. The **percentile** $p_q$ is the time within which $q$ percent of the requests are answered. The 50th percentile is the **median**.
+
+<LatencyPercentiles />
+
+With a larger spread, the median stays the same, but the 95th and the 99th percentile move far to the right. These slow requests are called the **tail**. A target is therefore written with percentiles, for example "95% of the requests within 200 ms".
+
+Percentiles cannot be averaged. If two servers have 99th percentiles of 100 ms and 300 ms, the common 99th percentile is not simply 200 ms. It must be calculated from all requests together, or from histograms of both servers.
+
+## The formulas
+
+<Key>
+
+$$
+P(\text{slow page}) = 1 - (1 - p)^n
+$$
+
+$$
+L = \lambda\,T
+$$
+
+$$
+T = \frac{s}{1 - \rho}, \qquad \rho = \lambda s
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $p$ | Probability that a single call is slow |
+| $n$ | Number of parallel calls that a page needs (**fan-out**) |
+| $L$ | Average number of requests in the system |
+| $\lambda$ | Requests per second, equal to the throughput in a stable system |
+| $T$ | Mean time that a request spends in the system, including waiting |
+| $s$ | Mean time for the work of one request |
+| $\rho$ | **Load**: share of the time in which the server is busy |
+
+</Key>
+
+### Tail latency with fan-out
+
+Many pages collect their content from several servers and must wait for the slowest answer. All $n$ calls are fast with probability $(1 - p)^n$. In every other case, the page is slow.
+
+<FanOutTail />
+
+A rare problem of one server becomes a frequent problem of the page. Dean and Barroso described this in "The Tail at Scale" (2013). Possible remedies are:
+
+- **Fewer calls** for each page.
+- **Hedged requests:** send a second copy of the call to another server if there is no answer after, for example, the 95th percentile of the usual time. Use the answer that arrives first.
+- **Incomplete answers:** show the page without the missing part after a time limit.
+
+### Little's law
+
+If 40 requests arrive per second and each stays for 0.1 seconds, then on average $40 \times 0.1 = 4$ requests are in the system. The law holds for every stable system, whatever the order or the distribution of the times. It is used to choose the number of threads or connections.
+
+### Waiting before full load
+
+Requests arrive at random moments, so some must wait even if the server is free most of the time. The formula $T = s / (1 - \rho)$ holds for random arrivals and random work with an exponential distribution. If every request needs exactly the same work, the waiting part is half as long. The figure shows this second case, whose formula is explained in [Designing a machine learning system](/topics/ml-system-design/).
+
+<WaitingTime />
+
+In both cases the time grows without limit when the load approaches 100%.
+
+| Load $\rho$ | Mean time $T$ for random work |
+|---|---|
+| 50% | $2\,s$ |
+| 70% | $3.3\,s$ |
+| 80% | $5\,s$ |
+| 90% | $10\,s$ |
+| 95% | $20\,s$ |
+
+This is the reason why servers are often planned for a load of about 70% at the peak.
+
+## Assumptions
+
+- **Fan-out formula:** slow calls are independent of each other. If they have a common cause, the share of slow pages is smaller, but they occur in groups.
+- **Little's law:** the system is stable, so in the long run as many requests leave as arrive.
+- **Formula for $T$:** arrivals are random and independent (a [Poisson process](/topics/distributions/)), the work has an exponential distribution, there is one server, and requests are handled in the order of their arrival.
+
+## Solved example
+
+**Problem.** A server needs 20 ms of work for a request on average, and 40 requests arrive per second. How long does a request take, how many are in the system, and what happens with 45 requests per second? A page needs 10 such calls, of which 1% are slow. How many pages are slow?
+
+<Solve>
+
+<Do title="Load">
+
+$$
+\rho = 40 \times 0.020 = 0.8
+$$
+
+</Do>
+
+<Do title="Mean time">
+
+$$
+T = \frac{20 \text{ ms}}{1 - 0.8} = 100 \text{ ms}
+$$
+
+Of this, 80 ms is waiting.
+
+</Do>
+
+<Do title="Requests in the system">
+
+$$
+L = 40 \times 0.1 = 4
+$$
+
+</Do>
+
+<Do title="More load">
+
+With 45 requests per second, the load is 0.9 and the mean time is $20 / 0.1 = 200$ ms. The number of requests rises by 12.5%, and the time doubles.
+
+</Do>
+
+<Do title="Pages with 10 calls">
+
+$$
+1 - 0.99^{10} = 9.6\%
+$$
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Wait for the slowest call">
+
+$$
+\max(t_1, \dots, t_n)
+$$
+
+```python
+page = calls((20_000, n)).max(axis=1)
+```
+
+</Line>
+
+<Line title="Send a second copy after 25 ms">
+
+```python
+hedged = np.where(first > 25, np.minimum(first, 25 + second), first)
+```
+
+</Line>
+
+<Line title="Simulate a queue">
+
+A request starts when it has arrived and the server is free.
+
+```python
+free = max(free, arrive[i]) + need[i]
+total[i] = free - arrive[i]
+```
+
+</Line>
+
+<Line title="Count the requests in the system">
+
+```python
+inside = np.searchsorted(arrive, moments) - np.searchsorted(leave, moments)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+All times are simulated. In parts 1 to 3, 99% of the calls take about 10 ms, and 1% take between 200 and 1,000 ms.
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+
+# Part 1: percentiles of simulated answer times. 1% of the calls are slow.
+def calls(shape):
+    fast = rng.lognormal(np.log(10), 0.3, shape)
+    slow = rng.uniform(200, 1000, shape)
+    return np.where(rng.random(shape) < 0.01, slow, fast)
+t = calls(200_000)
+print(f"mean {t.mean():.1f} ms, median {np.median(t):.1f} ms, p95 {np.quantile(t, 0.95):.1f} ms, p99.5 {np.quantile(t, 0.995):.0f} ms")
+
+# Part 2: a page waits for the slowest of n parallel calls
+for n in (1, 10, 50, 100):
+    page = calls((20_000, n)).max(axis=1)
+    print(f"{n:3d} calls: slow pages {(page > 200).mean():.1%}, formula {1 - 0.99 ** n:.1%}, median {np.median(page):.0f} ms")
+
+# Part 3: send a second copy of a call if there is no answer after 25 ms
+first, second = calls((20_000, 100)), calls((20_000, 100))
+hedged = np.where(first > 25, np.minimum(first, 25 + second), first)
+print(f"with second copies: slow pages {(hedged.max(axis=1) > 200).mean():.1%}, extra calls {(first > 25).mean():.1%}")
+
+# Part 4: one server, random arrivals, random work with a mean of 20 ms
+def queue(rate, work=0.020, n=400_000):
+    arrive = np.cumsum(rng.exponential(1 / rate, n))
+    need = rng.exponential(work, n)
+    free, total = 0.0, np.zeros(n)
+    for i in range(n):
+        free = max(free, arrive[i]) + need[i]
+        total[i] = free - arrive[i]
+    return arrive, total
+for rate in (10, 25, 40, 45):
+    arrive, total = queue(rate)
+    T = 0.020 / (1 - rate * 0.020)
+    print(f"load {rate * 0.02:.0%}: mean {total.mean() * 1000:.0f} ms, formula {T * 1000:.0f} ms, p99 {np.quantile(total, 0.99) * 1000:.0f} ms")
+
+# Part 5: Little's law. Count the requests in the system at many moments.
+arrive, total = queue(40)
+leave = arrive + total                   # sorted, because the server works in order of arrival
+moments = np.linspace(100, arrive[-1] - 100, 50_000)
+inside = np.searchsorted(arrive, moments) - np.searchsorted(leave, moments)
+rate = len(arrive) / arrive[-1]
+print(f"counted {inside.mean():.2f} requests, rate x time = {rate * total.mean():.2f}")
+```
+
+```text
+mean 16.5 ms, median 10.0 ms, p95 16.9 ms, p99.5 618 ms
+  1 calls: slow pages 1.0%, formula 1.0%, median 10 ms
+ 10 calls: slow pages 9.5%, formula 9.6%, median 16 ms
+ 50 calls: slow pages 39.1%, formula 39.5%, median 22 ms
+100 calls: slow pages 63.8%, formula 63.4%, median 450 ms
+with second copies: slow pages 1.2%, extra calls 1.1%
+load 20%: mean 25 ms, formula 25 ms, p99 116 ms
+load 50%: mean 40 ms, formula 40 ms, p99 186 ms
+load 80%: mean 100 ms, formula 100 ms, p99 463 ms
+load 90%: mean 198 ms, formula 200 ms, p99 884 ms
+counted 4.08 requests, rate x time = 4.07
+```
+
+- **Part 1:** the median is 10 ms, and even the 95th percentile looks good. Only a higher percentile shows the slow calls.
+- **Part 2:** the simulation agrees with the formula. With 100 calls, the *typical* page is slow, although 99% of the calls are fast.
+- **Part 3:** second copies reduce the slow pages from 64% to about 1%, with only 1.1% more calls. This works here because the slow calls are independent. If the servers are slow because of overload, additional calls make the problem worse.
+- **Parts 4 and 5:** the mean times and Little's law agree with the formulas. The 99th percentile is about 4.6 times the mean.
+
+## Common mistakes
+
+- **Reporting only the mean.** Give the median and at least one high percentile.
+- **Averaging percentiles** of several servers or minutes. Combine the data instead.
+- **Testing with one user.** The latency without load says little about the latency at the peak.
+- **A test that waits for answers.** If a load test sends the next request only after the last answer, a slow server receives fewer requests, and the waiting time looks too small. Send requests at a fixed rate.
+- **Planning for 100% load.** Keep a reserve.
+- **Raising throughput without looking at latency.** Large groups of requests increase the throughput, but the first request in a group must wait for the last.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A service handles 200 requests per second, and each takes 150 ms on average. How many requests are open at the same time?</summary>
+
+$L = 200 \times 0.15 = 30$.
+
+</details>
+
+<details class="check">
+<summary>2. A page needs 20 parallel calls. Each is slow in 0.5% of the cases. How many pages are slow?</summary>
+
+$1 - 0.995^{20} \approx 9.5\%$.
+
+</details>
+
+<details class="check">
+<summary>3. A server needs 10 ms per request. Up to which arrival rate is the mean time at most 40 ms, for random work?</summary>
+
+$10 / (1 - \rho) \le 40$ gives $\rho \le 0.75$. So the rate is at most $0.75 / 0.010 = 75$ requests per second.
+
+</details>
+
+<details class="check">
+<summary>4. Ten measured times are 10, 11, 11, 12, 12, 13, 13, 14, 15 and 900 ms. Compare the mean and the median.</summary>
+
+The mean is $1{,}011 / 10 = 101$ ms, and the median is 12.5 ms. No request took about 101 ms. The mean describes neither the usual nor the slow case.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Jeffrey Dean and Luiz André Barroso**, "The Tail at Scale", Communications of the ACM 56, 2013.
+- **John D. C. Little**, "A Proof for the Queuing Formula: L = λW", Operations Research 9, 1961.
+- **Martin Kleppmann**, "Designing Data-Intensive Applications", 2017. Chapter 1 explains percentiles of response times.
+
+Next lesson: [Scaling up and out](/topics/scaling/).

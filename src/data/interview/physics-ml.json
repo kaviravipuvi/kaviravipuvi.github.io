@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "In simulation projects, people speak of a **forward problem** and an **inverse problem**. What is given and what is wanted in each? Use a heated wall as an example.",
+  "hints": [],
+  "a": "In a **forward problem**, the cause is known and the effect is wanted. Given are the material, the thickness and the temperatures on both sides of the wall. Wanted is the temperature inside.\n\nIn an **inverse problem**, the effect was measured and the cause is wanted. Given are a few temperatures inside the wall. Wanted is, for example, the thermal conductivity.\n\nInverse problems are often harder. Several causes can lead to nearly the same measurements, and small measuring errors can change the result strongly. So additional knowledge is needed, for example a plausible range.",
+  "strong": [],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 1,
+  "q": "What does it mean to impose a boundary condition **softly** or **hard** in a neural network? Give a hard version for $u(0) = 5$.",
+  "hints": [],
+  "a": "**Softly** means that a term such as $(u_\\theta(0) - 5)^2$ is added to the loss. The condition is then fulfilled only approximately, and its weight must be chosen.\n\n**Hard** means that the output is built so that the condition always holds, whatever the weights are:\n\n$$u(x) = 5 + x\\,N_\\theta(x)$$\n\nHere $N_\\theta$ is the network. At $x = 0$, the second term disappears. No additional term is needed in the loss. For complicated shapes, such a formula is hard to find, and the soft version is then used.",
+  "strong": [],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 1,
+  "q": "What is a **surrogate model** in engineering? Name one advantage and one danger.",
+  "hints": [],
+  "a": "A surrogate model is a fast replacement for an expensive calculation or experiment. It is trained with input and output pairs of the original and then predicts the output for new inputs. It can be a polynomial, a Gaussian process or a neural network.\n\nThe advantage is speed: thousands of variants can be compared in the time of one simulation. The danger is that it also answers outside its training range, quickly and without warning, but wrongly. So important results must be checked with the original.",
+  "strong": [],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 1,
+  "q": "A paper says that its model is **translation invariant** and **permutation invariant**. What do the two terms mean for a simulation on a mesh?",
+  "hints": [],
+  "a": "**Translation invariant:** if the whole object is moved, the predicted changes at its nodes stay the same. A plate behaves in the same way here and one metre further on. This is achieved by using differences of positions and not the positions themselves.\n\n**Permutation invariant:** the numbering of the nodes and the order of the neighbours have no influence. This is achieved by *adding* the messages of the neighbours. Strictly speaking, the outputs of the nodes are equivariant: if the nodes are renumbered, the results are renumbered in the same way.",
+  "strong": [],
+  "lesson": "mesh-graph-nets"
+ },
+ {
+  "level": 1,
+  "q": "Papers on neural solvers often report a **relative L2 error** of, for example, 2%. How is it defined, and what does it hide?",
+  "hints": [],
+  "a": "For the predicted values $\\hat{u}_i$ and the true values $u_i$ at all points:\n\n$$\\frac{\\sqrt{\\sum_i(\\hat{u}_i - u_i)^2}}{\\sqrt{\\sum_i u_i^2}}$$\n\nIt is the size of the error compared with the size of the solution. It has no unit, so different quantities can be compared.\n\nIt hides *where* the error lies. A large mistake at a few critical points disappears in the sum. It also depends on the zero point: for temperatures in kelvin, the denominator is large, and the same error looks much smaller than in degrees Celsius.",
+  "strong": [],
+  "lesson": "transolver"
+ },
+ {
+  "level": 2,
+  "q": "Instead of predicting the full solution, a network can predict the **correction** to a fast, coarse solver. What are the advantages, and when does the idea fail?",
+  "hints": [],
+  "a": "The coarse solver already provides the main features: the right boundary values, the general course and roughly the conservation of mass and energy. The network only has to learn what is missing. This has several advantages:\n\n- The correction is small, so a relative error of 10% in it is often only 1% of the result.\n- Fewer training cases are needed, because the solver contributes the known physics.\n- In a new situation, the coarse solver still delivers something sensible. A network alone would be free to invent anything. You can also limit the size of the correction.\n\nThe price is that the coarse solver must run for each prediction. Its time limits the gain.\n\n**The idea fails** if the coarse solution is wrong in its *kind* and not only inexact. If the coarse mesh does not show that the flow separates from the wing, the input contains no hint of it. Several true solutions then belong to the same coarse one, and the network can only return their average. It also fails if the coarse solver becomes unstable.\n\nA quick test before the training: is the difference between the fine and the coarse solution smaller and smoother than the fine solution itself? Only then is the correction the easier task.",
+  "strong": [],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 2,
+  "q": "You must choose between a Fourier neural operator and DeepONet for two projects. Which one do you take in each, and why?\n\n- (a) satellite pictures of the sea temperature on a regular grid, forecast for the next day\n- (b) 30 fixed strain gauges on a bridge, wanted is the bending at any point",
+  "hints": [],
+  "a": "**(a) The Fourier neural operator.** Input and output are complete fields on the same regular grid. The temperature changes smoothly, and currents connect distant regions. The Fourier transform uses both: it is fast on a grid, and a few low waves describe much of the field. The coast is a difficulty, because land has no water temperature. So give the model a map of land and sea as an additional input, and extend the region at the edges, because the transform assumes a periodic field.\n\n**(b) DeepONet.** The input is a list of 30 values from fixed places and not a field on a grid. The branch network can read this list directly. The trunk network gets the position at which the bending is wanted, so the answer is available at *every* point, without a grid.\n\nDeepONet has a limit here: it is tied to these 30 gauges. If one fails, the input is incomplete. So simulate failures during training, or fill the gap with an estimate. For a second bridge with other places, a new training is needed.\n\nFor (b), also consider the simple solution: the bending of a bridge is described well by a few basic shapes. Fitting their strengths to the 30 values with least squares may be sufficient and is easier to check.",
+  "strong": [],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 2,
+  "q": "A model uses the relative positions between neighbouring nodes. It is therefore independent of shifts. Is it also independent of **rotations**? If not, how can you achieve this?",
+  "hints": [],
+  "a": "**No.** If the object is turned, the relative position $(1, 0)$ becomes, for example, $(0, 1)$. For the network, this is a different input. It has to learn separately that a beam bends in the same way when it stands in another direction.\n\n**Three ways:**\n\n1. **Turned training data.** Rotate each example at random, and turn the forces and velocities with it. This is simple and works with every architecture, but the result is only approximately independent.\n2. **Only distances and angles as inputs.** They do not change under a rotation. But then the model can return only quantities without a direction, such as a temperature. For a force, a direction is needed: for example, predict a number for each edge and multiply it by the direction of the edge. The result then turns with the object.\n3. **Special layers** that carry vectors and transform them correctly. They are exact but more expensive.\n\n**First ask whether the problem really has this symmetry.** Gravity distinguishes a direction. A cloth that hangs down does not behave like one that hangs sideways. Then only rotations around the vertical axis are allowed. If the model is forced to be independent of all rotations, it cannot learn the effect of gravity, unless its direction is given as an input.",
+  "strong": [],
+  "lesson": "mesh-graph-nets"
+ },
+ {
+  "level": 2,
+  "q": "A learned flow model has a small error at every point, but after some time, the amount of water in the basin has **grown by 5%**, although nothing flowed in. How is this possible, and how can you prevent it by design?",
+  "hints": [],
+  "a": "The loss measures the error at the single points. It does not know that the *sum* must stay the same. If every point is too high by a tiny amount in the same direction, each error is small, but the sum grows. In a long prediction, these amounts add up from step to step.\n\n**Prevent it by design:** do not predict the change of each cell, but the **flow through each edge** between two cells. What leaves one cell enters the other. If the model gives the edge a value $q$, one cell gets $+q$ and its neighbour gets $-q$. The total is then conserved exactly, even if $q$ itself is wrong. Classical solvers with finite volumes work in the same way.\n\n**Weaker measures:**\n\n- Add the error of the total amount to the loss. This reduces the problem but does not remove it.\n- After each step, correct all cells so that the sum is right. This is simple, but it also moves water to places where the prediction was good.\n\n**A limit:** conserving the amount does not make the prediction correct. The water can still be in the wrong place. And only real conservation laws may be built in. If water evaporates or seeps away, a model that strictly conserves it would be wrong, unless these losses are added separately.",
+  "strong": [],
+  "lesson": "mesh-graph-nets"
+ },
+ {
+  "level": 2,
+  "q": "Five networks with different random starts are trained on the same simulations. Their predictions for a new case differ by only 1%. Why does this **not** prove that the error is about 1%? What is the disagreement still good for?",
+  "hints": [],
+  "a": "The five networks have a lot in common: the same data, the same architecture and the same loss. If the training data contain no case of this kind, all five may continue the pattern in the same wrong way. If the solver that produced the data is wrong by 8%, all five learn this error faithfully. Their agreement shows only that the *random start* has little influence.\n\nSo the disagreement contains one part of the error, and three parts are missing: errors of the simulations, a common weakness of the architecture, and the difference between training and use.\n\n**What it is good for:**\n\n- **A warning.** A large disagreement is a reliable sign that the prediction is uncertain. The reverse does not hold.\n- **An order.** Cases with more disagreement usually have larger errors. So you can choose which cases to calculate exactly next.\n- **A scale after calibration.** On withheld cases, compare the disagreement with the real error. If the error is three times as large on average, multiply by 3. This holds only for cases similar to the withheld ones.\n\nIn addition, measure how far a new case lies from the training data, for example by its input values. The two signals together are more reliable than either one alone.",
+  "strong": [],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 3,
+  "q": "A rod is **0.1 m** long, and its thermal diffusivity is $\\alpha = 10^{-5}$ m²/s. The temperatures differ by up to 80 K. A physics-informed network uses metres, seconds and kelvin. Its law is $u_t = \\alpha u_{xx}$.\n\nEstimate the typical time and the size of the law residual. Compare it with the error of the data at the start, if the network returns about 0. What do you conclude?",
+  "hints": [
+   "Form a time from the length and the diffusivity.",
+   "By how much does the temperature change per second, roughly?",
+   "Compare the *squares* of both errors, because these are in the loss."
+  ],
+  "a": "**Typical time.** Heat needs about\n\n$$t^* = \\frac{L^2}{\\alpha} = \\frac{0.01}{10^{-5}} = 1{,}000 \\text{ s}$$\n\nto spread through the rod.\n\n**Size of the residual.** The temperature changes by up to 80 K in 1,000 s, so $u_t \\approx 0.08$ K/s. The other term has the same size: $10^{-5} \\times 80/0.01 = 0.08$ K/s. Even a completely wrong solution typically has a residual of about 0.08, and its square is $0.0064$.\n\n**Error of the data.** If the network returns 0 at the start and the temperatures are about 80, the square is $80^2 = 6{,}400$.\n\n**Comparison.** The data term is **a million times** larger than the law term. The optimiser sees practically only the data. The law has no influence, although it is in the loss. A person who only looks at the total loss will not notice this.\n\n**Conclusion: use quantities without units.** With $\\tilde{x} = x/L$, $\\tilde{t} = t/t^*$ and $\\tilde{u} = u/80$, the law becomes\n\n$$\\tilde{u}_{\\tilde{t}} = \\tilde{u}_{\\tilde{x}\\tilde{x}}$$\n\nAll quantities and both terms now have a size of about 1, and the weight between data and law can start at 1. In addition, the network gets inputs between 0 and 1, and not times up to 1,000, at which tanh would be saturated.\n\nAlternatively, one could choose a weight of $10^6$ for the law. This corrects the balance but not the unsuitable inputs.",
+  "strong": [
+   "Gets the typical time of 1,000 s.",
+   "Estimates the residual at about 0.08 K/s.",
+   "Gets a ratio of about $10^6$ between the two terms.",
+   "Scales all quantities to a size of about 1."
+  ],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 3,
+  "q": "A tank loses pressure through a small leak, with $p' = -kp$. At the start, a sensor shows **5.0 bar**, and after **40 s** it shows **3.2 bar**, with an uncertainty of ±0.1 bar in the second value.\n\nFind $k$ and its range. When does the pressure fall to 1 bar? A colleague wants to train a physics-informed network for this. What do you say?",
+  "hints": [
+   "Write down the exact solution of the law.",
+   "Repeat the calculation with 3.1 and 3.3 bar.",
+   "How many unknown numbers does this problem have?"
+  ],
+  "a": "**The constant.** The solution of the law is $p(t) = 5.0\\,e^{-kt}$. So\n\n$$k = \\frac{\\ln(5.0/3.2)}{40} = \\frac{0.446}{40} = 0.0112 \\text{ per second}$$\n\n**The range.** With 3.3 bar, $k = 0.0104$, and with 3.1 bar, $k = 0.0120$. So $k = 0.0112 \\pm 0.0008$, which is an uncertainty of about 7%.\n\n**Time until 1 bar.**\n\n$$t = \\frac{\\ln 5}{k} = \\frac{1.609}{0.0112} = 144 \\text{ s}$$\n\nWith the two limits for $k$, the time lies between about 135 and 155 seconds.\n\n**To the colleague:** a network is unnecessary here. The law has an exact solution, there is a single unknown number, and the result comes from one line with an estimate of its error. A network with thousands of weights would, at best, find the same number, after minutes of training.\n\n**A network would be worth considering** if the leak changed with time in an unknown way, if the pressure depended on the position, or if there were no closed solution *and* several unknown quantities. Even then, first try an ordinary solver with a least squares fit.\n\n**A better investment** is more measurements. With readings every 5 seconds, the straight line of $\\ln p$ against $t$ also shows whether the law is right at all. Two points can never show this, because an exponential curve passes through any two of them.",
+  "strong": [
+   "Gets $k = 0.0112$ with a range of about ±0.0008.",
+   "Gets 144 seconds, with a range.",
+   "Advises against the network and says when it would be useful.",
+   "Notes that two points cannot test the law."
+  ],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 3,
+  "q": "Three nodes in a row have the temperatures **10, 40 and 20 °C** and equal heat capacities. Each edge sends the temperature difference, and each node adds 0.1 times its result. Nothing flows in or out.\n\nCalculate one step, once with the **sum** of the messages and once with their **mean**. Check the total heat in both cases. Which version must not be used, and why?",
+  "hints": [
+   "Each edge sends a message in both directions, with opposite signs.",
+   "Add up all temperatures before and after the step.",
+   "How many neighbours does each of the three nodes have?"
+  ],
+  "a": "**Messages.** The difference is neighbour minus node.\n\n- Node 1 gets $40 - 10 = +30$\n- Node 2 gets $10 - 40 = -30$ and $20 - 40 = -20$\n- Node 3 gets $40 - 20 = +20$\n\n**With the sum:** the results are $+30$, $-50$ and $+20$. The new temperatures are\n\n$$13,\\ 35,\\ 22$$\n\nTheir sum is 70, exactly as before: $10 + 40 + 20 = 70$. The heat is conserved.\n\n**With the mean:** node 2 gets $-50/2 = -25$. The new temperatures are\n\n$$13,\\ 37.5,\\ 22$$\n\nThe sum is 72.5. Heat has appeared **out of nothing**, 2.5 units in one step.\n\n**Why?** On each edge, one node must lose exactly what the other gains. With the sum, each edge contributes $+q$ and $-q$, and the total is zero. With the mean, node 2 divides its messages by 2, but nodes 1 and 3 divide theirs by 1. What node 2 gives is no longer what the others receive.\n\nFor conserved quantities, the mean must therefore not be used if the nodes have different numbers of neighbours. In the middle of a regular mesh, all have the same number, so the error appears only at edges and in irregular regions. This makes it hard to find.\n\nEven with the sum, a *learned* message conserves the total only if it changes its sign when sender and receiver are exchanged. This must be built in.",
+  "strong": [
+   "Gets 13, 35, 22 with the sum and 13, 37.5, 22 with the mean.",
+   "Compares the totals 70 and 72.5.",
+   "Explains the error by the different numbers of neighbours.",
+   "States the condition of opposite signs for learned messages."
+  ],
+  "lesson": "mesh-graph-nets"
+ },
+ {
+  "level": 3,
+  "q": "A simulation in three dimensions takes **4 hours**. With cells of half the width, the error would be much smaller. The time step must then also be halved.\n\nHow long does the fine simulation take? You have **3,000 hours** of computing time for training data. Compare 100 fine simulations with a mixture of 400 coarse and 20 fine ones.",
+  "hints": [
+   "How does the number of cells grow in three dimensions?",
+   "The number of time steps grows as well.",
+   "What could the model learn from the coarse and what from the fine simulations?"
+  ],
+  "a": "**The fine simulation.** Half the width in three directions gives $2^3 = 8$ times as many cells. Half the time step gives twice as many steps. So the effort is\n\n$$8 \\times 2 = 16 \\text{ times as large} \\quad\\Rightarrow\\quad 16 \\times 4 = 64 \\text{ hours}$$\n\nThis holds if the time per cell and step stays the same.\n\n**100 fine simulations** need 6,400 hours, more than twice the available time. Only 46 fit into 3,000 hours.\n\n**The mixture** needs $400 \\times 4 + 20 \\times 64 = 1{,}600 + 1{,}280 = 2{,}880$ hours. This fits.\n\n**How to use the mixture.** Train the model first on the 400 coarse cases. It learns how the solution depends on the inputs. Then learn the *difference* between fine and coarse with the 20 fine cases. For these 20, the coarse solution must also exist, so choose them from the 400.\n\n**When does it work?** If the difference between fine and coarse is regular, for example \"always 5% too low at the edge\". Then 20 cases are enough. If the fine simulations show something entirely new, such as eddies that the coarse mesh cannot represent, 20 cases are not enough, and the 46 fine ones may be better.\n\n**Decide with a test:** calculate 5 cases on both meshes, for $5 \\times 68 = 340$ hours, and look at the differences. That is 11% of the budget and protects the rest. The 5 cases can be used later for the training.",
+  "strong": [
+   "Gets the factor 16 and 64 hours.",
+   "Gets 6,400 against 2,880 hours.",
+   "Explains how coarse and fine cases are combined.",
+   "Says when the mixture fails and tests this with a few cases."
+  ],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 3,
+  "q": "Five car shapes have the drag values 0.25, 0.27, 0.24, 0.29 and 0.26. Two models predict:\n\n- Model A: 0.262, 0.279, 0.255, 0.298, 0.276\n- Model B: 0.258, 0.262, 0.252, 0.285, 0.268\n\nCalculate the mean absolute error of both and count the pairs of cars that are put in the wrong order. Which model do you give to the designers?",
+  "hints": [
+   "Look at the signs of the errors, and not only at their size.",
+   "Sort the cars by the true values and by the predictions.",
+   "What happens to the error of model A if you subtract a constant?"
+  ],
+  "a": "**Mean absolute error.**\n\n- A: the errors are +0.012, +0.009, +0.015, +0.008 and +0.016. The mean is **0.0120**.\n- B: the errors are +0.008, −0.008, +0.012, −0.005 and +0.008. The mean of the amounts is **0.0082**.\n\nBy this measure, B is better by a third.\n\n**Order.** The true order from low to high is car 3, 1, 5, 2, 4.\n\n- A: 0.255, 0.262, 0.276, 0.279, 0.298. The order is 3, 1, 5, 2, 4, so all 10 pairs are right.\n- B: 0.252, 0.258, 0.262, 0.268, 0.285. The order is 3, 1, **2, 5**, 4. One of 10 pairs is wrong.\n\n**The errors of A have a pattern:** all are positive, 0.012 on average. If you subtract 0.012 from each prediction, the mean error falls to **0.0028**. Then A is also much better than B in the values. The errors of B have different signs and cannot be removed so easily.\n\n**My choice is A,** with the constant correction. The designers ask \"is this shape better than that one?\", and for this the order counts. A constant shift does not matter there.\n\n**Caution:** five cars are very few. The correction was calculated from the same five cars and must be confirmed on others. In addition, one wrong pair of ten can be chance. Cars 2 and 5 differ by only 0.01, and perhaps the solver itself is not more exact than that.",
+  "strong": [
+   "Gets the errors 0.0120 and 0.0082.",
+   "Finds the one wrong pair, cars 2 and 5, for model B.",
+   "Recognises the constant shift of model A and gets 0.0028.",
+   "Decides by the purpose and points out the small number of cars."
+  ],
+  "lesson": "transolver"
+ },
+ {
+  "level": 4,
+  "q": "A physics-informed network should find the steady temperature in a rod. The left end is at 1 and the right end at 0, in scaled units. The law is $u'' = 0$, with the weight $\\lambda = 1{,}000$. During training, the total loss falls from 800 to **0.25** and then stays there. The network returns **0.5 everywhere**.\n\nWhat has happened? How do you find such errors, and how do you repair them?",
+  "hints": [
+   "What is the residual of a constant function?",
+   "Calculate the error at both ends for $u = 0.5$.",
+   "How can you write the trial function so that both ends are always correct?"
+  ],
+  "a": "**What has happened.** The function $u = 0.5$ fulfils the law $u'' = 0$ *perfectly*, because every constant does. Its law loss is 0. But it violates both boundary conditions by 0.5. The mean squared error there is $0.5^2 = 0.25$, which is exactly the remaining loss.\n\nWith $\\lambda = 1{,}000$, the law dominates the gradients. The network quickly finds the simplest function that fulfils the law. Every change towards the right solution, $u = 1 - x$, would first bend the curve a little, and this is punished 1,000 times as strongly.\n\n**How to find it:** the fall from 800 to 0.25 looks good but means little. Record **each term separately**. Then you see at once: law 0.000001, boundary 0.25. Also plot the solution and compare it with a known case. Here, the exact solution is a straight line.\n\n**Repair:**\n\n1. **Build the boundary conditions in.** Use $u(x) = (1 - x) + x(1 - x)\\,N(x)$, where $N$ is the network. Then both ends are correct for every $N$, and the term disappears from the loss. This is the best solution for simple shapes.\n2. **Balance the weights.** Choose them so that the gradients of all terms have a similar size at the start, or adjust them automatically during training.\n3. Give the boundary more points, or first train on the boundary conditions and then add the law.\n4. Use a smooth activation such as tanh. With ReLU, $u''$ would be 0 almost everywhere, and the law would say nothing at all.\n\nIn general: many equations have trivial solutions, such as a constant. A small residual proves nothing without the boundary and starting conditions.",
+  "strong": [
+   "Recognises that a constant fulfils the law perfectly.",
+   "Explains the 0.25 with the two boundary conditions.",
+   "Records the terms of the loss separately.",
+   "Suggests building in the conditions or balancing the weights.",
+   "Warns about ReLU for second derivatives."
+  ],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 4,
+  "q": "A Fourier neural operator predicts the flow of water through a porous material. It keeps **12 waves** in each direction. On test cases like the training data, the error is **1%**. For a new material with thin layers that repeat **20 times** over the region, the error is **30%**. Someone suggests evaluating the model on a grid that is four times as fine.\n\nWhat do you say? What do you do?",
+  "hints": [
+   "Which waves does the layer keep, and which wave belongs to 20 repetitions?",
+   "Would the factors for higher waves have been trained at all with the old data?",
+   "How can you separate the influence of the architecture from that of the data?"
+  ],
+  "a": "**The finer grid does not help.** The layers have 20 periods over the region. The spectral part of the model keeps only the waves up to 12 and removes all others. So wave 20 is lost in this path, whatever the grid is. Only the local path $W$ and the activation see it, and they do not connect distant points.\n\n**The second reason** may be even more important: the training contained no materials with thin layers. Even a model with 40 waves would have factors for wave 20 that were never trained. So the error has two parts, the *architecture* and the *data*.\n\n**Which one dominates?** Test it:\n\n- Calculate the spectrum of the training inputs and the new inputs. How much of the strength lies above wave 12?\n- Train a second model with 32 waves on the *old* data. If it is no better on the layers, the data are missing.\n- Then add 100 cases with layers of various widths. If this helps with 32 waves but not with 12, both were necessary.\n\n**What to do:**\n\n1. Keep more waves, about 32. In two dimensions, the number of weights grows with the square, so more data or fewer channels are needed.\n2. Calculate layered materials with the solver and train with them. The training grid must resolve a layer with at least about 5 to 10 points.\n3. Use physical knowledge: for very thin layers, the flow is described well by averages along and across the layers. This average could be an additional input.\n\n**For the use until then:** compare each new input with the training data, for example by the share of its spectrum above wave 12. If it is too large, use the solver. The 1% holds only for materials like those in the training.",
+  "strong": [
+   "Explains that wave 20 lies above the limit of 12.",
+   "Rejects the finer grid with a reason.",
+   "Sees the missing training data as a second cause.",
+   "Plans an experiment that separates the two causes.",
+   "Protects the use with a check of the inputs."
+  ],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 4,
+  "q": "A neural operator is trained on more and more simulations. With 200 cases, the test error is 6%. With 500, it is 4.3%, with 1,000 it is **4.0%**, and with 2,000 it is still **4.0%**. A network ten times as large also reaches 4.0%. The boss asks for 10,000 simulations.\n\nWhat do you check first?",
+  "hints": [
+   "What limits the test error if neither data nor size helps?",
+   "What happens if you run the same simulation twice with slightly different settings?",
+   "Could two cases with equal inputs have different results?"
+  ],
+  "a": "**The suspicion.** If neither more data nor a larger network helps, the limit is probably in the **data themselves**. The model cannot be better than its reference.\n\n**The first check:** calculate 20 cases *twice* with small, meaningless changes: another starting value of the iteration, a slightly different mesh of the same fineness, another number of processors. How much do the two results differ? If the difference is about 4%, the simulations were stopped too early or did not settle. The error of the model then consists almost completely of the random scatter of the solver, and no network can predict this.\n\n**Typical reasons:**\n\n- The iteration stops at a tolerance that is too coarse. Look at the course of the residual at the end of each simulation.\n- The flow swings all the time, and only the state at the last moment was stored. Take the average over a long period.\n- The automatic mesh is sometimes better and sometimes worse.\n\n**If the solver is exact,** other causes remain:\n\n- **An input is missing.** Two cases with the same inputs and different results prove this. Perhaps the temperature of the surroundings was changed but not recorded.\n- The architecture removes something, for example fine structures above the highest wave. Then the error lies mainly in the fine details. Look at the error for each wave.\n- A few very difficult cases determine the average. Look at the distribution of the errors.\n\n**To the boss:** 8,000 more simulations would cost a lot and, by the present trend, bring nothing. Calculating 100 cases with a stricter tolerance costs a small part of it. Test the present model on them. If the test error falls clearly, the model was better all the time than the noisy reference had shown. Then decide whether the training data must be calculated again more exactly.",
+  "strong": [
+   "Reads from the course that more data will not help.",
+   "Measures the scatter of the solver by repeated calculations.",
+   "Thinks of missing inputs and of the limits of the architecture.",
+   "Tests the model with a few more exact simulations.",
+   "Gives the boss a cheaper alternative with a reason."
+  ],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 4,
+  "q": "A surrogate for fan blades has an average error of **2%** on random test blades. An optimiser searches through 100,000 blades with it and finds one that should be **22% better** than today's. The exact simulation shows: it is **3% worse**.\n\nHow can a model with an error of 2% be so wrong here? How do you organise the search so that it works?",
+  "hints": [
+   "Which blades does the 2% apply to?",
+   "In which two ways can a blade get an excellent prediction?",
+   "How can the exact simulations be used to improve the model during the search?"
+  ],
+  "a": "**Why it is so wrong.** The 2% is an average over *random* blades. The optimiser does not choose at random. It looks for the blade with the **best prediction**, and there are two ways to get one: the blade is really good, or the model is *wrong in the favourable direction*. Among 100,000 candidates, there are some with very large errors, and the search finds exactly these. It uses the weaknesses of the model.\n\nIn addition, the search moves to the edge of the allowed range or to unusual combinations, because no training blades prevent it. There, the model has never been tested.\n\n**How to recognise it before the simulation:** compare the blade with the nearest training blades. Ask five models with different starts. If they range from −5% to +22%, the promise is worthless.\n\n**Organise the search in rounds:**\n\n1. Search with a penalty for uncertainty: take, for example, the mean of the five models minus twice their spread. Limit the distance from the known blades.\n2. Choose 10 *different* candidates, and not the first 10, which are nearly equal.\n3. Calculate these 10 exactly.\n4. Add the results to the training data, and train again. The errors that the search has found are now corrected.\n5. Repeat this 5 to 10 times, until prediction and simulation agree for the best blades.\n\n**Adjust the expectations as well.** The best prediction of many is always too optimistic on average. Only the exact simulation counts for the report, and in the end the measurement on a test bench.\n\n**The better test for the future:** do not measure the error on random blades only. Measure it on blades that an optimiser has suggested. This is the region in which the model will be used.",
+  "strong": [
+   "Explains that the search selects errors in the favourable direction.",
+   "Notices the move into regions without training data.",
+   "Limits the search by uncertainty or distance.",
+   "Works in rounds with exact simulations and new training.",
+   "Reports only results that were confirmed by the simulation."
+  ],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 4,
+  "q": "A Transolver model was trained with 30,000 points that are spread **evenly** over a car. In use, the points come from the engineers' mesh. It has **ten times as many points at the mirrors**, because the mesh is finer there. The prediction becomes worse, even at the **rear**, where the mesh has not changed.\n\nHow can points at the mirror disturb the result at the rear? How do you repair it?",
+  "hints": [
+   "How is the token of a slice calculated?",
+   "What happens to an average if one of two groups suddenly has ten times as many members?",
+   "Which quantity of a point tells you how much of the surface it represents?"
+  ],
+  "a": "**The mechanism.** Each slice is represented by a token, and the token is the *weighted average of its points*. If one region has ten times as many points, it pulls the averages towards itself. The attention between the tokens then works with shifted values, and every point of the car gets a part of the result back, also at the rear.\n\n**A small example.** A slice contains 1,000 points of the mirror with the value 1 and 1,000 of the rear with the value 3. The token is 2.0. If the mirror now has 10,000 points, the token is\n\n$$\\frac{10{,}000 \\times 1 + 1{,}000 \\times 3}{11{,}000} = 1.18$$\n\nThe *physics* has not changed, only the number of points. A good model must not notice this.\n\n**How to prove it:** predict the same car twice, once with the engineers' mesh and once with 30,000 evenly drawn points from it. If the second result is good, the density of the points is the cause and not the shape of the car.\n\n**Repair:**\n\n1. **At once:** draw evenly distributed points from the mesh, use the model, and transfer the result to all points by interpolation. This needs no new training.\n2. **Better:** weight each point by the *area* that it represents when the tokens are calculated:\n\n$$z_j = \\frac{\\sum_i A_i\\,w_{ij}\\,x_i}{\\sum_i A_i\\,w_{ij}}$$\n\nWith 10 times as many points of a tenth of the area, the token stays 2.0. The average becomes an integral over the surface, and the density of the points has no influence. The model must be trained with these weights.\n\n3. **In training,** change the density at random: sometimes more points at the front, sometimes at the rear.\n\n**Check afterwards:** the same car with several meshes must give nearly the same result, and the drag must agree within, for example, 0.5%. This test belongs in every release of such a model. It also needs no true solution.",
+  "strong": [
+   "Explains the effect through the averages of the slices.",
+   "Shows it with a small calculation.",
+   "Proves the cause with evenly drawn points from the same mesh.",
+   "Weights the points by their area.",
+   "Suggests a test with several meshes of the same car."
+  ],
+  "lesson": "transolver"
+ },
+ {
+  "level": 5,
+  "q": "A car maker calculates the air flow around a design in **8 hours** on one compute node. Designers want an answer **within a minute**, so that they can try 50 shapes a day.\n\nDesign the surrogate model, from the data to the daily use.",
+  "hints": [
+   "Do designers need the exact drag or the right order of two shapes?",
+   "How long does it take to create the training data?",
+   "What should the program do if a shape is unlike anything in the training?"
+  ],
+  "a": "**1. Goal.** The designers want to know: is shape B better than shape A, and *where* on the body? So the model should predict the pressure and the friction on the surface, and from them the drag. The main measure is the share of pairs of designs that are put in the right order, and also the error of the drag. An invented target: 90% correct for pairs that differ by more than 2% in the drag. The solver still has the last word.\n\n**2. Data.** 500 simulations of 8 hours are 4,000 node hours. With 10 nodes, this takes about 17 days. Start with three basic car shapes and change about 30 measurements, such as the angle of the rear window. Spread the values evenly. Existing simulations of old models come first, if the settings of the solver were the same. Public car datasets can serve for pretraining.\n\n**3. Model.** The surface has perhaps a million points, and the pressure acts over the whole body. So use a model with a global reach and a linear cost, such as Transolver, with a local branch for edges. Inputs per point: position, surface normal, curvature, and the speed. In training, use a random selection of 50,000 points per step. Loss: pressure weighted by area, plus the drag.\n\n**4. Baselines.** A Gaussian process on the 30 measurements, for the drag alone. It is cheap, and the large model must beat it. A MeshGraphNet is another comparison.\n\n**5. Test.** Leave out whole families of shapes, never random points or random cases. Also test with a completely new shape. Report the drag, the order of the designs and the error at the rear.\n\n**6. Uncertainty.** Train 5 models with different starts. If they disagree strongly, or if the shape lies outside the training range, the program shows \"not reliable: start the solver\".\n\n**7. Use.** The designer uploads a shape. An automatic check of the mesh follows, and the result with an error range appears in seconds. Every evening, the solver calculates the 10 most interesting designs of the day (10 nodes, 8 hours). These include some that the model is uncertain about. The results are added to the training data every week.\n\n**8. Limits.** The model repeats the errors of the solver. So compare both with wind tunnel measurements now and then.\n\n**Trade-off:** more shapes with coarser simulations, or fewer with finer ones? A mixture is often sensible: many coarse ones for pretraining and few fine ones for the final training.",
+  "strong": [
+   "Derives the measure from the decisions of the designers.",
+   "Calculates the cost of the data and plans the choice of shapes.",
+   "Chooses a model with a global reach and gives reasons.",
+   "Compares with a simple model on the shape parameters.",
+   "Tests on whole new families of shapes.",
+   "Shows uncertainty and feeds new simulations back."
+  ],
+  "lesson": "transolver"
+ },
+ {
+  "level": 5,
+  "q": "A toxic solvent has been found in the groundwater below an industrial area. There are **15 wells**, each with 4 measurements over two years. The authority asks: **Where is the source, and since when has it been leaking?** Two companies are possible.\n\nDesign the investigation. Can a physics-informed network help?",
+  "hints": [
+   "Can two different sources lead to the same 60 values?",
+   "What does a court need besides the most probable place?",
+   "Where would a new well separate the two explanations best?"
+  ],
+  "a": "**1. Goal.** An answer that stands up in court: a place and a time, *with uncertainty*, and the probability for each company. A single nice map is not enough.\n\n**2. It is an inverse problem.** The transport law is known: the solvent moves with the groundwater, spreads and is slowly broken down. Unknown are the place, the beginning and the strength of the source, and also the permeability of the ground. There are only 60 measurements. Different combinations can explain them equally well: a strong source far away or a weak one nearby.\n\n**3. First use the simple means.** Water levels in the wells give the direction of the flow. Following it backwards from the polluted wells excludes many places. The speed, for example 50 m per year, gives a first estimate of the time.\n\n**4. Main method.** An ordinary transport solver combined with a Bayesian estimate. Prior knowledge: the source lies on one of the two sites, the permeability lies within the range known from drilling. The solver runs for thousands of combinations, and each is weighted by how well it fits the 60 values. The result is a *distribution* for place and time. If a run takes too long, train a surrogate for the 15 wells.\n\n**5. The place of a physics-informed network.** It can combine the data, the transport law and unknown quantities in one loss, and it needs no mesh. This is attractive if the ground varies in an unknown way. But it delivers *one* solution and no reliable uncertainty, and its result depends on the weights in the loss. A sharp source is also hard for a smooth network. I would use it as a second, independent way: if both find the same place, the confidence grows. As the only evidence, it is not suitable.\n\n**6. Test before the real use.** Choose a source yourself, simulate the 60 values, add measuring errors and hide the solution from the team. Does the method find it? Repeat this 20 times, also with a wrong assumption about the ground. The true place should lie within the 90% region in about 18 of 20 cases.\n\n**7. New measurements.** Calculate for which place of a *new well* the two explanations differ most. Two well-chosen wells often decide more than any calculation. In addition, the chemical composition of the solvent can point to one of the companies.\n\n**8. Report.** For each company: the probability, the assumptions, and what would change the result. If the data do not allow a decision, say so.\n\n**Trade-off:** time against certainty. The pollution continues to spread. So begin at once with protection for the drinking water, which does not depend on the question of guilt.",
+  "strong": [
+   "Recognises an inverse problem with several possible solutions.",
+   "Uses simple knowledge of the direction and speed of the flow first.",
+   "Gives a distribution and not only one solution.",
+   "Judges the network soberly as a second way.",
+   "Tests the method with invented sources.",
+   "Plans new wells where the explanations differ."
+  ],
+  "lesson": "physics-informed-networks"
+ },
+ {
+  "level": 5,
+  "q": "A city wants a **flood forecast** during heavy rain: the water depth for each of 2 million cells for the next 48 hours, updated every 15 minutes with the newest rain forecast. The physical solver needs **3 hours** for one run.\n\nDesign a forecast system with a neural operator.",
+  "hints": [
+   "Is the mean error over all cells a good measure if most cells stay dry?",
+   "Why does the city need many runs and not a single one?",
+   "How do errors behave over 288 steps?"
+  ],
+  "a": "**1. Goal.** Warn streets and underpasses in time. So the important measure is not the mean error over all cells, since most of them stay dry. It is: which of the cells with more than 30 cm of water were predicted at least 2 hours ahead, how many warnings were false, and how exact was the time?\n\n**2. Why a surrogate.** The solver is too slow for an update every 15 minutes. In addition, the rain forecast is uncertain, so the city needs about 50 runs with different rain patterns each time. This would be 150 hours with the solver.\n\n**3. Data.** Simulate about 300 rain events with the solver: measured events of the last 20 years, moved and strengthened versions of them, and artificial extreme events. 300 runs of 3 hours are 900 hours, which is 9 days on 4 machines. Store the state every 10 minutes. Real floods with measured levels are rare. Use them only for the test.\n\n**4. Model.** Inputs: the present water depth and flow, the terrain, the type of ground, the drains and the rain of the next period. Output: the change of the state. The city has a regular grid, so a Fourier neural operator is possible. But water has sharp fronts at walls and kerbs, and a few waves cannot describe them. So add a local convolutional path, or use a U-Net as a comparison. Work on tiles with an overlap and a coarse overview of the whole city.\n\n**5. Time steps.** Steps of 10 minutes would need 288 steps for 48 hours, and errors would grow. So predict 1 hour at a time (48 steps), train over several steps and add noise to the inputs. Correct the total amount of water after each step: inflow minus outflow must be right. Negative depths are set to zero.\n\n**6. Test.** Leave out whole events, including the strongest. Compare with the solver on a coarse grid, which may be just as fast. If it is equally good, use it, because it needs no training.\n\n**7. Operation.** Every 15 minutes, start from the measured levels and calculate 50 rain patterns. The map shows the *probability* of more than 30 cm of water. In parallel, the solver calculates the most probable case. If the rain exceeds everything in the training, a clear warning appears, and the solver has priority.\n\n**8. Changes.** New buildings and blocked drains change the flow. Update the terrain every year and test the model again.\n\n**Trade-off:** a low limit for a warning finds more floods but causes false alarms, after which people stop reacting. The city must choose this limit, not the developers.",
+  "strong": [
+   "Measures the hits and false alarms for dangerous cells.",
+   "Uses the speed for many rain patterns and gives probabilities.",
+   "Plans the training data with extreme events and calculates the cost.",
+   "Knows the weakness of a few waves at sharp fronts.",
+   "Limits the growth of errors and preserves the amount of water.",
+   "Compares with a coarse solver and plans for rain outside the training range."
+  ],
+  "lesson": "neural-operators"
+ },
+ {
+  "level": 5,
+  "q": "A company presses **sheet metal parts**. A simulation of one pressing takes 2 hours and shows whether the sheet tears or wrinkles. Engineers try about 30 variants for each new tool. The meshes differ from part to part.\n\nDesign a learned simulator. How do you decide whether it may be used?",
+  "hints": [
+   "How many simulations does the company save per year, and how many does the training cost?",
+   "How does the model learn that the tool touches the sheet?",
+   "Which mistake is worse: a crack that is missed or a false warning?"
+  ],
+  "a": "**1. Goal.** Find bad variants quickly and send only the best to the solver. A crack that is overlooked is expensive, and a false warning costs one simulation of 2 hours. The measures: the share of critical places that are found (target 95%), false warnings per part, and the error in thickness.\n\n**2. Is it worthwhile?** 30 variants of 2 hours are 60 hours for each tool. If the company makes 40 new tools a year, this is 2,400 hours. Training data of 800 simulations cost 1,600 hours, but many are already in the archive from earlier projects. So it can pay off in the first year. With 5 tools a year, it would not.\n\n**3. Why a graph network.** The meshes differ, and the shapes are irregular. The deformation acts from neighbour to neighbour, and the contact between tool and sheet matters. A MeshGraphNet fits this well, with **additional edges** between sheet and tool wherever they come close to each other. Edge features are the relative positions, now and in the undeformed sheet. The difference describes the stretching.\n\n**4. Model.** Node features: thickness, plastic strain, node type (sheet, tool, held edge), material values and friction. The output is the change of position, strain and thickness for one of about 50 steps. Because the sheet is large compared with an edge, add a coarser mesh. Then tension from the edge reaches the middle in time.\n\n**5. Training.** Noise on the positions, later training over several steps. Weight the regions with strong strain more, because nearly everything else is uninteresting. Turn and mirror the parts at random. For steel, the direction of rolling must be turned as well.\n\n**6. Test.** Leave out whole *tools*. Measure the complete pressing and not a single step. Compare with a simple method: the variant of the most similar old part.\n\n**7. Decision about the use.** For 3 months, both run in parallel for every new tool. The model may be used for the *selection* if it found all variants that tear in the solver, or at least 95% of the critical places. The final variant is always calculated with the solver, and the first real part is measured.\n\n**8. Operation.** Warn if the material, the thickness or the depth lies outside the training range. Every solver run goes into the archive and into the next training, every quarter.\n\n**Trade-off:** a model for one family of parts, such as doors, is much more exact than one for everything. Start with the family that has the most data.",
+  "strong": [
+   "Calculates whether the effort is worthwhile.",
+   "Gives reasons for the graph and adds edges for contact.",
+   "Extends the reach with a coarser mesh.",
+   "Tests on whole new tools and complete pressings.",
+   "Defines a clear condition for the use, with the solver as the final check.",
+   "Warns outside the training range and collects new data."
+  ],
+  "lesson": "mesh-graph-nets"
+ },
+ {
+  "level": 5,
+  "q": "An engineer wants to improve a **heat sink**. It is described by **8 measurements**, such as the number and height of the fins. The aim is the lowest temperature at a limited pressure loss. One simulation takes 90 minutes. A consultant proposes a neural operator with 2,000 simulations.\n\nWhat do you recommend? Give a complete plan.",
+  "hints": [
+   "How many numbers go in, and how many come out?",
+   "How long do 2,000 simulations take, and how many does a simpler method need?",
+   "In which situation would the proposal of the consultant be right?"
+  ],
+  "a": "**1. Question the proposal.** The input is 8 numbers, and the result is 2 numbers: the temperature and the pressure loss. The whole temperature *field* is not needed for the decision. A neural operator learns maps between functions and is oversized here. 2,000 simulations of 1.5 hours are 3,000 hours. With 4 licences for the solver, this is about a month.\n\n**2. Recommendation.** A **Gaussian process** for each of the two results, with Bayesian optimisation. It needs about 100 to 150 simulations, gives an uncertainty and can be explained easily.\n\n**3. Plan.**\n\n1. **Check the solver** (2 days). Refine the mesh for one design until the temperature changes by less than 0.5 °C. Compare with one measured heat sink. An exact search with a wrong solver is useless.\n2. **First design** (80 simulations). Spread the 8 measurements with a Latin hypercube between the limits of the manufacturing. With 4 runs in parallel, this takes 30 hours.\n3. **Fit and check.** Leave out one point at a time and predict it. The error should be small compared with the differences between designs, for example 1 °C. The length scales show which measurements matter. Perhaps only 4 of the 8 do.\n4. **Search** (40 to 70 simulations). Choose 4 new designs at a time: a low expected temperature, a high probability that the pressure loss stays within the limit, and distance from each other.\n5. **Result.** Show the curve of the best temperature for each pressure loss, and not only one point. The engineer chooses.\n6. **Confirm.** Calculate the best 3 designs on a finer mesh, change each measurement by the tolerance of the manufacturing, and build one.\n\nTogether, 150 simulations take 225 hours, or about 2.5 days with 4 parallel runs.\n\n**4. When the operator would be right.** If the shape is *free* and not described by 8 numbers, if the power is distributed differently over the chip in each case, or if thousands of different cases must be answered in seconds, for example in software for customers. Then the 2,000 simulations are spread over many uses.\n\n**5. Risks.** The best design may lie at the edge of the allowed range. Then discuss whether the limit is really fixed. If the pressure loss jumps, because the flow becomes turbulent, a smooth Gaussian process is not suitable. Use two models, one for each kind of flow.\n\n**In short:** choose the method by the input, the output and the number of questions, and not by what is new.",
+  "strong": [
+   "Recognises that 8 inputs and 2 results do not need a neural operator.",
+   "Compares the computing time of both ways.",
+   "Checks the solver before the search begins.",
+   "Plans a first design, a check, a guided search and a confirmation.",
+   "Shows the balance between temperature and pressure loss.",
+   "Names the conditions under which an operator is worthwhile."
+  ],
+  "lesson": "neural-operators"
+ }
+]

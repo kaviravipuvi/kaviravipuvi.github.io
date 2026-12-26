@@ -1,0 +1,448 @@
+---
+title: "Two pointers and sliding windows"
+summary: "Two positions that only move forward replace a comparison of all pairs or all windows, and prefix sums answer range questions at once."
+notes: true
+date: 2026-12-26
+remember:
+  - "Two pointers save time only if each move safely rules out many pairs or windows. State this reason before writing the code."
+  - "Sliding window: add the value that enters and subtract the value that leaves. Each pointer moves at most $n$ times, so the time is $O(n)$."
+  - "A window with the condition \"sum at most $L$\" needs values that are not negative."
+  - "Prefix sums: the sum from position $i$ to $j-1$ is $P_j - P_i$."
+example: "For 10,000 hourly loads there are 50,005,000 windows. The longest window below a limit is found with 19,989 pointer moves."
+questions:
+  - q: "Why is an algorithm with a loop inside a loop still linear for a sliding window?"
+    a: "The inner loop moves the left end, and the left end never moves back. Over the whole run it moves at most n times. The right end also moves n times, so there are at most 2n moves in total."
+  - q: "When may you use two pointers from both ends to find a pair with a given sum?"
+    a: "When the array is sorted. Then a sum that is too small rules out the left number, because it already has its largest possible partner. A sum that is too large rules out the right number for the same reason."
+  - q: "Two pointers or a hash table for the pair search?"
+    a: "If the array is already sorted, two pointers need no additional memory and linear time. If it is not sorted, a hash table finds the pair in linear time on average with linear memory. Sorting first costs n log n steps and changes the positions."
+  - q: "What are prefix sums good for?"
+    a: "After one pass that stores all running totals, the sum of any range is one subtraction. This pays if many ranges are requested and the data do not change. They also work with negative numbers."
+  - q: "What is the difference between a window of fixed and of variable size?"
+    a: "With a fixed size, one value enters and one leaves in every step. With a variable size, the right end moves in every round, and the left end moves only as long as the condition is violated."
+tough:
+  - kind: Why
+    q: "The net power of a house in kWh per hour can be **negative**, when the solar panels deliver more than the house uses. Someone uses the usual sliding window to find the longest period with a total of **at most 4 kWh**: add the next hour, and remove hours on the left while the total is above 4.\n\nFor the values $6, 5, -9$ the program returns 1 hour. Why is this wrong, and how can the problem be solved?"
+    hints:
+      - "Calculate the total of all three hours."
+      - "The window removes the 6 because the total is above 4. Which assumption about later values is behind this step?"
+      - "A sum of a range is a difference of two prefix sums. What do you look for, for each right end?"
+    a: "**The error:** the total of all three hours is $6 + 5 - 9 = 2 \\le 4$, so the right answer is **3 hours**. The program removes the 6 in the first round, because $6 > 4$, and never considers it again.\n\n**The violated assumption:** without negative values, a window that is too large stays too large when it is extended. So a left end that is too far to the left can be dropped for good. With negative values, a later hour can bring the total back below the limit.\n\n**A correct solution:** with the prefix sums $P_0 = 0, P_1 = 6, P_2 = 11, P_3 = 2$, we look for each right end $j$ for the smallest $i < j$ with $P_i \\ge P_j - 4$. Only those $i$ matter whose $P_i$ is larger than all earlier prefix sums. These candidates are sorted by value, so a [binary search](/topics/binary-search/) finds the first suitable one. This takes $O(n \\log n)$ steps. For $j = 3$, we need $P_i \\ge -2$, and $i = 0$ is the answer. The length is 3.\n\n**A further point:** checking all windows with prefix sums takes $O(n^2)$ steps and is much easier to write. For one day with 24 hours there are only 300 windows. Use it if the input is small, and in every case as a test for the faster version."
+---
+
+## Definition
+
+<Definition>
+
+A **two-pointer algorithm** keeps two positions in a sequence and moves them by a rule that never goes back. A **sliding window** is the special case in which the two positions are the ends of the range that is examined.
+
+</Definition>
+
+A sequence of $n$ values has $\frac{n(n-1)}{2}$ pairs and $\frac{n(n+1)}{2}$ windows of neighbouring values. Checking all of them takes at least a number of steps in proportion to $n^2$. With two pointers, a single comparison can rule out many pairs or windows at once, and about $2n$ moves are enough.
+
+There are four common forms:
+
+| Form | Movement | Typical task |
+|---|---|---|
+| Both ends | Towards each other | Pair with a given sum in a sorted array |
+| Reading and writing, or slow and fast | In the same direction at different speeds | Remove repeated values, detect a cycle |
+| Window of fixed size | Both by one position | Moving average, largest sum of 3 hours |
+| Window of variable size | The right end in every round, the left end when needed | Longest range that satisfies a condition |
+
+## Formula
+
+<Key>
+
+$$
+S_{\text{new}} = S_{\text{old}} + a_{\text{in}} - a_{\text{out}}
+$$
+
+$$
+\text{number of moves} \le \underbrace{n}_{\text{right end}} + \underbrace{n}_{\text{left end}} = 2n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $S$ | Sum of the values in the window |
+| $a_{\text{in}}$ | Value that enters at the right end |
+| $a_{\text{out}}$ | Value that leaves at the left end |
+| $n$ | Number of values |
+
+</Key>
+
+The first line avoids adding the whole window again. The second line is the reason for the linear time: each end moves at most once over every element. All forms in this lesson need $O(1)$ additional memory, except for the prefix sums at the end.
+
+## Pointers from both ends
+
+Given is a **sorted** array and a target sum. The left pointer starts at the smallest number, and the right pointer starts at the largest one.
+
+<PointerPair />
+
+**Why it is correct.** Assume that the sum is too small. The right pointer shows the largest number that is still possible. So the left number does not reach the target with any partner that is left, and it can be ruled out. If the sum is too large, the same argument rules out the right number. A pair with the target sum is therefore never lost.
+
+Each step rules out one number, so at most $n - 1$ comparisons are needed. For an unsorted array, use a [dictionary](/topics/hashing/), or sort first.
+
+## Two pointers in the same direction
+
+### Reading and writing
+
+To remove repeated values from a sorted array without a second array, one pointer reads every value. The other one marks where the next new value is written.
+
+| Read | Array after the step | Result so far |
+|---|---|---|
+| 3 | **3** 3 7 7 9 | 3 |
+| 3 | **3** 3 7 7 9 | 3 |
+| 7 | **3 7** 7 7 9 | 3, 7 |
+| 7 | **3 7** 7 7 9 | 3, 7 |
+| 9 | **3 7 9** 7 9 | 3, 7, 9 |
+
+The writing pointer is never ahead of the reading pointer, so no unread value is overwritten.
+
+### Slow and fast
+
+If every element points to a next element, a chain of steps can end or run in a **cycle** for ever. Let a slow pointer move by one and a fast pointer by two elements per round. If the chain ends, the fast pointer reaches the end. If there is a cycle, both pointers are in it at some time. From then on, the distance from the fast to the slow pointer shrinks by exactly 1 in every round, so they meet. This needs $O(n)$ steps and no list of the visited elements. The lesson on [linked lists](/topics/stacks-queues-lists/) uses it again.
+
+## Sliding window
+
+The figure shows the load of a house in ten hours (invented numbers). Choose a task and go through the steps.
+
+<WindowSteps />
+
+**Fixed size.** The first window is added up once. After that, each step adds one value and subtracts one. There are $n - k + 1$ windows of size $k$, and the time is $O(n)$ instead of $O(n \cdot k)$. A moving average is this sum divided by $k$.
+
+**Variable size.** For each right end, the left end moves forward until the condition holds. This works if two properties are given:
+
+1. If a window is allowed, every shorter window inside it is allowed too.
+2. If a window is not allowed, every longer window around it is not allowed either.
+
+Both say the same thing from two sides. "The sum is at most $L$" has this property if no value is negative. "The sum is exactly $L$" does not have it.
+
+**Why it is correct.** The invariant is: *after the inner loop, the window is the longest allowed window that ends at the current right end.* When the right end moves on, every left end that was ruled out before stays ruled out by property 2. So the left end never has to go back. The best result over all right ends is the answer.
+
+## Prefix sums
+
+Often many different ranges are requested. Then it is worthwhile to store all running totals once.
+
+<Key>
+
+$$
+P_0 = 0, \qquad P_{j} = P_{j-1} + a_{j-1}
+$$
+
+$$
+a_i + a_{i+1} + \dots + a_{j-1} = P_j - P_i
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $a_i$ | Value at position $i$, counted from 0 |
+| $P_j$ | Sum of the first $j$ values |
+| $i,\ j$ | The range starts at $i$ and ends before $j$ |
+
+</Key>
+
+For the ten hours in the figure:
+
+| $j$ | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| $P_j$ | 0 | 4 | 6 | 7 | 13 | 16 | 18 | 20 | 25 | 26 | 27 |
+
+The hours 3 to 6 used $P_7 - P_3 = 20 - 7 = 13$ kWh. Building the table takes $O(n)$ steps and $O(n)$ memory. Every question then takes $O(1)$. Negative values cause no problem.
+
+Together with a dictionary, prefix sums also **count the windows with an exact sum** $s$. A window that ends before position $j$ has this sum if an earlier prefix sum equals $P_j - s$. So we count how often each prefix sum has occurred, and look up $P_j - s$. This takes $O(n)$ steps on average.
+
+## Assumptions
+
+- **Both ends:** the array is sorted.
+- **Variable window:** the condition has the two properties above. For a limit on the sum, the values and the limit must not be negative.
+- **Prefix sums:** the values do not change after the table was built. One change affects all later totals.
+- **Decimal numbers:** repeated adding and subtracting collects small [rounding errors](/topics/numerical-errors/). For very long series, calculate the window sum again from time to time, or use whole units.
+
+## Solved example
+
+**Problem.** Batteries with the capacities 5, 12, 18, 25, 31, 40, 46 and 57 kWh are available (invented numbers). Two of them together must have exactly 56 kWh. Find them by hand.
+
+<Solve>
+
+<Do title="Start at both ends">
+
+$5 + 57 = 62 > 56$. The 57 is too large even with the smallest partner, so it is ruled out.
+
+</Do>
+
+<Do title="Move one pointer at a time">
+
+| Left | Right | Sum | Decision |
+|---|---|---|---|
+| 5 | 46 | 51 | too small, rule out 5 |
+| 12 | 46 | 58 | too large, rule out 46 |
+| 12 | 40 | 52 | too small, rule out 12 |
+| 18 | 40 | 58 | too large, rule out 40 |
+| 18 | 31 | 49 | too small, rule out 18 |
+| 25 | 31 | 56 | found |
+
+</Do>
+
+<Do title="Count the comparisons">
+
+There were 7 comparisons. All pairs would be $\frac{8 \times 7}{2} = 28$. For 8 batteries this makes no difference, but for 100,000 numbers it is at most 99,999 comparisons instead of about 5 billion.
+
+</Do>
+
+<Do title="Check the edge cases">
+
+With no battery or one battery, the pointers do not satisfy left &lt; right at the start, and the result is "no pair". If a number occurs twice, both copies can form a pair, because the pointers are at different positions.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Both ends: rule out one number per step">
+
+```python
+if s < target:
+    left += 1                    # a[left] is too small for every partner
+else:
+    right -= 1                   # a[right] is too large for every partner
+```
+
+</Line>
+
+<Line title="Fixed window">
+
+$$
+S + a_{\text{in}} - a_{\text{out}}
+$$
+
+```python
+for right in range(k, len(a)):
+    window += a[right] - a[right - k]
+    best = max(best, window)
+```
+
+</Line>
+
+<Line title="Variable window: shrink until it is allowed">
+
+```python
+while window > limit:
+    window -= a[left]
+    left += 1
+    moves += 1
+best = max(best, right - left + 1)
+```
+
+</Line>
+
+<Line title="Prefix sums">
+
+$$
+P_j = P_{j-1} + a_{j-1}
+$$
+
+```python
+for x in a:
+    p.append(p[-1] + x)
+```
+
+</Line>
+
+<Line title="Count windows with an exact sum">
+
+Look up $P_j - s$ among the earlier prefix sums.
+
+```python
+p += x
+count += seen.get(p - target, 0)
+seen[p] = seen.get(p, 0) + 1
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+Every function is compared with a slow version that tries all pairs or all windows. The last part counts the pointer moves.
+
+```python
+import random
+
+def pair_sorted(a, target):
+    left, right = 0, len(a) - 1
+    while left < right:
+        s = a[left] + a[right]
+        if s == target:
+            return left, right
+        if s < target:
+            left += 1                    # a[left] is too small for every partner
+        else:
+            right -= 1                   # a[right] is too large for every partner
+    return None
+
+def remove_repeats(a):
+    write = 0
+    for x in a:                          # the reading pointer moves in every round
+        if write == 0 or x != a[write - 1]:
+            a[write] = x
+            write += 1
+    return write                         # a[:write] is the result
+
+def has_cycle(start, follow):
+    slow = fast = start
+    while fast in follow and follow[fast] in follow:
+        slow, fast = follow[slow], follow[follow[fast]]
+        if slow == fast:
+            return True
+    return False
+
+def largest_sum(a, k):
+    window = best = sum(a[:k])
+    for right in range(k, len(a)):
+        window += a[right] - a[right - k]
+        best = max(best, window)
+    return best
+
+def longest_within(a, limit):
+    left = window = best = moves = 0
+    for right, x in enumerate(a):
+        window += x
+        moves += 1
+        while window > limit:
+            window -= a[left]
+            left += 1
+            moves += 1
+        best = max(best, right - left + 1)
+    return best, moves
+
+def prefix_sums(a):
+    p = [0]
+    for x in a:
+        p.append(p[-1] + x)
+    return p
+
+def count_with_sum(a, target):
+    seen, p, count = {0: 1}, 0, 0        # the empty beginning has the sum 0
+    for x in a:
+        p += x
+        count += seen.get(p - target, 0)
+        seen[p] = seen.get(p, 0) + 1
+    return count
+
+load = [4, 2, 1, 6, 3, 2, 2, 5, 1, 1]    # kWh in ten hours (invented)
+print("pair with sum 56:", pair_sorted([5, 12, 18, 25, 31, 40, 46, 57], 56))
+print("largest sum of 3 hours:", largest_sum(load, 3))
+print("longest window up to 10 kWh:", longest_within(load, 10)[0], "hours")
+p = prefix_sums(load)
+print("prefix sums:", p)
+print("hours 3 to 6:", p[7] - p[3], "kWh")
+print("windows with exactly 10 kWh:", count_with_sum(load, 10))
+print("negative values, limit 4:", longest_within([6, 5, -9], 4)[0], "(wrong, the answer is 3)")
+
+# Test against slow versions that try everything
+random.seed(3)
+for _ in range(2000):
+    n = random.randint(0, 9)
+    a, t = [random.randint(0, 8) for _ in range(n)], random.randint(0, 16)
+    ends = [(i, j) for i in range(n) for j in range(i + 1, n + 1)]
+    assert longest_within(a, t)[0] == max([j - i for i, j in ends if sum(a[i:j]) <= t], default=0)
+    b = [x - 4 for x in a]               # here with negative numbers
+    assert count_with_sum(b, t - 8) == sum(sum(b[i:j]) == t - 8 for i, j in ends)
+    k = random.randint(1, 9)
+    if k <= n:
+        assert largest_sum(b, k) == max(sum(b[i:j]) for i, j in ends if j - i == k)
+    c = sorted(a)
+    pair = pair_sorted(c, t)
+    assert (pair is not None) == any(c[i] + c[j] == t for j in range(n) for i in range(j))
+    d = c.copy()
+    assert d[: remove_repeats(d)] == sorted(set(c))
+    follow = {i: random.randint(0, 9) for i in range(n)}
+    node, seen = 0, set()
+    while node in follow and node not in seen:
+        seen.add(node)
+        node = follow[node]
+    assert has_cycle(0, follow) == (node in seen)
+print("all functions agree with the slow versions on 2000 random inputs")
+
+print("     n   pointer moves   all windows")
+for n in (100, 1000, 10000):
+    a = [random.randint(0, 9) for _ in range(n)]
+    print(f"{n:6d}{longest_within(a, 50)[1]:16d}{n * (n + 1) // 2:14d}")
+```
+
+```text
+pair with sum 56: (3, 4)
+largest sum of 3 hours: 11
+longest window up to 10 kWh: 4 hours
+prefix sums: [0, 4, 6, 7, 13, 16, 18, 20, 25, 26, 27]
+hours 3 to 6: 13 kWh
+windows with exactly 10 kWh: 2
+negative values, limit 4: 1 (wrong, the answer is 3)
+all functions agree with the slow versions on 2000 random inputs
+     n   pointer moves   all windows
+   100             191          5050
+  1000            1989        500500
+ 10000           19989      50005000
+```
+
+How to read the output:
+
+- The longest window up to 10 kWh has 4 hours. These are the hours 5 to 8 with $2 + 2 + 5 + 1 = 10$.
+- With negative values, the sliding window gives a wrong result. The program shows this on purpose.
+- The number of moves stays just below $2n$, while the number of windows grows with $n^2$.
+
+## Common mistakes
+
+- **Using two pointers without a reason to rule out.** In an unsorted array, a sum that is too small says nothing about the other partners.
+- **Using a variable window with negative values.** Use prefix sums instead.
+- **Updating the best result at the wrong moment.** For the longest window, update after shrinking. For the shortest window that reaches a goal, update inside the loop, before each removal.
+- **Miscounting the length.** A window from left to right, both included, has $\text{right} - \text{left} + 1$ elements.
+- **Forgetting $P_0 = 0$.** Without it, all windows that start at the first value are missing.
+- **Ignoring small inputs.** If $n < k$, there is no window of size $k$. Decide what the function should return. The function `largest_sum` in the program expects $1 \le k \le n$.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The daily sales are 3, 8, 2, 7, 6, 1. Find the largest sum of 3 neighbouring days with a fixed window, and write down each step.</summary>
+
+First window: $3 + 8 + 2 = 13$. Then $13 + 7 - 3 = 17$, $17 + 6 - 8 = 15$ and $15 + 1 - 2 = 14$. The largest sum is 17, for the days with 8, 2 and 7.
+
+</details>
+
+<details class="check">
+<summary>2. Two sorted lists contain the times of events from two sensors. Describe how to find all times that occur in both lists. What does it cost?</summary>
+
+Start one pointer at the beginning of each list. If the two times are equal, record the time and move both pointers. Otherwise move the pointer with the smaller time, because this time cannot occur in the rest of the other list. Stop when one list ends.
+
+Each step moves at least one pointer. For lists with $n$ and $m$ times, this takes $O(n + m)$ steps and $O(1)$ additional memory apart from the result.
+
+</details>
+
+<details class="check">
+<summary>3. The amounts of rain per day are not negative. Find the shortest period with at least 50 mm in total. How does the window differ from the one in the lesson?</summary>
+
+Move the right end and add the new day. **While the sum is at least 50**, record the length if it is the shortest so far, then remove the day on the left. So the result is updated inside the loop, before each removal.
+
+Longer windows around a sufficient window are also sufficient but not shorter, so nothing is lost. If the total rain is below 50 mm, there is no such period, and the function should say so. The time is $O(n)$.
+
+</details>
+
+<details class="check">
+<summary>4. The prefix sums of a series are 0, 5, 3, 9, 9, 14. Give the values of the series and the sum of the values at positions 1 to 3. How many windows have the sum 6?</summary>
+
+The values are the differences: $5, -2, 6, 0, 5$. The sum of the positions 1 to 3 is $P_4 - P_1 = 9 - 5 = 4$, and the check gives $-2 + 6 + 0 = 4$.
+
+A window has the sum 6 if $P_j - P_i = 6$ with $i < j$. The pairs are $(3, 9)$ with the first 9 and $(3, 9)$ with the second 9. So there are 2 windows: $6$ and $6, 0$.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Loop invariants and amortised analysis, the two tools used here to show that the methods are correct and fast.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. The analysis of algorithms, with the search for pairs and triples as examples.
+
+Next lesson: [Binary search](/topics/binary-search/).

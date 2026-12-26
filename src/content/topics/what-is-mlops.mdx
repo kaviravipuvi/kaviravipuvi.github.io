@@ -1,0 +1,405 @@
+---
+title: "What is MLOps?"
+summary: "The life cycle of a model, the people involved, and when it pays to automate the work."
+notes: true
+date: 2026-12-25
+remember:
+  - "MLOps joins the development and the operation of machine learning systems, so that a model can be renewed safely and often."
+  - "Three things can change: the **code**, the **data** and the **model**. Each change needs a version, a test and a release."
+  - "A process with $s$ manual steps goes wrong with probability $1 - (1 - q)^s$."
+  - "Automation pays back after $t^* = \\dfrac{B}{r(K_m - K_a) - M}$ months. Rare releases may never pay it back."
+example: "A pipeline costs \\$9,600 to build. With four new models a month it pays for itself in 5 months, with one new model in 32 months (invented prices)."
+questions:
+  - q: "What is MLOps?"
+    a: "A set of practices that joins the development and the operation of machine learning systems. It covers versions, tests, automated training and release, and monitoring, so that models can be renewed safely and repeatedly."
+  - q: "How does MLOps differ from DevOps?"
+    a: "DevOps manages changes of code. In machine learning, the data and the model change as well, and quality can fall without any change of code. So data checks, model tests and continuous training are added to the usual tests and releases."
+  - q: "What is continuous training?"
+    a: "The training pipeline runs again by itself, on a schedule, when new data arrive or when monitoring reports a problem. The result is a new model that must pass its tests before release."
+  - q: "What is the difference between deploying a model and deploying a pipeline?"
+    a: "If you deploy a model, you put one trained file into use. If you deploy a pipeline, you put the whole process into use that produces, tests and releases such files. The next model then needs no manual work."
+  - q: "When is a manual process good enough?"
+    a: "When models are rarely renewed, mistakes are cheap and few people are involved. Even then, keep versions of code and data, write down the steps and check the model regularly."
+tough:
+  - kind: Maths
+    q: "A release has **15 manual steps**. Each goes wrong with probability **1%**, independently. A team can either halve the error rate per step with a checklist, or automate 10 of the 15 steps so that these no longer fail.\n\nWhich option gives fewer wrong releases? How many wrong releases does the team expect in a year with 50 releases, for each option?"
+    hints:
+      - "A release is right only if all steps are right."
+      - "The checklist changes the 1% and keeps 15 steps. Automation keeps the 1% and leaves 5 steps."
+      - "Calculate $1 - 0.99^{15}$, $1 - 0.995^{15}$ and $1 - 0.99^{5}$, and multiply each by 50."
+    a: "**Today:** $1 - 0.99^{15} = 14.0\\%$, so about 7.0 wrong releases a year.\n\n**Checklist:** $1 - 0.995^{15} = 7.2\\%$, so about 3.6 a year.\n\n**Automation of 10 steps:** $1 - 0.99^{5} = 4.9\\%$, so about 2.5 a year.\n\nAutomation gives fewer wrong releases. For small error rates, the probability is close to $s \\cdot q$, so the number of steps and the error rate per step matter equally. The checklist halves $q$, and the automation divides $s$ by three.\n\n**A further point:** the calculation assumes that automated steps never fail. An error in an automated step is repeated in *every* release until somebody notices it. This is why an automated pipeline needs its own tests and data checks."
+---
+
+## Definition
+
+<Definition>
+
+**MLOps** (machine learning operations) is the set of practices that joins the development of machine learning systems with their operation. Its aim is that a model can be trained, tested, released, observed and renewed in a reliable and repeatable way.
+
+</Definition>
+
+The name follows **DevOps**, which joins the development and the operation of ordinary software. Two of its ideas are kept:
+
+- **Continuous integration (CI):** every change is built and tested automatically.
+- **Continuous delivery (CD):** a tested version can be released automatically at any time.
+
+Machine learning adds a third idea, **continuous training (CT)**: the model is trained again automatically when it is needed. The reason is that a machine learning system depends on more than its code.
+
+| What changes | Example at the clinic | Without any change of code? |
+|---|---|---|
+| Code | A new feature is calculated | No |
+| Data | The booking system sends the waiting time in hours instead of days | Yes |
+| World | A new bus line makes it easier to reach the clinic | Yes |
+| Model | The model is trained again with the visits of last month | Yes |
+
+This lesson and the following ones continue the case from [Designing a machine learning system](/topics/ml-system-design/). An invented clinic has 200 appointments a day, 12% are missed, and the staff can make 50 reminder calls a day. A model predicts from the waiting time, the earlier missed visits and the age who is likely to miss a visit.
+
+## The life cycle of a model
+
+A model passes through the same steps again and again:
+
+1. **Get data** from the systems that record them.
+2. **Check the data** for errors. See [data validation](/topics/data-validation/).
+3. **Calculate features**, the inputs of the model.
+4. **Train** the model.
+5. **Test the model** on later data, and compare it with the one in use.
+6. **Release** it with a version number.
+7. **Predict** in daily operation, live or in batches.
+8. **Monitor** inputs, predictions and results. See [drift and monitoring](/topics/drift-and-monitoring/).
+
+The last step leads back to the first. A project that ends after step 5 has produced a result, but not a system.
+
+## Three levels of automation
+
+A guide by Google Cloud describes three levels, which are widely used as a common language:
+
+| Level | What is automated | What is released |
+|---|---|---|
+| 0: manual process | Usually only the predictions | A trained model |
+| 1: automated pipeline | All steps from data to release, so that training can run again by itself | A training pipeline |
+| 2: automated releases of the pipeline | In addition: tests and release of new pipeline code | New versions of the pipeline |
+
+Choose a level in the figure and go through the eight steps.
+
+<MlopsLevels />
+
+A higher level is not always better. Level 0 can be enough for a model that is renewed once a year. Exploring the data and studying the errors of a model remain human work at every level.
+
+## The people
+
+Kreuzberger, Kühl and Hirschl (2023) derived seven roles from the literature and from interviews. In a small team, one person has several of them.
+
+| Role | Main question | At the clinic |
+|---|---|---|
+| Business stakeholder | What is the goal, and what is it worth? | Head of the reception |
+| Solution architect | Which parts and technologies fit together? | External adviser |
+| Data scientist | Which model solves the problem? | Data analyst |
+| Data engineer | Are the data correct and on time? | Administrator of the booking system |
+| Software engineer | Is the code well built? | External developer |
+| DevOps engineer | How are tests and releases automated? | External developer |
+| ML engineer | Does the whole path from data to prediction work? | Data analyst |
+
+Many errors arise where work passes from one role to the next. The data analyst calculates the waiting time in one way, and the developer writes it again in another way. Such a difference between training and use is called **training-serving skew**. A shared pipeline removes this handover, because both use the same code.
+
+## What does manual work cost?
+
+<Key>
+
+$$
+P(\text{mistake}) = 1 - (1 - q)^s
+$$
+
+$$
+K = h \cdot w + P(\text{mistake}) \cdot e
+$$
+
+$$
+t^* = \frac{B}{r\,(K_m - K_a) - M}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $q$ | Probability that one manual step goes wrong |
+| $s$ | Number of manual steps in a release |
+| $K$ | Expected cost of one release: $K_m$ manual, $K_a$ automated |
+| $h$, $w$ | Hours of work per release, and cost of one hour |
+| $e$ | Average cost of a wrong release |
+| $B$ | Cost of building the pipeline, paid once |
+| $M$ | Cost of maintaining the pipeline per month |
+| $r$ | Number of releases per month |
+| $t^*$ | Months until the pipeline has paid for itself |
+
+If $r(K_m - K_a) \le M$, the pipeline never pays for itself.
+
+</Key>
+
+The first formula holds because a release is right only if all $s$ steps are right, which has the probability $(1-q)^s$. The third compares two straight lines: manual work costs $r K_m$ per month, and the pipeline costs $B$ at the start and then $r K_a + M$ per month. They meet at $t^*$.
+
+<ReleaseCost />
+
+The figure uses the prices of the solved example. Change how often a new model is released: this has more influence than any other number.
+
+## Assumptions
+
+- **The steps fail independently, each with the same probability.** In practice, some steps are much more dangerous than others.
+- **The costs are known and constant.** Building time in particular is often underestimated, so also calculate with twice the value.
+- **Only cost is counted.** Automation has further benefits: faster reaction to [drift](/topics/drift-and-monitoring/), a complete record of what was done, and less dependence on one person.
+- **The model is worth keeping.** If it brings no value, the cheapest pipeline is no pipeline.
+
+## Solved example
+
+**Problem.** All prices are invented. A manual release at the clinic takes 8 hours at \$60 and has 12 manual steps. Each step goes wrong with a probability of 2%, and a wrong release costs \$500. An automated release needs half an hour and 2 manual steps. The pipeline takes 160 hours to build and 4 hours a month to maintain. Is it worthwhile with one release a month? With four?
+
+<Solve>
+
+<Do title="Probability of a mistake">
+
+$$
+\begin{aligned}
+\text{manual: } & 1 - 0.98^{12} = 0.215 \\
+\text{automated: } & 1 - 0.98^{2} = 0.040
+\end{aligned}
+$$
+
+More than one manual release in five contains a mistake, although each step is 98% reliable.
+
+</Do>
+
+<Do title="Cost of one release">
+
+$$
+\begin{aligned}
+K_m &= 8 \times 60 + 0.2153 \times 500 = 587.64 \\
+K_a &= 0.5 \times 60 + 0.0396 \times 500 = 49.80
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Cost of the pipeline">
+
+$$
+B = 160 \times 60 = 9{,}600, \qquad M = 4 \times 60 = 240
+$$
+
+</Do>
+
+<Do title="Break-even with one release a month">
+
+$$
+t^* = \frac{9{,}600}{537.84 - 240} = \frac{9{,}600}{297.84} = 32.2 \text{ months}
+$$
+
+</Do>
+
+<Do title="Break-even with four releases a month">
+
+$$
+t^* = \frac{9{,}600}{4 \times 537.84 - 240} = \frac{9{,}600}{1{,}911.36} = 5.0 \text{ months}
+$$
+
+</Do>
+
+<Do title="Decide">
+
+In the simulation of the lesson on system design, the model was worth \$36 a day, or about \$9,000 in a year with 250 working days. Twelve manual releases already cost $12 \times 587.64 = 7{,}052$ dollars a year. So a manual release every month uses up most of the value. For this one small model, the clinic should release less often, or build a much smaller pipeline. A company with twenty such models can share one pipeline among them, and then the building cost is divided by twenty.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+An automated pipeline is a sequence of functions with **gates** between them. A gate is a condition that must hold before the work continues.
+
+<Algo>
+
+<Line title="Cost of one release">
+
+$$
+\begin{aligned}
+P &= 1 - (1 - q)^s \\
+K &= h\,w + P\,e
+\end{aligned}
+$$
+
+```python
+p_wrong = 1 - (1 - slip) ** steps
+return p_wrong, hours * WAGE + p_wrong * MISTAKE
+```
+
+</Line>
+
+<Line title="Gate 1: check the data">
+
+If the data look wrong, stop here. The model that is in use is not replaced.
+
+```python
+if not check_data(X, y):
+    print(f"month {month}: data check failed, version {live[0]} stays in use")
+    continue
+```
+
+</Line>
+
+<Line title="Train on all earlier months">
+
+```python
+candidate = train(np.vstack([d[0] for d in data]), np.concatenate([d[1] for d in data]))
+```
+
+</Line>
+
+<Line title="Gate 2: compare with the model in use">
+
+Both models are tested on the newest month, which neither has seen.
+
+```python
+new = evaluate(candidate, X, y)
+old = evaluate(live[1], X, y) if live else y.mean()
+if new > old:
+    live = (month, candidate)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The first part calculates the costs. The second part runs a small pipeline for five months of simulated visits. In month 3, the booking system has a fault and sends the waiting time in hours.
+
+```python
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+# Part 1: what does a release cost? (invented prices)
+WAGE, MISTAKE = 60, 500                  # dollars per hour of work, dollars per wrong release
+def release_cost(hours, steps, slip=0.02):
+    p_wrong = 1 - (1 - slip) ** steps
+    return p_wrong, hours * WAGE + p_wrong * MISTAKE
+
+p_man, manual = release_cost(hours=8, steps=12)
+p_auto, auto = release_cost(hours=0.5, steps=2)
+print(f"manual:    P(mistake) {p_man:.1%}, cost of one release {manual:.2f}")
+print(f"automated: P(mistake) {p_auto:.1%}, cost of one release {auto:.2f}")
+
+BUILD, UPKEEP = 160 * WAGE, 4 * WAGE     # build once, then maintain every month
+for per_month in (1 / 3, 1, 4):
+    saving = per_month * (manual - auto) - UPKEEP
+    result = f"pays back after {BUILD / saving:.1f} months" if saving > 0 else "never pays back"
+    print(f"{per_month:.2f} releases per month: net saving {saving:.0f} per month, {result}")
+
+# Part 2: a small automated pipeline on simulated visits. Each month brings 4,000 visits.
+rng = np.random.default_rng(1)
+def extract(month):
+    n = 4000
+    wait, before, age = rng.exponential(14, n), rng.poisson(0.4, n), rng.uniform(18, 90, n)
+    z = -3.3 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50)
+    missed = rng.random(n) < 1 / (1 + np.exp(-z))
+    if month == 3:
+        wait = wait * 24                 # fault: the booking system now sends hours
+    return np.column_stack([wait, before, age]), missed
+
+def check_data(X, y):
+    return 7 < np.median(X[:, 0]) < 14 and 0.05 < y.mean() < 0.25
+
+def train(X, y):
+    return LogisticRegression(max_iter=1000).fit(X, y)
+
+def evaluate(model, X, y):               # share of missed visits among the top quarter
+    top = np.argsort(-model.predict_proba(X)[:, 1])[:len(y) // 4]
+    return y[top].mean()
+
+live, data = None, []
+for month in range(1, 6):
+    X, y = extract(month)
+    if not check_data(X, y):
+        print(f"month {month}: data check failed, version {live[0]} stays in use")
+        continue
+    if data:                             # test on the new month, train on the months before
+        candidate = train(np.vstack([d[0] for d in data]), np.concatenate([d[1] for d in data]))
+        new = evaluate(candidate, X, y)
+        old = evaluate(live[1], X, y) if live else y.mean()
+        if new > old:
+            live = (month, candidate)
+        print(f"month {month}: candidate {new:.3f}, in use {old:.3f}, now live: version {live[0]}")
+    else:
+        print(f"month {month}: first data stored, no model yet")
+    data.append((X, y))
+```
+
+```text
+manual:    P(mistake) 21.5%, cost of one release 587.64
+automated: P(mistake) 4.0%, cost of one release 49.80
+0.33 releases per month: net saving -61 per month, never pays back
+1.00 releases per month: net saving 298 per month, pays back after 32.2 months
+4.00 releases per month: net saving 1911 per month, pays back after 5.0 months
+month 1: first data stored, no model yet
+month 2: candidate 0.215, in use 0.102, now live: version 2
+month 3: data check failed, version 2 stays in use
+month 4: candidate 0.232, in use 0.230, now live: version 4
+month 5: candidate 0.222, in use 0.223, now live: version 4
+```
+
+The number after "candidate" is the share of missed visits among the quarter of patients with the highest predicted risk, which is the group that would be called. In month 2 there is no model yet, so the candidate is compared with random calls. In month 3, the first gate stops the pipeline, and the faulty data are never used for training. In month 5, the candidate is not better, so version 4 stays.
+
+The differences in months 4 and 5 are very small: 0.232 against 0.230 is within the random variation. A real gate should demand a clear improvement, or at least no clear loss. The lesson on [testing and release](/topics/ml-testing-and-release/) treats this question.
+
+## How to start
+
+1. Put the code under version control, and write down the steps of a release.
+2. Make the training run with **one command** and without a notebook. See [reproducible projects](/topics/reproducible-projects/).
+3. Store the version of the data with every model.
+4. Add checks for data and model.
+5. Only then run the command on a schedule, and automate the releases.
+
+Each stage is useful alone. Many projects can stop after stage 3 or 4.
+
+## Common mistakes
+
+- **Buying a platform first.** Tools do not replace a clear process. First describe the steps, then choose tools for them.
+- **Automating a process that is not understood.** An automatic error is repeated in every run.
+- **Automating without gates.** A pipeline without checks releases a bad model as reliably as a good one.
+- **Aiming at the highest level for its own sake.** Use the formula for $t^*$, with honest numbers.
+- **Forgetting the upkeep.** Pipelines need repairs when data sources, libraries or people change.
+- **Treating MLOps as the task of one person.** Data, model and operation have different owners, who must agree on the interfaces.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A release has 20 manual steps, and each goes wrong with probability 1%. How likely is a release without any mistake?</summary>
+
+$0.99^{20} = 0.818$, so 81.8%. About one release in five or six contains a mistake.
+
+</details>
+
+<details class="check">
+<summary>2. A manual release costs $300, and an automated one costs $40. Building the pipeline costs $5,000 and upkeep $120 a month. When does it pay for itself with two releases a month?</summary>
+
+The monthly saving is $2 \times (300 - 40) - 120 = 400$ dollars. So $t^* = 5000/400 = 12.5$ months.
+
+</details>
+
+<details class="check">
+<summary>3. With the numbers of problem 2, how many releases a month are needed at least so that the pipeline can pay for itself at all?</summary>
+
+The saving must be positive: $r \times 260 > 120$, so $r > 0.46$. With fewer than about 5.5 releases a year, the upkeep costs more than the pipeline saves.
+
+</details>
+
+<details class="check">
+<summary>4. A team trains a model every night with an automatic job. The job copies the new model into use without any test, and new versions of its code are installed by hand. Which level is this, and what should be added first?</summary>
+
+The training is automated, but level 1 also includes automatic checks of data and model, so it is only partly at level 1. Releases of the code are manual, so it is not at level 2. Add the gates first: a data check before the training, and a comparison with the model in use before the release. Without them, one night with faulty data puts a bad model into use.
+
+</details>
+
+## Further reading
+
+- **Google Cloud**, [MLOps: Continuous delivery and automation pipelines in machine learning](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning). The source of the three levels.
+- **Kreuzberger, Kühl and Hirschl**, ["Machine Learning Operations (MLOps): Overview, Definition, and Architecture"](https://arxiv.org/abs/2205.02302), IEEE Access, 2023. Nine principles, the components and the seven roles.
+- **Sculley and others**, "Hidden Technical Debt in Machine Learning Systems", 2015.
+- **Chip Huyen**, *Designing Machine Learning Systems*, 2022.
+
+Next lesson: [Reproducible projects](/topics/reproducible-projects/).

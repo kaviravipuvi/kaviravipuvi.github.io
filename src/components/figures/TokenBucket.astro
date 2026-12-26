@@ -1,0 +1,27 @@
+---
+// A token bucket: tokens return at a constant rate, and each accepted request takes one.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="tokenbucket" title="A token bucket limits the requests" box="0 0 600 390" alt="Number of tokens against time, with accepted and refused requests below">
+  <Fragment slot="controls">
+    <Slide k="b" label="Size of the bucket" min={1} max={10} value={5} />
+    <Slide k="r" label="New tokens per second" min={0.5} max={4} step={0.5} value={1} dp={1} />
+    <label>Requests <select data-k="q"><option value="burst">two bursts</option><option value="steady">2 per second</option><option value="slow">1 in 2 seconds</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, dot, seg, C } from '../../lib/fig.js';
+  figure('tokenbucket', (el, $) => {
+    legend(el, [['Tokens in the bucket', C.main, 'line'], ['Accepted request', C.main], ['Refused request', C.red, 'ring']]);
+    const [v] = controls(el, () => draw()), T = { burst: [...Array.from({ length: 12 }, (_, i) => 1 + i * 0.2), ...Array.from({ length: 6 }, (_, i) => 7 + i * 0.2)], steady: Array.from({ length: 19 }, (_, i) => 0.5 + i * 0.5), slow: [1, 3, 5, 7, 9] };
+    function draw() {
+      const c = chart({ h: 330, x: [0, 10], y: [0, 10], xl: 'Seconds', yl: 'Tokens', xt: [0, 2, 4, 6, 8, 10], yt: [0, 2, 4, 6, 8, 10] }), pts = [[0, v.b]]; let k = v.b, last = 0, ok = 0, s = '';
+      const move = (t) => { const full = last + (v.b - k) / v.r; if (full < t && k < v.b) pts.push([full, v.b]); k = Math.min(v.b, k + (t - last) * v.r); last = t; pts.push([t, k]); };
+      T[v.q].forEach((t) => { move(t); const yes = k >= 1 - 1e-9; if (yes) { k = Math.max(0, k - 1); ok++; pts.push([t, k]); } s += yes ? dot(c.X(t), 352, 5, C.main) : dot(c.X(t), 374, 4.5, '#fff', `stroke="${C.red}" stroke-width="2.5"`); }); move(10);
+      $('[data-main]').innerHTML = c.base + seg(c.X(0), c.Y(v.b), c.X(10), c.Y(v.b), C.grey, 1.5, 'stroke-dasharray="5 5"') + trace(pts.map(([x, y]) => [c.X(x), c.Y(y)]), C.main, 3) + s;
+      const n = T[v.q].length; $('[data-says]').textContent = `${ok} of ${n} requests are accepted, and ${n - ok} are refused. In 10 seconds, no client can get more than b + r · t = ${v.b} + ${v.r} × 10 = ${v.b + v.r * 10} requests.`;
+    }
+    draw();
+  });
+</script>

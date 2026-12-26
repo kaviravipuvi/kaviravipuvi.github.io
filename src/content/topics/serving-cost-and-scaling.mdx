@@ -1,0 +1,437 @@
+---
+title: "Serving cost and scaling"
+summary: "How many machines a prediction service needs, how they follow the load, and what 1,000 predictions cost."
+notes: true
+date: 2026-12-25
+remember:
+  - "Replicas: $N = \\left\\lceil \\lambda s / \\rho^* \\right\\rceil$ with the requests per second $\\lambda$, the work $s$ and the target load $\\rho^*$."
+  - "Cost of 1,000 predictions: $\\frac{1000\\,N c}{3600\\,\\lambda}$. An idle machine costs as much as a busy one."
+  - "Autoscaling reacts after the **cold start**. Until then, a queue grows, so keep a reserve or start earlier."
+  - "If the answers can wait, a batch job is usually far cheaper than a service that is always on."
+example: "With invented prices, 6 machines that always run cost \\$14.40 a day. Autoscaling costs \\$6.50, and a nightly batch costs 3 cents."
+questions:
+  - q: "Why do you not plan machines for a load of 100%?"
+    a: "Requests arrive at random moments. Close to a load of 100%, the waiting time grows without limit. A lower target load also gives a reserve for a sudden increase and for the failure of a machine."
+  - q: "What is a cold start?"
+    a: "It is the time until a new replica can answer: starting the machine or container, loading the program and loading the model into memory. During this time, the old replicas must carry the whole load."
+  - q: "When is a GPU cheaper than several CPUs?"
+    a: "When the load is high enough to keep it busy and the requests can be processed in batches. For a low load, the GPU is idle most of the time, and its higher price per hour decides."
+  - q: "Why can a batch job be so much cheaper than a live service?"
+    a: "The machine runs only for the time of the calculation, and it processes many rows together. A live service must also pay for the quiet hours and for the reserve."
+  - q: "What is the danger of scaling to zero machines?"
+    a: "The first request after a quiet time must wait for the cold start. This is acceptable for internal tools, but often not for people who wait for an answer."
+tough:
+  - kind: Why
+    q: "A service uses autoscaling with a target of **60% CPU load**. In the evening, the time for an answer rises from 80 ms to 4 seconds. The CPU load is only 25%, and the number of replicas stays at the minimum.\n\nHow is this possible, and what would you change?"
+    hints:
+      - "What can a request do for a long time without using the CPU?"
+      - "How many requests can one replica handle at the same time?"
+      - "Which number would have shown the problem?"
+    a: "The requests **wait** for something else, for example for the feature store, a database or a GPU. Waiting uses no CPU. If each replica handles a fixed number of requests at the same time, all places are occupied by waiting requests. New requests stand in a queue, although the CPU is almost idle.\n\nThe autoscaler watches the CPU, so it sees no reason to act.\n\n**What to change:**\n\n- *Measure the bottleneck.* Scale by the number of requests in progress per replica, or by the length of the queue.\n- *Check the other service first.* If the database is overloaded, more replicas send even more requests and make it worse.\n- *Set a time limit* for the call to the feature store, with a default value as a fallback.\n- *Set an alarm* on the slowest 1% of the answers, and not only on the CPU.\n\nLittle's law gives the numbers. With 50 requests per second and 4 seconds each, 200 requests are in the system. If 4 replicas have 16 places each, there are only 64 places.\n\n**A further point:** a target for a metric is useful only if the metric rises with the load and falls when a replica is added. Test this with an artificial load before you rely on it."
+  - kind: Maths
+    q: "A service gets **600 requests per second**, and each needs 20 ms of work. The replicas are spread evenly over **3 zones**. If one zone fails, the load of the others must not exceed **80%**.\n\nHow many replicas are needed, and what is the load on a normal day?"
+    hints:
+      - "How many replicas are busy on average?"
+      - "Which share of the replicas is left after the failure?"
+      - "The number of replicas must be a multiple of 3."
+    a: "The work is $\\lambda s = 600 \\times 0.02 = 12$ busy replicas.\n\nAfter the failure, two thirds of the $N$ replicas are left:\n\n$$\n\\frac{12}{\\frac{2}{3}N} \\le 0.8 \\quad\\Longrightarrow\\quad N \\ge \\frac{12}{0.8} \\times \\frac{3}{2} = 22.5\n$$\n\nThe next multiple of 3 is **24**, with 8 replicas in each zone.\n\n- Normal day: $12/24 = 50\\%$ load.\n- One zone lost: $12/16 = 75\\%$ load.\n\nWithout the failure, 15 replicas would be enough for a load of 80%. The protection costs 9 more replicas, or 60%.\n\n**A further point:** do not rely on autoscaling for this case. After the failure of a zone, many customers start new machines at the same moment, so new machines may be slow to get or not available. The reserve must already be running. More zones reduce the reserve: with 4 zones, only a quarter is lost, and 20 replicas are enough."
+---
+
+## Definition
+
+<Definition>
+
+A **replica** is one running copy of the prediction service. **Scaling** means changing the number of replicas so that the service is fast enough for the current load. **Serving cost** is the price of the machines, usually given for 1,000 predictions.
+
+</Definition>
+
+The lesson on [model serving](/topics/model-serving/) shows how a model answers requests. This lesson calculates how many machines are needed and what they cost.
+
+The clinic of the earlier lessons has only 200 appointments a day, and a nightly batch is enough. Here we take an invented larger case: a company offers the model for missed visits to many clinics. The prediction is made live, at the moment when a patient books online.
+
+**All prices, times and loads in this lesson are invented.** Real prices differ between providers and change often. The formulas stay the same.
+
+| Quantity | Value in this lesson |
+|---|---|
+| Predictions per day | 1.7 million |
+| Mean load | 19.7 requests per second |
+| Load at the peak | 80 requests per second |
+| Work for one request on a CPU machine | 40 ms |
+| Price of a CPU machine | \$0.10 per hour |
+| Price of a GPU machine | \$1.50 per hour |
+
+## How many replicas?
+
+<Key>
+
+$$
+N = \left\lceil \frac{\lambda\, s}{\rho^*} \right\rceil
+$$
+
+$$
+\text{cost of 1,000 predictions} = \frac{1000\,N c}{3600\,\lambda}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\lambda$ | Requests per second |
+| $s$ | Work for one request, in seconds |
+| $\rho^*$ | **Target load**: planned share of the time in which a replica is busy |
+| $N$ | Number of replicas; $\lceil\ \rceil$ means rounding up |
+| $c$ | Price of one replica per hour |
+
+</Key>
+
+The product $\lambda s$ is the number of replicas that are busy on average. We divide by the target load to get a reserve. A target of 50% to 70% is a common starting point, but the right value depends on the time limit for the answers. The formula for the waiting time is in [designing a machine learning system](/topics/ml-system-design/).
+
+The second formula shows where the money goes. With a full load, the cost per prediction is lowest. In a quiet hour, the same machines serve few requests, and each prediction is expensive.
+
+## Autoscaling
+
+An **autoscaler** measures the load regularly and changes the number of replicas. The basic rule compares the measured load $\rho$ with the target:
+
+$$
+N_{\text{new}} = \left\lceil N \cdot \frac{\rho}{\rho^*} \right\rceil
+$$
+
+This is the same formula as above, because $N\rho = \lambda s$. The Horizontal Pod Autoscaler of Kubernetes uses this rule. A configuration contains the target, the smallest and the largest number of replicas. This example was not run for this lesson.
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: missed-visits
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: missed-visits
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+```
+
+The smallest number protects against failures and sudden increases. The largest number protects the budget. Autoscalers usually add replicas quickly and remove them slowly, so that a short pause does not cause constant changes.
+
+### Cold start
+
+A new replica needs time: the machine starts, the [container](/topics/containers-for-models/) is loaded, and the model is read into memory. During this **cold start**, the old replicas carry the whole load. If the load is higher than their capacity, a queue grows.
+
+<Key>
+
+$$
+Q = \left(\lambda - \frac{N}{s}\right) D
+$$
+
+$$
+\text{time to empty the queue} = \frac{Q}{N_{\text{new}}/s - \lambda}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $D$ | Duration of the cold start, in seconds |
+| $N/s$ | Capacity of the old replicas, in requests per second |
+| $Q$ | Requests in the queue when the new replicas are ready |
+
+</Key>
+
+The figure shows one day. At 9:30, a reminder message is sent, and many people open the booking page. Change the target load, the minimum and the cold start.
+
+<ScalingDay />
+
+There are four ways to survive a sudden increase:
+
+- **Reserve:** a lower target load or a higher minimum.
+- **Schedule:** more replicas shortly before a known peak.
+- **Faster start:** a smaller container, a smaller model, or replicas that are loaded and waiting.
+- **Smoothing:** a queue for work that can wait, or messages that are not all sent in the same minute.
+
+**Scaling to zero** removes all replicas in quiet times. It costs nothing at night, but the first request must wait for the whole cold start.
+
+## CPU or GPU?
+
+A GPU machine costs more per hour, but it can process many requests together. In our example, a batch of $B$ requests needs $8 + 0.2B$ milliseconds. For $B = 32$, this is 14.4 ms, or 0.45 ms per request.
+
+<CpuGpuCost />
+
+For a low load, the GPU is idle most of the time. It becomes cheaper when it replaces enough CPU machines. If one GPU can carry the load, the limit is
+
+$$
+\lambda > \frac{c_{\text{GPU}}}{c_{\text{CPU}}} \cdot \frac{\rho^*}{s}
+$$
+
+A batch must first be filled. At 200 requests per second, 32 requests take 160 ms to arrive. So servers use a short waiting limit and send a smaller batch when it is over. This makes the GPU less efficient at a low load.
+
+## Batch or always on?
+
+| | Live service | Batch job |
+|---|---|---|
+| Runs | Always | For minutes or hours |
+| Pays for | Quiet hours and reserve | Only the calculation and the start |
+| Answers | Within milliseconds, for any input | In advance, for known inputs |
+| Failure | Users notice at once | The job can be repeated |
+
+A mixed form is common: calculate the predictions for all known patients at night, store them, and calculate live only for new patients.
+
+## Assumptions
+
+- **The work per request is constant.** In reality, long inputs need more time. Measure the time under load.
+- **The replicas share the load evenly.** A [load balancer](/topics/load-balancers/) does this only approximately.
+- **The replicas do not disturb each other.** If all wait for the same database, more replicas do not help.
+- **The price is per hour of running time.** Storage, network, logs and the time of people are additional costs.
+- **The queue formula uses mean values.** Random arrivals cause some waiting even below the capacity.
+
+## Solved example
+
+**Problem.** The peak is 80 requests per second. How many CPU replicas are needed for a target load of 60%? What do 1,000 predictions cost at the peak, and on average over the day? Then the load jumps to 130 requests per second, while 4 replicas are running and the cold start takes 300 seconds. How long is the queue? From which load is the GPU cheaper?
+
+<Solve>
+
+<Do title="Replicas for the peak">
+
+$$
+N = \left\lceil \frac{80 \times 0.04}{0.6} \right\rceil = \lceil 5.33 \rceil = 6
+$$
+
+If one replica fails, the load of the other 5 is $3.2/5 = 64\%$.
+
+</Do>
+
+<Do title="Cost at the peak">
+
+$$
+\frac{1000 \times 6 \times 0.10}{3600 \times 80} = 0.0021 \text{ dollars}
+$$
+
+</Do>
+
+<Do title="Cost over the whole day">
+
+Six machines cost $6 \times 24 \times 0.10 = 14.40$ dollars a day. For 1.7 million predictions, this is \$0.0085 per 1,000, or four times the cost at the peak. The mean load is only $19.7 \times 0.04 / 6 = 13\%$.
+
+</Do>
+
+<Do title="Queue during the cold start">
+
+Four replicas can do $4/0.04 = 100$ requests per second.
+
+$$
+Q = (130 - 100) \times 300 = 9000 \text{ requests}
+$$
+
+The autoscaler orders $\lceil 130 \times 0.04 / 0.6 \rceil = 9$ replicas with a capacity of 225 per second. They empty the queue in $9000/(225 - 130) \approx 95$ seconds.
+
+</Do>
+
+<Do title="Limit for the GPU">
+
+$$
+\lambda > \frac{1.50}{0.10} \times \frac{0.6}{0.04} = 15 \times 15 = 225
+$$
+
+Above about 225 requests per second, one GPU is cheaper than the CPU machines.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Calculate the number of replicas">
+
+$$
+\left\lceil \lambda s / \rho^* \right\rceil
+$$
+
+```python
+return max(1, math.ceil(round(rate * work / target, 9)))
+```
+
+</Line>
+
+<Line title="Measure the last minute and calculate the wish">
+
+```python
+seen = arrive[s - 60:s].mean()                       # requests per second, last minute
+wish = min(high, max(floor, math.ceil(seen * WORK / TARGET)))
+```
+
+</Line>
+
+<Line title="Start replicas, which are ready after the cold start">
+
+```python
+starting += [s + cold] * (wish - have)
+```
+
+</Line>
+
+<Line title="Update the queue every second">
+
+$$
+Q \leftarrow \max\left(0,\ Q + \text{arrivals} - N/s\right)
+$$
+
+```python
+queue = max(0.0, queue + arrive[s] - ready / WORK)       # each replica does 25 per second
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The arrivals are simulated. The program counts whole seconds, so it shows queues but not the short random waiting within a second.
+
+```python
+import math
+import numpy as np
+
+# All prices, times and loads are invented for this lesson.
+WORK, CPU_PRICE, TARGET = 0.040, 0.10, 0.60     # seconds per request, dollars per hour, target load
+GPU_PRICE = 1.50
+
+def gpu_seconds(batch):                  # time for one batch on the GPU
+    return 0.008 + 0.0002 * batch
+
+def replicas(rate, work=WORK, target=TARGET):
+    return max(1, math.ceil(round(rate * work / target, 9)))
+
+def cost_per_1000(price, machines, rate):
+    return 1000 * price * machines / (3600 * rate)
+
+# Part 1: the formulas
+peak, daily = 80, 1_700_000
+print(f"mean {daily / 86400:.1f} per second, peak {peak} per second")
+print(f"replicas at the peak: {replicas(peak)}, one lost: load {peak * WORK / (replicas(peak) - 1):.0%}")
+
+# Part 2: CPU against GPU (batches of 32)
+gpu_work = gpu_seconds(32) / 32
+print("rate  CPU machines   $/1000  GPU machines   $/1000")
+for rate in (5, 50, 200, 400, 2000):
+    c, g = replicas(rate), replicas(rate, gpu_work)
+    print(f"{rate:4}{c:14}{cost_per_1000(CPU_PRICE, c, rate):9.5f}{g:14}{cost_per_1000(GPU_PRICE, g, rate):9.5f}")
+
+# Part 3: one simulated day, second by second
+rng = np.random.default_rng(0)
+t = np.arange(86400)
+hour = t / 3600
+rate = 80 * np.exp(-((hour - 11) / 2.2) ** 2) + 45 * np.exp(-((hour - 16) / 1.8) ** 2) + 0.3
+rate[int(9.5 * 3600):int(9.75 * 3600)] += 60    # a reminder message sends many people to the site
+arrive = rng.poisson(rate)
+
+def day(low, high, cold=60, busy=0, period=15, hold=300):       # busy: minimum from 9:00 to 12:00
+    ready, starting, queue, seconds = low, [], 0.0, 0
+    waits, wanted = np.zeros(len(t)), []
+    for s in t:
+        ready += sum(x == s for x in starting)
+        starting = [x for x in starting if x > s]
+        if s % period == 0 and s >= 60:
+            seen = arrive[s - 60:s].mean()                       # requests per second, last minute
+            floor = max(low, busy) if 9 <= s / 3600 < 12 else low
+            wish = min(high, max(floor, math.ceil(seen * WORK / TARGET)))
+            wanted = (wanted + [wish])[-(hold // period):]
+            have = ready + len(starting)
+            if wish > have:
+                starting += [s + cold] * (wish - have)
+            elif max(wanted) < ready and not starting:
+                ready = max(wanted)
+        queue = max(0.0, queue + arrive[s] - ready / WORK)       # each replica does 25 per second
+        waits[s] = queue * WORK / ready
+        seconds += ready + len(starting)
+    late = arrive[waits > 1].sum() / arrive.sum()
+    return seconds / 3600, waits.max(), late
+
+print(f"requests in the day: {arrive.sum()}")
+print("setting              machine-hours  $/day   $/1000  longest wait  over 1 s")
+for name, args in [("always 6", (6, 6)), ("always 4", (4, 4)), ("2 to 10, cold 60 s", (2, 10)),
+                   ("2 to 10, cold 300 s", (2, 10, 300)), ("the same, 6 from 9:00", (2, 10, 300, 6))]:
+    hours, longest, late = day(*args)
+    cost = hours * CPU_PRICE
+    print(f"{name:22}{hours:12.1f}{cost:7.2f}{1000 * cost / arrive.sum():9.4f}{longest:12.1f} s{late:10.2%}")
+
+# Part 4: the same predictions as a nightly batch, 1,000 rows in 0.5 s, 3 minutes to start
+batch_hours = daily / 1000 * 0.5 / 3600 + 0.05
+print(f"nightly batch: {batch_hours:.2f} hours, {batch_hours * CPU_PRICE:.4f} dollars")
+```
+
+```text
+mean 19.7 per second, peak 80 per second
+replicas at the peak: 6, one lost: load 64%
+rate  CPU machines   $/1000  GPU machines   $/1000
+   5             1  0.00556             1  0.08333
+  50             4  0.00222             1  0.00833
+ 200            14  0.00194             1  0.00208
+ 400            27  0.00187             1  0.00104
+2000           134  0.00186             2  0.00042
+requests in the day: 1718693
+setting              machine-hours  $/day   $/1000  longest wait  over 1 s
+always 6                     144.0  14.40   0.0084         0.0 s     0.00%
+always 4                      96.0   9.60   0.0056       129.5 s     6.98%
+2 to 10, cold 60 s            65.0   6.50   0.0038         7.7 s     0.57%
+2 to 10, cold 300 s           65.0   6.50   0.0038        36.2 s     2.40%
+the same, 6 from 9:00         67.2   6.72   0.0039         0.1 s     0.00%
+nightly batch: 0.29 hours, 0.0286 dollars
+```
+
+In **part 2**, the CPU is cheaper up to 200 requests per second, and the GPU is cheaper at 400. For 5 requests per second, the GPU costs 15 times as much.
+
+**Part 3** compares the settings for one day. Six machines are always fast, but expensive. Four machines are cheaper, and people wait up to two minutes at the peak. Autoscaling needs fewer than half of the machine-hours of six machines. With a cold start of 60 seconds, the longest wait is 7.7 seconds, and with 300 seconds it is 36 seconds. If at least 6 replicas run from 9:00 to 12:00, the wait disappears and costs only 22 cents more. Here, knowing the time of the peak is worth more than a cleverer autoscaler.
+
+**Part 4** gives a cost of about 3 cents for the nightly batch. If the predictions can be made in advance, no live setting comes close to this.
+
+## Common mistakes
+
+- **Planning with the mean load.** The mean is 19.7 requests per second, but the peak is four times as high.
+- **Measuring the time of a single request.** Test the service under the expected load.
+- **Scaling by a metric that does not show the bottleneck.** A service that waits for a database has a low CPU load and is still slow.
+- **Forgetting the cold start.** Measure it from the order of a replica to its first answer.
+- **Choosing a GPU because the model is a neural network.** Calculate the cost for your load. A small network can be cheaper on a CPU.
+- **Looking only at the price of machines.** For the clinic, a saving of \$8 a day does not pay for weeks of work.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A service gets 300 requests per second with 10 ms of work each. How many replicas are needed for a target load of 50%?</summary>
+
+$300 \times 0.01 / 0.5 = 6$ replicas.
+
+</details>
+
+<details class="check">
+<summary>2. Two replicas at $0.20 per hour serve 10 requests per second. What do 1,000 predictions cost?</summary>
+
+$\frac{1000 \times 2 \times 0.20}{3600 \times 10} = 0.0111$ dollars, so about 1.1 cents.
+
+</details>
+
+<details class="check">
+<summary>3. Six replicas run at a load of 90%. The target is 60%. How many replicas does the autoscaler order in total?</summary>
+
+$\lceil 6 \times 0.9 / 0.6 \rceil = 9$ replicas.
+
+</details>
+
+<details class="check">
+<summary>4. The load jumps from 50 to 90 requests per second. Three replicas with 25 requests per second each are running, and the cold start takes 2 minutes. How long is the queue at the end of the cold start?</summary>
+
+The capacity is 75 requests per second. $Q = (90 - 75) \times 120 = 1800$ requests.
+
+</details>
+
+## Further reading
+
+- **Kubernetes documentation**, [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/). It explains the rule and its settings.
+- **Crankshaw and others**, [Clipper: A Low-Latency Online Prediction Serving System](https://www.usenix.org/conference/nsdi17/technical-sessions/presentation/crankshaw), NSDI 2017. It describes batches whose size adapts to a time limit.
+- **Chip Huyen**, "Designing Machine Learning Systems", 2022.
+
+Next lesson: [LLMOps](/topics/llmops/).

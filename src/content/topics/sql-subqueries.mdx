@@ -1,0 +1,675 @@
+---
+title: "Subqueries and common table expressions"
+summary: "Use the result of one query inside another, name the steps with WITH, and avoid the trap of NOT IN with NULL."
+notes: true
+date: 2026-12-26
+remember:
+  - "A **scalar** subquery gives one value, IN needs one column, and EXISTS asks only whether there is a row."
+  - "A **correlated** subquery uses a column of the outer row, so it has a separate result for each outer row."
+  - "$x$ NOT IN $(v_1, \\dots, v_n)$ means $x \\neq v_1$ AND $\\dots$ AND $x \\neq v_n$. One NULL in the list makes it false or unknown, and never true."
+  - "`WITH` names a step. `WITH RECURSIVE` repeats a step until it gives no new rows."
+example: "One guest order has no customer id. Because of this single NULL, a NOT IN query for customers without orders finds nobody, although Grace has none."
+questions:
+  - q: "What is a correlated subquery?"
+    a: "A subquery that uses a column of the outer query. Logically, it is evaluated again for each outer row. The database may use a faster plan, such as a join, if the result is the same."
+  - q: "What happens if a scalar subquery returns no row?"
+    a: "Its value is NULL. A comparison with it is unknown, so WHERE keeps no row. If it returns more than one row, PostgreSQL reports an error."
+  - q: "Why can NOT IN with a subquery return an empty result by mistake?"
+    a: "If the subquery returns a NULL, the comparison with this NULL is unknown. The complete condition is then false or unknown for every row, and never true. Use NOT EXISTS, or remove the NULL values in the subquery."
+  - q: "When is a common table expression better than a nested subquery?"
+    a: "When a query has several steps, or when a step is used more than once. Each step has a name and can be read and tested from top to bottom."
+  - q: "What are the two parts of a recursive common table expression?"
+    a: "A start query, and a recursive query that uses the rows found last to produce new ones. They are joined by UNION ALL or UNION. The recursion ends when no new row is produced."
+tough:
+  - kind: Why
+    q: "The table `orders` has the columns id, customer_id, day and amount. Somebody wants the customers who have ordered and writes `SELECT name FROM customers WHERE name IN (SELECT name FROM orders)`. The table `orders` has **no column `name`**. The query still runs without an error and returns **all** customers. Why? How do you protect yourself against this?"
+    hints:
+      - "Where does SQL look for a name that the inner table does not have?"
+      - "Write the subquery with the table names in front of each column."
+      - "For which rows is `x IN (x, x, x)` true?"
+    a: "A subquery may use columns of the outer query. This is what makes correlated subqueries possible. SQL first looks for `name` in `orders`. It is not there, so SQL looks in the outer table and finds `customers.name`. The query means\n\n```sql\nSELECT name FROM customers\nWHERE customers.name IN (SELECT customers.name FROM orders)\n```\n\nFor each customer, the subquery returns the customer's own name, once for every row of `orders`. The name is always in this list. So the condition is true for every customer whose name is not NULL, as long as `orders` has at least one row.\n\nProtection: write the alias before **every** column of a subquery. `SELECT o.name FROM orders AS o` gives an error at once. The correct query is `WHERE c.id IN (SELECT o.customer_id FROM orders AS o)`.\n\n**A further point:** the same mistake in `DELETE FROM customers WHERE id IN (SELECT ...)` deletes all rows. Before a delete, run a `SELECT COUNT(*)` with the same condition, and do the delete inside a [transaction](/topics/sql-databases/)."
+  - kind: Case
+    q: "A table `link(source, target)` stores which data table is made from which other table. You want all tables that depend directly or indirectly on the table `raw`. Your recursive query with **UNION ALL never ends**. What does this tell you about the data? How do you make the query safe?"
+    hints:
+      - "When does a recursive query stop?"
+      - "Can a table reach itself by following the links?"
+      - "What is the difference between UNION and UNION ALL?"
+    a: "A recursive query stops when a step gives no new rows. If the links form a **cycle**, such as a → b → c → a, then following them never ends. So the data contain a cycle that can be reached from `raw`. For tables that are made from one another, this is itself an error that should be reported.\n\nWith `UNION` instead of `UNION ALL`, a row that was already found is not added again:\n\n```sql\nWITH RECURSIVE reach(name) AS (\n  SELECT 'raw'\n  UNION\n  SELECT l.target\n  FROM reach AS r\n  JOIN link AS l ON l.source = r.name\n)\nSELECT name FROM reach\n```\n\nThere are finitely many names, and each is added at most once. So the recursion must end. This is the same idea as the set of visited nodes in a [graph search](/topics/graph-search/).\n\n**A further point:** UNION compares complete rows. If you add a column for the depth, the rows (a, 1) and (a, 4) differ, and the query runs forever again. Then add a limit such as `WHERE depth < 20`, or store the path and test whether the new name is already in it."
+---
+
+## Definition
+
+<Definition>
+
+A **subquery** is a query inside another query. It can give one value, a list of values or a complete table. A **common table expression** (CTE) is a subquery that is written first with `WITH` and has a name.
+
+</Definition>
+
+Subqueries are needed when a question has two steps, for example: calculate the mean, and then find the orders above it.
+
+<details class="check">
+<summary>The three tables of the shop</summary>
+
+`customers`
+
+| id | name | city | joined |
+| --- | --- | --- | --- |
+| 1 | Asha | Chennai | 2026-01-05 |
+| 2 | Ben | Leeds | 2026-01-12 |
+| 3 | Chitra | Chennai | 2026-01-20 |
+| 4 | Dan | Leeds | 2026-02-03 |
+| 5 | Elif | NULL | 2026-02-10 |
+| 6 | Farid | Pune | 2026-02-15 |
+| 7 | Grace | Pune | 2026-03-01 |
+
+`orders`
+
+| id | customer_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | 40 |
+| 2 | 2 | 2026-01-12 | 25 |
+| 3 | 1 | 2026-01-20 | 60 |
+| 4 | 3 | 2026-02-02 | 25 |
+| 5 | 1 | 2026-02-03 | 30 |
+| 6 | 4 | 2026-02-04 | 80 |
+| 7 | 2 | 2026-02-16 | NULL |
+| 8 | 5 | 2026-02-17 | 40 |
+| 9 | NULL | 2026-02-18 | 15 |
+| 10 | 6 | 2026-03-02 | 50 |
+| 11 | 6 | 2026-03-02 | 50 |
+| 12 | 1 | 2026-03-03 | 40 |
+
+`items`
+
+| order_id | product | quantity | price |
+| --- | --- | --- | --- |
+| 1 | pot | 1 | 30 |
+| 1 | tea | 2 | 5 |
+| 2 | cup | 1 | 10 |
+| 2 | tea | 3 | 5 |
+| 3 | pot | 2 | 30 |
+| 4 | tea | 5 | 5 |
+| 5 | cup | 3 | 10 |
+| 6 | pot | 2 | 30 |
+| 6 | cup | 2 | 10 |
+| 8 | cup | 4 | 10 |
+| 9 | tea | 3 | 5 |
+| 12 | tea | 8 | 5 |
+
+</details>
+
+## Three kinds of result
+
+| The subquery returns | Used with | Example |
+|---|---|---|
+| One value (scalar) | `=`, `<`, `>`, or in `SELECT` | `amount > (SELECT AVG(amount) FROM orders)` |
+| One column | `IN`, `NOT IN` | `id IN (SELECT customer_id FROM orders)` |
+| A table | `FROM`, `JOIN` | `FROM (SELECT ...) AS t` |
+
+**One value.** The mean of the known amounts is 41.36.
+
+```sql
+SELECT id, amount
+FROM orders
+WHERE amount > (SELECT AVG(amount) FROM orders)
+ORDER BY id
+```
+
+| id | amount |
+| --- | --- |
+| 3 | 60 |
+| 6 | 80 |
+| 10 | 50 |
+| 11 | 50 |
+
+The condition `amount > AVG(amount)` alone is not possible in `WHERE`, because aggregates are calculated later. The subquery is a separate query and has its own evaluation. If a scalar subquery finds no row, its value is NULL.
+
+**One column.** Which customers have ordered tea? The inner query returns the ids of the orders with tea, and the next one the ids of their customers.
+
+```sql
+SELECT name
+FROM customers
+WHERE id IN (SELECT customer_id
+             FROM orders
+             WHERE id IN (SELECT order_id FROM items WHERE product = 'tea'))
+ORDER BY id
+```
+
+| name |
+| --- |
+| Asha |
+| Ben |
+| Chitra |
+
+Asha ordered tea twice but appears once. `IN` only tests whether there is a match. It does not multiply rows as a [join](/topics/sql-joins/) does.
+
+**A table.** Before aggregates can be aggregated again, they must be calculated in a subquery in `FROM`.
+
+```sql
+SELECT ROUND(AVG(t.total), 2) AS mean_total, MAX(t.total) AS largest
+FROM (SELECT customer_id, SUM(amount) AS total
+      FROM orders
+      WHERE customer_id IS NOT NULL
+      GROUP BY customer_id) AS t
+```
+
+| mean_total | largest |
+| --- | --- |
+| 73.33 | 170 |
+
+## Correlated subqueries and EXISTS
+
+In the subqueries above, the inner query does not depend on the outer one. A **correlated** subquery uses a column of the outer row. It has a separate result for each outer row.
+
+`EXISTS (...)` is true if the subquery returns at least one row. The selected columns do not matter, so `SELECT 1` is a common way to write it.
+
+```sql
+SELECT c.name
+FROM customers AS c
+WHERE EXISTS (SELECT 1
+              FROM orders AS o
+              WHERE o.customer_id = c.id AND o.amount >= 50)
+ORDER BY c.id
+```
+
+| name |
+| --- |
+| Asha |
+| Dan |
+| Farid |
+
+The link to the outer row is `o.customer_id = c.id`. Go through the customers and see which orders the inner query finds.
+
+<InnerRuns />
+
+A correlated subquery can also calculate a value for each row, here the largest order of each customer:
+
+```sql
+SELECT c.name,
+       (SELECT MAX(o.amount) FROM orders AS o WHERE o.customer_id = c.id) AS largest
+FROM customers AS c
+ORDER BY c.id
+```
+
+| name | largest |
+| --- | --- |
+| Asha | 60 |
+| Ben | 25 |
+| Chitra | 25 |
+| Dan | 80 |
+| Elif | 40 |
+| Farid | 50 |
+| Grace | NULL |
+
+Grace has no order, so the value is NULL.
+
+**Cost.** If the inner query really reads all $M$ orders for each of the $N$ customers, this takes about $N \cdot M$ steps. An index on `orders(customer_id)` makes each search short. Many planners also turn `EXISTS` and `IN` into a kind of join.
+
+## NOT IN and NULL
+
+Which customers have never ordered? This query looks right:
+
+```sql
+SELECT name
+FROM customers
+WHERE id NOT IN (SELECT customer_id FROM orders)
+```
+
+| name |
+| --- |
+| (no row) |
+
+The result is empty, although Grace has no order. The reason is the guest order with `customer_id` NULL. `NOT IN` is a short form for a chain of comparisons:
+
+<Key>
+
+$$
+\begin{aligned}
+x \text{ NOT IN } (v_1, \dots, v_n) \;=\;& (x \neq v_1) \text{ AND } \dots \\
+& \text{AND } (x \neq v_n)
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x$ | The value that is tested, here the id of a customer |
+| $v_1, \dots, v_n$ | The values that the subquery returns |
+
+</Key>
+
+If one $v_i$ is NULL, then $x \neq v_i$ is unknown. The value of AND is the smallest value of the chain, as shown in [Selecting and filtering rows](/topics/sql-select/). So the result is false or unknown, and never true.
+
+<NotInNull />
+
+`IN` does not have this problem in the same way. It is a chain with OR, and one true comparison is enough.
+
+**The safe form is `NOT EXISTS`.** The guest order simply does not match any customer.
+
+```sql
+SELECT c.name
+FROM customers AS c
+WHERE NOT EXISTS (SELECT 1
+                  FROM orders AS o
+                  WHERE o.customer_id = c.id)
+```
+
+| name |
+| --- |
+| Grace |
+
+The anti join from the [last lesson](/topics/sql-joins/) gives the same result.
+
+## Common table expressions
+
+A CTE gives a step a name. The query can then be read from top to bottom. A step can use the earlier steps, and it can be used several times. Here, `per_customer` is used twice.
+
+```sql
+WITH per_customer AS (
+  SELECT customer_id, SUM(amount) AS total
+  FROM orders
+  WHERE customer_id IS NOT NULL
+  GROUP BY customer_id
+)
+SELECT c.name, p.total
+FROM per_customer AS p
+JOIN customers AS c ON c.id = p.customer_id
+WHERE p.total > (SELECT AVG(total) FROM per_customer)
+ORDER BY p.total DESC
+```
+
+| name | total |
+| --- | --- |
+| Asha | 170 |
+| Farid | 100 |
+| Dan | 80 |
+
+A CTE exists only during its query. PostgreSQL calculates a CTE once if it is used several times. If it is used only once and has no side effects, PostgreSQL builds it into the main query, so that it can be optimised together with it. The words `MATERIALIZED` and `NOT MATERIALIZED` change this.
+
+## Recursive common table expressions
+
+A **recursive** CTE refers to itself. It has a start query and a step, joined by `UNION ALL`. The step receives the rows that were found last and produces new ones. It ends when nothing new is produced.
+
+A common use is a calendar. Days without an order do not exist in the table `orders`, so `GROUP BY` cannot show them. The recursive query creates all days, and a left join adds the orders.
+
+```sql
+WITH RECURSIVE calendar(day) AS (
+  SELECT '2026-02-14'
+  UNION ALL
+  SELECT date(day, '+1 day')
+  FROM calendar
+  WHERE day < '2026-02-19'
+)
+SELECT c.day, COUNT(o.id) AS orders
+FROM calendar AS c
+LEFT JOIN orders AS o ON o.day = c.day
+GROUP BY c.day
+ORDER BY c.day
+```
+
+| day | orders |
+| --- | --- |
+| 2026-02-14 | 0 |
+| 2026-02-15 | 0 |
+| 2026-02-16 | 1 |
+| 2026-02-17 | 1 |
+| 2026-02-18 | 1 |
+| 2026-02-19 | 0 |
+
+| Round | Row that goes in | Test `day < '2026-02-19'` | New row |
+|---|---|---|---|
+| Start | none | none | 14 February |
+| 1 | 14 February | true | 15 February |
+| 2 | 15 February | true | 16 February |
+| ... | ... | ... | ... |
+| 5 | 18 February | true | 19 February |
+| 6 | 19 February | false | none, the recursion ends |
+
+The function `date(day, '+1 day')` belongs to SQLite. Other databases write the addition of a day differently. PostgreSQL also has the function `generate_series` for this purpose. Recursive queries are also used to follow links of any depth, for example from an employee to all managers above them.
+
+## Assumptions
+
+- **A scalar subquery finds at most one row.** An aggregate without `GROUP BY` always gives exactly one. PostgreSQL reports an error for several rows. SQLite uses the first one, so the mistake stays hidden.
+- **The list for `NOT IN` has no NULL.** This is certain only if the column is declared as `NOT NULL`.
+- **A recursion ends.** Each step must come closer to a limit, or repeated rows must be removed with `UNION`.
+
+## Solved example
+
+**Problem.** Find for each customer the most recent order, with its id, day and amount.
+
+<Solve>
+
+<Do title="Say it in words">
+
+An order is the most recent one if the same customer has no later order. This is a `NOT EXISTS` with a second look at the same table.
+
+</Do>
+
+<Do title="Decide about equal days">
+
+Farid has two orders on 2 March. "Later" must be unique, so for equal days the higher id counts as later.
+
+</Do>
+
+<Do title="Write the query">
+
+```sql
+SELECT o.customer_id, o.id AS order_id, o.day, o.amount
+FROM orders AS o
+WHERE o.customer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1
+                  FROM orders AS later
+                  WHERE later.customer_id = o.customer_id
+                    AND (later.day > o.day
+                         OR (later.day = o.day AND later.id > o.id)))
+ORDER BY o.customer_id
+```
+
+| customer_id | order_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 12 | 2026-03-03 | 40 |
+| 2 | 7 | 2026-02-16 | NULL |
+| 3 | 4 | 2026-02-02 | 25 |
+| 4 | 6 | 2026-02-04 | 80 |
+| 5 | 8 | 2026-02-17 | 40 |
+| 6 | 11 | 2026-03-02 | 50 |
+
+</Do>
+
+<Do title="Check">
+
+There are 6 rows for 6 customers with orders. This must be so: among the orders of one customer, exactly one has no later one. The comparison with `GROUP BY customer_id` and `MAX(day)` is useful. It gives the day, but not the id and the amount of the same row. [Window functions](/topics/sql-window-functions/) give a shorter solution.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Solve the inner question first">
+
+Run it alone and look at its result. Does it contain NULL or repeated values?
+
+```sql
+SELECT customer_id, SUM(amount) AS total
+FROM orders
+WHERE customer_id IS NOT NULL
+GROUP BY customer_id
+```
+
+</Line>
+
+<Line title="Give it a name">
+
+```sql
+WITH per_customer AS (
+```
+
+</Line>
+
+<Line title="Use it in the next step">
+
+```sql
+WHERE p.total > (SELECT AVG(total) FROM per_customer)
+```
+
+</Line>
+
+<Line title="A recursion is a loop with a queue">
+
+Take one row from the queue, add it to the result, and put its successors into the queue. SQLite describes its method in this way.
+
+```python
+while queue:
+    day = queue.pop(0)
+    days.append(day.isoformat())
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import sqlite3
+
+# The invented shop: 7 customers, 12 orders and 12 order items
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount INTEGER);
+CREATE TABLE items (order_id INTEGER, product TEXT, quantity INTEGER, price INTEGER);
+INSERT INTO customers VALUES
+  (1, 'Asha', 'Chennai', '2026-01-05'), (2, 'Ben', 'Leeds', '2026-01-12'),
+  (3, 'Chitra', 'Chennai', '2026-01-20'), (4, 'Dan', 'Leeds', '2026-02-03'),
+  (5, 'Elif', NULL, '2026-02-10'), (6, 'Farid', 'Pune', '2026-02-15'),
+  (7, 'Grace', 'Pune', '2026-03-01');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01-06', 40), (2, 2, '2026-01-12', 25), (3, 1, '2026-01-20', 60),
+  (4, 3, '2026-02-02', 25), (5, 1, '2026-02-03', 30), (6, 4, '2026-02-04', 80),
+  (7, 2, '2026-02-16', NULL), (8, 5, '2026-02-17', 40), (9, NULL, '2026-02-18', 15),
+  (10, 6, '2026-03-02', 50), (11, 6, '2026-03-02', 50), (12, 1, '2026-03-03', 40);
+INSERT INTO items VALUES
+  (1, 'pot', 1, 30), (1, 'tea', 2, 5), (2, 'cup', 1, 10), (2, 'tea', 3, 5),
+  (3, 'pot', 2, 30), (4, 'tea', 5, 5), (5, 'cup', 3, 10), (6, 'pot', 2, 30),
+  (6, 'cup', 2, 10), (8, 'cup', 4, 10), (9, 'tea', 3, 5), (12, 'tea', 8, 5);
+""")
+
+def show(title, sql):
+    result = db.execute(sql)
+    table = [[column[0] for column in result.description]]
+    table += [["NULL" if value is None else str(value) for value in row] for row in result]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    print(title)
+    for row in table:
+        print("  " + "  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+    print()
+
+show("1. Scalar subquery: orders above the mean", """
+SELECT id, amount
+FROM orders
+WHERE amount > (SELECT AVG(amount) FROM orders)
+ORDER BY id
+""")
+show("2. EXISTS: customers with an order of at least 50", """
+SELECT c.name
+FROM customers AS c
+WHERE EXISTS (SELECT 1
+              FROM orders AS o
+              WHERE o.customer_id = c.id AND o.amount >= 50)
+ORDER BY c.id
+""")
+
+# NOT IN fails silently if the list contains NULL
+print("3. Customers without an order")
+for name, condition in (
+    ("NOT IN", "id NOT IN (SELECT customer_id FROM orders)"),
+    ("NOT IN, without NULL", "id NOT IN (SELECT customer_id FROM orders WHERE customer_id IS NOT NULL)"),
+    ("NOT EXISTS", "NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = customers.id)"),
+):
+    print(f"  {name:21}", [row[0] for row in db.execute("SELECT name FROM customers WHERE " + condition)])
+print()
+
+show("4. Two named steps", """
+WITH per_customer AS (
+  SELECT customer_id, SUM(amount) AS total
+  FROM orders
+  WHERE customer_id IS NOT NULL
+  GROUP BY customer_id
+)
+SELECT c.name, p.total
+FROM per_customer AS p
+JOIN customers AS c ON c.id = p.customer_id
+WHERE p.total > (SELECT AVG(total) FROM per_customer)
+ORDER BY p.total DESC
+""")
+calendar = """
+WITH RECURSIVE calendar(day) AS (
+  SELECT '2026-02-14'
+  UNION ALL
+  SELECT date(day, '+1 day')
+  FROM calendar
+  WHERE day < '2026-02-19'
+)
+SELECT c.day, COUNT(o.id) AS orders
+FROM calendar AS c
+LEFT JOIN orders AS o ON o.day = c.day
+GROUP BY c.day
+ORDER BY c.day
+"""
+show("5. Recursive: every day of a week, also without an order", calendar)
+
+# The same recursion as a loop with a queue
+import datetime
+queue, days = [datetime.date(2026, 2, 14)], []
+while queue:
+    day = queue.pop(0)
+    days.append(day.isoformat())
+    if day < datetime.date(2026, 2, 19):
+        queue.append(day + datetime.timedelta(days=1))
+assert days == [row[0] for row in db.execute(calendar)]
+print("6. The loop gives the same", len(days), "days")
+```
+
+```text
+1. Scalar subquery: orders above the mean
+  id  amount
+  3   60
+  6   80
+  10  50
+  11  50
+
+2. EXISTS: customers with an order of at least 50
+  name
+  Asha
+  Dan
+  Farid
+
+3. Customers without an order
+  NOT IN                []
+  NOT IN, without NULL  ['Grace']
+  NOT EXISTS            ['Grace']
+
+4. Two named steps
+  name   total
+  Asha   170
+  Farid  100
+  Dan    80
+
+5. Recursive: every day of a week, also without an order
+  day         orders
+  2026-02-14  0
+  2026-02-15  0
+  2026-02-16  1
+  2026-02-17  1
+  2026-02-18  1
+  2026-02-19  0
+
+6. The loop gives the same 6 days
+```
+
+Part 3 compares three ways to find customers without an order. Only the first is wrong, and it gives no warning.
+
+## Common mistakes
+
+- **NOT IN with a column that can be NULL.** Prefer `NOT EXISTS`.
+- **Columns without an alias in a subquery.** A misspelled column can silently refer to the outer table. The first hard question of this lesson shows an example.
+- **`= (SELECT ...)` when several rows are possible.** Use `IN`, or make sure that only one row is returned.
+- **A correlated subquery for each of several columns.** Three subqueries for count, sum and maximum search the same rows three times. One join with a grouped subquery does it once.
+- **A chain of CTEs that is never tested.** Check the number of rows of each step.
+- **A recursion without an end.** Keep a limit in the condition while you develop it.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The list is (2, 5, NULL). What are the values of 5 IN list, 3 IN list, 5 NOT IN list and 3 NOT IN list?</summary>
+
+`5 IN list` is true, because one comparison is true. `3 IN list` is false OR false OR unknown, which is unknown. `5 NOT IN list` is NOT true, which is false. `3 NOT IN list` is unknown.
+
+```sql
+SELECT 5 IN (2, 5, NULL) AS a, 3 IN (2, 5, NULL) AS b,
+       5 NOT IN (2, 5, NULL) AS c, 3 NOT IN (2, 5, NULL) AS d
+```
+
+| a | b | c | d |
+| --- | --- | --- | --- |
+| 1 | NULL | 0 | NULL |
+
+SQLite shows true as 1, false as 0 and unknown as NULL.
+
+</details>
+
+<details class="check">
+<summary>2. Find the orders that are larger than the mean order of the same customer.</summary>
+
+```sql
+SELECT o.id, o.customer_id, o.amount
+FROM orders AS o
+WHERE o.amount > (SELECT AVG(p.amount)
+                  FROM orders AS p
+                  WHERE p.customer_id = o.customer_id)
+```
+
+| id | customer_id | amount |
+| --- | --- | --- |
+| 3 | 1 | 60 |
+
+The mean of Asha is $170 / 4 = 42.5$. All other customers have only one known amount or equal amounts, so none of their orders is above the mean. The guest order has no result either, because `NULL = NULL` is not true.
+
+</details>
+
+<details class="check">
+<summary>3. Which customers have ordered a pot, but never a cup?</summary>
+
+```sql
+SELECT c.name
+FROM customers AS c
+WHERE EXISTS (SELECT 1 FROM orders AS o JOIN items AS i ON i.order_id = o.id
+              WHERE o.customer_id = c.id AND i.product = 'pot')
+  AND NOT EXISTS (SELECT 1 FROM orders AS o JOIN items AS i ON i.order_id = o.id
+                  WHERE o.customer_id = c.id AND i.product = 'cup')
+```
+
+| name |
+| --- |
+| (no row) |
+
+The result is empty. Asha and Dan have ordered a pot, but both have also ordered a cup. The condition `product = 'pot' AND product <> 'cup'` would be wrong. It tests a single item and not all orders of the customer.
+
+</details>
+
+<details class="check">
+<summary>4. Write a recursive query for the numbers 1, 2, 4, 8, ... up to 100. How many times is the step executed?</summary>
+
+```sql
+WITH RECURSIVE powers(n) AS (
+  SELECT 1
+  UNION ALL
+  SELECT 2 * n FROM powers WHERE 2 * n <= 100
+)
+SELECT n FROM powers
+```
+
+| n |
+| --- |
+| 1 |
+| 2 |
+| 4 |
+| 8 |
+| 16 |
+| 32 |
+| 64 |
+
+There are 7 rows. The first comes from the start query. The step runs 7 times: 6 times it gives a new row, and the last time it gives none.
+
+</details>
+
+## Further reading
+
+- **PostgreSQL documentation**, [Subquery expressions](https://www.postgresql.org/docs/current/functions-subquery.html). It states the rule for `NOT IN` with NULL.
+- **PostgreSQL documentation**, [WITH queries](https://www.postgresql.org/docs/current/queries-with.html), with recursion, the search order and the detection of cycles.
+- **SQLite documentation**, [The WITH clause](https://www.sqlite.org/lang_with.html), which describes the recursion as a queue.
+
+Next lesson: [Window functions](/topics/sql-window-functions/).

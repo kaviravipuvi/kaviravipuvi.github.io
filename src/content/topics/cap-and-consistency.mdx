@@ -1,0 +1,349 @@
+---
+title: "CAP and consistency"
+summary: "When the network between copies is cut, a system must refuse some requests or accept different answers."
+notes: true
+date: 2026-12-25
+remember:
+  - "**CAP:** during a network partition, a system must choose between consistency and availability. Without a partition, it can have both."
+  - "Strong consistency: every read sees the newest confirmed write. Eventual consistency: the copies become equal at some time after the last write."
+  - "If $R + W > N$, every read group shares at least one node with every write group."
+  - "$R + W > N$ alone does not solve writes at the same time, failed writes or groups with replacement nodes."
+example: "With three copies and groups of two for reading and writing, one node can fail, and no read misses a confirmed write."
+questions:
+  - q: "Why is \"choose two of three\" a misleading description of CAP?"
+    a: "A partition is not something that a designer can refuse. It happens. The choice is what the system does during a partition: stay consistent or stay available. As long as there is no partition, both are possible."
+  - q: "What does availability mean in the CAP theorem?"
+    a: "Every request that reaches a working node gets a proper answer, and not an error. This is stricter than and different from the availability in per cent that is used in contracts."
+  - q: "What is eventual consistency?"
+    a: "If no new writes arrive, all copies become equal at some time. It does not say how long this takes or what a reader sees before."
+  - q: "Why do quorum systems often use an odd number of nodes?"
+    a: "A majority of 3 is 2 and allows one failure. A majority of 4 is 3 and also allows only one failure. The fourth node adds cost but no additional safety against failures."
+  - q: "Is the C in CAP the same as the C in ACID?"
+    a: "No. In CAP, it means that all reads behave as if there were only one copy of the data. In ACID, it means that a transaction keeps the declared rules of the database."
+tough:
+  - kind: Case
+    q: "A chain of shops has 40 branches. Each branch must be able to sell when its internet connection fails. All branches share one stock list and one system for gift cards. For **selling goods, the stock and the gift cards**, decide what a branch should do without a connection. Is it right to choose \"consistency\" or \"availability\" for the whole system?"
+    hints:
+      - "For each of the three, what does a wrong answer cost, and what does a refusal cost?"
+      - "Can a wrong answer be repaired later?"
+      - "Can a branch get a small part of the shared resource in advance?"
+    a: "The choice should be made for each **operation**, and not for the whole system.\n\n- **Selling goods in the shop:** choose availability. The goods are on the table, so the sale is certainly possible. The branch stores the sale and sends it later. A sale is a new record with its own number, so there are no conflicts.\n- **Stock list:** choose availability and correct later. The number can be wrong for some hours. An online order may then be impossible to deliver, and the customer gets an apology. This is cheaper than a closed shop.\n- **Gift cards:** a card with \\$100 could be used in two branches during the failure. The clean choice is consistency: without a connection, no gift cards. A compromise is a limit, for example up to \\$20 per card. The possible loss is then known and small.\n\nAnother method is to divide a resource in advance. If each branch owns a fixed part of the stock for online orders, it can decide alone.\n\n**A further point:** the business and not only the technicians should make this decision, because it compares two kinds of loss. A useful question for each operation is: \"If two places decide differently, how do we find out, and who repairs it?\""
+  - kind: Maths
+    q: "Five copies of the data exist, and each node works 99% of the time, independently of the others. Compare the settings **(W = 5, R = 1)** and **(W = 3, R = 3)**. How often are writes possible, how often are reads possible, and which setting would you choose?"
+    hints:
+      - "Do both settings fulfil W + R > N?"
+      - "For W = 5, all nodes must work. For W = 3, at least three of five must work."
+      - "The chance that at least three of five fail is about 10 times 0.01 to the power of 3."
+    a: "Both fulfil $W + R = 6 > 5$.\n\n**W = 5, R = 1.** Writes need all five nodes:\n\n$$0.99^5 = 95.1\\%$$\n\nReads need one node: $1 - 0.01^5$, which is practically always. Writes fail during about 18 days a year.\n\n**W = 3, R = 3.** Both need at least three of five. This fails if three or more nodes are down:\n\n$$\\binom{5}{3} \\cdot 0.01^3 \\cdot 0.99^2 + \\dots \\approx 0.00001$$\n\nSo reads and writes are possible 99.999% of the time.\n\nThe second setting is the better choice for most systems. The first one has faster reads, because one answer is enough. It is reasonable only if writes are very rare and may wait.\n\n**A further point:** the calculation assumes independent failures. If all five nodes are in one building, one power failure stops them all, and the real value is much lower. Distribute the nodes over different places first, and then calculate."
+---
+
+## Definition
+
+<Definition>
+
+If data are stored on several nodes, a **network partition** is a failure in which some nodes cannot exchange messages with others. The **CAP theorem** says that during a partition, a system cannot guarantee both consistency and availability.
+
+</Definition>
+
+| Letter | Word | Meaning in the theorem |
+|---|---|---|
+| C | Consistency | Every read returns the newest completed write, as if there were only one copy |
+| A | Availability | Every request to a working node gets a proper answer, and not an error |
+| P | Partition tolerance | The system continues to work by its rules although messages are lost |
+
+Eric Brewer presented the idea in 2000, and Seth Gilbert and Nancy Lynch published a proof in 2002.
+
+**The idea of the proof.** Node 1 and node 3 cannot exchange messages. A client writes a new value to node 1. Another client then reads from node 3. Node 3 cannot know about the write. If it answers, the answer is old, and consistency is lost. If it refuses, availability is lost. There is no third way.
+
+The theorem is often shortened to "choose two of three". This is misleading, as Brewer himself wrote in 2012. Networks fail, so partitions cannot be excluded. The real question is what the system does *while* a partition lasts.
+
+## Refuse or answer?
+
+Three nodes store the number of free seats. Look at the three moments for both choices.
+
+<PartitionChoice />
+
+- **Consistency first (CP).** The side with the majority continues. The other side refuses. This fits seats, balances and locks, where a wrong answer is expensive.
+- **Availability first (AP).** Both sides answer. The answers may be old, and writes on both sides can contradict each other. This fits shopping baskets, numbers of likes and profile pages.
+
+One system can choose differently for each operation.
+
+**Without a partition,** there is still a choice between consistency and *speed*. A write that waits for copies in other regions is slower than one that does not. Abadi (2012) describes both choices together under the name PACELC: if there is a **P**artition, choose **A** or **C**; **E**lse, choose **L**atency or **C**onsistency.
+
+## Consistency patterns
+
+| Pattern | Promise after a write | Example |
+|---|---|---|
+| **Strong** | Every later read sees it | Reading from the primary, a system with majority agreement |
+| **Eventual** | Reads see it at some time, if no new writes come | The domain name system, asynchronous replicas |
+| **Weak** | No promise that a read ever sees it | A lost piece of sound in a phone call |
+
+Between strong and eventual, there are useful weaker promises:
+
+- **Read your own writes:** a user always sees their own changes.
+- **Monotonic reads:** after a user has seen a new value, they never see an older one.
+
+Many problems that users notice are solved by these two, and they are much cheaper than strong consistency.
+
+**Conflicts.** If two sides accept writes at the same time, the system needs a rule. *Last write wins* keeps the value with the latest time and deletes the other one. It is simple but loses data. Better solutions keep both versions and let the program combine them, or use data types that can always be combined, such as a set to which elements are only added.
+
+## Quorums
+
+Some systems let the user set how many nodes must take part in each operation.
+
+<Key>
+
+$$
+R + W > N
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | Number of copies of each value |
+| $W$ | Number of nodes that must confirm a write |
+| $R$ | Number of nodes that a read must ask |
+
+</Key>
+
+**Why it works.** Suppose the read group shared no node with the write group. Then the two groups together would have $R + W$ different nodes. But there are only $N$, which is fewer. So at least $R + W - N$ nodes are in both groups. The reader compares the version numbers and takes the newest value.
+
+<QuorumOverlap />
+
+| Setting for $N = 3$ | Property |
+|---|---|
+| $W = 2, R = 2$ | Balanced. Reads and writes survive the failure of one node |
+| $W = 3, R = 1$ | Fast reads. One failed node stops all writes |
+| $W = 1, R = 1$ | Fast, but reads can be old |
+
+If the sum is too small and the read nodes are chosen at random, the chance to miss the new value, before it is copied further, is
+
+$$
+P(\text{old}) = \binom{N - W}{R} \Big/ \binom{N}{R}
+$$
+
+The paper on Amazon's Dynamo (2007) describes such a system and names $(N, R, W) = (3, 2, 2)$ as a common setting.
+
+### Limits of R + W > N
+
+The condition is useful, but it is weaker than strong consistency.
+
+- **Writes at the same time.** Two writes can reach the nodes in a different order. If $W$ is not a majority, they can even reach separate groups.
+- **Failed writes.** A write that reaches only one of three nodes is reported as failed. But the value is still on that node. One read may see it, and the next one may not.
+- **Reads during a write.** Some nodes already have the new value and others do not. Two readers can get different answers.
+- **Replacement nodes.** To stay available, Dynamo can write to other nodes if the normal ones do not answer. This is a *sloppy quorum*. The groups then need not share a node.
+
+If strong consistency is really needed, for example for a lock or for the choice of a primary, use a system with a proven **consensus** method, such as Raft or Paxos.
+
+## Assumptions
+
+- **CAP considers only partitions.** It says nothing about crashes of nodes, speed or cost.
+- **Consistency in CAP is the strongest kind** (linearizability). Many useful systems promise less, and this can be a good decision.
+- **The quorum rule** assumes a fixed set of $N$ nodes, version numbers that order the writes correctly, and nodes that do not lose what they have confirmed.
+
+## Solved example
+
+**Problem.** A service has $N = 5$ copies. How must $W$ and $R$ be chosen so that no confirmed write is missed and two failed nodes stop neither reads nor writes? How often is a value old with $W = 2$ and $R = 2$?
+
+<Solve>
+
+<Do title="Condition for two failures">
+
+With two failed nodes, three are left. So $W \le 3$ and $R \le 3$.
+
+</Do>
+
+<Do title="Condition for the overlap">
+
+$$
+R + W > 5
+$$
+
+With both at most 3, the only solution is $W = 3$ and $R = 3$. The groups share at least $3 + 3 - 5 = 1$ node.
+
+</Do>
+
+<Do title="Chance of an old value for W = 2 and R = 2">
+
+Three nodes have the old value. The read is old if both chosen nodes are among them.
+
+$$
+P = \binom{3}{2} \Big/ \binom{5}{2} = \frac{3}{10} = 30\%
+$$
+
+This holds directly after the write. The chance becomes smaller as the other nodes receive the value.
+
+</Do>
+
+<Do title="Decide">
+
+For the number of free seats, use $W = R = 3$. For the number of likes, $W = 2$ and $R = 2$ or even $R = 1$ is faster, and an old value does no harm.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Write to the nodes that can be reached">
+
+The node keeps the value with the higher version. The write counts as confirmed if at least $W$ nodes have it.
+
+```python
+for i in targets:
+    self.nodes[i] = max(self.nodes[i], (version, value))
+return len(targets) >= w                     # confirmed?
+```
+
+</Line>
+
+<Line title="Read, and refuse if too few nodes answer">
+
+```python
+if len(targets) < r:
+    return "refused"
+return max(self.nodes[i] for i in targets)[1]
+```
+
+</Line>
+
+<Line title="Check all possible read groups">
+
+```python
+missed = sum(written.isdisjoint(g) for g in groups)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import random
+from itertools import combinations
+from math import comb
+
+# Part 1: check all possible groups. How often does a read miss the newest write?
+def stale_share(n, w, r):
+    written = set(range(w))                          # these nodes confirmed the write
+    groups = list(combinations(range(n), r))
+    missed = sum(written.isdisjoint(g) for g in groups)
+    assert missed / len(groups) == comb(n - w, r) / comb(n, r)
+    return missed / len(groups)
+for n, w, r in ((3, 2, 2), (3, 1, 1), (3, 3, 1), (5, 3, 3), (5, 2, 2)):
+    print(f"N={n} W={w} R={r}: W+R>N is {w + r > n}, old value in {stale_share(n, w, r):.0%} of the groups")
+
+# Part 2: how often are enough nodes working? (nodes fail independently, 1% of the time)
+def available(n, needed, up=0.99):
+    return sum(comb(n, k) * up**k * (1 - up) ** (n - k) for k in range(needed, n + 1))
+print(f"N=3: one node {available(3, 1):.6f}, two nodes {available(3, 2):.6f}, all three {available(3, 3):.6f}")
+
+# Part 3: a small cluster. Each node stores (version, value).
+class Cluster:
+    def __init__(self, n):
+        self.nodes, self.reachable = [(0, "old")] * n, set(range(n))
+    def write(self, version, value, w, targets):
+        targets = [i for i in targets if i in self.reachable]
+        for i in targets:
+            self.nodes[i] = max(self.nodes[i], (version, value))
+        return len(targets) >= w                     # confirmed?
+    def read(self, r, targets):
+        targets = [i for i in targets if i in self.reachable][:r]
+        if len(targets) < r:
+            return "refused"
+        return max(self.nodes[i] for i in targets)[1]
+
+c = Cluster(3)
+print("write confirmed:", c.write(1, "new", 2, [0, 1]), "| read from nodes 1 and 2:", c.read(2, [1, 2]))
+
+# Part 4: node 2 is cut off. A strict quorum refuses there, and R = 1 answers with old data.
+c = Cluster(3)
+c.write(1, "new", 2, [0, 1])
+c.reachable = {2}
+print("on the small side: R=2:", c.read(2, [0, 1, 2]), "| R=1:", c.read(1, [0, 1, 2]))
+
+# Part 5: a limit of W + R > N. A failed write reaches one node only.
+c = Cluster(3)
+c.reachable = {0}
+confirmed = c.write(1, "new", 2, [0, 1, 2])
+c.reachable = {0, 1, 2}
+print("write confirmed:", confirmed, "| first read:", c.read(2, [0, 1]), "| second read:", c.read(2, [1, 2]))
+
+# Part 6: last write wins. Two users add 1 to the same counter during a cut (simulated clocks).
+rng, lost = random.Random(0), 0
+for _ in range(1000):
+    left, right = (rng.random(), 10 + 1), (rng.random(), 10 + 1)
+    lost += 12 - max(left, right)[1]
+print("increments lost in 1000 conflicts with last write wins:", lost)
+```
+
+```text
+N=3 W=2 R=2: W+R>N is True, old value in 0% of the groups
+N=3 W=1 R=1: W+R>N is False, old value in 67% of the groups
+N=3 W=3 R=1: W+R>N is True, old value in 0% of the groups
+N=5 W=3 R=3: W+R>N is True, old value in 0% of the groups
+N=5 W=2 R=2: W+R>N is False, old value in 30% of the groups
+N=3: one node 0.999999, two nodes 0.999702, all three 0.970299
+write confirmed: True | read from nodes 1 and 2: new
+on the small side: R=2: refused | R=1: old
+write confirmed: False | first read: new | second read: old
+increments lost in 1000 conflicts with last write wins: 1000
+```
+
+**What the output shows.**
+
+- The complete check of all groups agrees with the condition and with the formula for $P(\text{old})$.
+- With one of three nodes needed, the data are almost always available. If all three are needed, 3% of the requests fail. A majority lies in between and is close to the first case.
+- On the small side of a partition, $R = 2$ refuses and $R = 1$ answers with the old value. This is the choice of the CAP theorem in two lines of code.
+- In part 5, the write was not confirmed. Still, the first read sees the new value and the second read, which comes later, sees the old one.
+- In part 6, both sides add 1 to a counter of 10 during a cut. The right result is 12, but last write wins keeps 11. One increment is lost every time.
+
+## Common mistakes
+
+- **Calling a system "CA".** A system with several nodes must decide what it does in a partition. A single database server has no such partition between copies, but it has no copy either.
+- **Using "eventual" as if it meant "soon".** The time is not limited. Measure it.
+- **Believing that $R + W > N$ gives transactions.** It says something about single values only.
+- **Trusting clocks for the order of writes.** The clocks of two servers differ. The later write can have the earlier time.
+- **Choosing one level for everything.** Decide for each operation what an old answer costs.
+
+## Practice problems
+
+<details class="check">
+<summary>1. N = 7 and W = 5. What is the smallest R with a guaranteed overlap? How many failed nodes do reads and writes survive?</summary>
+
+$R > 7 - 5 = 2$, so $R = 3$. Reads survive 4 failed nodes, and writes survive 2.
+
+</details>
+
+<details class="check">
+<summary>2. N = 4, W = 2, R = 2, and the read nodes are chosen at random. How often is the value old directly after a write?</summary>
+
+$\binom{2}{2} / \binom{4}{2} = 1/6 = 16.7\%$. The sum $R + W = 4$ is not larger than $N$.
+
+</details>
+
+<details class="check">
+<summary>3. Consistency or availability during a partition: (a) booking the last room of a hotel, (b) showing the number of views of a video, (c) a chat message that the user has just written?</summary>
+
+(a) Consistency, or availability with a small number of planned double bookings. (b) Availability. (c) Availability: the app stores the message on the device, shows it as "not sent yet" and sends it later.
+
+</details>
+
+<details class="check">
+<summary>4. A cluster of 6 nodes is cut into two groups of 3. The rule is "the majority continues". What happens?</summary>
+
+A majority of 6 is 4. Neither group has it, so both stop. With 5 or 7 nodes, a cut into two groups always leaves one of them with a majority.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **S. Gilbert and N. Lynch**, "Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services", *ACM SIGACT News* 33(2), 2002.
+- **Eric Brewer**, "CAP Twelve Years Later: How the 'Rules' Have Changed", *Computer*, 2012.
+- **Daniel Abadi**, "Consistency Tradeoffs in Modern Distributed Database System Design", *Computer*, 2012.
+- **G. DeCandia and others**, "Dynamo: Amazon's Highly Available Key-value Store", SOSP 2007.
+
+Next lesson: [Availability](/topics/availability/).

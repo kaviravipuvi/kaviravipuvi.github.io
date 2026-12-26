@@ -1,0 +1,31 @@
+---
+// The steps of a DNS lookup, with an empty and a filled cache.
+import Fig from '../Fig.astro';
+---
+<Fig name="dnslookup" title="The path of a DNS lookup" box="0 0 600 350" alt="A computer, a resolver and three levels of name servers, with the current message">
+  <Fragment slot="controls">
+    <label>Resolver cache <select data-k="m"><option value="0">empty</option><option value="1">knows .org</option><option value="2">has the address</option></select></label>
+    <button class="btn" type="button" data-next>Next step</button>
+    <button class="btn plain" type="button" data-zero>Start again</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('dnslookup', (el, $) => {
+    let k = 0; const [v] = controls(el, () => { k = 0; draw(); }); legend(el, [['Question', C.main, 'line'], ['Answer', C.gold, 'line']]);
+    const P = { pc: [6, 145, 116], res: [200, 145, 120], root: [430, 20, 164], org: [430, 145, 164], own: [430, 270, 164] }, N = { pc: 'Computer', res: 'Resolver', root: 'Root', org: '.org servers', own: 'example.org' };
+    const full = [['pc', 'res', 1, 'The computer asks the resolver for the address of www.example.org.'], ['res', 'root', 1, 'The resolver asks a root server.'], ['root', 'res', 0, 'The root server does not know the address. It names the servers for .org.'], ['res', 'org', 1, 'The resolver asks a server for .org.'], ['org', 'res', 0, 'The .org server names the servers that are responsible for example.org.'], ['res', 'own', 1, 'The resolver asks the server of example.org.'], ['own', 'res', 0, 'This server is authoritative. It returns the address and a time to live, for example 300 seconds.'], ['res', 'pc', 0, 'The resolver stores the address and sends it to the computer.']];
+    const pick = () => (v.m === '0' ? full : v.m === '1' ? [full[0], ...full.slice(3)] : [full[0], ['res', 'pc', 0, 'The stored address is still valid, so the resolver answers at once.']]);
+    const side = (a, b) => { const [ax, ay, aw] = P[a], [bx, by, bw] = P[b], r = ax < bx, d = r ? -12 : 12; return [r ? ax + aw + 4 : ax - 4, ay + 30 + d, r ? bx - 4 : bx + bw + 4, by + 30 + d]; };
+    function draw() {
+      const S = pick(); let s = '';
+      S.slice(0, k).forEach(([a, b, q], i) => { const [x1, y1, x2, y2] = side(a, b), on = i === k - 1; s += `<g opacity="${on ? 1 : 0.28}">` + arrow(x1, y1, x2, y2, q ? C.main : C.gold, on ? 4.5 : 2.5) + '</g>'; });
+      const on = k ? S[k - 1].slice(0, 2) : [];
+      for (const n in P) { const [x, y, w] = P[n], hot = on.includes(n); s += rect(x, y, w, 60, hot ? C.main : '#e6e8e3', 'rx="8"') + label(x + w / 2, y + 36, N[n], hot ? '#fff' : C.ink, 16); }
+      $('[data-main]').innerHTML = s;
+      const trips = (S.length - 2) / 2, ms = 10 + trips * 40;
+      $('[data-says]').textContent = k === 0 ? `This lookup has ${S.length} messages. Press “Next step”.` : `Step ${k} of ${S.length}: ${S[k - 1][3]}` + (k === S.length ? ` With assumed round trips of 10 ms to the resolver and 40 ms to each name server, the lookup takes 10 + ${trips} × 40 = ${ms} ms.` : '');
+    }
+    $('[data-next]').addEventListener('click', () => { k = Math.min(k + 1, pick().length); draw(); }); $('[data-zero]').addEventListener('click', () => { k = 0; draw(); }); draw();
+  });
+</script>

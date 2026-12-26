@@ -1,0 +1,36 @@
+---
+// A message that says "charge $20", a worker that crashes, and the number of charges for three designs.
+import Fig from '../Fig.astro';
+---
+<Fig name="queuedelivery" title="A worker crashes: how often is the customer charged?" box="0 0 600 370" alt="Sender, queue, worker and the number of charges after each step">
+  <Fragment slot="controls">
+    <label>Design <select data-k="m"><option value="most">confirm first</option><option value="least" selected>confirm after</option><option value="idem">after, remember 7</option></select></label>
+    <button class="btn" type="button" data-next>Next step</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('queuedelivery', (el, $) => {
+    // each step: queue state, worker state, charges, arrow (in, out, ack), explanation
+    const put = ['waiting', 'free', 0, 'in', 'The shop puts message 7, “charge $20”, into the queue and answers the customer at once.'];
+    const L1 = [put, ['hidden', 'has 7', 0, 'out', 'Worker 1 receives message 7. The queue hides the message but keeps it.'], ['hidden', 'charged', 1, '', 'Worker 1 charges the card.'], ['hidden', 'crash', 1, '', 'Worker 1 crashes before it can confirm. The queue waits for the confirmation.'], ['waiting', 'free', 1, '', 'The time limit has passed without a confirmation. The queue makes message 7 visible again.']];
+    const M = {
+      most: [put, ['deleted', 'has 7', 0, 'out', 'Worker 1 receives message 7 and confirms at once. The queue deletes the message.'], ['deleted', 'crash', 0, '', 'Worker 1 crashes before the work. The message is lost, and nobody is charged. This is “at most once”.']],
+      least: [...L1, ['hidden', 'charged', 2, 'out', 'Worker 2 receives message 7 and charges the card a second time.'], ['deleted', 'free', 2, 'ack', 'Worker 2 confirms, and the message is deleted. Nothing was lost, but the customer paid twice. This is “at least once”.']],
+      idem: [...L1.map((q, i) => (i === 2 ? [...q.slice(0, 4), 'Worker 1 charges the card and stores the number 7 in the same transaction.'] : q)), ['hidden', 'knows 7', 1, 'out', 'Worker 2 receives message 7. The number 7 is already stored, so it does nothing.'], ['deleted', 'free', 1, 'ack', 'Worker 2 confirms, and the message is deleted. The message came twice, but it had one effect.']],
+    };
+    legend(el, [['Message in the queue', C.main, 'box'], ['Hidden from other workers', C.gold, 'box'], ['Crash', C.red, 'box']]);
+    let i = 0; const [v] = controls(el, () => { i = 0; draw(); });
+    const part = (x, w, n, col) => rect(x, 70, w, 120, '#fff', `rx="8" stroke="${col}" stroke-width="3"`) + label(x + w / 2, 100, n, C.ink, 17, 'font-weight="600"');
+    function draw() {
+      const L = M[v.m], [q, w, n, a, says] = L[i], bad = w === 'crash', on = (k) => (a === k ? C.gold : C.pale), done = i === L.length - 1, who = i > 4 ? 'Worker 2' : 'Worker 1';
+      let s = part(8, 120, 'Shop', C.grey) + part(200, 160, 'Queue', C.main) + part(432, 160, who, bad ? C.red : C.grey);
+      s += arrow(132, 130, 195, 130, on('in'), 5) + arrow(364, 122, 427, 122, on('out'), 5) + arrow(427, 164, 364, 164, on('ack'), 5) + label(396, 220, 'confirm', a === 'ack' ? C.ink : C.muted, 14);
+      s += q === 'deleted' ? label(280, 154, 'empty', C.muted, 16) : rect(222, 122, 116, 50, q === 'hidden' ? C.gold : C.main, 'rx="6"') + label(280, 153, 'message 7', '#fff', 16);
+      s += (bad ? rect(452, 122, 120, 50, C.red, 'rx="6"') : '') + label(512, 153, w, bad ? '#fff' : C.ink, 16);
+      s += rect(150, 262, 300, 64, done && n !== 1 ? '#f7ded7' : '#eeeeea', 'rx="8"') + label(300, 302, `Charges: ${n}`, done && n !== 1 ? C.red : C.ink, 22, 'font-weight="600"') + label(300, 354, `step ${i + 1} of ${L.length}`, C.muted, 15);
+      $('[data-main]').innerHTML = s; $('[data-says]').textContent = says;
+    }
+    $('[data-next]').addEventListener('click', () => { i = (i + 1) % M[v.m].length; draw(); }); draw();
+  });
+</script>

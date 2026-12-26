@@ -1,0 +1,32 @@
+---
+// The layers of a container image, and which of them are built again after a change.
+import Fig from '../Fig.astro';
+---
+<Fig name="containerlayercache" title="Which layers are built again?" box="0 0 400 290" half alt="The layers of an image from top to bottom, marked as cached or built again, with the time of each">
+  <Fragment slot="controls">
+    <label>Order <select data-k="order"><option value="code">Code first</option><option value="pack">Packages first</option></select></label>
+    <label>Changed <select data-k="change"><option value="serve">serve.py</option><option value="model">model.joblib</option><option value="req">requirements.txt</option><option value="base">Base image</option><option value="none">Nothing</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, arrow, C } from '../../lib/fig.js';
+  figure('containerlayercache', (el, $) => {
+    const L = {
+      code: [['FROM python:3.12-slim', 8, 'base'], ['COPY . .', 2, 'serve model req'], ['RUN pip install …', 90, '']],
+      pack: [['FROM python:3.12-slim', 8, 'base'], ['COPY requirements.txt .', 1, 'req'], ['RUN pip install …', 90, ''], ['COPY model.joblib .', 2, 'model'], ['COPY serve.py .', 1, 'serve']],
+    };
+    legend(el, [['From the cache', C.pale, 'box'], ['Built again', C.main, 'box']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const rows = L[v.order], first = rows.findIndex((r) => r[2].split(' ').includes(v.change)), from = first < 0 ? 99 : first; let s = '', sum = 0;
+      rows.forEach(([name, t, _], i) => {
+        const y = 8 + i * 56, on = i >= from, ink = on ? '#fff' : C.ink; if (on) sum += t;
+        s += rect(6, y, 388, 42, on ? C.main : C.pale, 'rx="6"') + `<text x="18" y="${y + 27}" font-size="16" fill="${ink}">${name}</text><text x="382" y="${y + 27}" font-size="16" text-anchor="end" fill="${ink}">${on ? t + ' s' : '0 s'}</text>`;
+        if (i) s += arrow(200, y - 13, 200, y - 1, C.grey, 1.5);
+      });
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = from === 99 ? 'Nothing has changed, so every layer comes from the cache and the build needs about 0 seconds.' : from === rows.length - 1 ? `The change affects only the last layer. The build needs ${sum} ${sum === 1 ? 'second' : 'seconds'}.` : `The change first affects layer ${from + 1}. This layer and all layers after it are built again: ${rows.slice(from).map((r) => r[1]).join(' + ')} = ${sum} seconds.`;
+    }
+    draw();
+  });
+</script>

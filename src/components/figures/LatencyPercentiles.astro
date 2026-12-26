@@ -1,0 +1,25 @@
+---
+// A right-skewed distribution of answer times with its mean and one percentile.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="latencypercentiles" title="Percentiles of the answer time" box="0 0 600 370" alt="Distribution of answer times with the median, the mean and a chosen percentile">
+  <Fragment slot="controls">
+    <Slide k="p" label="Percentile" min={50} max={99.5} step={0.5} value={95} dp={1} />
+    <Slide k="s" label="Spread" min={0.2} max={1} step={0.05} value={0.6} dp={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, plot, seg, C } from '../../lib/fig.js';
+  import { normPdf, zOf, area } from '../../lib/dist.js';
+  figure('latencypercentiles', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Median', C.blue, 'dash'], ['Mean', C.gold, 'line'], ['Chosen percentile', C.red, 'line'], ['Slower requests', C.red, 'box']]);
+    function draw() {
+      const f = (t) => (t <= 0 ? 0 : normPdf(Math.log(t / 100) / v.s) / (t * v.s)), mode = 100 * Math.exp(-v.s * v.s), c = chart({ h: 370, l: 24, x: [0, 600], y: [0, f(mode) * 1.08], xl: 'Time for an answer (ms)', yl: 'Share of requests', xt: [0, 100, 200, 300, 400, 500, 600] });
+      const t = 100 * Math.exp(v.s * zOf(v.p / 100)), mean = 100 * Math.exp((v.s * v.s) / 2), up = (x, col, o = '') => (x <= 600 ? seg(c.X(x), c.Y(0), c.X(x), 40, col, 3, o) : '');
+      $('[data-main]').innerHTML = c.base + (t < 600 ? area(c, f, t, 600, C.red, 0.4) : '') + plot(c, f, 0.5, 600, C.main, 3, '', 300) + up(100, C.blue, 'stroke-dasharray="7 5"') + up(mean, C.gold) + up(t, C.red);
+      $('[data-says]').textContent = `Median: 100 ms. Mean: ${mean.toFixed(0)} ms. Percentile ${v.p.toFixed(1)}: ${t.toFixed(0)} ms${t > 600 ? ' (outside the chart)' : ''}. So ${(100 - v.p).toFixed(1)}% of the requests take longer than ${t.toFixed(0)} ms.`;
+    }
+    draw();
+  });
+</script>

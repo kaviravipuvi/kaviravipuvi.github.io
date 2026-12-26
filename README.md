@@ -7,7 +7,7 @@ A crash course in one place: one example per topic, a figure you can play with, 
 1. Copy `src/content/topics/_template.mdx` to a new file in the same folder, such as `kalman-filter.mdx`. The file name becomes the web address.
 2. Add that name to `src/data/tree.ts`, where you want it in the sidebar. Names that start with `~` are topics still to come, so replace that line.
 3. Use **one** example for the whole lesson: tell it, show it in a figure, explain it, then put the formula inside `<Maths>`.
-4. Fill in `remember`, `example`, `source` and `questions`. The questions do not show on the lesson. They feed the Revise and Interview pages and the test of the section.
+4. Fill in `remember`, `example`, `source` and `questions`. The questions do not show on the lesson. They feed the Revise and Practice pages and the test of the section. Interview questions are separate: `src/data/interview/<subject>.json`, five levels, and they must not repeat a lesson question.
 5. Delete `draft: true` and commit.
 
 Put text that contains a colon in quotes.

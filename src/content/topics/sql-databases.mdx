@@ -1,0 +1,415 @@
+---
+title: "SQL databases"
+summary: "Tables linked by keys, transactions that are safe after a crash, and indexes that find a row in a few steps."
+notes: true
+date: 2026-12-25
+remember:
+  - "A table stores one kind of thing. Keys link the tables, and constraints refuse invalid data."
+  - "A **transaction** is a group of changes that is done completely or not at all (ACID)."
+  - "A B-tree index with $f$ entries per page finds one of $N$ keys in about $\\lceil \\log_f N \\rceil$ page reads."
+  - "Normalise first. Store a fact twice only if a measured read problem makes it necessary."
+example: "In a table of 100,000 simulated orders, SQLite needs 300,161 steps to find the orders of one customer without an index, and 317 steps with one."
+questions:
+  - q: "What do the four letters of ACID mean?"
+    a: "Atomicity: all changes of a transaction are made, or none. Consistency: a transaction leaves the data valid according to the declared rules. Isolation: transactions that run at the same time do not disturb one another, up to the chosen isolation level. Durability: after the commit, the changes survive a crash."
+  - q: "Why not create an index on every column?"
+    a: "Every insert, delete and change of an indexed column must also update the index. Indexes need storage and memory. An index is useful only if queries use it to pick out a small part of the rows."
+  - q: "What is the difference between SCAN and SEARCH in an SQLite query plan?"
+    a: "SCAN reads the whole table or the whole index. SEARCH uses a key or an index to visit only a part of the rows."
+  - q: "What is a covering index?"
+    a: "An index that contains every column that the query needs. The database can answer from the index alone and does not have to read the table."
+  - q: "When is denormalisation reasonable?"
+    a: "When reads are much more frequent than writes, a join has been measured as too slow, and there is a clear plan for keeping the copies equal."
+tough:
+  - kind: Case
+    q: "A shop has one item left. The program reads the stock with `SELECT stock`, sees 1, and then writes `UPDATE item SET stock = 0`. Both statements are in one transaction. Two customers buy at the same moment, and **both orders are accepted**. How is this possible, and how do you prevent it?"
+    hints:
+      - "Write down the four statements of the two transactions in one time line, so that both reads come first."
+      - "Is atomicity broken here, or another letter of ACID?"
+      - "Can the check and the change be done in one statement?"
+    a: "Atomicity is not broken, because each transaction is complete. The problem is **isolation**. Many databases use an isolation level below *serialisable* by default. Then this order is allowed: customer 1 reads 1, customer 2 reads 1, customer 1 writes 0, customer 2 writes 0. The second write is based on an old value. This is called a **lost update**.\n\nThree solutions:\n\n- **One statement with a condition:** `UPDATE item SET stock = stock - 1 WHERE id = ? AND stock > 0`. The program then checks how many rows were changed. If the number is 0, the item is sold out.\n- **A lock when reading:** `SELECT ... FOR UPDATE` in databases that support it. The second customer waits until the first transaction ends.\n- **Serialisable isolation:** the database detects the conflict and stops one transaction. The program must then repeat it.\n\nA rule `CHECK (stock >= 0)` is a good additional protection, but it does not help in the version above, because both customers write the value 0.\n\n**A further point:** the first solution is usually the simplest and the fastest, because the lock is held only for a short time. A test with one user will never show the error. Test such code with several transactions at the same time."
+---
+
+## Definition
+
+<Definition>
+
+A **relational database** stores data in tables. Each row of a table describes one thing, each column holds one property, and keys link the rows of different tables. Programs read and change the data with the language **SQL**.
+
+</Definition>
+
+The model goes back to a paper by E. F. Codd (1970). Its main idea is that the user states *which* data are wanted, and the database decides *how* to find them. PostgreSQL, MySQL and SQLite are examples of relational databases.
+
+This lesson covers one database on one machine. [Replication and sharding](/topics/replication-and-sharding/) shows how to use several machines.
+
+## Tables and keys
+
+A small shop has customers and orders.
+
+| customer: id | name | city |
+|---|---|---|
+| 1 | Asha | Chennai |
+| 2 | Ben | Leeds |
+
+| orders: id | customer_id | amount |
+|---|---|---|
+| 10 | 1 | 40 |
+| 11 | 1 | 25 |
+| 12 | 2 | 60 |
+
+- A **primary key** identifies each row, here `id`. No two rows have the same value.
+- A **foreign key** refers to the primary key of another table. `customer_id = 1` says that the order belongs to Asha.
+- A **constraint** is a rule that the database checks, for example `NOT NULL`, `UNIQUE`, `CHECK (balance >= 0)` or a foreign key. Invalid changes are refused, whichever program sends them.
+- A **join** combines rows of several tables with the help of the keys.
+
+## Transactions and ACID
+
+A transfer of money consists of two changes: one account goes down, and the other goes up. If the server crashes between them, money disappears. A **transaction** groups the changes. It begins, makes its changes and ends with a **commit**. If something goes wrong before the commit, all changes are taken back. This is a **rollback**.
+
+| Letter | Property | Meaning |
+|---|---|---|
+| A | Atomicity | All changes are made, or none |
+| C | Consistency | The declared rules hold before and after the transaction |
+| I | Isolation | Transactions that run at the same time do not disturb one another |
+| D | Durability | After the commit, the changes survive a crash |
+
+Choose the moment of the crash, and compare both versions.
+
+<TransactionCrash />
+
+To make this possible, many databases first write each change to a **write-ahead log** on the disk. After a crash, the database reads the log, repeats the committed changes and removes the unfinished ones.
+
+**Isolation has levels.** Full isolation is called *serialisable*: the result is the same as if the transactions had run one after the other. It costs speed, so many databases use a weaker level by default. PostgreSQL, for example, uses *read committed*. The weaker levels allow certain errors, and the question at the end of this lesson shows one of them.
+
+The word "consistency" in ACID is about the rules of one database. In the [CAP theorem](/topics/cap-and-consistency/), the same word has a different meaning.
+
+## Indexes and B-trees
+
+Without help, a database must read the complete table to find the orders of one customer. An **index** is an additional, sorted structure that says where each value is stored. Most indexes are **B-trees**, described by Bayer and McCreight (1972), or close relatives of them.
+
+A database reads data in blocks of fixed size, called **pages**. One page of a B-tree contains many sorted keys, often some hundreds. Each page of an upper level points to the pages below it. All leaf pages are at the same depth.
+
+<BtreeLookup />
+
+<Key>
+
+$$
+h = \lceil \log_f N \rceil, \qquad P = \left\lceil \frac{N}{m} \right\rceil
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | Number of rows in the table |
+| $f$ | **Fan-out**: number of entries in one index page |
+| $h$ | Number of levels of the index, which is the number of index pages read for one key |
+| $m$ | Number of rows in one table page |
+| $P$ | Number of pages read by a full scan |
+| $\lceil\ \rceil$ | Round up to the next whole number |
+
+</Key>
+
+The scan grows in proportion to $N$. The index grows with the [logarithm](/topics/logarithms/) of $N$. If the table becomes 200 times larger and $f = 200$, the index needs only one more level. In addition, one page of the table must be read for each row found, unless the index contains all columns that are needed.
+
+**What an index costs.** It needs storage. Every insert and every change of the indexed column must also update the index. When many rows are loaded at once, it can be faster to create the index afterwards.
+
+**When an index helps.**
+
+- The query selects a small part of the rows.
+- The condition uses the indexed column itself. For `WHERE customer_id + 0 = 77`, the index on `customer_id` cannot be used to search.
+- In an index on two columns `(a, b)`, the entries are sorted by `a` first. It helps for conditions on `a` or on `a` and `b`, but usually not for `b` alone.
+
+## Query plans
+
+The **query planner** of the database chooses how to run a query. The command `EXPLAIN` shows the plan. In SQLite, the command is `EXPLAIN QUERY PLAN`:
+
+| Plan | Meaning |
+|---|---|
+| `SCAN orders` | The whole table is read |
+| `SEARCH orders USING INDEX ...` | The index gives the places of the rows, and then the table is read |
+| `SEARCH orders USING COVERING INDEX ...` | The index contains all the columns, and the table is not read |
+
+To speed up a database, first measure which queries take most time, for example with a log of slow queries. Then look at their plans. Change one thing and measure again.
+
+## Normal forms and denormalisation
+
+Suppose that every order also stored the city of the customer. When Asha moves, all of Asha's orders must be changed. If one is forgotten, the data contradict each other. **Normalisation** removes such repetitions: each fact is stored in one place.
+
+| Form | Rule | Example of an error |
+|---|---|---|
+| First | One value in each cell | A cell with "pen, book, lamp" |
+| Second | Every other column depends on the **whole** key | Key (order, product), and the column "name of the product" depends only on the product |
+| Third | Other columns depend **only** on the key, and not on one another | Order with customer and city of the customer |
+
+**Denormalisation** is the opposite step. A fact is stored twice on purpose, so that a frequent query needs no join. An example is the number of comments stored next to a post. Reads become faster, but every write must update all copies. Some databases can do this work with a **materialised view**, which stores the result of a query. PostgreSQL has them, and there they must be refreshed with a command.
+
+## Assumptions
+
+- **The formula for $h$** assumes that all pages are full and that nothing is in memory. Real pages are partly empty, so a tree can have one more level. The upper levels are usually in memory, so fewer pages come from the disk.
+- **The disk really stores the data** when the database asks for it. Durability also ends if the only disk is lost. This is why backups and replicas are necessary.
+- **The data fit the table form.** If each object has a very different structure, see [NoSQL databases](/topics/nosql-databases/).
+
+## Solved example
+
+**Problem.** A table has $N = 10{,}000{,}000$ orders and $m = 100$ rows per page. An index page holds $f = 200$ entries. Assume 0.1 ms for reading one page at a random place. How long does it take to find one order with and without the index? When is the index no longer useful?
+
+<Solve>
+
+<Do title="Pages of a full scan">
+
+$$
+P = \frac{10{,}000{,}000}{100} = 100{,}000 \text{ pages}
+$$
+
+At 0.1 ms per page, this takes 10 seconds. A real scan reads neighbouring pages and is faster than this, but it still has to read all of them.
+
+</Do>
+
+<Do title="Levels of the index">
+
+$200^3 = 8{,}000{,}000$ is too small, and $200^4 = 1.6$ billion is enough.
+
+$$
+h = \lceil \log_{200} 10{,}000{,}000 \rceil = \lceil 3.04 \rceil = 4
+$$
+
+</Do>
+
+<Do title="Time with the index">
+
+Four index pages and one table page are read.
+
+$$
+(4 + 1) \times 0.1 = 0.5 \text{ ms}
+$$
+
+This is 20,000 times faster than the scan.
+
+</Do>
+
+<Do title="Many matching rows">
+
+If $k$ rows match, and each is on a different page, about $h + k$ pages are read. This is as much as the scan at $k \approx 100{,}000$ rows, which is only 1% of the table. Because a scan reads neighbouring pages quickly, it can win even earlier. For this reason, a planner often ignores an index when a condition matches a large part of the table.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Declare the keys and the rules">
+
+The database refuses every row that breaks a rule. In SQLite, the check of foreign keys must be switched on.
+
+```python
+db.execute("PRAGMA foreign_keys = ON")
+```
+
+</Line>
+
+<Line title="Put changes that belong together into a transaction">
+
+The block commits at the end. After an error, it takes back all its changes.
+
+```python
+with db:                         # commit at the end, or roll back after an error
+    db.execute("UPDATE account SET balance = balance + ? WHERE name = ?", (amount, target))
+    db.execute("UPDATE account SET balance = balance - ? WHERE name = ?", (amount, source))
+```
+
+</Line>
+
+<Line title="Look at the plan">
+
+```python
+plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, values)]
+```
+
+</Line>
+
+<Line title="Create an index for the condition">
+
+```python
+db.execute("CREATE INDEX orders_by_customer ON orders (customer_id)")
+```
+
+</Line>
+
+<Line title="Calculate the levels">
+
+$$
+h = \lceil \log_f N \rceil
+$$
+
+The program multiplies whole numbers instead of using logarithms. This avoids rounding errors.
+
+```python
+while reach < rows:
+    height, reach = height + 1, reach * fanout
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program uses SQLite, which is part of Python, with a database in memory. The customers and orders are simulated. The work is counted in steps of SQLite's internal machine, because times differ from computer to computer. The exact number of steps depends on the version of SQLite.
+
+```python
+import math
+import random
+import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.execute("PRAGMA foreign_keys = ON")
+db.executescript("""
+CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT NOT NULL);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL,
+                     customer_id INTEGER NOT NULL REFERENCES customer(id));
+CREATE TABLE account (name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0));
+INSERT INTO account VALUES ('A', 500), ('B', 200);
+""")
+
+# Part 1: simulated data, 2,000 customers and 100,000 orders
+rng = random.Random(0)
+cities = ["Chennai", "Leeds", "Oslo", "Lima"]
+with db:
+    db.executemany("INSERT INTO customer VALUES (?, ?, ?)", [(i, f"customer {i}", rng.choice(cities)) for i in range(1, 2001)])
+    db.executemany("INSERT INTO orders VALUES (?, ?, ?)", [(i, rng.randint(5, 200), rng.randint(1, 2000)) for i in range(1, 100001)])
+
+# Part 2: a foreign key refuses an order without a customer
+try:
+    with db:
+        db.execute("INSERT INTO orders VALUES (100001, 50, 9999)")
+except sqlite3.IntegrityError as error:
+    print("refused:", error)
+
+# Part 3: a transaction is done completely or not at all
+def transfer(source, target, amount):
+    try:
+        with db:                         # commit at the end, or roll back after an error
+            db.execute("UPDATE account SET balance = balance + ? WHERE name = ?", (amount, target))
+            db.execute("UPDATE account SET balance = balance - ? WHERE name = ?", (amount, source))
+        return "committed"
+    except sqlite3.IntegrityError:
+        return "rolled back"
+for amount in (100, 1000):
+    result = transfer("A", "B", amount)
+    print(f"transfer of {amount}: {result},", dict(db.execute("SELECT name, balance FROM account")))
+
+# Part 4: the plan and the work of a query, without and with an index
+def explain(sql, values=()):
+    steps = 0
+    def count():
+        nonlocal steps
+        steps += 1
+    plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, values)]
+    db.set_progress_handler(count, 1)    # called after every step of SQLite's virtual machine
+    rows = db.execute(sql, values).fetchall()
+    db.set_progress_handler(None, 1)
+    print(f"  {'; '.join(plan)}\n  {len(rows)} rows, {steps:,} steps")
+
+query = "SELECT id, amount FROM orders WHERE customer_id = ?"
+print("without index"); explain(query, (77,))
+db.execute("CREATE INDEX orders_by_customer ON orders (customer_id)")
+print("with index"); explain(query, (77,))
+db.execute("CREATE INDEX orders_covering ON orders (customer_id, amount)")
+print("with covering index"); explain(query, (77,))
+print("index not usable"); explain("SELECT id, amount FROM orders WHERE customer_id + 0 = ?", (77,))
+
+# Part 5: a join brings the separated facts together again
+join = """SELECT c.city, COUNT(*), SUM(o.amount) FROM orders o
+          JOIN customer c ON c.id = o.customer_id GROUP BY c.city ORDER BY c.city"""
+for city, number, total in db.execute(join):
+    print(f"{city}: {number} orders, {total} dollars")
+
+# Part 6: pages to read for one key
+def levels(rows, fanout):
+    height, reach = 1, fanout
+    while reach < rows:
+        height, reach = height + 1, reach * fanout
+    return height
+for rows in (10**4, 10**6, 10**8, 10**10):
+    print(f"{rows:>14,} rows: index {levels(rows, 200)} levels, full table {math.ceil(rows / 100):,} pages")
+```
+
+```text
+refused: FOREIGN KEY constraint failed
+transfer of 100: committed, {'A': 400, 'B': 300}
+transfer of 1000: rolled back, {'A': 400, 'B': 300}
+without index
+  SCAN orders
+  51 rows, 300,161 steps
+with index
+  SEARCH orders USING INDEX orders_by_customer (customer_id=?)
+  51 rows, 317 steps
+with covering index
+  SEARCH orders USING COVERING INDEX orders_covering (customer_id=?)
+  51 rows, 265 steps
+index not usable
+  SCAN orders
+  51 rows, 400,162 steps
+Chennai: 25271 orders, 2569131 dollars
+Leeds: 24608 orders, 2513288 dollars
+Lima: 25574 orders, 2631328 dollars
+Oslo: 24547 orders, 2492631 dollars
+        10,000 rows: index 2 levels, full table 100 pages
+     1,000,000 rows: index 3 levels, full table 10,000 pages
+   100,000,000 rows: index 4 levels, full table 1,000,000 pages
+10,000,000,000 rows: index 5 levels, full table 100,000,000 pages
+```
+
+The second transfer is interesting. The amount was already added to account B when the rule `balance >= 0` failed for account A. The rollback removed the first change too.
+
+The index reduces the work from about 300,000 steps to about 300. The covering index saves a little more. The condition `customer_id + 0` leads to a full scan although the index exists.
+
+## Common mistakes
+
+- **No index on a foreign key.** A join or a delete then often needs a full scan. Some databases do not create this index automatically.
+- **An index for every column.** Writes become slower, and most of the indexes are never used.
+- **Long transactions.** They hold locks or old versions of rows, and other users must wait. Do not wait for a person or a remote service inside a transaction.
+- **Money as a floating-point number.** $0.1 + 0.2$ is not exactly $0.3$ in binary arithmetic. Use whole cents or a decimal type.
+- **One query per row.** Reading 100 orders and then sending 100 queries for the customers is much slower than one join. This is known as the N+1 problem.
+- **Joining strings to build SQL.** This is slow to maintain and dangerous. [Security basics](/topics/security-basics/) shows the safe way.
+
+## Practice problems
+
+<details class="check">
+<summary>1. An index page holds 100 entries. How many levels are needed for 50 million keys?</summary>
+
+$100^3 = 1$ million is too small, and $100^4 = 100$ million is enough. The index needs 4 levels.
+
+</details>
+
+<details class="check">
+<summary>2. A table has the key (order, product) and the columns quantity and product price today. Which normal form is broken?</summary>
+
+The second. The price of today depends only on the product, which is a part of the key. It belongs in the table of products. The price *paid* in this order is a different fact. It depends on the whole key and should stay.
+
+</details>
+
+<details class="check">
+<summary>3. There is an index on (city, name). Which of these queries can search with it: city = 'Oslo'; name = 'Ben'; city = 'Oslo' and name = 'Ben'?</summary>
+
+The first and the third. The entries are sorted by city first, so all entries with one city are next to one another. The entries for one name are spread over all cities. Some databases can still use the index for the second query in special cases, but not as an ordinary search.
+
+</details>
+
+<details class="check">
+<summary>4. A page shows a post and its number of likes. There are 1,000 reads for each new like. Should the number be stored with the post?</summary>
+
+Probably yes. Counting the likes again for each of the 1,000 reads is wasteful, and one additional write per like is cheap. Update the number in the same transaction as the new like, so that both always agree. For a very popular post, many transactions then change the same row and must wait for one another. In this case, collect the likes and add them in groups.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **E. F. Codd**, "A Relational Model of Data for Large Shared Data Banks", *Communications of the ACM* 13(6), 1970.
+- **R. Bayer and E. McCreight**, "Organization and Maintenance of Large Ordered Indexes", *Acta Informatica* 1, 1972.
+- **SQLite**, [EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html).
+- **Martin Kleppmann**, *Designing Data-Intensive Applications*, 2017.
+
+Next lesson: [Replication and sharding](/topics/replication-and-sharding/).

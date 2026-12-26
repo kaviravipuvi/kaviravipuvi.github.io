@@ -1,0 +1,36 @@
+---
+// The life cycle of a model as a ring of eight steps. The level decides which steps run by hand.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="mlopslevels" title="The life cycle of a model at three levels" box="0 0 600 400" alt="Eight steps in a ring from getting data to monitoring, and a box for the pipeline code. Colours show which steps are manual and which are automatic.">
+  <Fragment slot="controls">
+    <label>Level <select data-k="lev"><option value="0">0: manual process</option><option value="1">1: automated pipeline</option><option value="2">2: automated releases</option></select></label>
+    <Slide k="st" label="Step" min={1} max={8} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, arrow, rect, label, C } from '../../lib/fig.js';
+  figure('mlopslevels', (el, $) => {
+    const N = ['Get data', 'Check data', 'Features', 'Train', 'Test model', 'Release', 'Predict', 'Monitor'];
+    const T = [
+      ['Someone exports the visits of the last months.', 'Someone looks at the table, if there is time.', 'Cells of a notebook calculate the features.', 'Someone starts the training in the notebook.', 'Someone reads the score and decides.', 'The data scientist hands a model file to an engineer, who installs it.', 'The nightly job writes the call list. Often this is the only part that runs by itself.', 'Nobody checks the model regularly. Errors are found when users complain.'],
+      ['A schedule or new data start the pipeline, which reads the visits.', 'Fixed rules check the data. If they fail, the pipeline stops.', 'The same code calculates the features in training and in use.', 'The training runs with stored settings.', 'The new model must beat the one in use on later visits.', 'If it passes the test, the model is stored with a version and released.', 'The nightly job uses the released version.', 'Inputs, predictions and results are measured. An alarm can start the pipeline again.'],
+    ];
+    legend(el, [['By hand', C.gold, 'box'], ['Automatic', C.main, 'box'], ['Missing', C.pale, 'box'], ['Chosen step', C.ink, 'ring']]);
+    const [v] = controls(el, () => draw());
+    const W = 126, H = 64, P = N.map((_, i) => (i < 4 ? [6 + i * 154, 150] : [6 + (7 - i) * 154, 300]));
+    function draw() {
+      const L = +v.lev, k = v.st - 1, m = P.map(([x, y]) => [x + W / 2, y + H / 2]); let s = '';
+      const col = N.map((_, i) => (L ? C.main : i === 7 ? C.pale : i === 6 ? C.main : C.gold));
+      for (let i = 0; i < 8; i++) { const a = m[i], b = m[(i + 1) % 8], h = a[1] === b[1], d = h ? Math.sign(b[0] - a[0]) : Math.sign(b[1] - a[1]); if (i === 7 && !L) continue; s += h ? arrow(a[0] + d * W / 2, a[1], b[0] - d * W / 2, b[1], C.muted, 3) : arrow(a[0], a[1] + d * H / 2, b[0], b[1] - d * H / 2, C.muted, 3); }
+      s += N.map((n, i) => rect(P[i][0], P[i][1], W, H, col[i], `rx="8" stroke="${i === k ? C.ink : 'none'}" stroke-width="5"`) + label(m[i][0], m[i][1] + 6, n, col[i] === C.pale ? C.ink : '#fff', 17, 'font-weight="600"')).join('');
+      const pc = L === 0 ? C.pale : L === 1 ? C.gold : C.main;
+      s += rect(6, 20, 588, 58, pc, 'rx="8"') + label(300, 55, L === 0 ? 'No pipeline code, only a notebook' : L === 1 ? 'New pipeline code: released by hand' : 'New pipeline code: tested, released', L ? '#fff' : C.ink, 18, 'font-weight="600"');
+      if (L) s += arrow(300, 80, 300, 146, pc, 4);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = `Step ${k + 1}, ${N[k].toLowerCase()}: ${T[L ? 1 : 0][k]}` + (L === 2 ? ' A change to the code of this step is also tested and released automatically.' : '');
+    }
+    draw();
+  });
+</script>

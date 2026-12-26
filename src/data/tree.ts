@@ -7,6 +7,8 @@ export interface Group { id: string; title: string; summary: string; items: (str
 
 export const tree: Group[] = [
   { id: 'python', title: 'Python for data science', summary: 'The language, and the packages for working with data.', items: ['python-basics', 'python-control-flow', 'python-collections', 'python-functions', 'python-classes', 'python-files', 'numpy-arrays', 'pandas-tables', 'plotting-data'] },
+  { id: 'sql', title: 'SQL', summary: 'Asking questions of tables in a database.', items: ['sql-select', 'sql-grouping', 'sql-joins', 'sql-subqueries', 'sql-window-functions', 'sql-analysis-patterns'] },
+  { id: 'algorithms', title: 'Algorithms and data structures', summary: 'Solving a problem in few steps, and knowing how many.', items: ['complexity', 'hashing', 'two-pointers', 'binary-search', 'sorting', 'stacks-queues-lists', 'recursion-and-backtracking', 'trees-and-heaps', 'graph-search', 'dynamic-programming'] },
   {
     id: 'maths', title: 'Maths foundations', summary: 'The few ideas that everything else is built on.',
     items: [
@@ -48,7 +50,24 @@ export const tree: Group[] = [
         items: ['graphs', 'node-embeddings', 'graph-neural-networks', 'gnn-design', 'gnn-training', 'gnn-theory', 'graph-positions', 'graph-transformers', 'heterogeneous-graphs', 'knowledge-graphs', 'graph-recommenders', 'relational-deep-learning', 'relational-transformers', 'graph-in-context', 'kg-foundation-models', 'synthetic-graph-data', 'graph-rag', 'graph-generation'],
       },
       { id: 'llms', title: 'Large language models', summary: 'Deep networks that predict the next piece of text, over and over.', items: ['next-word', 'tokenisation', 'embeddings', 'attention', 'multi-head-attention', 'positional-encoding', 'transformers', 'efficient-attention', 'sparse-attention', 'linear-attention', 'mixture-of-experts', 'pretraining-and-scaling', 'fine-tuning', 'alignment', 'decoding', 'quantisation', 'rag', 'agents', 'llm-evaluation'] },
-      { id: 'production', title: 'Machine learning in production', summary: 'From a notebook to something people rely on.', items: ['ml-system-design', 'drift-and-monitoring', 'distributed-training'] },
+      {
+        id: 'production', title: 'MLOps', summary: 'From a notebook to something people rely on.',
+        items: [
+          { id: 'mlops-foundations', title: 'Foundations', summary: 'What to plan, and how to make work repeatable.', items: ['ml-system-design', 'what-is-mlops', 'reproducible-projects', 'data-and-model-versioning'] },
+          { id: 'mlops-build', title: 'Build', summary: 'From raw data to a trained model, without manual steps.', items: ['data-validation', 'experiment-tracking', 'training-pipelines', 'feature-stores', 'distributed-training'] },
+          { id: 'mlops-release', title: 'Release', summary: 'Bringing a model to its users safely.', items: ['model-registry', 'containers-for-models', 'model-serving', 'ml-testing-and-release', 'safe-rollout'] },
+          { id: 'mlops-run', title: 'Run', summary: 'Keeping a model useful after the launch.', items: ['drift-and-monitoring', 'automatic-retraining', 'serving-cost-and-scaling', 'llmops'] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'system-design', title: 'System design', summary: 'How large services stay fast, correct and available.',
+    items: [
+      { id: 'design-basics', title: 'Basics', summary: 'A method, and the numbers behind it.', items: ['system-design-method', 'load-estimation', 'latency-and-throughput', 'scaling'] },
+      { id: 'building-blocks', title: 'Building blocks', summary: 'The parts that most large systems share.', items: ['dns-and-cdn', 'load-balancers', 'sql-databases', 'replication-and-sharding', 'nosql-databases', 'caching', 'message-queues', 'apis-and-protocols'] },
+      { id: 'reliability', title: 'Reliability', summary: 'What happens when parts fail.', items: ['cap-and-consistency', 'availability', 'security-basics'] },
+      { id: 'worked-designs', title: 'Worked designs', summary: 'Complete designs, step by step.', items: ['design-url-shortener', 'design-social-feed', 'design-web-crawler', 'design-key-value-store', 'design-scaling-to-millions'] },
     ],
   },
   { id: 'control', title: 'Control engineering', summary: 'Keeping a real system where you want it, while the world pushes back.', items: ['pid', 'mpc', 'transfer-functions', 'state-space', 'kalman-filter', 'lqr'] },

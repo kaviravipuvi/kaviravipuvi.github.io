@@ -1,0 +1,358 @@
+---
+title: "Load balancers"
+summary: "How requests are spread over several servers, how failed servers are found, and what layer 4 and layer 7 mean."
+notes: true
+date: 2026-12-25
+remember:
+  - "A load balancer spreads requests over several servers and sends none to a server that has failed."
+  - "Layer 4 sees addresses and ports. Layer 7 reads the HTTP request and can decide by its path or cookies."
+  - "Least connections handles requests of different length better than round robin."
+  - "After $f$ of $n$ servers fail, the load is $\\rho\\,n/(n - f)$. To survive this, plan $\\rho \\le (n - f)/n$."
+example: "In a simulation with a few long requests, the mean time is 131 ms with round robin and 19 ms with least connections."
+questions:
+  - q: "What are the main tasks of a load balancer?"
+    a: "It spreads requests over several servers, avoids servers that have failed, and lets servers be added or removed without the users noticing. Many also decrypt the connections."
+  - q: "What is the difference between layer 4 and layer 7 load balancing?"
+    a: "At layer 4, the decision uses only addresses and ports, and all packets of a connection go to the same server. At layer 7, the balancer reads the HTTP request and can choose the server for each request, for example by its path."
+  - q: "When is least connections better than round robin?"
+    a: "When the requests need very different amounts of work. Round robin only counts requests, so a server with several long ones still gets the next one. Least connections takes unfinished requests into account."
+  - q: "What is a health check?"
+    a: "A regular test request to each server. After several failed tests, the balancer sends no more requests to this server. After several successful ones, it is used again."
+  - q: "Is the load balancer itself a single point of failure?"
+    a: "Yes, if there is only one. So use at least two, either with one in reserve that takes over the address, or with both active."
+tough:
+  - kind: Case
+    q: "A service has 6 servers behind a load balancer that uses **least connections**. After a faulty update, one server answers **every request at once with an error**. The health check asks only whether the port is open. Soon, far more than one sixth of all users see errors.\n\nExplain why, and improve the design."
+    hints:
+      - "How many open connections does a server have that answers at once?"
+      - "What does the balancer conclude from this number?"
+      - "What should a health check test, and which other signal does the balancer already have?"
+    a: "**Cause:** the faulty server finishes each request in a moment, so it almost never has open connections. For the balancer, it looks like the least busy server, and it receives most of the new requests. The other servers need some time for each request and therefore get fewer. The balancer sends the users exactly to the server that does not work.\n\nWith round robin, the share of the errors would be one sixth.\n\n**Improvements:**\n\n1. *A better health check:* request a real page such as `/health`, which tests whether the application works, and expect status 200.\n2. *Use the real answers:* if a server returns many errors, take it out for some time. This is called passive checking or outlier detection.\n3. *Count errors as slow:* a rule that includes errors in the cost of a server avoids the attraction.\n4. *Install updates step by step:* first one server with a small share of the requests, and compare its error rate with the others.\n5. *Repeat* a failed read on another server.\n\n**A further point:** a health check can also be too strict. If `/health` tests the shared database and the database is slow for a moment, all six servers fail at the same time, and the balancer has none left. Test in the health check only what belongs to the server itself. In addition, many balancers can be set to use all servers again if too many are marked as failed."
+---
+
+## Definition
+
+<Definition>
+
+A **load balancer** receives the requests of the clients and passes each one to one of several servers. It avoids servers that do not work.
+
+</Definition>
+
+It makes [horizontal scaling](/topics/scaling/) possible: clients know only the address of the balancer, so servers can be added, removed and updated behind it. It can stand in front of web servers, application servers or database replicas. It can be a device, a program such as NGINX or HAProxy, or a service of a cloud provider.
+
+## Which server gets the next request?
+
+| Rule | Decision | Suitable for |
+|---|---|---|
+| Random | Any server | Simple cases |
+| Round robin | The next server in turn | Similar requests, similar servers |
+| Weighted round robin | In turn, but strong servers more often | Servers of different size |
+| Least connections | The server with the fewest open connections | Requests of very different length |
+| Two random choices | The better of two random servers | Several balancers, many servers |
+| Hash of an address or a cookie | Always the same server for the same client | Local caches, sticky sessions |
+
+In the figure, one request arrives in each time step. Every third one is long. Round robin counts only requests, and so server A gets all the long ones.
+
+<BalancerQueues />
+
+The rule of **two random choices** compares only two servers and is almost as good as comparing many. Mitzenmacher analysed this effect. It is useful if several balancers work side by side, because they then do not all choose the same server at the same moment.
+
+## The formulas
+
+<Key>
+
+$$
+\rho = \frac{\lambda}{n\,\mu}, \qquad \rho' = \rho \cdot \frac{n}{n - f}
+$$
+
+$$
+\rho \le \frac{n - f}{n} \quad \Longrightarrow \quad \rho' \le 1
+$$
+
+$$
+t_{\text{detect}} \le m\,\Delta + t_{\text{limit}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\lambda$ | Requests per second |
+| $n$ | Number of servers |
+| $\mu$ | Requests per second that one server can handle |
+| $\rho$ | Load of each server |
+| $f$ | Number of failed servers |
+| $\rho'$ | Load of the remaining servers |
+| $m$ | Number of failed checks after which a server is removed |
+| $\Delta$ | Time between two checks |
+| $t_{\text{limit}}$ | Time limit for the answer to a check |
+
+</Key>
+
+### Health checks
+
+The balancer regularly sends a test request to each server. After $m$ failures in a row, it removes the server. The choice of $m$ and $\Delta$ is a compromise. Fast detection means fewer lost requests, but a short disturbance can then remove a server that works.
+
+During the detection time, the requests to the failed server are lost, unless the balancer repeats them on another server. This is safe only for requests that may be executed twice. The lesson on [APIs](/topics/apis-and-protocols/) explains which ones these are.
+
+## Layer 4 and layer 7
+
+The numbers come from the OSI model of network layers. Layer 4 is the transport layer with TCP and UDP. Layer 7 is the application layer, for example HTTP.
+
+<LayerView />
+
+| | Layer 4 | Layer 7 |
+|---|---|---|
+| Reads | Addresses and ports | Path, headers, cookies |
+| Decides for each | Connection | Request |
+| Encrypted traffic | Can be passed on without decryption | Must be decrypted |
+| Work for each request | Very little | More, but usually small |
+| Other protocols than HTTP | Yes | Only those that it understands |
+
+Since a layer 7 balancer decrypts the traffic (**TLS termination**), the certificates are needed only there. The connection from the balancer to the servers should then be encrypted again if the network between them is not trusted.
+
+## Load balancer and reverse proxy
+
+A **reverse proxy** is a server that stands in front of other servers and answers in their name. A layer 7 load balancer is a reverse proxy with several servers behind it. A reverse proxy is useful even with a single server:
+
+- It hides the internal servers and can limit the number of requests from a client.
+- It decrypts connections and compresses answers.
+- It stores answers in a [cache](/topics/caching/) and delivers static files directly.
+
+This example was not run for this lesson. It shows a configuration of NGINX as a layer 7 balancer with least connections. A server that fails 3 times within 10 seconds gets no requests for the next 10 seconds.
+
+```nginx
+upstream pages {
+    least_conn;
+    server 10.0.0.11:8000 max_fails=3 fail_timeout=10s;
+    server 10.0.0.12:8000 max_fails=3 fail_timeout=10s;
+}
+server {
+    listen 80;
+    location / {
+        proxy_pass http://pages;
+    }
+}
+```
+
+## Two balancers
+
+A single balancer is a single point of failure. Two common solutions are:
+
+- **Active-passive:** one balancer works, and the second observes it. If the first fails, the second takes over its address.
+- **Active-active:** both work. DNS or the network spreads the requests between them. Each must be able to carry the whole load alone.
+
+The lesson on [availability](/topics/availability/) calculates how much this improves the service.
+
+## Assumptions
+
+- **Any server can answer any request.** This needs stateless servers.
+- **Formula for $\rho'$:** the load is spread evenly over the remaining servers, and the number of requests stays the same. In reality, users who see an error try again, so the load rises further.
+- **Open connections are a good measure of the work.** This is not true if some connections are open for a long time without any work.
+
+## Solved example
+
+**Problem.** The notice board has 8 web servers with a capacity of 200 requests per second each, and 926 requests per second at the peak. A health check runs every 5 seconds with a time limit of 2 seconds. A server is removed after 3 failures. What happens if one server fails?
+
+<Solve>
+
+<Do title="Load before the failure">
+
+$$
+\rho = \frac{926}{8 \times 200} = 58\%
+$$
+
+</Do>
+
+<Do title="Load after the failure">
+
+$$
+\rho' = 58\% \times \frac{8}{7} = 66\%
+$$
+
+The other servers can carry the load.
+
+</Do>
+
+<Do title="Detection time">
+
+In the worst case, the server fails just after a successful check.
+
+$$
+t_{\text{detect}} = 3 \times 5 + 2 = 17 \text{ s}
+$$
+
+</Do>
+
+<Do title="Affected requests">
+
+$$
+\frac{926}{8} \times 17 \approx 1{,}970
+$$
+
+About 1,970 requests fail if the balancer does not repeat them.
+
+</Do>
+
+<Do title="Compare with two servers">
+
+With only 2 servers, each may have a load of at most $(2 - 1)/2 = 50\%$. With 8 servers, the limit is $7/8 = 87.5\%$. Many small servers need a smaller reserve than a few large ones.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Round robin">
+
+```python
+s = i % alive
+```
+
+</Line>
+
+<Line title="Better of two random servers">
+
+```python
+s = min(pick[i], key=lambda j: active[j])
+```
+
+</Line>
+
+<Line title="Least connections">
+
+```python
+s = min(range(alive), key=lambda j: active[j])
+```
+
+</Line>
+
+<Line title="Load after a failure">
+
+$$
+\rho\,\frac{n}{n - f}
+$$
+
+```python
+return load * n / (n - f)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program simulates 60,000 requests for 10 servers with a load of 70%. Most requests need about 10 ms, and 2% need about 200 ms. Each server handles its requests one after the other.
+
+```python
+import heapq
+import numpy as np
+
+# Ten servers. Most requests need about 10 ms, one in 50 needs about 200 ms.
+SERVERS, N = 10, 60_000
+MEAN_WORK = 0.98 * 10 + 0.02 * 200       # ms
+
+def simulate(rule, load, alive=SERVERS):
+    rng = np.random.default_rng(0)       # the same requests for every rule
+    arrive = np.cumsum(rng.exponential(MEAN_WORK / (SERVERS * load), N))
+    work = rng.exponential(np.where(rng.random(N) < 0.02, 200, 10))
+    pick = rng.integers(0, alive, (N, 2))
+    active, free, leaving, times = [0] * alive, [0.0] * alive, [], []
+    for i in range(N):
+        now = arrive[i]
+        while leaving and leaving[0][0] <= now:       # finished requests leave
+            active[heapq.heappop(leaving)[1]] -= 1
+        if rule == "round robin":
+            s = i % alive
+        elif rule == "random":
+            s = pick[i][0]
+        elif rule == "two choices":
+            s = min(pick[i], key=lambda j: active[j])
+        else:
+            s = min(range(alive), key=lambda j: active[j])
+        active[s] += 1
+        free[s] = max(free[s], now) + work[i]
+        heapq.heappush(leaving, (free[s], s))
+        times.append(free[s] - now)
+    return np.mean(times), np.quantile(times, 0.99)
+
+for rule in ("random", "round robin", "two choices", "least connections"):
+    mean, p99 = simulate(rule, 0.7)
+    print(f"{rule}: mean {mean:.0f} ms, p99 {p99:.0f} ms")
+
+# Load of the others after f of n servers fail
+def after_failure(load, n, f=1):
+    return load * n / (n - f)
+for n in (2, 3, 10):
+    print(f"{n} servers at 70%: {after_failure(0.7, n):.0%} after one failure, plan at most {(n - 1) / n:.0%}")
+
+# Health check: a server is removed after 3 failed checks, one every 5 seconds
+def lost_requests(rate, n, interval, failures, timeout):
+    seconds = interval * failures + timeout
+    return seconds, rate / n * seconds
+seconds, lost = lost_requests(926, 8, 5, 3, 2)
+print(f"removed after at most {seconds} s, about {lost:.0f} requests fail without a retry")
+```
+
+```text
+random: mean 160 ms, p99 1201 ms
+round robin: mean 131 ms, p99 1038 ms
+two choices: mean 42 ms, p99 558 ms
+least connections: mean 19 ms, p99 262 ms
+2 servers at 70%: 140% after one failure, plan at most 50%
+3 servers at 70%: 105% after one failure, plan at most 67%
+10 servers at 70%: 78% after one failure, plan at most 90%
+removed after at most 17 s, about 1968 requests fail without a retry
+```
+
+All rules get the same requests, and the mean load of the servers is the same. Only the choice of the server differs. Two random choices already remove most of the waiting time, and least connections is best. The large difference comes from the long requests. If all requests needed the same time, round robin would be a good rule.
+
+## Common mistakes
+
+- **One balancer only.** It becomes a single point of failure and possibly a bottleneck.
+- **A health check that tests too little.** An open port does not mean that the application works.
+- **A health check that tests too much.** If it depends on a shared database, all servers can be removed at the same time.
+- **No reserve for a failure.** Check $\rho \le (n - f)/n$.
+- **Sticky sessions as a permanent solution.** They cause uneven load and lose sessions.
+- **Removing a server at once during an update.** First stop sending new requests, wait until the open ones are finished, and then stop the server.
+- **Trusting the client address.** Behind a balancer, the server sees the address of the balancer. The original address is passed on in a header, which must only be accepted from your own balancer.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Four servers have a load of 65% each. What is the load after one failure, and after two?</summary>
+
+After one: $65\% \times 4/3 = 87\%$. After two: $65\% \times 4/2 = 130\%$, so the service is overloaded.
+
+</details>
+
+<details class="check">
+<summary>2. A service should survive the failure of 2 out of 10 servers with at most 90% load. What is the highest planned load?</summary>
+
+$\rho \times 10/8 \le 0.9$ gives $\rho \le 72\%$.
+
+</details>
+
+<details class="check">
+<summary>3. A server should be removed at most 5 seconds after its failure. The time limit of a check is 1 second, and 2 failures are required. How often must the check run?</summary>
+
+$2\Delta + 1 \le 5$ gives $\Delta \le 2$ seconds.
+
+</details>
+
+<details class="check">
+<summary>4. Requests to /video should go to other servers than requests to /account. Which kind of balancer do you need, and why?</summary>
+
+A layer 7 balancer. The path is part of the HTTP request, which a layer 4 balancer does not read. An alternative is to use two host names with two addresses.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Michael Mitzenmacher**, [The Power of Two Choices in Randomized Load Balancing](https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf), IEEE Transactions on Parallel and Distributed Systems 12, 2001.
+- **NGINX documentation**, [Using nginx as HTTP load balancer](https://nginx.org/en/docs/http/load_balancing.html).
+
+Next lesson: [SQL databases](/topics/sql-databases/).

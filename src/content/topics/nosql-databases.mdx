@@ -1,0 +1,363 @@
+---
+title: "NoSQL databases"
+summary: "Key-value, document, wide column and graph stores: what each one does well, what it gives up, and how to choose."
+notes: true
+date: 2026-12-25
+remember:
+  - "Four kinds: **key-value**, **document**, **wide column** and **graph**."
+  - "In SQL, model the data first and ask any question later. In most NoSQL stores, list the questions first and store the data to fit them."
+  - "The size of a time partition is $S = r \\cdot T \\cdot b$. A longer time gives larger partitions but fewer reads."
+  - "Choose a store for its access pattern and its guarantees, and not for its name. SQL is a good default."
+example: "A sensor sends 10 rows of 100 bytes per second. One partition per day holds 86 MB, and one per month holds 2.6 GB."
+questions:
+  - q: "What are the four main kinds of NoSQL database?"
+    a: "Key-value stores find a value by its key. Document stores keep whole objects and can search in their fields. Wide column stores keep many sorted columns under one row key. Graph databases store things and the relations between them."
+  - q: "Does NoSQL mean that there are no transactions?"
+    a: "No. Many stores make changes to one document or one row atomic, and some offer transactions over several of them. These cost more, and some stores do not have them. Check the documentation of the product."
+  - q: "What does BASE mean?"
+    a: "Basically available, soft state, eventual consistency. It describes systems that keep answering during a failure and accept that copies differ for some time."
+  - q: "Why is the same fact often stored several times in a NoSQL database?"
+    a: "Joins are missing or slow, so each frequent question gets its own table or document with all the data it needs. The program must keep the copies equal."
+  - q: "When is a graph database useful?"
+    a: "When the questions follow relations over several steps, such as friends of friends or a route, and the number of steps is not known in advance."
+tough:
+  - kind: Case
+    q: "A team stores blog posts as documents. Each document contains the post and **all its comments** in one list. This works well for a year. Then one post becomes famous, and the page becomes slow, even for readers who want to see only the text. Explain why, and suggest a better structure."
+    hints:
+      - "What must the database read to show the first line of the post?"
+      - "What happens to the document when somebody adds the comment number 50,001?"
+      - "Which comments does a reader see first?"
+    a: "The document grows **without a limit**. To show the text, the database reads the whole document with 50,000 comments. Depending on the store, a new comment can also mean that the whole document is written again, and many users who comment at the same moment change the same document. Many stores also have a maximum size for a document.\n\n**Better structure:**\n\n- One document for the post, with the title, the text, the *number* of comments and the newest 10 comments.\n- Each comment is its own document with the identifier of the post and the time, and there is an index on both.\n\nA reader now loads one small document. The next comments are loaded in groups of 20 when they are needed. A new comment writes one new document and changes the small one.\n\n**The rule behind it:** put data into one document if they are read together **and** their number is limited. A shipping address belongs in the order. Comments, log entries and followers do not have a limit and belong in their own records.\n\n**A further point:** the number of comments and the newest 10 are copies, so they can be wrong after an error. Decide which data are the original, here the single comments, and write a small program that can calculate the copies again."
+---
+
+## Definition
+
+<Definition>
+
+**NoSQL** is a collective name for databases that do not use linked tables as their main model. They usually offer fewer kinds of query, and in return they are easier to spread over many servers or fit a certain form of data better.
+
+</Definition>
+
+The name is often read as "not only SQL". It does not describe one technology. A key-value store and a graph database have little in common. So the useful question is not "SQL or NoSQL?", but "which operations do we need, how often, and with which guarantees?"
+
+Choose a store in the figure and compare how it keeps the same customer and the same two orders.
+
+<DataShapes />
+
+## The four kinds
+
+### Key-value store
+
+It works like a dictionary: put, get and delete with a key. The store does not know what the value means. The time for one access hardly depends on the number of entries. Some stores keep the keys sorted, and then ranges of keys can be read too.
+
+*Suitable for:* sessions, shopping baskets, [caches](/topics/caching/). *Not suitable for:* searching by the content of the values.
+
+### Document store
+
+It stores whole objects, often in a form like JSON. Documents of one collection may have different fields. The store understands the fields, so it can search in them and have indexes on them.
+
+*Suitable for:* product data with different properties, content of web pages, user profiles. *Not suitable for:* data with many relations between the documents.
+
+### Wide column store
+
+A table has a row key, and under each key there can be very many columns, sorted by their names. The model comes from Google's Bigtable (Chang and others, 2006). The paper describes it as a sorted map from row, column and time to a value. The columns can also differ from row to row.
+
+Products differ in an important detail. Bigtable keeps the *rows* sorted by key. Cassandra uses a hash of the partition key to spread the data over the servers, and it sorts the rows only *inside* a partition.
+
+*Suitable for:* very many writes, measurements over time, messages of a conversation. *Not suitable for:* questions that do not contain the key.
+
+### Graph database
+
+It stores nodes and edges, and both can have properties. A question follows the edges from a starting node. The work depends on the number of edges that are followed, and not on the size of the whole data set. See [graphs](/topics/graphs/).
+
+*Suitable for:* recommendations, fraud rings, permissions, networks. *Not suitable for:* simple access by key, or sums over all data.
+
+## Guarantees
+
+NoSQL systems are often described with the word **BASE**: *basically available*, *soft state* (copies may still change without new input) and *eventual consistency* (without new writes, all copies become equal at some time). It is meant as an opposite of ACID.
+
+This description is only a rough guide today. Many stores let the user choose between fast and strictly consistent reads. MongoDB, for example, changes a single document atomically and also offers transactions over several documents. [CAP and consistency](/topics/cap-and-consistency/) explains the choice behind this.
+
+## Modelling from the questions
+
+In an SQL database, the data are stored in normal form, and joins answer questions that nobody planned. In most NoSQL stores, the first step is a list of the questions with their rates. Then the data are stored so that each frequent question reads one place.
+
+This leads to copies. If "orders of a customer" and "buyers of a product" are both frequent, each order is stored twice, under two different keys.
+
+### Size of a partition
+
+Data that grow with time, such as measurements, need a limit for each key. The usual solution is to add the time span to the key, for example (sensor, day). This is called **bucketing**. The question is how long the span should be.
+
+<Key>
+
+$$
+S = r \cdot T \cdot b, \qquad Q \ge \left\lceil \frac{W}{T} \right\rceil
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $S$ | Size of one partition |
+| $r$ | Rows per unit of time for one key |
+| $T$ | Time span of one partition |
+| $b$ | Size of one row in bytes |
+| $W$ | Time span of a typical question |
+| $Q$ | Number of partitions that the question must read, at most one more than the lower limit |
+
+</Key>
+
+A long span gives large partitions, which are slow to move, repair and read. A short span forces a question to read many partitions. The limit of 100 MB in the figure is our own assumption. Look for the recommended value of the product that you use.
+
+<BucketSize />
+
+## How to choose
+
+| Need | First choice |
+|---|---|
+| Many relations, transactions, new kinds of question | [SQL database](/topics/sql-databases/) |
+| Access only by key, very fast | Key-value |
+| Objects with different fields, read as a whole | Document |
+| Very many writes, sorted by time under a known key | Wide column |
+| Relations over several steps | Graph |
+| Search for words in texts | Search engine with an inverted index |
+| Large files such as images | Object storage, with the address in a database |
+
+SQL is a good default. It is well understood, it answers new questions, and many SQL databases can also store JSON. Choose something else if there is a *measured* or *calculated* reason: the amount of data, the rate of writes, or a form of data that does not fit.
+
+Using several kinds in one system is common, for example SQL for orders, a key-value store for sessions and a search engine for products. Each additional system must be operated, backed up and kept in agreement with the others.
+
+## Assumptions
+
+- **The questions are known and stay similar.** If they change, the data must often be copied into a new form.
+- **The rate $r$ is about equal for all keys.** Plan for the largest key and not for the mean.
+- **The formula for $S$** counts the raw data. Names of columns, times and indexes need more space, and compression saves space.
+
+## Solved example
+
+**Problem.** A network has 5,000 sensors. Each sensor sends one row of 100 bytes per second. The most frequent question is "the last 24 hours of one sensor". Choose the key and the time span, with a limit of 100 MB per partition.
+
+<Solve>
+
+<Do title="Choose the kind of store">
+
+The writes are 5,000 per second in total. Each question contains the sensor and a range of time. A wide column store fits this well.
+
+</Do>
+
+<Do title="Choose the key">
+
+The key contains the sensor. The time alone would be a bad key, because all new rows would go to one place.
+
+</Do>
+
+<Do title="Size for one day">
+
+$$
+S = 1 \times 86{,}400 \times 100 = 8.64 \text{ MB}
+$$
+
+</Do>
+
+<Do title="Largest possible span">
+
+$$
+T \le \frac{100}{8.64} = 11.6 \text{ days}
+$$
+
+</Do>
+
+<Do title="Decide">
+
+One week gives $7 \times 8.64 = 60$ MB and leaves a reserve. A question about the last 24 hours reads one partition on most days, and two if the span crosses the start of a week. The key is (sensor, week), and the rows inside are sorted by time.
+
+</Do>
+
+<Do title="Total amount">
+
+All sensors together produce $5{,}000 \times 8.64$ MB $= 43$ GB per day, or about 16 TB per year before copies. So decide how long the raw data are kept.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Key-value: a dictionary">
+
+```python
+def get(self, key):
+    return self.data.get(key)
+```
+
+</Line>
+
+<Line title="Document: an index on a field">
+
+For each value of the field, the index stores the keys of the documents.
+
+```python
+self.index.setdefault(value, set()).add(key)
+```
+
+</Line>
+
+<Line title="Wide column: a range in a sorted list">
+
+Two binary searches find the beginning and the end.
+
+```python
+return row[bisect.bisect_left(row, (first,)):bisect.bisect_left(row, (last,))]
+```
+
+</Line>
+
+<Line title="Graph: follow the edges step by step">
+
+```python
+border = [q for p in border for q in knows[p] if q not in seen]
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program builds a very small version of each store. Real products add storage on disk, copies and access over a network.
+
+```python
+import bisect
+import json
+import math
+
+# Part 1: key-value store. The value is only bytes for the store.
+class KeyValue:
+    def __init__(self):
+        self.data = {}
+    def put(self, key, value):
+        self.data[key] = value
+    def get(self, key):
+        return self.data.get(key)
+
+kv = KeyValue()
+kv.put("session:91", b"\x07\x00")
+print("key-value:", kv.get("session:91"), kv.get("session:92"))
+
+# Part 2: document store. It understands the fields and can have an index on one of them.
+class Documents:
+    def __init__(self, index_on):
+        self.data, self.index_on, self.index = {}, index_on, {}
+    def put(self, key, document):
+        self.data[key] = json.dumps(document)
+        for value in document.get(self.index_on, []):
+            self.index.setdefault(value, set()).add(key)
+    def find(self, value):
+        return sorted(self.index.get(value, []))
+
+people = Documents(index_on="bought")
+people.put("asha", {"city": "Chennai", "bought": ["pen", "lamp"]})
+people.put("ben", {"phone": "555 0100", "bought": ["lamp"]})      # other fields: allowed
+print("document:", people.find("lamp"), json.loads(people.data["ben"]))
+
+# Part 3: wide column store. One partition per key, and sorted columns inside it.
+class WideColumn:
+    def __init__(self):
+        self.partitions = {}
+    def put(self, partition, column, value):
+        row = self.partitions.setdefault(partition, [])
+        i = bisect.bisect_left(row, (column,))
+        if i < len(row) and row[i][0] == column:
+            row[i] = (column, value)
+        else:
+            row.insert(i, (column, value))
+    def between(self, partition, first, last):
+        row = self.partitions.get(partition, [])
+        return row[bisect.bisect_left(row, (first,)):bisect.bisect_left(row, (last,))]
+
+sensor = WideColumn()
+for minute in range(3 * 1440):                                    # three days, one simulated value per minute
+    day = minute // 1440
+    sensor.put(("sensor 5", day), minute, 20 + minute % 7)
+hour = sensor.between(("sensor 5", 1), 1440 + 600, 1440 + 660)    # day 1, 10:00 to 11:00
+print("wide column:", len(sensor.partitions), "partitions,", len(hour), "values in the hour, first", hour[0])
+
+# Part 4: graph. Follow the edges instead of searching in a table.
+knows = {"asha": ["ben", "cem"], "ben": ["dana"], "cem": ["dana", "eli"], "dana": ["fay"], "eli": [], "fay": []}
+def within(start, steps):
+    seen, border = {start}, [start]
+    for _ in range(steps):
+        border = [q for p in border for q in knows[p] if q not in seen]
+        border = list(dict.fromkeys(border))
+        seen.update(border)
+    return border
+print("graph: two steps from asha:", within("asha", 2), "three steps:", within("asha", 3))
+
+# Part 5: the size of a partition decides how much time it may cover
+def partition_mb(rows_per_second, days, row_bytes):
+    return rows_per_second * days * 86400 * row_bytes / 1e6
+for days in (1, 7, 30):
+    size, reads = partition_mb(10, days, 100), math.ceil(30 / days)
+    print(f"{days:2} days per partition: {size:,.0f} MB, 30 days need at least {reads} partitions")
+```
+
+```text
+key-value: b'\x07\x00' None
+document: ['asha', 'ben'] {'phone': '555 0100', 'bought': ['lamp']}
+wide column: 3 partitions, 60 values in the hour, first (2040, 23)
+graph: two steps from asha: ['dana', 'eli'] three steps: ['fay']
+ 1 days per partition: 86 MB, 30 days need at least 30 partitions
+ 7 days per partition: 605 MB, 30 days need at least 5 partitions
+30 days per partition: 2,592 MB, 30 days need at least 1 partitions
+```
+
+The program shows the typical limits. The key-value store cannot say who has a certain value. The document store can, but only because it has an index. The wide column store finds one hour quickly because the partition and the order are known. In the last part, one partition per day fits the limit of 100 MB at 10 rows per second, and one per week does not.
+
+## Common mistakes
+
+- **Choosing NoSQL "because it scales".** Many services never reach the limits of one good SQL server with replicas.
+- **Believing that there is no schema.** The structure still exists, but now it is hidden in the program. Old documents with old fields must still be read correctly.
+- **Lists without a limit inside a document.** They grow until reading and writing become slow.
+- **Joins in the program.** Reading 100 documents one after the other to combine them takes 100 network trips.
+- **A key with few values.** If the key is the country, most of the data may be in one partition.
+- **Copies without a plan.** Say which copy is the original, and how the others are repaired.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Which kind of store fits: (a) login sessions, (b) "people whom your friends know", (c) temperature every second, (d) invoices with payments?</summary>
+
+(a) Key-value, because each access uses the session number. (b) Graph, because the question follows two steps. (c) Wide column, or a special database for time series. (d) SQL, because invoices need transactions and many different reports.
+
+</details>
+
+<details class="check">
+<summary>2. A chat produces 20 messages of 500 bytes per minute in one conversation. How large is a partition for 30 days?</summary>
+
+$20 \times 60 \times 24 \times 30 = 864{,}000$ messages, and $864{,}000 \times 500 = 432$ MB. With a limit of 100 MB, one partition may cover at most 6 days, because one day has 14.4 MB.
+
+</details>
+
+<details class="check">
+<summary>3. A document store holds customers, and each order contains a copy of the customer's address. Is the copy an error?</summary>
+
+Usually not. The order should show the address to which it was really sent. If the customer moves later, the old order must not change. This is a different fact from the present address.
+
+</details>
+
+<details class="check">
+<summary>4. In a social network, each person has 150 friends. About how many entries must be visited to find the friends of friends?</summary>
+
+First 150, and then $150 \times 150 = 22{,}500$ entries. Many people are found more than once, so the result is smaller. This work does not depend on whether the network has one million or one billion members.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **F. Chang and others**, "Bigtable: A Distributed Storage System for Structured Data", OSDI 2006.
+- **G. DeCandia and others**, "Dynamo: Amazon's Highly Available Key-value Store", SOSP 2007.
+- **MongoDB**, [Transactions](https://www.mongodb.com/docs/manual/core/transactions/), and **Apache Cassandra**, [Data modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/index.html).
+- **Martin Kleppmann**, *Designing Data-Intensive Applications*, 2017, chapters 2 and 3.
+
+Next lesson: [Caching](/topics/caching/).

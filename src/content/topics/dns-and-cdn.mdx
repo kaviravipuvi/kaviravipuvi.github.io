@@ -1,0 +1,353 @@
+---
+title: "DNS and content delivery networks"
+summary: "How a name becomes an address, and how copies close to the users save time and load."
+notes: true
+date: 2026-12-25
+remember:
+  - "DNS translates a name into an IP address. Answers are stored for their time to live."
+  - "A CDN answers requests from servers close to the users. Pull: the file is fetched at the first request. Push: you upload it in advance."
+  - "Mean time with hit rate $h$: $T = t_e + (1 - h)\\,t_o$. Load on the origin: $(1 - h)\\,\\lambda$."
+  - "A long time to live gives more hits, but changes become visible later. File names with a version avoid this conflict."
+example: "With a hit rate of 90%, the mean time falls from 200 ms to 38 ms, and the origin gets a tenth of the requests (assumed times)."
+questions:
+  - q: "What happens in a DNS lookup if nothing is cached?"
+    a: "The computer asks a resolver. The resolver asks a root server, then a server for the top-level domain such as .org, and then the authoritative server of the domain. The last one returns the address, and the resolver stores it for its time to live."
+  - q: "What is the difference between an A record and a CNAME record?"
+    a: "An A record points a name to an IPv4 address. A CNAME record says that a name is an alias of another name, which must then be looked up."
+  - q: "What is the difference between a push and a pull CDN?"
+    a: "With push, you upload the files to the CDN when they change. With pull, the CDN fetches a file from your server when it is first requested and keeps it for its time to live."
+  - q: "Why is a hit rate of 99% much better than one of 98%?"
+    a: "The origin sees only the misses. They fall from 2% to 1%, so the load on the origin is halved."
+  - q: "How can you use a long time to live and still publish changes at once?"
+    a: "Put a version or a hash of the content into the file name. A changed file has a new name, so it is requested as a new file, and the old copy does no harm."
+tough:
+  - kind: Case
+    q: "You move a website to a new server with a **new IP address**. The DNS record has a time to live of **24 hours**. You change the record at 12:00 and switch off the old server at 12:05. Some visitors see errors until the next day.\n\nExplain what happened, and describe a move without errors."
+    hints:
+      - "Who still knows the old address at 12:05, and for how long?"
+      - "What could you change some days before the move?"
+      - "Which of the two servers should work after the change?"
+    a: "**Cause:** resolvers that looked up the name before 12:00 keep the old address for up to 24 hours. Their users are sent to a server that no longer works. A resolver that asked at 11:59 uses the old address until 11:59 on the next day.\n\n**A move without errors:**\n\n1. At least 24 hours before the move, reduce the time to live to, for example, 300 seconds. The old value must first expire everywhere.\n2. Set up the new server and test it directly, without DNS.\n3. Change the address. Most users now arrive at the new server within about 5 minutes.\n4. Keep the old server running. It can forward its requests to the new one. Switch it off only when almost no requests arrive.\n5. Increase the time to live again.\n\nIf the site accepts writes, both servers must use the same database during the move. Otherwise, some orders end up in the old one.\n\n**A further point:** some programs and resolvers keep an address longer than its time to live. So DNS is not a precise switch. For a change within seconds, keep the public address fixed and change the servers behind a load balancer."
+---
+
+## Definition
+
+<Definition>
+
+The **Domain Name System** (DNS) translates a name such as www.example.org into the IP address of a server. A **content delivery network** (CDN) is a group of servers in many places that keep copies of content and answer requests close to the users.
+
+</Definition>
+
+Both are the first stations of a request, before it reaches your own servers. Both work with caches, so the same question arises twice: how long may a stored answer be used?
+
+## DNS: from a name to an address
+
+DNS is organised as a hierarchy. No server knows all names. Each level knows only who is responsible for the next one.
+
+<DnsLookup />
+
+- The **resolver** does the search for the computer. It is usually run by the internet provider, a company or a public service.
+- The **root servers** know the servers for the top-level domains such as .org.
+- The **authoritative server** of a domain holds its records. You or your DNS provider control it.
+
+### Time to live
+
+Every record has a **time to live** (TTL) in seconds. Until it has passed, a resolver may use the stored answer without asking again. Computers and browsers keep answers as well. So a changed address becomes visible only gradually, after at most about one TTL for resolvers that follow the rule.
+
+### Record types
+
+| Type | Content | Example of use |
+|---|---|---|
+| A | IPv4 address of a name | example.org → 192.0.2.10 |
+| AAAA | IPv6 address of a name | example.org → 2001:db8::10 |
+| CNAME | Another name, of which this name is an alias | www.example.org → example.org |
+| NS | Names of the servers responsible for a domain | example.org → ns1.example.net |
+| MX | Mail servers that accept mail for a domain | example.org → mail.example.org |
+
+A name with a CNAME record must not have other ordinary records. The main name of a domain needs NS and SOA records, so it cannot be a CNAME. Some DNS providers offer special records for this case.
+
+### DNS as a first distributor of load
+
+A DNS server can return different addresses to different resolvers:
+
+- **Weighted:** for example, 90% of the answers point to the old system and 10% to the new one.
+- **By latency or by location:** users are sent to a data centre close to them.
+
+DNS reacts slowly to failures because of the caches. Within a data centre, a [load balancer](/topics/load-balancers/) is the better tool.
+
+## CDN: copies close to the users
+
+The time to another continent and back is about 150 ms, and no faster server can reduce it. A CDN keeps copies in many cities. A request goes to a nearby **edge server**. If this server has a valid copy, the request is a **hit**. If not, it is a **miss**, and the edge server fetches the content from your own server, the **origin**.
+
+<Key>
+
+$$
+T = t_e + (1 - h)\,t_o, \qquad \lambda_o = (1 - h)\,\lambda
+$$
+
+$$
+h = \frac{r\,\tau}{1 + r\,\tau}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $h$ | **Hit rate**: share of the requests that the edge server answers itself |
+| $t_e$ | Time for an answer from the edge server |
+| $t_o$ | Additional time to fetch the content from the origin |
+| $T$ | Mean time for an answer |
+| $\lambda$, $\lambda_o$ | All requests per second, and those that reach the origin |
+| $r$ | Requests per second for **one** file at **one** edge server |
+| $\tau$ | Time to live of the copy, in seconds |
+
+</Key>
+
+The last formula follows from a simple count. After each miss, the copy is valid for the time $\tau$. During this time, $r\tau$ requests arrive on average, and all are hits. So there are $r\tau$ hits for each miss.
+
+<EdgeFlow />
+
+The origin sees only the misses. So an improvement from 98% to 99% halves its load, although the mean time hardly changes.
+
+### Push and pull
+
+| | Pull | Push |
+|---|---|---|
+| When is a file copied? | At the first request | When you upload it |
+| First request | Slow | Fast |
+| Storage at the CDN | Only files in use | All files |
+| Your work | Little, mainly the TTL | You upload, replace and delete |
+| Suitable for | Many files, much traffic | Few, large or rarely changed files |
+
+### Showing changes in time
+
+- **Versioned names:** the file `style.4f2a.css` gets a new name when its content changes. The TTL can then be a year. This is the usual way for scripts, styles and pictures.
+- **Purge:** tell the CDN to delete a copy.
+- **Short TTL:** for pages that may be some seconds old. Even 10 seconds help a lot if a page gets 100 requests per second.
+
+The server sets the rules with the HTTP header `Cache-Control`. This example was not run for this lesson. The first line suits a file with a versioned name. The second suits a public page: browsers check it each time, and shared caches such as a CDN may use it for 60 seconds.
+
+```http
+Cache-Control: public, max-age=31536000, immutable
+Cache-Control: public, max-age=0, s-maxage=60
+```
+
+Never let a shared cache store personal pages. Use `Cache-Control: private` or `no-store` for them.
+
+## Assumptions
+
+- **Formula for $T$:** each miss costs the full time to the origin, and all users have about the same distance to their edge server.
+- **Formula for $h$:** requests for a file arrive at random moments with a constant rate, the copy is not removed before its time to live ends, and it is fetched again only at the next request.
+- **The content is the same for all users.** Personal content cannot be shared in this way.
+
+## Solved example
+
+**Problem.** The notice board has 926 requests per second for pictures at the peak. An answer from the edge takes 20 ms, and the origin needs 180 ms more. Compare hit rates of 90% and 95%. Which hit rate does a picture reach that is requested once every 10 seconds at an edge server, with a TTL of 60 seconds and of one hour?
+
+<Solve>
+
+<Do title="Without copies">
+
+Every request is a miss: $T = 20 + 180 = 200$ ms.
+
+</Do>
+
+<Do title="Hit rate of 90%">
+
+$$
+\begin{aligned}
+T &= 20 + 0.1 \times 180 = 38 \text{ ms} \\
+\lambda_o &= 0.1 \times 926 \approx 93
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Hit rate of 95%">
+
+$$
+\begin{aligned}
+T &= 20 + 0.05 \times 180 = 29 \text{ ms} \\
+\lambda_o &= 0.05 \times 926 \approx 46
+\end{aligned}
+$$
+
+The load on the origin is halved.
+
+</Do>
+
+<Do title="Hit rate of one picture with a TTL of 60 s">
+
+$$
+r\tau = 0.1 \times 60 = 6, \qquad h = \frac{6}{7} = 85.7\%
+$$
+
+</Do>
+
+<Do title="The same picture with a TTL of one hour">
+
+$$
+r\tau = 0.1 \times 3{,}600 = 360, \qquad h = \frac{360}{361} = 99.7\%
+$$
+
+Pictures do not change, so the longer time has no disadvantage.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Use a stored answer while it is valid">
+
+```python
+if name in self.cache and now < self.cache[name][1]:
+    return self.cache[name][0], "cache"
+```
+
+</Line>
+
+<Line title="Follow an alias">
+
+```python
+if kind == "CNAME":              # an alias: look up the other name
+    value = self.lookup(value, now)[0]
+```
+
+</Line>
+
+<Line title="A miss at the edge server">
+
+```python
+valid_until = now + ttl      # a miss: fetch the file and store it
+```
+
+</Line>
+
+<Line title="Mean time">
+
+$$
+t_e + (1 - h)\,t_o
+$$
+
+```python
+return edge + (1 - h) * origin
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program contains a small resolver with a cache and a pull CDN for one file. The time and the requests are simulated.
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+
+# Part 1: a resolver with a cache and a time to live. Time is simulated.
+class Resolver:
+    def __init__(self, records):
+        self.records, self.cache, self.asked = records, {}, 0
+    def lookup(self, name, now):
+        if name in self.cache and now < self.cache[name][1]:
+            return self.cache[name][0], "cache"
+        kind, value, ttl = self.records[name]
+        self.asked += 1
+        if kind == "CNAME":              # an alias: look up the other name
+            value = self.lookup(value, now)[0]
+        self.cache[name] = (value, now + ttl)
+        return value, "name server"
+
+records = {"example.org": ("A", "192.0.2.10", 300), "www.example.org": ("CNAME", "example.org", 300)}
+resolver = Resolver(records)
+for now in (0, 100, 200, 299, 301):
+    if now == 200:                       # the site moves to a new address
+        records["example.org"] = ("A", "192.0.2.99", 300)
+    print(f"second {now}: {resolver.lookup('www.example.org', now)}")
+
+# Part 2: hit rate of one file on a pull CDN, with r requests per second and a time to live
+def hit_rate(r, ttl, n=200_000):
+    valid_until, hits = -1.0, 0
+    for now in np.cumsum(rng.exponential(1 / r, n)):
+        if now < valid_until:
+            hits += 1
+        else:
+            valid_until = now + ttl      # a miss: fetch the file and store it
+    return hits / n
+for r, ttl in ((0.001, 60), (0.1, 60), (1, 60), (1, 3600)):
+    print(f"{r} per second, {ttl} s: hit rate {hit_rate(r, ttl):.3f}, formula {r * ttl / (1 + r * ttl):.3f}")
+
+# Part 3: mean time and load on the origin
+def mean_time(h, edge=20, origin=180):
+    return edge + (1 - h) * origin
+for h in (0, 0.5, 0.9, 0.95, 0.99):
+    print(f"hit rate {h:.0%}: mean {mean_time(h):.1f} ms, origin gets {1000 * (1 - h):.0f} of 1000 requests")
+```
+
+```text
+second 0: ('192.0.2.10', 'name server')
+second 100: ('192.0.2.10', 'cache')
+second 200: ('192.0.2.10', 'cache')
+second 299: ('192.0.2.10', 'cache')
+second 301: ('192.0.2.99', 'name server')
+0.001 per second, 60 s: hit rate 0.056, formula 0.057
+0.1 per second, 60 s: hit rate 0.857, formula 0.857
+1 per second, 60 s: hit rate 0.984, formula 0.984
+1 per second, 3600 s: hit rate 1.000, formula 1.000
+hit rate 0%: mean 200.0 ms, origin gets 1000 of 1000 requests
+hit rate 50%: mean 110.0 ms, origin gets 500 of 1000 requests
+hit rate 90%: mean 38.0 ms, origin gets 100 of 1000 requests
+hit rate 95%: mean 29.0 ms, origin gets 50 of 1000 requests
+hit rate 99%: mean 21.8 ms, origin gets 10 of 1000 requests
+```
+
+The address changes at second 200, but the resolver returns the old one until second 300. The measured hit rates agree with the formula. For a file with one request in 1,000 seconds, the CDN hardly helps: almost every request is a miss. Many rarely used files therefore lower the hit rate of the whole site.
+
+## Common mistakes
+
+- **Changing an address with a long TTL.** Reduce the TTL some days before the move.
+- **Using DNS for fast failover.** Old answers remain in caches.
+- **Storing personal pages in a shared cache.** Another user could see them.
+- **Including changing parameters in the address.** If each user gets another address for the same file, every request is a miss.
+- **A TTL of zero for safety.** Even a few seconds protect the origin during a peak.
+- **No plan for an empty CDN.** After a purge of all files, the origin gets the full load. Delete only what has changed.
+
+## Practice problems
+
+<details class="check">
+<summary>1. The edge answers in 15 ms, and the origin needs 200 ms more. Which hit rate is needed for a mean of 35 ms?</summary>
+
+$15 + (1 - h) \times 200 = 35$ gives $1 - h = 0.1$, so $h = 90\%$.
+
+</details>
+
+<details class="check">
+<summary>2. A page gets 50 requests per second at one edge server. The TTL is only 2 seconds. What is the hit rate?</summary>
+
+$r\tau = 100$, so $h = 100/101 = 99\%$. The origin gets about one request every 2 seconds.
+
+</details>
+
+<details class="check">
+<summary>3. The hit rate falls from 96% to 92%. What happens to the load on the origin?</summary>
+
+The misses rise from 4% to 8%, so the load doubles.
+
+</details>
+
+<details class="check">
+<summary>4. Would you use push or pull for a news site with many pictures, and for a yearly software update of 3 GB?</summary>
+
+Pull for the news site: there are many files, and most requests concern the newest ones. Push for the update: the file is large, its date is known, and the first users should not wait until it has been fetched.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **P. Mockapetris**, [RFC 1034](https://www.rfc-editor.org/rfc/rfc1034) and [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035), 1987. The basic documents of DNS.
+- **R. Fielding, M. Nottingham and J. Reschke**, [RFC 9111: HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), 2022. Defines the rules of `Cache-Control`.
+
+Next lesson: [Load balancers](/topics/load-balancers/).

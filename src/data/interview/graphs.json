@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "A paper states that its graph has 1.2 million nodes, 8 million edges and a mean degree of 13.3. Check whether these three numbers fit together, and say how such a graph is stored.",
+  "hints": [],
+  "a": "They fit. The degree of a node is the number of its neighbours, and every edge is counted once at each of its two ends, so the degrees add up to twice the number of edges:\n\n$$\\sum_{i} d_i = 2m, \\qquad \\bar d = \\frac{2m}{n} = \\frac{16{,}000{,}000}{1{,}200{,}000} = 13.3$$\n\nThe adjacency matrix of such a graph has $A_{ij} = 1$ where an edge joins $i$ and $j$, and it is symmetric for an undirected graph. It is never stored in full here: $1.2$ million squared is $1.4 \\times 10^{12}$ entries, almost all zero. The graph is kept as an edge list or a sparse matrix, which needs memory in proportion to $m$ rather than to $n^2$.\n\nNote also that the mean degree says little on its own. In most real networks a few nodes have very high degree, so the median is usually much smaller than the mean.",
+  "strong": [],
+  "lesson": "graphs"
+ },
+ {
+  "level": 1,
+  "q": "A colleague plans to look up the vectors of tomorrow's new customers in a trained node2vec table. Explain what kind of object that table is and why the plan cannot work.",
+  "hints": [],
+  "a": "A node embedding assigns to each node a short vector, learned so that nodes that are close in the graph receive similar vectors. In node2vec the closeness comes from biased random walks: nodes that appear within a window of each other on the walks are trained to have a large dot product.\n\nThe result is a **lookup table with one row per node**, and those rows are the parameters themselves. A node that did not exist during training has no row, and no formula can produce one, because nothing was learned about how to compute a vector from features or neighbours. Such a method is called **transductive**.\n\nThat is why tomorrow's customers get nothing. The possible answers are to average the vectors of the nodes they are already linked to, as a stopgap, or to use an inductive model that learns a function of features and neighbourhood and can therefore be applied to a node it has never seen.",
+  "strong": [],
+  "lesson": "node-embeddings"
+ },
+ {
+  "level": 1,
+  "q": "In a code review you find a layer that averages the vectors of the neighbours and passes the result on. Write the general form of a message passing layer and say which part is missing.",
+  "hints": [],
+  "a": "A layer has three parts: a message from each neighbour, an aggregation that does not depend on their order, and an update that combines the result with the node's own vector.\n\n$$\\mathbf{h}_v' = \\text{UPDATE}\\Big(\\mathbf{h}_v,\\; \\underset{u \\in N(v)}{\\text{AGG}}\\ \\text{MSG}(\\mathbf{h}_u, \\mathbf{h}_v)\\Big)$$\n\nThe reviewed layer has the message and the aggregation but no update: the node's own vector is thrown away. After one such layer a node knows only its neighbours, after two only its neighbours' neighbours, and its own features never reach the prediction.\n\nThe usual repairs are a second weight matrix for the node itself, as in $g(W\\mathbf{m}_v + B\\mathbf{h}_v)$, a concatenation of the node's vector with the aggregate, or a self-loop so that the node appears among its own neighbours, which is what GCN does.",
+  "strong": [],
+  "lesson": "graph-neural-networks"
+ },
+ {
+  "level": 1,
+  "q": "A dataset is described as \"14,541 entities, 237 relations, 310,116 triples, task: completion\". Explain what each number counts and what the task is.",
+  "hints": [],
+  "a": "The dataset is a **knowledge graph**. Its facts are stored as triples $(h, r, t)$ of head entity, relation and tail entity, such as (France, has capital, Paris). So 14,541 is the number of distinct things, 237 the number of edge types, and 310,116 the number of recorded facts. The graph is directed, and two entities may be joined by several relations at once.\n\n**Completion** means predicting facts that are true but not recorded. A question has the form $(h, r, ?)$: every entity is scored as a possible tail and the candidates are ranked, with quality reported as the mean reciprocal rank or Hits@K.\n\nThe counts also tell you something practical. With 310,116 triples over 237 relations, the average relation has about 1,300 facts, but the distribution is very uneven, and the rare relations are where simple models fail.",
+  "strong": [],
+  "lesson": "knowledge-graphs"
+ },
+ {
+  "level": 1,
+  "q": "A message passing network gives exactly the same output for the two ends of a symmetric chain, although the task depends on which end a node is at. Which extra input fixes this, and how is it obtained from the Laplacian?",
+  "hints": [],
+  "a": "The two ends have identical surroundings, so every message passing layer produces identical vectors for them. What is missing is information about **where** a node is, which is supplied by a positional encoding.\n\nThe graph Laplacian is $L = D - A$, and for any vector $x$,\n\n$$x^T L x = \\sum_{(u,v) \\in E}(x_u - x_v)^2$$\n\nso its eigenvectors, ordered by eigenvalue, are the patterns that change least along the edges. The entries of the first few non-constant eigenvectors, $(v_{2,i}, v_{3,i}, \\dots)$, are used as coordinates of node $i$. The first eigenvector is constant and is skipped, and the number of zero eigenvalues equals the number of connected components.\n\nOne caveat belongs with the definition: if $v$ is an eigenvector then so is $-v$, so the signs are arbitrary. A model must be trained with random sign flips, or built to be sign invariant, or given an encoding without signs such as random walk return probabilities.",
+  "strong": [],
+  "lesson": "graph-positions"
+ },
+ {
+  "level": 2,
+  "q": "A reviewer objects that your model \"cannot count triangles\". What result is that claim based on, and which cheap change removes the limitation?",
+  "hints": [],
+  "a": "The claim rests on the Weisfeiler-Leman colour test. One round of the test and one message passing layer have the same form: both combine a node's own label with the unordered collection of its neighbours' labels. So if the test cannot separate two graphs, no message passing network can separate them either, whatever its weights or depth. With equal starting features, a ring of six nodes and two separate triangles are indistinguishable in every round, and counting triangles is exactly the kind of question this rules out.\n\nThe cheap change is to stop starting from equal features. Add a few structural numbers to each node: triangle or cycle counts, or the return probabilities of short random walks, where the three-step value is positive only for nodes on a triangle. The network then begins where the test cannot go, at a cost of one preprocessing pass.\n\nThe expensive alternatives are higher-order networks that pass messages between pairs or triples of nodes, with $n^2$ or $n^3$ vectors. They are rarely worth it, and random features, which also break the tie, make the output depend on the draw.",
+  "strong": [],
+  "lesson": "gnn-theory"
+ },
+ {
+  "level": 2,
+  "q": "A colleague reports that 2 layers beat 8 on node classification, while on a task where the answer lies far away 8 layers beat 2 and both are poor. Explain each result with its own mechanism.",
+  "hints": [],
+  "a": "**Why 8 layers lose the first task.** Each layer averages over the neighbours, which is multiplication by a matrix whose rows add up to 1. Repeated averaging pulls all nodes towards the same value, $\\sum_i \\pi_i x_i$ with $\\pi_i \\propto d_i + 1$, so after many layers the classes can no longer be separated. This is **over-smoothing**, and it is why 2 or 3 layers are the usual starting point.\n\n**Why 2 layers lose the second task.** With $K$ layers a node only hears from nodes within $K$ steps, so an answer that lies 6 steps away is simply out of reach. More layers are necessary here.\n\n**Why 8 layers are still poor.** The number of nodes within $K$ steps grows roughly like $d^K$, and all their information has to pass through vectors of fixed size, often through a few edges between two parts of the graph. This is **over-squashing**, and it is not cured by adding layers.\n\nThe mechanisms point to different remedies: skip connections that keep part of an earlier vector against over-smoothing, and a change of the graph against over-squashing, such as extra edges, a virtual node joined to all others, or global attention. Larger networks inside each layer add capacity without adding reach.",
+  "strong": [],
+  "lesson": "gnn-design"
+ },
+ {
+  "level": 2,
+  "q": "With the distance bias set to zero, a graph transformer gives the same answer for a graph and for a rewiring of it. Explain why, and name the places where the structure can enter.",
+  "hints": [],
+  "a": "With no bias, an attention weight depends only on the content of the two token vectors:\n\n$$\\alpha_{ij} = \\text{softmax}_j\\left(\\frac{\\mathbf{q}_i^T\\mathbf{k}_j}{\\sqrt{d}}\\right)$$\n\nEvery node attends to every other node, and nothing in the formula refers to the edges. The model therefore sees a **set** of nodes, and any rewiring that keeps the node features gives the same output. This is the mirror image of message passing, which knows the edges but moves information slowly.\n\nThe structure can enter in three places:\n\n- **Node features:** positional encodings from Laplacian eigenvectors, and structural ones such as degree or random walk return probabilities.\n- **The attention score:** a learned bias per shortest-path distance, or per edge type, added before the softmax. A large penalty per step makes the layer behave like message passing along the edges; no penalty makes it a set.\n- **A parallel message passing layer** in each block, with its output added to the attention output, which is the recipe followed by GraphGPS.\n\nSo the bias is not a detail. It is the dial between a set and a GNN, and training chooses where on that dial the model sits.",
+  "strong": [],
+  "lesson": "graph-transformers"
+ },
+ {
+  "level": 2,
+  "q": "In a shop graph, customers point to the orders they placed and orders point to products. After training, the customer vectors are identical to their input features. What has gone wrong, and what would you check before adding one weight matrix per relation?",
+  "hints": [],
+  "a": "**What has gone wrong.** A message follows the direction of an edge. Customers only send and never receive, so no message ever reaches a customer node and its vector is just its input passed through the update. The repair is to add the reverse of every relation, \"ordered by\" and \"contains\", each with its own weights, so that information flows in both directions.\n\n**What to check before adding per-relation weights.** Separate weights are not free: each relation needs its own $d \\times d$ matrix, which means more parameters, more code and more data, and rare relations then overfit. First try the simpler version, where the type of an edge is just a feature and one matrix is shared. If two relations behave alike for the task, keeping them apart only costs data.\n\nIf separate weights are needed, share structure as well: write $W_r = \\sum_b a_{rb}V_b$ over a handful of shared matrices, so a rare relation learns only a few coefficients. Also map each node type through its own input matrix first, since averaging an age with a price has no meaning.\n\nFinally, make sure the evaluation can see the difference: report a score per relation, not one average dominated by the largest.",
+  "strong": [],
+  "lesson": "heterogeneous-graphs"
+ },
+ {
+  "level": 2,
+  "q": "Two generated graphs both have 2,000 nodes and a mean degree of 4, but one has a largest degree of 11 and the other of 180. Which generators produce these, and what follows for your model?",
+  "hints": [],
+  "a": "The first comes from an **Erdős-Rényi** graph $G(n, p)$, where each pair is linked with the same probability independently of the others. A degree is then a sum of independent decisions, concentrated around $p(n-1)$, and a degree of 180 is practically impossible.\n\nThe second comes from a growing model with **preferential attachment**, as in Barabási and Albert: nodes arrive one at a time and attach with probability proportional to current degree, so an early node collects links, becomes more attractive and collects more. The share of nodes with degree $k$ falls roughly as $k^{-3}$ and hubs appear.\n\n**What follows.** A hub changes the behaviour of almost every design choice. A sum aggregation produces huge values at a node with 180 neighbours and can destabilise training, so normalise or use a mean. A fixed neighbour sample of 15 sees a different eighth of a hub each epoch, which adds noise. Full attention costs $n^2$ regardless, but a sequential autoregressive generator with a window becomes useless when one node has hundreds of neighbours. And a random split will put most hub edges in training by sheer weight of numbers.\n\nSo the mean degree is the least useful number here: look at the whole distribution before choosing a method.",
+  "strong": [],
+  "lesson": "graph-generation"
+ },
+ {
+  "level": 3,
+  "q": "A 3-layer GNN is trained on a graph with mean degree 60. Count the node vectors that one prediction depends on at full fan-out, and with neighbour sampling of 15 per layer. What does the sampling do to the computed message?",
+  "hints": [
+   "Each layer multiplies the number of nodes involved by the mean degree.",
+   "Write both counts as a sum of powers.",
+   "For the second part, ask what the average of a random sample estimates."
+  ],
+  "a": "**Full fan-out.** A prediction gathers the node, its neighbours, their neighbours and theirs again:\n\n$$1 + 60 + 60^2 + 60^3 = 219{,}661$$\n\nAlmost a quarter of a million vectors for one prediction, and that is the mean case: a hub makes it far worse.\n\n**With sampling of 15 per layer:** $1 + 15 + 225 + 3{,}375 = 3{,}616$, about 60 times fewer. The saving grows with depth, because the fan-out is a power.\n\n**What sampling does to the message.** For a mean aggregation it is unbiased: drawing $k$ neighbours at random,\n\n$$E\\left[\\frac{1}{k}\\sum_{u \\in S_v}\\mathbf{h}_u\\right] = \\frac{1}{|N(v)|}\\sum_{u \\in N(v)}\\mathbf{h}_u$$\n\nso the sampled message has the right expected value, with noise that falls as $k$ grows. After a nonlinear activation that exactness is lost and the layer is only approximately right on average. Over several layers the noise compounds, which is why a very small sample trains badly even though it is unbiased at the first layer.\n\n**The practical consequence.** The same node receives a slightly different score on each run, so fix the seed or average several samples before applying a threshold, and remember that a node of degree 5,000 is summarised by 15 of its neighbours, which may not be enough.",
+  "strong": [
+   "219,661 at full fan-out against 3,616 with sampling, with the powers shown.",
+   "State that the mean of a sample is unbiased, and that the activation destroys that exactness.",
+   "Note that the noise compounds over layers, so too small a sample trains badly.",
+   "Draw the operational consequence: scores become random, so fix the seed or average before thresholding."
+  ],
+  "lesson": "gnn-training"
+ },
+ {
+  "level": 3,
+  "q": "Three pages link as follows: page 1 links to pages 2 and 3, page 2 links to page 3, and page 3 links to page 1. Starting from equal values of $1/3$, calculate two steps of PageRank with damping $d = 0.85$, and say what the ranking converges to.",
+  "hints": [
+   "Each page keeps $(1-d)/n$ and shares the rest equally over its outgoing links.",
+   "Page 1 has two outgoing links, so each carries $r_1/2$.",
+   "Use the old values for the whole step, then replace all three at once."
+  ],
+  "a": "The rule is\n\n$$r_i = \\frac{1 - d}{n} + d\\sum_{j \\to i}\\frac{r_j}{d_j}$$\n\nso every page keeps $(1 - 0.85)/3 = 0.05$ and receives an equal share of the value of each page linking to it. Page 1 has two outgoing links, so it passes $r_1/2$ to each.\n\n**Step 1,** from $(1/3, 1/3, 1/3)$:\n\n- $r_1 = 0.05 + 0.85 \\times 0.3333 = 0.3333$\n- $r_2 = 0.05 + 0.85 \\times 0.1667 = 0.1917$\n- $r_3 = 0.05 + 0.85 \\times (0.1667 + 0.3333) = 0.475$\n\n**Step 2,** from these: $r_1 = 0.05 + 0.85 \\times 0.475 = 0.4538$, $r_2 = 0.05 + 0.85 \\times 0.1667 = 0.1917$, $r_3 = 0.05 + 0.85 \\times (0.2269 + 0.1917) = 0.3546$.\n\nAfter many steps the values settle at $(0.3878,\\; 0.2148,\\; 0.3974)$, so page 3 is first and page 2 last. Page 2 is weak because only half of page 1's value reaches it and nothing else points to it.\n\nTwo checks worth stating: the values add up to 1 after every step, and the updates must be simultaneous, since using the new $r_1$ within the same step gives different numbers. Without the jump term a walk in a directed graph can get trapped and the limit need not be unique.",
+  "strong": [
+   "The values after two steps, 0.4538, 0.1917 and 0.3546, with the working shown.",
+   "The limit 0.3878, 0.2148, 0.3974, and the ranking that follows.",
+   "Check that the values sum to 1 and that the updates are simultaneous.",
+   "Explain the role of the damping term for trapped walks in a directed graph."
+  ],
+  "lesson": "graphs"
+ },
+ {
+  "level": 3,
+  "q": "A graph has 10,000 nodes, of which 30% carry label A and 70% label B. Of its 50,000 edges, 19,000 join two nodes with the same label. Decide whether the graph is homophilous and say what follows for the choice of layer.",
+  "hints": [
+   "What share of edges would match if labels were assigned at random?",
+   "With a 70-30 split, that chance level is not 50%.",
+   "Compare the observed share with the chance level, not with a half."
+  ],
+  "a": "Compare the observed share with the share expected if the labels were assigned at random. Two independent nodes carry the same label with probability\n\n$$p_A^2 + p_B^2 = 0.09 + 0.49 = 0.58$$\n\nso chance alone would give $0.58 \\times 50{,}000 = 29{,}000$ matching edges. The graph has 19,000, a share of $19{,}000/50{,}000 = 0.38$, well **below** chance. The graph is not homophilous, it is **heterophilous**: edges tend to join nodes of different labels.\n\nThe comparison with chance is essential. A graph with a share of 0.55 would look slightly homophilous, because more than half of its edges join equal labels. With a 70-30 split it would still lie below the 0.58 of a random graph.\n\n**What follows.** A plain GCN averages the node together with its neighbours, which under heterophily mixes the classes and can be worse than a model that ignores the edges entirely. Choose instead:\n\n- A layer that keeps the node's own vector separate, concatenating it with the neighbour aggregate rather than mixing them.\n- Neighbours at distance 2, which under consistent heterophily are of the node's own class again.\n- Separate weights per edge type, or messages that are allowed to act negatively.\n\nAnd always train the baseline that uses the features only. Heterophily is not fatal when the pattern is consistent; edges that carry no pattern at all are the real problem, and only the comparison with that baseline shows which case you are in.",
+  "strong": [
+   "Compute the chance level 0.58 and the expected 29,000 edges before judging the observed 19,000.",
+   "Conclude heterophily, and warn that the raw share would be misread without the chance level.",
+   "Give layer choices that suit heterophily, keeping the node's own vector separate.",
+   "Insist on the features-only baseline to distinguish a consistent pattern from uninformative edges."
+  ],
+  "lesson": "graph-neural-networks"
+ },
+ {
+  "level": 3,
+  "q": "A knowledge graph model scores six candidate colleagues for (Alice, works with, ?) with the distances Bob 0.4, Carol 0.9, Dan 1.2, Erin 1.5, Finn 2.0, Gina 2.6. The held-out fact is Dan, and Bob and Carol are known true facts in the training graph. Give the raw and the filtered rank, and then, for a separate test with three facts, the mean reciprocal rank with raw ranks 4, 1 and 3 and filtered ranks 2, 1 and 2.",
+  "hints": [
+   "Rank by increasing distance, since a small distance is a good score.",
+   "What should happen to a candidate that is itself a known true fact?",
+   "The mean reciprocal rank averages $1/\\text{rank}$, not the ranks."
+  ],
+  "a": "A smaller distance means a better score, so the candidates in order are Bob, Carol, Dan, Erin, Finn, Gina.\n\n**Raw rank of Dan: 3.** Two candidates score better.\n\n**Filtered rank: 1.** Before ranking, other entities that are known to be true answers are removed, because punishing the model for ranking a correct fact above the test fact measures nothing. Bob and Carol are known facts, so they go, and Dan is first among what remains.\n\n**Mean reciprocal rank.** The reciprocal ranks are averaged:\n\n$$\\text{MRR}_{\\text{raw}} = \\frac{1/4 + 1/1 + 1/3}{3} = 0.528$$\n\n$$\\text{MRR}_{\\text{filtered}} = \\frac{1/2 + 1/1 + 1/2}{3} = 0.667$$\n\nSo the filtered figure is higher, and it is the one normally reported. Three points to add:\n\n- The two numbers are not comparable, so a published figure must say which setting it uses.\n- Filtering can only use the facts you know. A true answer nobody recorded stays in the list and still pushes the test fact down, which is the open world assumption at work.\n- Three test facts tell you very little. MRR is dominated by the ranks near 1, so a single fact moving from rank 4 to rank 1 changes it by 0.25 here.",
+  "strong": [
+   "Raw rank 3 and filtered rank 1, with the reason for removing known answers.",
+   "MRR of 0.528 raw and 0.667 filtered, computed from the reciprocals.",
+   "State that the two settings are not comparable and must be declared.",
+   "Note that filtering depends on known facts only, and that three test facts are far too few."
+  ],
+  "lesson": "knowledge-graphs"
+ },
+ {
+  "level": 3,
+  "q": "Compute the probability that a three-step random walk returns to its starting node in a ring of six nodes and in a triangle. What does this quantity add to a message passing network, and what does it cost?",
+  "hints": [
+   "Write the walk as $P = D^{-1}A$ and look for closed walks of length 3.",
+   "In a ring, each step changes the position by one. Can an odd number of steps return?",
+   "In a triangle, list the three-step paths that come back and divide by the number of paths."
+  ],
+  "a": "A random walk moves to a uniformly chosen neighbour, so with $P = D^{-1}A$ the return probability after $k$ steps is $(P^k)_{ii}$.\n\n**Ring of six.** Every node has degree 2, so each step moves one position clockwise or anticlockwise. After an odd number of steps the walker is at an odd distance from the start, so it cannot be at the start:\n\n$$(P^3)_{ii} = 0$$\n\n**Triangle.** Each node has degree 2 and the three-step closed walks from a node are $0 \\to 1 \\to 2 \\to 0$ and $0 \\to 2 \\to 1 \\to 0$, that is 2 of the $2^3 = 8$ equally likely paths:\n\n$$(P^3)_{ii} = \\frac{2}{8} = 0.25$$\n\nFor two steps both graphs give 0.5, so the third step is the one that separates them.\n\n**What it adds.** With equal starting features, no message passing network can tell a ring of six from two separate triangles, because the colour test cannot. The vector $\\big((P)_{ii}, (P^2)_{ii}, (P^3)_{ii}, \\dots\\big)$ is a structural encoding: appended to the node features it separates these graphs immediately, and the three-step entry is in effect a triangle detector.\n\n**What it costs.** $K$ sparse matrix products, or $K$ steps of sampled walks, computed once before training. Unlike Laplacian eigenvectors it has no sign ambiguity, but it describes the surroundings rather than the position, so two distant nodes with the same role still receive the same values.",
+  "strong": [
+   "0 for the ring and 0.25 for the triangle, with the parity and counting arguments.",
+   "Note that two steps give 0.5 for both, so the odd step is what separates them.",
+   "Connect it to the colour test limit and call the quantity a structural encoding.",
+   "Give the cost, $K$ sparse products, and note that it has no sign ambiguity but describes role rather than position."
+  ],
+  "lesson": "gnn-theory"
+ },
+ {
+  "level": 4,
+  "q": "A node classifier scored 0.92 before the graph store was rebuilt. The rebuild renumbered the nodes and the embeddings were recomputed by the usual nightly job. The score is now 0.61 and the code is unchanged. What happened, and how do you prevent it?",
+  "hints": [
+   "What changes between two training runs of an embedding model, even with identical data?",
+   "Which quantities survive that change, and which do not?",
+   "Could any feature have been derived from the node index?"
+  ],
+  "a": "**What happened.** Two things changed at once and both are consequences of using a lookup table of vectors.\n\n1. *The space rotated.* Every dot product in an embedding model is unchanged by a rotation of all vectors, so two training runs can give completely different coordinates for the same graph. The classifier was fitted on Monday's coordinates and is being fed Tuesday's, which to it are arbitrary numbers. Anything downstream of such embeddings must be retrained in the same run that produces them, or the two spaces must be aligned explicitly.\n2. *The numbering moved.* If any feature was derived from the node index, renumbering silently changed the input. A node number is a name, not a quantity, and must never reach the model.\n\n**How to check which it is.** Recompute the embeddings with the old numbering and score again. If the score returns, the numbering is involved; if it stays at 0.61, the rotation is the cause. Comparing the cosine similarity of a few known pairs between the two runs settles it too: pairwise similarities survive a rotation, coordinates do not.\n\n**Prevention.**\n\n- Version the embedding table and the classifier together, and refuse to serve a pair that was not produced in the same run.\n- Keep stable identifiers for nodes across rebuilds, independent of storage order.\n- Prefer an inductive model that computes a vector from features and neighbours, which removes both problems and also gives vectors for new nodes.",
+  "strong": [
+   "Identify the rotation of the embedding space and explain why the downstream classifier breaks.",
+   "Add the renumbering as a second mechanism, and state that node indices are names, not features.",
+   "Give a test that distinguishes the two causes, using pairwise similarities.",
+   "Version the embeddings together with every model that consumes them.",
+   "Recommend an inductive model as the structural fix."
+  ],
+  "lesson": "node-embeddings"
+ },
+ {
+  "level": 4,
+  "q": "Training a GNN on a two-million-node graph works most of the time, but about one batch in fifty needs far more memory than the others and the job crashes. Find the cause and the repairs.",
+  "hints": [
+   "What determines the memory of a batch: the number of examples, or something else?",
+   "Why would only one batch in fifty be affected?",
+   "What do you need to log to see it rather than guess?"
+  ],
+  "a": "**The cause.** The memory of a batch is set by the number of node vectors it touches, which is $1 + \\bar d + \\bar d^2 + \\dots$ only on average. Degrees in a real graph are very uneven, so a batch that happens to contain one high-degree node drags in its whole neighbourhood, and at the second layer the neighbours of those neighbours. One node of degree 50,000 can cost more than the rest of the batch together, and because such nodes are rare, most batches are fine and the occasional one is not. A crash once in fifty batches is the signature of a heavy tail, not of a leak.\n\n**How to confirm.** Log the number of nodes and edges gathered per batch, not just the batch size in examples, and plot the distribution. The failing batches will stand out, and the nodes they contain will be the hubs.\n\n**Repairs.**\n\n- Cap the neighbours per node per layer by sampling, which bounds the worst case to $k^L$ instead of $d_{\\max}^L$.\n- Build batches from clusters of the graph, or partition it, so each batch has a predictable footprint.\n- Sort or bucket the examples so that hubs are spread across batches instead of clustering by chance, and set the batch size from the worst case rather than the mean.\n- Add gradient checkpointing or reduce the number of layers if the depth is what multiplies the footprint.\n\n**What to watch afterwards.** Capping the neighbours of a hub changes what the model sees of it, not only the memory, so check the quality on high-degree nodes separately. A fix that silently makes hubs invisible is not a fix.",
+  "strong": [
+   "Attribute it to high-degree nodes inflating the sampled neighbourhood, not to a leak.",
+   "Explain why rarity of hubs makes the failure intermittent.",
+   "Log nodes and edges gathered per batch to confirm.",
+   "Give repairs that bound the worst case: neighbour caps, cluster batching, spreading hubs, fewer layers.",
+   "Check quality on high-degree nodes after capping, since the fix changes what the model sees."
+  ],
+  "lesson": "gnn-training"
+ },
+ {
+  "level": 4,
+  "q": "A model over linked database tables scores 0.88 with a random split of the examples and 0.74 when the split is by prediction day. You have already checked that every feature uses only rows from before the prediction time. Is there still a leak, and how would you find out?",
+  "hints": [
+   "Name the two possible explanations before choosing between them.",
+   "Which part of a row can change after the row was created?",
+   "What pattern would leakage show across several later test periods, and what would drift show?"
+  ],
+  "a": "**Both explanations are possible and they must be separated.** A drop of this kind has two very different causes.\n\n1. *Remaining leakage.* The time filter on rows is not sufficient if a value within a row was written later. A row created before the prediction day whose status, resolution or amount was updated afterwards carries the answer, and filtering by creation time does not catch it. Deleted rows leak in the same way: if closed accounts are removed from a table, the existence of a row already says the customer stayed. Features computed over the whole table, such as a category average or an embedding, leak too, even when the individual rows are filtered.\n2. *Genuine non-stationarity.* The world changes, so predicting July from June is honestly harder than predicting a random July row from its neighbours. In that case 0.74 is the true difficulty and 0.88 was never real.\n\n**How to tell them apart.**\n\n- Rebuild the tables as they stood on each prediction day from change logs or snapshots and retrain. If the random split also falls to about 0.74, the gap was leakage.\n- Train on an early period and test on several later periods in turn. Leakage gives a constant gap; non-stationarity gives a decline that grows with the distance in time.\n- Train and test within one later period. A high score there with a poor forward score points at drift rather than leakage.\n- Compare the feature distributions between the periods, and list for ten examples every value used with the time it was written.\n\n**What to do either way.** Keep the by-time split as the number you report, because it is the one that matches use. If drift is confirmed, retrain more often and build the monitoring that detects it, rather than trying to recover the 0.88.",
+  "strong": [
+   "Separate remaining leakage from genuine non-stationarity as competing explanations.",
+   "Identify value-level update times, deleted rows and whole-table aggregates as leaks the row filter misses.",
+   "Give a discriminating test: constant gap against a gap growing with time distance.",
+   "Propose rebuilding tables from snapshots as the decisive check.",
+   "Report the by-time score regardless, and respond to drift with retraining and monitoring."
+  ],
+  "lesson": "relational-deep-learning"
+ },
+ {
+  "level": 4,
+  "q": "A question answering system over a knowledge graph gave answers in about 1.2 seconds a year ago and now takes 9 seconds. The answers have become longer and no more accurate. The graph has grown from 200,000 to 1.4 million facts. Diagnose and fix.",
+  "hints": [
+   "What happens to a two-step expansion when the graph grows and some nodes have many edges?",
+   "Which three symptoms would that single cause explain?",
+   "What should you log to see it?"
+  ],
+  "a": "**The diagnosis.** Retrieval that collects everything within a few steps of the question's entities grows with the graph, and it grows fastest where it should not. A node with many edges, such as a common part or a frequent supplier, expands into thousands of facts at the second step, and all of them are passed to the language model. That explains all three symptoms at once: more time to retrieve, a much longer prompt and no gain in accuracy, since the correct facts are diluted by irrelevant ones. Models also use the middle of a long prompt least well, so a longer context can be actively worse.\n\n**How to confirm.** Log the number of facts retrieved and the prompt length per question, and compare them with a year ago. Check the distribution by question: the slow questions will be the ones whose entities have high degree.\n\n**The fixes.**\n\n- Score the paths and keep only a few, for example with a penalty per hop, instead of returning the whole neighbourhood: $\\text{score}(\\pi) = |\\{r \\in \\pi\\ \\text{matching the question}\\}| - \\lambda|\\pi|$.\n- Cap the expansion per node, and treat high-degree nodes specially rather than traversing them.\n- Add a re-ranking step over the retrieved facts and keep the top few.\n- Measure retrieval separately: is the correct path among those retrieved? If it is, the problem is selection, not search.\n\n**The check that matters.** Fix the number of facts given to the model and see whether accuracy holds. If ten well-chosen facts do as well as a thousand, the system was never using the rest, and the whole cost of the growth was waste.",
+  "strong": [
+   "Attribute the slowdown to unbounded neighbourhood expansion through high-degree nodes.",
+   "Explain why a longer prompt makes answers longer without making them better.",
+   "Log retrieved facts and prompt length per question, and relate slow questions to node degree.",
+   "Fix by scoring and capping paths, with a re-ranking step, rather than retrieving more.",
+   "Verify by holding the number of supplied facts fixed and checking that accuracy survives."
+  ],
+  "lesson": "graph-rag"
+ },
+ {
+  "level": 4,
+  "q": "Users of a shop say the suggestions are useless. Measurement shows Recall@20 unchanged, but 40% of suggested items are ones the customer already bought and new products are almost never suggested. What is happening, and what do you change?",
+  "hints": [
+   "Which of the complaints is about the model, and which about the step after it?",
+   "What does the held-out set contain, and what can it never contain?",
+   "How does an item that is never shown get its first edge?"
+  ],
+  "a": "**Two different faults, neither visible in the metric.**\n\n1. *Already-owned items.* A model trained to predict the next interaction will happily predict a repeat, and for many products that is correct in the data and useless in the shop. The fix is not in the model but in the step after it: filter items the customer already owns, items out of stock and items just returned, before the list is shown. Whether a repeat is sensible depends on the product, so the filter needs a rule per category, not one global rule.\n2. *New products never appear.* A new item has no edges, so a model that learns one vector per item has nothing to say about it, and the graph pulls vectors towards well-connected items anyway. New items will therefore stay invisible for as long as they stay unshown, which is indefinitely: this is a feedback loop, not a cold start that resolves itself.\n\n**Why the metric missed both.** Recall@20 is computed against hidden interactions from the same logs, so a repeated purchase counts as a success, and an item that was never shown could never be interacted with and so cannot appear in the held-out set at all. The measure rewards exactly the behaviour users are complaining about.\n\n**Changes.**\n\n- Apply the post-filters, and evaluate after them, so the metric sees the list that users see.\n- Give items content features, such as category, price, text and image, so a new item can be placed before it has edges.\n- Reserve a few slots for exploration and record the probability with which each item was shown, so later analysis can correct for it.\n- Add measures that reflect the complaint: share of suggestions that are new to the customer, number of distinct items and suppliers shown, and coverage of the catalogue.\n- Compare against popularity and co-purchase baselines, and check the result live, since offline logs come from the old system.",
+  "strong": [
+   "Separate the already-owned problem, solved after ranking, from the new-item problem in the model.",
+   "Explain why Recall@20 cannot see either, including items that were never shown.",
+   "Add content features so new items can be placed without edges.",
+   "Introduce logged exploration and name the feedback loop explicitly.",
+   "Measure what users complain about: novelty, coverage, distinct items, evaluated after filtering."
+  ],
+  "lesson": "graph-recommenders"
+ },
+ {
+  "level": 5,
+  "q": "Design a model that predicts a physical property of molecules for a chemistry team. There are 40,000 measured molecules of 20 to 80 atoms, measurements are expensive, and the team wants to use the model to choose which molecules to synthesise next.",
+  "hints": [
+   "What is the model actually used for, and what does that make the right measure?",
+   "Why would a random split of molecules flatter the model?",
+   "What does a suggestion list need besides a predicted value?"
+  ],
+  "a": "**Goal and measure.** The model is not asked for an accurate average; it is asked to choose the next experiments. So the measure is how good the top 20 suggestions turn out to be when measured, plus a calibrated uncertainty, since a confident wrong suggestion wastes a synthesis. Report the error on held-out molecules and, more importantly, the hit rate of the suggested batch against the team's current way of choosing.\n\n**Data.** Each molecule is a graph: atoms as nodes with element, charge and hybridisation, bonds as edges with type. 40,000 labels is small, so the features matter more than the architecture. Check how the measurements were made, because values from different laboratories or methods are not comparable and the source belongs in the model or in the split.\n\n**Method.** Start with a fingerprint plus gradient boosting as the baseline; it is strong on this size of data and often not beaten. Then a message passing network with sum aggregation, because the number of a functional group is a real chemical difference and a mean would discard it, with 3 to 5 layers. Molecules are small, so global attention or a virtual node is affordable and helps where a property depends on distant parts of the molecule. Add structural features such as ring and cycle counts, since plain message passing cannot distinguish some rings. If a public dataset of related properties exists, pretrain on it and fine-tune.\n\n**Uncertainty.** An ensemble of five models, or a model trained to predict a variance, is enough to rank by expected value rather than by prediction alone. Without it the suggestion list is unusable for its purpose.\n\n**Test.** Split by scaffold, not at random. Molecules in a series are near-copies of each other, so a random split puts relatives on both sides and produces a score that collapses on genuinely new chemistry. Report both splits and explain the difference to the team.\n\n**Operation.** Nothing here needs a service: a batch job over a candidate list, run when the team asks, is enough. Store the version of the model with every suggestion, and record every measurement that comes back, since those labels are the most valuable data the project will ever get and they arrive slowly.\n\n**Risks and trade-offs.** The model will suggest molecules similar to those it has seen, so the loop narrows unless some suggestions are deliberately exploratory. Synthesisability must be checked by a chemist, because a high predicted property on an unmakeable molecule is worthless. And expectations need managing: with 40,000 examples the model is an ordering tool for experiments, not a replacement for them.",
+  "strong": [
+   "Measure by the quality of the suggested batch and require calibrated uncertainty.",
+   "Use sum aggregation with a chemical justification, plus structural features for rings.",
+   "Keep a fingerprint and boosting baseline for a dataset of this size.",
+   "Split by scaffold and explain why a random split is misleading.",
+   "Design the operation as a batch job, with versioned suggestions and careful capture of new measurements.",
+   "Cover the narrowing loop, synthesisability checks by a chemist, and honest expectations."
+  ],
+  "lesson": "gnn-design"
+ },
+ {
+  "level": 5,
+  "q": "Design the suggestion system for a shop with 8 million customers and 300,000 products, where a customer sees 20 suggestions per visit and the list must be produced in under 100 milliseconds. Include how you would decide whether a graph model earns its cost.",
+  "hints": [
+   "Which part of the work can run overnight, and which must happen inside 100 ms?",
+   "Which baselines must the graph model beat before the extra machinery is justified?",
+   "What happens to a product with no edges at all?"
+  ],
+  "a": "**Goal and measure.** The goal is satisfied purchases, not clicks. Offline, measure Recall@20 and mean reciprocal rank on interactions hidden by time, computed after the filters that the shop applies. Live, measure purchases per visit, returns, and the number of distinct products and suppliers bought, with a lower limit on variety agreed before the test.\n\n**Data.** A bipartite graph of customers and products, with views, baskets and purchases as separate edge types, each carrying a time. A missing edge means \"not seen\" far more often than \"not wanted\". Keep product features, since they are the only signal for a product with no edges.\n\n**Method, in two stages.**\n\n1. *Candidates.* A few hundred per customer: recent items, same category, bought-together items, and nearest neighbours of the customer vector from LightGCN with 2 or 3 layers, which averages over the edges with the weight $1/\\sqrt{|N(u)||N(i)|}$ and needs no features.\n2. *Ranking.* Score the candidates with gradient boosting or a small network that also sees price, availability, delivery time and the current session, trained with a pairwise loss using negatives drawn from products the customer saw and did not buy.\n\n**Does the graph earn its cost?** Compare four systems with equal tuning effort: most popular per category, bought-together, matrix factorisation, and LightGCN. Set the gain in Recall@20 against a nightly training run, a vector index and the people who maintain them. If the gain over matrix factorisation is a couple of per cent, it is usually not worth it, and that decision should be made explicitly rather than by enthusiasm.\n\n**Operation.** Recompute embeddings nightly and rebuild the index; serve candidates from the index and rank inside the request, which keeps the 100 ms budget achievable. Customers and products without edges fall back to features and category popularity. Remove owned, out-of-stock and recently returned items before display.\n\n**Risks and trade-offs.** Each retraining can rotate the vector space, so anything consuming those vectors must be retrained in the same run. Popular items attract impressions and thereby more edges, so log the probability with which each item was shown and keep a few exploration slots. Many layers smooth all customers towards each other, so keep the depth small. And all offline numbers come from data the current system produced, so the launch decision belongs to a live test with a holdout group.",
+  "strong": [
+   "Split candidate generation from ranking and say which stage runs offline.",
+   "Name LightGCN with its normalisation, and a pairwise loss with negatives from seen but unbought items.",
+   "Compare against popularity, co-purchase and matrix factorisation with the cost stated.",
+   "Measure offline by time-based splits after filtering, and live by purchases plus variety.",
+   "Handle cold start with features and category popularity.",
+   "Cover rotating embedding spaces, popularity feedback with logged exploration, and over-smoothing with depth."
+  ],
+  "lesson": "graph-recommenders"
+ },
+ {
+  "level": 5,
+  "q": "Design a system that finds groups of accounts writing coordinated fake reviews on a marketplace, where a review team can investigate about 30 groups a week and a wrongly suspended seller is a serious error.",
+  "hints": [
+   "What is the unit the review team acts on, and what does that make the unit of prediction?",
+   "What would a random split of reviews do to members of the same ring?",
+   "Who else could have placed the reviews on a seller's page?"
+  ],
+  "a": "**Goal and measure.** The unit of output is a **group**, not an account, because coordination is the evidence and a single account in isolation looks ordinary. The measure is precision among the 30 groups delivered each week, weighted by the size and the commercial impact of the groups, plus the share of later-confirmed campaigns the system found. Judge at that operating point and not by an overall AUC, which answers a question nobody asked.\n\n**Data.** A graph with several node types: accounts, reviews, sellers, devices, payment instruments, IP ranges. Edges carry times. The signal of coordination is shared structure, such as many accounts reviewing the same small set of sellers within a short window, or accounts sharing a device. Labels are scarce, late and incomplete: an unreported campaign is not a negative example, so treat the data as positive and unlabelled.\n\n**Method, in stages.**\n\n1. Rules and simple statistics first: accounts created on one day reviewing one seller, reviews within minutes of each other, text duplication. These catch the crude cases and form the baseline.\n2. Structure: find dense groups, for example with a community detection algorithm on the account-seller graph restricted to a time window, and score each group by how unlikely its density is under a null model such as a random graph with the same degrees. This is the step that turns coordination into a number.\n3. A heterogeneous GNN on top, with separate weights per relation and reverse relations, to score accounts and groups using features as well as structure, trained on the confirmed campaigns.\n\n**Test.** Split by time and by seller, so that no campaign appears on both sides; a random split of reviews would put members of the same ring in training and test and flatter every model. Report precision at 30 groups and keep a set of hand-checked campaigns as a fixed reference.\n\n**Operation.** A daily batch job is enough; no real-time scoring is needed to investigate a ring. Deliver each group with its evidence: the shared devices, the timing pattern, the overlap of reviewed sellers, and example reviews. A group without evidence cannot be acted on.\n\n**Risks and trade-offs.** The gravest risk is the wrongly suspended seller: a competitor can place fake reviews on an honest seller to get them banned, so being the target of a campaign must not be treated as being its author, and no suspension should follow automatically from a score. Legitimate coordination exists too, such as a brand's launch campaign or a popular seller in a small market. So require human confirmation, build an appeal route and measure how often it succeeds, and keep a log of every action taken. Finally, adversaries adapt faster here than in most problems: expect the pattern to decay, monitor precision over time, and avoid publishing the exact thresholds.",
+  "strong": [
+   "Predict groups rather than accounts, and measure precision at the team's weekly capacity.",
+   "Model several node and edge types with reverse relations, over a time-restricted graph.",
+   "Score group density against a null model with the same degrees, with rules as the baseline.",
+   "Split by time and by seller so no campaign spans the split.",
+   "Deliver evidence with each group and require human confirmation before any suspension.",
+   "Cover the targeted-seller risk, legitimate coordination, appeals, and adversaries adapting over time."
+  ],
+  "lesson": "heterogeneous-graphs"
+ },
+ {
+  "level": 5,
+  "q": "A company wants to complete and serve its product knowledge graph: 2 million products, 900,000 of which lack a category, plus relations such as compatible with and replaced by. Design the system, including what happens when relations are added later.",
+  "hints": [
+   "Which relations can be published automatically, and which cannot?",
+   "What would a model with one vector per relation do when a new relation arrives?",
+   "What happens if predicted facts become training data for the next round?"
+  ],
+  "a": "**Goal and measure.** Each relation is a different task with a different cost of error, so do not average them. Missing category is a classification problem where a wrong value is quietly corrosive; *compatible with* is where a wrong fact causes a returned purchase and an angry customer. Measure Hits@K and the mean reciprocal rank per relation in the filtered setting, and set a precision threshold per relation above which a fact may be published without review.\n\n**Data.** Facts as triples with a source and a time. Products have rich text and attributes, so this is not a bare knowledge graph: the text is often the strongest signal and must be used, through embeddings of titles and descriptions, alongside the structure. Record where each fact came from, since a manufacturer feed and a model prediction must never be stored indistinguishably.\n\n**Method.**\n\n1. Rules and existing structure first. Reverse and symmetric relations, transitivity of *replaced by*, and category inheritance explain a large share of the missing facts at no cost and with full explainability.\n2. An embedding model for completion, chosen by the patterns the data actually contain: count how often each relation is symmetric, one-to-many or a composition of others. A model that cannot represent one-to-many relations is the wrong choice for a catalogue, where one product has many compatible partners, so prefer a score function that handles that case and verify on a validation set rather than by reputation.\n3. For the categories, a classifier on text plus graph neighbourhood, which is a different and easier problem than relation completion.\n\n**New relations later.** This is the design decision the question is really about. A model storing one vector per entity and per relation cannot serve a relation that did not exist in training, so either accept a retrain for every new relation, or use a model that describes each relation by how it connects with the others, which can score unseen relations without retraining. State the trade honestly: the second option is newer and usually a little worse on the relations you already have, and it is worth it only if new relations arrive often.\n\n**Test.** Hide facts by time, not at random, and hide the reverse of every hidden fact or the test is trivial. Ensure every relation appears in training, validation and test. Use filtered ranking.\n\n**Operation.** A weekly batch job proposes facts; those above the per-relation threshold are published with a provenance flag, the rest go to a review queue sized to what people can actually check. Keep model-derived facts separable from sourced facts so they can be withdrawn in one step, and never let a model-derived fact become training data for the next round without being confirmed, or the graph will learn its own guesses.\n\n**Risks and trade-offs.** A missing fact is not a false fact, so the absence of *compatible with* means nothing. Public catalogues and manufacturer data overlap, so a model may appear to generalise when it is recalling. And published wrong facts are expensive to retract once customers have acted on them, which argues for a high threshold on the relations that drive purchases and a lower one on cosmetic fields.",
+  "strong": [
+   "Treat each relation as its own task with its own threshold and error cost.",
+   "Use rules, text and structure, and choose the score function by the patterns counted in the data.",
+   "Answer the new-relation question explicitly, with the trade-off of a structure-based model.",
+   "Split by time, hide reverse facts, cover every relation, and use filtered ranking.",
+   "Operate with provenance flags, a review queue sized to capacity, and withdrawable model-derived facts.",
+   "Prevent predicted facts from becoming training data, and note that absence is not falsity."
+  ],
+  "lesson": "knowledge-graphs"
+ },
+ {
+  "level": 5,
+  "q": "Your company stores everything in a relational database with 30 linked tables. Product wants weekly predictions of which customers will stop buying. Design the system, and say when a model over the linked tables beats hand-made features.",
+  "hints": [
+   "Write the prediction question as entity, time and label before anything else.",
+   "Which rows, and which values within a row, may a prediction for day $t$ use?",
+   "What must the graph model beat, and what does maintaining it cost?"
+  ],
+  "a": "**Goal and measure.** Write the question as an example $(e, t, y)$: customer $e$, prediction day $t$, and label $y$ = no purchase in the 60 days after $t$. Without that definition nothing can be checked. Measure AUC, and more usefully precision and recall among the customers the retention team can contact each week, plus a business figure: purchases retained against the cost of the offers sent.\n\n**Data.** Every row is a node and every foreign key an edge. A prediction for day $t$ may use only rows that existed before $t$, and each value needs its own time, because rows are updated later. Build the training table with one row per customer and prediction day over many days, so the model sees several periods rather than one.\n\n**Method.**\n\n1. *Baseline:* about 30 hand-made features such as orders in the last 7, 30 and 365 days, mean basket, days since the last order and support contacts, with gradient boosting. Cheap, explainable and often hard to beat.\n2. *Graph model:* a heterogeneous GNN over the tables with neighbour sampling and a time filter, with a separate encoder per table for numbers, categories, dates and text. It learns counts, sums and longer paths, such as the share of a customer's products whose earlier buyers came back, without anyone writing them down. Shorten paths through tables that only link others, so one meaningful step does not need two layers.\n3. *Sampling:* with a budget of about 300 rows per customer, take half from the most recent rows and half spread over the history, always keep the rows a sampled row refers to, and add totals over 7, 30 and 365 days so the unsampled rows still have an influence.\n\n**When the graph model wins.** With many tables, plenty of data and several such tasks, because the feature work would otherwise be repeated for each. With few tables, little data, or a requirement to explain each feature to a regulator, keep the boosting model.\n\n**Test.** Split by prediction day, train on earlier days and test on later ones, with a gap for the label window. Check a recent period separately, since products and behaviour change, and compare both models on the same customers and days.\n\n**Operation.** A weekly batch job, since no low latency is needed. Log the features and scores and compare them with the offline values for the same customer and day, which is the standard way to catch a mismatch between training and use. Monitor the score distribution and the share predicted to leave.\n\n**Risks and trade-offs.** The usual failure is a value written after the prediction day, so build that check into the pipeline rather than trusting discipline. Sampling makes scores slightly random, so fix the seed before applying a threshold. Acting on the prediction changes the outcome and so corrupts the next evaluation, which is why a holdout group that receives no offer is worth its cost. And a customer who has already left should never have been in the training table.",
+  "strong": [
+   "Define the training table as $(e, t, y)$ with an explicit label window.",
+   "Apply the time filter to every row and every value, not only to the entity's own rows.",
+   "Keep gradient boosting on hand-made features as the baseline and say when the graph model is justified.",
+   "Split by prediction day with a gap, and compare both models on the same customers and days.",
+   "Describe the sampling budget, including totals that represent unsampled rows.",
+   "Cover logging against offline features, a no-offer holdout group, and leak checks inside the pipeline."
+  ],
+  "lesson": "relational-deep-learning"
+ }
+]

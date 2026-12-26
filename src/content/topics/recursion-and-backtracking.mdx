@@ -1,0 +1,422 @@
+---
+title: "Recursion and backtracking"
+summary: "Solve a problem with smaller copies of itself, and search all choices without checking every one to the end."
+notes: true
+date: 2026-12-26
+remember:
+  - "A recursive function needs a **base case** that is solved directly, and every call must bring the problem closer to it."
+  - "Time is the sum of the work of all calls. Memory is the **depth** of the call stack plus the stored results."
+  - "Backtracking repeats three actions: **choose, explore, undo**. $n$ items have $2^n$ subsets and $n!$ orders."
+  - "**Pruning** leaves a branch as soon as it is certain that no solution is below it. It makes the search shorter, but the worst case stays exponential."
+example: "Among 16 random loads, a search for a given sum needs 131,071 calls without pruning, and 5,963 with pruning and the largest load first."
+questions:
+  - q: "What are the two parts of a recursive function?"
+    a: "The base case, which is answered directly, and the recursive case, which calls the function with a smaller problem and uses its answer."
+  - q: "What is stored on the call stack?"
+    a: "One frame for each call that has not finished. It holds the arguments, the local variables and the place where the work continues after the inner call returns."
+  - q: "What does the undo step do in backtracking?"
+    a: "It removes the last choice, so that the shared list is the same as before the choice. The next branch then starts from a correct state."
+  - q: "When is it correct to prune a branch?"
+    a: "When it can be proved that no solution is below it. For example, with positive numbers, a sum that is already too large can never become right again."
+  - q: "What happens in Python when the recursion is too deep?"
+    a: "Python raises a RecursionError at the recursion limit. For deep data, use a loop with your own stack."
+tough:
+  - kind: Maths
+    q: "A backtracking program lists all orders of $n$ different items. Each call chooses the next item, so the calls form a tree with one root and $n!$ leaves. Show that the tree has fewer than $e \\cdot n!$ nodes in total, where $e \\approx 2.718$. What does this say about the cost of the inner calls?"
+    hints:
+      - "How many nodes are at depth $k$? Each one is an ordered choice of $k$ items."
+      - "The number is $n!/(n-k)!$. Sum over $k$ and take $n!$ out."
+      - "Compare $\\sum_{j=0}^{n} 1/j!$ with the series of $e^1$."
+    a: "A node at depth $k$ is an ordered choice of $k$ items out of $n$, so there are $n(n-1)\\cdots(n-k+1) = n!/(n-k)!$ of them. With $j = n - k$, the total is\n\n$$\\sum_{k=0}^{n} \\frac{n!}{(n-k)!} = n! \\sum_{j=0}^{n} \\frac{1}{j!} < n! \\sum_{j=0}^{\\infty} \\frac{1}{j!} = e \\cdot n!$$\n\nThe leaves alone are $n!$ nodes. So all inner nodes together are fewer than $1.72 \\cdot n!$. The number of calls is $\\Theta(n!)$. If every call looks at all $n$ items and every leaf copies its order, the total time is $O(n \\cdot n!)$.\n\nExample with $n = 3$: the levels have $1, 3, 6, 6$ nodes, which is 16 in total, and $e \\cdot 6 \\approx 16.3$.\n\n**A further point:** the last levels contain almost all nodes. Pruning near the root is therefore worth much more than pruning near the leaves. One cut at depth 1 removes about the share $1/n$ of the whole tree."
+---
+
+## Definition
+
+<Definition>
+
+A function is **recursive** if it calls itself. **Backtracking** is a recursive search that builds a solution one choice at a time and takes a choice back when all possibilities after it were explored.
+
+</Definition>
+
+A recursive function has two parts:
+
+- The **base case** is so small that the answer is known directly.
+- The **recursive case** makes the problem smaller, calls the function for the smaller problem, and builds the full answer from the result.
+
+Recursion fits data that contain smaller copies of themselves, such as folders in folders, nested JSON records and [trees](/topics/trees-and-heaps/).
+
+**Why it is correct.** The proof is **induction** in two steps. First, the base case is correct. Second, if all calls with smaller problems are correct, the present call is correct too. When you write a recursive function, you may therefore *assume* that the inner call works. You only need to check the base case, the combination, and that each call really gets closer to the base case.
+
+## The call stack
+
+Python creates a **frame** for each call. It holds the arguments and local variables of this call. The caller waits until the inner call returns. The waiting frames form a [stack](/topics/stacks-queues-lists/), because the newest call finishes first. The figure shows this for the factorial.
+
+<CallStack />
+
+The memory depends on the largest number of frames that exist at the same time. This is the **depth** of the recursion, not the total number of calls.
+
+**The depth limit.** Python stops with a `RecursionError` when the depth reaches a limit. In the run below, the limit was 1,000. It can be changed with `sys.setrecursionlimit`, but the Python documentation warns that a too-high limit can lead to a crash. If the data can be very deep, use a loop with your own stack, as in the function `total` in the program.
+
+## The recursion tree
+
+Draw each call as a node, and draw the calls that it makes as its children. The time is the work of all nodes together.
+
+<Key>
+
+$$
+N_{\text{subsets}} = \sum_{d=0}^{n} 2^d = 2^{n+1} - 1
+$$
+
+$$
+N_{\text{orders}} = \sum_{d=0}^{n} \frac{n!}{(n-d)!}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | Number of calls (nodes of the tree) |
+| $n$ | Number of items |
+| $d$ | Depth in the tree: number of decisions already made |
+| $2^d$ | Nodes at depth $d$ if each decision has two options |
+| $\frac{n!}{(n-d)!}$ | Ordered choices of $d$ items out of $n$ |
+
+</Key>
+
+| Function | Calls | Depth | Reason |
+|---|---|---|---|
+| `power(x, n)` by halving | $O(\log n)$ | $O(\log n)$ | One inner call with half the exponent |
+| Factorial of $n$ | $O(n)$ | $O(n)$ | One inner call with $n - 1$ |
+| All subsets of $n$ items | $O(2^n)$ | $O(n)$ | Two inner calls per item |
+| All orders of $n$ items | $O(n!)$ | $O(n)$ | One inner call per unused item |
+
+With 20 items there are about 1 million subsets, but about $2.4 \times 10^{18}$ orders. Before you write a search, calculate this number.
+
+`power` uses $x^{13} = (x^6)^2 \cdot x$. It calculates the half only once and stores it. If the function called `power(x, n // 2)` twice, the number of calls would be $O(n)$ again.
+
+## Backtracking
+
+Subsets, orders and many planning problems have the same form: a list of decisions, each with a few options. The program walks through the tree of decisions and repeats three actions.
+
+1. **Choose:** add an option to the partial solution.
+2. **Explore:** call the function for the next decision.
+3. **Undo:** remove the option, so that the next one starts from the same state.
+
+**Subsets.** For each item there are two options: take it or leave it out. Each path from the root to a leaf is one subset, so each subset is found exactly once.
+
+**Orders (permutations).** For each position, the options are all items that were not used yet.
+
+**Why it is correct.** The invariant is that `visit` leaves the shared list exactly as it found it. Therefore, each branch sees only its own choices. All options are tried at each node, so every complete solution is reached.
+
+## Pruning
+
+A plant has machines with the loads 8, 6, 5 and 3 kW. Which groups need exactly 11 kW? The full tree has 31 nodes. Two tests can stop a branch early:
+
+- **Too large:** the sum is already above 11. The loads are positive, so it cannot fall again.
+- **Too small:** the sum plus all remaining loads is below 11.
+
+Each node in the figure shows the sum so far. Go through the steps, then switch pruning off and compare the number of steps.
+
+<SubsetTree />
+
+Pruning does not lose a solution, because each test is a *proof* that no solution is below the node. A test that only says "this looks bad" would make the search faster, but it could miss solutions.
+
+The order of the decisions matters. With the largest load first, sums become too large early, so whole branches near the root disappear. In the worst case, the time is still exponential. If the same partial problems occur again and again, use [dynamic programming](/topics/dynamic-programming/).
+
+## Assumptions
+
+- **Every call makes the problem smaller,** and the base case is reached from every valid input. `power` with a negative $n$ breaks this: `-1 // 2` is again $-1$, so the recursion would not end.
+- **The loads are positive.** With negative numbers, both tests of the search are wrong.
+- **The depth stays below the limit.** This is safe for halving, and unsafe for one call per row of a long table.
+- **Items count by position.** If the list contains equal values, the same subset of values can appear more than once.
+
+## Solved example
+
+**Problem.** Sensors have the prices 7, 5, 4 and 1. Which groups cost exactly 9? Use the order given and both pruning tests.
+
+<Solve>
+
+<Do title="Take 7">
+
+The sum is 7, and the remaining prices sum to 10.
+
+- With 5 the sum is 12, which is too large. Go back.
+- Without 5: with 4 the sum is 11, which is too large. Without 4 the sum is 7, and only 1 is left. $7 + 1 = 8 < 9$, which is too small. Go back.
+
+</Do>
+
+<Do title="Leave out 7, take 5">
+
+The sum is 5, and the remaining prices sum to 5.
+
+- With 4 the sum is 9. The last decision remains: with 1 the sum is 10, which is too large. Without 1 the sum is 9. This is a solution: **5 and 4**.
+- Without 4, only 1 is left. $5 + 1 = 6 < 9$, which is too small.
+
+</Do>
+
+<Do title="Leave out 7 and 5">
+
+The remaining prices sum to $4 + 1 = 5 < 9$. The whole branch is cut.
+
+</Do>
+
+<Do title="Result">
+
+The only group is 5 and 4. The search made 13 calls. The full tree has $2^5 - 1 = 31$ nodes.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Base case first">
+
+```python
+if n == 0:
+    return 1
+```
+
+</Line>
+
+<Line title="One smaller problem, used twice">
+
+```python
+half = power(x, n // 2)
+return half * half if n % 2 == 0 else half * half * x
+```
+
+</Line>
+
+<Line title="Choose, explore, undo">
+
+```python
+chosen.append(items[i])        # choose
+visit(i + 1)                   # explore
+chosen.pop()                   # undo
+visit(i + 1)                   # explore without the item
+```
+
+</Line>
+
+<Line title="Store a copy of a solution">
+
+The list `chosen` changes later, so a copy is needed.
+
+```python
+found.append(chosen.copy())
+```
+
+</Line>
+
+<Line title="Prune with two proofs">
+
+`rest[i]` is the sum of all loads from position `i` on. It is calculated once before the search.
+
+```python
+if prune and (s > target or s + rest[i] < target):
+    return                     # no solution can be below this node
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+from itertools import combinations, permutations as all_orders
+from math import factorial
+import random, sys
+
+# Part 1: a base case and a smaller problem
+def power(x, n):
+    """x to the power n, for a whole number n of 0 or more."""
+    if n == 0:
+        return 1
+    half = power(x, n // 2)
+    return half * half if n % 2 == 0 else half * half * x
+
+print("3 to the power 13:", power(3, 13))
+
+# Part 2: the call stack has a limit
+def depth(n):
+    return 0 if n == 0 else 1 + depth(n - 1)
+
+print("limit:", sys.getrecursionlimit(), "| depth(500):", depth(500))
+try:
+    depth(100_000)
+except RecursionError:
+    print("depth(100000): RecursionError")
+
+def total(data):
+    """Sum of a nested list, with an own stack in place of recursion."""
+    stack, result = [data], 0
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        else:
+            result += x
+    return result
+
+deep = [1]
+for _ in range(100_000):
+    deep = [1, deep]
+print("sum of 100001 nested levels:", total(deep))
+while len(deep) == 2:
+    deep = deep.pop()                  # take the nested list apart from the outside
+
+# Part 3: all subsets and all orders
+def subsets(items):
+    found, chosen = [], []
+    def visit(i):
+        if i == len(items):
+            found.append(chosen.copy())
+            return
+        chosen.append(items[i])        # choose
+        visit(i + 1)                   # explore
+        chosen.pop()                   # undo
+        visit(i + 1)                   # explore without the item
+    visit(0)
+    return found
+
+def orders(items):
+    found, chosen, used = [], [], [False] * len(items)
+    def visit():
+        if len(chosen) == len(items):
+            found.append(tuple(chosen))
+            return
+        for i, x in enumerate(items):
+            if not used[i]:
+                used[i] = True
+                chosen.append(x)
+                visit()
+                chosen.pop()
+                used[i] = False
+    visit()
+    return found
+
+print("subsets:", subsets(["a", "b", "c"]))
+print("orders:", ["".join(p) for p in orders("abc")])
+
+# Part 4: subsets with a given sum, with and without pruning
+def exact_sum(loads, target, prune=True):
+    """All subsets of positive loads with this sum, and the number of calls."""
+    rest = [0] * (len(loads) + 1)
+    for i in reversed(range(len(loads))):
+        rest[i] = rest[i + 1] + loads[i]
+    found, chosen, calls = [], [], 0
+    def visit(i, s):
+        nonlocal calls
+        calls += 1
+        if prune and (s > target or s + rest[i] < target):
+            return                     # no solution can be below this node
+        if i == len(loads):
+            if s == target:
+                found.append(chosen.copy())
+            return
+        chosen.append(loads[i])
+        visit(i + 1, s + loads[i])
+        chosen.pop()
+        visit(i + 1, s)
+    visit(0, 0)
+    return found, calls
+
+print("loads 8, 6, 5, 3 with sum 11:", exact_sum([8, 6, 5, 3], 11))
+print("the same without pruning:", exact_sum([8, 6, 5, 3], 11, prune=False)[1], "calls")
+rng = random.Random(1)
+loads = [rng.randint(100, 999) for _ in range(16)]
+target = sum(loads[:4])
+print("16 random loads, all calls:", exact_sum(loads, target, prune=False)[1])
+print("with pruning:", exact_sum(loads, target)[1])
+print("with pruning, largest first:", exact_sum(sorted(loads, reverse=True), target)[1])
+
+# Part 5: compare with the standard library on random small inputs
+for _ in range(1000):
+    x, n = rng.randint(-4, 4), rng.randint(0, 12)
+    assert power(x, n) == x ** n
+    a = [rng.randint(1, 9) for _ in range(rng.randint(0, 6))]
+    t = rng.randint(0, 25)
+    slow = sorted(c for k in range(len(a) + 1) for c in combinations(a, k))
+    assert sorted(map(tuple, subsets(a))) == slow
+    assert sorted(map(tuple, exact_sum(a, t)[0])) == [c for c in slow if sum(c) == t]
+    b = a[:5]
+    assert orders(b) == list(all_orders(b)) and len(orders(b)) == factorial(len(b))
+print("1000 random tests passed")
+```
+
+```text
+3 to the power 13: 1594323
+limit: 1000 | depth(500): 500
+depth(100000): RecursionError
+sum of 100001 nested levels: 100001
+subsets: [['a', 'b', 'c'], ['a', 'b'], ['a', 'c'], ['a'], ['b', 'c'], ['b'], ['c'], []]
+orders: ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']
+loads 8, 6, 5, 3 with sum 11: ([[8, 3], [6, 5]], 15)
+the same without pruning: 31 calls
+16 random loads, all calls: 131071
+with pruning: 14939
+with pruning, largest first: 5963
+1000 random tests passed
+```
+
+**What the output shows.**
+
+- A depth of 500 is possible, and 100,000 is not. The function with its own stack handles 100,001 levels, because this stack is an ordinary list.
+- Pruning reduces the small search from 31 calls to 15.
+- For 16 loads, pruning removes 89% of the calls. Sorting the loads from large to small removes more than half of the rest. The solutions are the same groups.
+
+## Common mistakes
+
+- **No base case, or a base case that is jumped over.** A function that subtracts 2 and stops only at 0 never stops for odd numbers.
+- **Storing the list instead of a copy.** At the end, all stored solutions are the same empty list.
+- **Forgetting the undo step,** or undoing only one of two changes. In `orders`, both `chosen` and `used` must be restored.
+- **Calling the function twice for the same value.** Store the result of the first call.
+- **A list as default argument,** such as `chosen=[]`. All calls of the function share this one list.
+- **Pruning without a proof.** Test the search with and without pruning on small inputs. Both must find the same solutions.
+
+## Practice problems
+
+<details class="check">
+<summary>1. How many calls does power(x, 13) make, including the first one?</summary>
+
+The exponents are 13, 6, 3, 1 and 0, so there are 5 calls. In general, there are $\lfloor \log_2 n \rfloor + 2$ calls for $n \ge 1$.
+
+</details>
+
+<details class="check">
+<summary>2. Write a recursive function that gives the depth of a nested list. A number has depth 0, and an empty list has depth 1.</summary>
+
+```py
+def level(x):
+    if not isinstance(x, list):
+        return 0
+    return 1 + max((level(y) for y in x), default=0)
+```
+
+The base case is a number. For a list, the deepest entry counts, plus one for the list itself. `default=0` handles the empty list. `level([1, [2, [3]]])` is 3.
+
+</details>
+
+<details class="check">
+<summary>3. List all ways to choose exactly k out of n items. When can a branch be cut?</summary>
+
+Use the search for subsets and store a copy when `len(chosen) == k`, then return. Cut a branch when too few items remain, which means `len(chosen) + (n - i) < k`. With this test, every remaining branch leads to a solution. There are $\binom{n}{k}$ solutions.
+
+</details>
+
+<details class="check">
+<summary>4. Five jobs run on one machine. Job C must not run directly after job A. How do you change the search for all orders, and how many orders remain?</summary>
+
+Before choosing an item, test if it is C and the last chosen item is A. If so, skip it. This cuts all orders that begin in this way. To count them, treat "A, C" as one block: $4! = 24$ of the $5! = 120$ orders contain it. So $120 - 24 = 96$ orders remain.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Recursion trees and the method of divide and conquer.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011.
+- **Python documentation**, [sys.setrecursionlimit](https://docs.python.org/3/library/sys.html#sys.setrecursionlimit) and [itertools](https://docs.python.org/3/library/itertools.html), which has ready functions for combinations and orders.
+
+Next lesson: [Trees and heaps](/topics/trees-and-heaps/).

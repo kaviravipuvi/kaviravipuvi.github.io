@@ -1,0 +1,543 @@
+---
+title: "Selecting and filtering rows"
+summary: "Choose rows with WHERE, columns with SELECT, an order with ORDER BY, and know what NULL does to a condition."
+notes: true
+date: 2026-12-26
+remember:
+  - "Logical order: FROM, WHERE, SELECT, DISTINCT, ORDER BY, LIMIT. This is not the order in which the clauses are written."
+  - "WHERE keeps a row only if the condition is **true**. It removes rows for false and for unknown."
+  - "With true $= 1$, unknown $= \\tfrac{1}{2}$ and false $= 0$: AND is $\\min$, OR is $\\max$, NOT is $1 - x$."
+  - "Test a missing value with `IS NULL`. The comparison `= NULL` is never true."
+example: "In a shop with 7 customers, 2 live in Leeds and 4 have another city. The missing customer has the city NULL and is in neither result."
+questions:
+  - q: "In which logical order are the clauses of a simple query evaluated?"
+    a: "FROM, WHERE, SELECT, DISTINCT, ORDER BY, LIMIT. The database may work in a different order internally, but the result must be the same as with this order."
+  - q: "Why can a column alias from SELECT usually not be used in WHERE?"
+    a: "WHERE is evaluated before SELECT, so the alias does not exist yet. ORDER BY is evaluated after SELECT and can use it. Repeat the expression in WHERE, or define it in a subquery."
+  - q: "What is the result of NULL = NULL?"
+    a: "It is unknown, which SQL shows as NULL. Both values are missing, so the database cannot say that they are equal. Use IS NULL to test for a missing value."
+  - q: "What does DISTINCT compare?"
+    a: "It compares the complete output rows and not only the first column. For DISTINCT, two NULL values count as equal, so NULL appears at most once in a single column."
+  - q: "Why should LIMIT be used together with ORDER BY?"
+    a: "A table has no fixed order. Without ORDER BY, the database may return any rows, and other rows at the next run. The sort key should also be unique, or rows with equal values can change places."
+tough:
+  - kind: Case
+    q: "A table of 7 customers has a column `city`. The query with `WHERE city = 'Leeds'` returns 2 rows. The query with `WHERE city <> 'Leeds'` returns 4 rows. A colleague reports that **one customer was lost** in the database. What happened, and how do you write the second condition so that both results together always cover all customers?"
+    hints:
+      - "Count the customers directly. Is a row really missing from the table?"
+      - "Which value of `city` gives neither true nor false in both comparisons?"
+      - "You need a condition that is true for this value as well."
+    a: "No row was lost. One customer has the city NULL, which means that the city is not known. Both `NULL = 'Leeds'` and `NULL <> 'Leeds'` are **unknown**, and WHERE keeps only rows for which the condition is true. So this customer is in neither result.\n\nThe complete opposite is `WHERE city <> 'Leeds' OR city IS NULL`. For the customer without a city, this is unknown OR true, which is true. It returns 5 rows, and $2 + 5 = 7$.\n\nThe SQL standard also has `city IS DISTINCT FROM 'Leeds'`, which treats NULL as an ordinary value and never gives unknown. PostgreSQL and newer versions of SQLite (from 3.39) support it.\n\n**A further point:** whether the customer belongs in the report is a question of meaning. Often it is best to show three numbers: Leeds 2, other cities 4, unknown 1. Then the reader sees how many values are missing."
+  - kind: Case
+    q: "A web page shows orders in pages of 20 with `ORDER BY day LIMIT 20 OFFSET 0`, then `OFFSET 20`, and so on. Users say that **some orders appear on two pages and others never appear**, although no order was added. What is the reason, and what is the repair?"
+    hints:
+      - "How many orders can have the same day?"
+      - "What does ORDER BY say about the order of two rows with equal values?"
+      - "Which column would make the order of all rows unique?"
+    a: "Many orders have the same day. `ORDER BY day` does not say in which order these rows come, so the database may choose. Each page is a separate query. If the choice differs between two queries, a row can move from page 2 to page 1, and another row moves the other way.\n\nThe repair is a unique order: `ORDER BY day, id LIMIT 20 OFFSET 20`. Now each row has exactly one position.\n\n**A further point:** a large OFFSET is slow, because the database must produce and throw away all rows before it. It also shifts when new rows are inserted. A better method is to remember the last row of the page and to continue after it: `WHERE day > :d OR (day = :d AND id > :i) ORDER BY day, id LIMIT 20`. With an index on `(day, id)`, the database can start directly at this place."
+---
+
+## Definition
+
+<Definition>
+
+A **query** in SQL describes a table of results. `FROM` names the source, `WHERE` chooses the rows, `SELECT` chooses or calculates the columns, `ORDER BY` sorts, and `LIMIT` returns only the first rows.
+
+</Definition>
+
+A query says *what* is wanted, and the database decides *how* to find it. Keys, transactions and indexes are explained in [SQL databases](/topics/sql-databases/). The six lessons of this section are about the questions themselves.
+
+## The data
+
+All lessons of this section use the same small shop. The data are invented. Amounts and prices are in dollars, and the tables were read on 31 March 2026.
+
+`customers`
+
+| id | name | city | joined |
+| --- | --- | --- | --- |
+| 1 | Asha | Chennai | 2026-01-05 |
+| 2 | Ben | Leeds | 2026-01-12 |
+| 3 | Chitra | Chennai | 2026-01-20 |
+| 4 | Dan | Leeds | 2026-02-03 |
+| 5 | Elif | NULL | 2026-02-10 |
+| 6 | Farid | Pune | 2026-02-15 |
+| 7 | Grace | Pune | 2026-03-01 |
+
+`orders`
+
+| id | customer_id | day | amount |
+| --- | --- | --- | --- |
+| 1 | 1 | 2026-01-06 | 40 |
+| 2 | 2 | 2026-01-12 | 25 |
+| 3 | 1 | 2026-01-20 | 60 |
+| 4 | 3 | 2026-02-02 | 25 |
+| 5 | 1 | 2026-02-03 | 30 |
+| 6 | 4 | 2026-02-04 | 80 |
+| 7 | 2 | 2026-02-16 | NULL |
+| 8 | 5 | 2026-02-17 | 40 |
+| 9 | NULL | 2026-02-18 | 15 |
+| 10 | 6 | 2026-03-02 | 50 |
+| 11 | 6 | 2026-03-02 | 50 |
+| 12 | 1 | 2026-03-03 | 40 |
+
+`items`
+
+| order_id | product | quantity | price |
+| --- | --- | --- | --- |
+| 1 | pot | 1 | 30 |
+| 1 | tea | 2 | 5 |
+| 2 | cup | 1 | 10 |
+| 2 | tea | 3 | 5 |
+| 3 | pot | 2 | 30 |
+| 4 | tea | 5 | 5 |
+| 5 | cup | 3 | 10 |
+| 6 | pot | 2 | 30 |
+| 6 | cup | 2 | 10 |
+| 8 | cup | 4 | 10 |
+| 9 | tea | 3 | 5 |
+| 12 | tea | 8 | 5 |
+
+- Elif has not given a city, so the value is NULL.
+- Order 7 has no amount yet.
+- Order 9 was placed by a guest without a customer account, so `customer_id` is NULL.
+- For three orders (7, 10 and 11), no items were recorded.
+
+SQLite has no separate type for dates. A date is stored as text in the form year-month-day. In this form, the order of the texts is also the order in time, so comparisons work.
+
+## Rows and columns
+
+```sql
+SELECT name, city
+FROM customers
+WHERE city = 'Chennai'
+```
+
+| name | city |
+| --- | --- |
+| Asha | Chennai |
+| Chitra | Chennai |
+
+Text values are written in single quotes. Conditions are combined with `AND`, `OR` and `NOT`. `AND` binds more strongly than `OR`, so use brackets when both occur. Three short forms are useful:
+
+| Form | Meaning |
+|---|---|
+| `amount BETWEEN 30 AND 50` | `amount >= 30 AND amount <= 50`, with both ends included |
+| `city IN ('Leeds', 'Pune')` | `city = 'Leeds' OR city = 'Pune'` |
+| `name LIKE 'A%'` | The name begins with A. `%` stands for any text, `_` for one character |
+
+`SELECT` can also calculate. `AS` gives the new column a name, called an **alias**.
+
+```sql
+SELECT order_id, product, quantity * price AS total
+FROM items
+WHERE quantity * price >= 40
+ORDER BY total DESC, order_id
+```
+
+| order_id | product | total |
+| --- | --- | --- |
+| 3 | pot | 60 |
+| 6 | pot | 60 |
+| 8 | cup | 40 |
+| 12 | tea | 40 |
+
+The condition repeats the calculation, but `ORDER BY` uses the alias. The next section explains why.
+
+## The logical order of evaluation
+
+<Key>
+
+$$
+\begin{aligned}
+&\text{FROM} \to \text{WHERE} \to \text{SELECT} \\
+&\to \text{DISTINCT} \to \text{ORDER BY} \to \text{LIMIT}
+\end{aligned}
+$$
+
+| Step | Clause | What it does with the rows |
+|---|---|---|
+| 1 | `FROM` | Takes all rows of the table |
+| 2 | `WHERE` | Keeps the rows for which the condition is true |
+| 3 | `SELECT` | Calculates the output columns |
+| 4 | `DISTINCT` | Removes repeated output rows |
+| 5 | `ORDER BY` | Sorts the output rows |
+| 6 | `LIMIT` | Returns only the first rows |
+
+</Key>
+
+Each step works on the result of the step before. Follow one query through all six steps.
+
+<SelectSteps />
+
+Three rules follow from this order.
+
+- **`WHERE` does not know the aliases of `SELECT`**, because it is evaluated earlier. The PostgreSQL documentation states this rule explicitly. `ORDER BY` is evaluated later and can use them.
+- **`DISTINCT` works on the output rows.** `SELECT DISTINCT city` returns each city once. `SELECT DISTINCT name, city` returns each *pair* once.
+- **`LIMIT` comes last.** It does not limit the rows that are read by `WHERE`.
+
+This order defines the result. The database may work differently inside, for example with an index, if the result is the same.
+
+`LIMIT` is understood by PostgreSQL, MySQL and SQLite, but the SQL standard has a different form: `FETCH FIRST 2 ROWS ONLY`. PostgreSQL accepts both.
+
+## NULL and three-valued logic
+
+`NULL` marks a missing value. It is not zero and not an empty text. A comparison with a missing value cannot be decided, so its result is a third truth value, **unknown**. The three values can be written as numbers.
+
+<Key>
+
+$$
+\begin{aligned}
+A \text{ AND } B &= \min(A, B) \\
+A \text{ OR } B &= \max(A, B) \\
+\text{NOT } A &= 1 - A
+\end{aligned}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $A, B$ | Truth values of two conditions |
+| $1$ | True |
+| $\tfrac{1}{2}$ | Unknown |
+| $0$ | False |
+
+</Key>
+
+<TruthValues />
+
+`WHERE` keeps a row only for the value 1. This has a surprising effect: a condition and its opposite together do not cover the whole table.
+
+```sql
+SELECT name, city
+FROM customers
+WHERE NOT (city = 'Leeds')
+```
+
+| name | city |
+| --- | --- |
+| Asha | Chennai |
+| Chitra | Chennai |
+| Farid | Pune |
+| Grace | Pune |
+
+Ben and Dan are missing because they live in Leeds. Elif is missing because $1 - \frac{1}{2} = \frac{1}{2}$: the opposite of unknown is also unknown.
+
+| To do this | Write |
+|---|---|
+| Test for a missing value | `city IS NULL` or `city IS NOT NULL` |
+| Replace a missing value | `COALESCE(city, 'unknown')`, which returns its first argument that is not NULL |
+
+```sql
+SELECT name, COALESCE(city, 'unknown') AS city
+FROM customers
+WHERE city <> 'Leeds' OR city IS NULL
+```
+
+| name | city |
+| --- | --- |
+| Asha | Chennai |
+| Chitra | Chennai |
+| Elif | unknown |
+| Farid | Pune |
+| Grace | Pune |
+
+A calculation with NULL also gives NULL. If the amount is missing, then `amount + 5` is missing too.
+
+**NULL when sorting.** The systems differ. SQLite and MySQL place NULL first in ascending order. PostgreSQL places it last. PostgreSQL and SQLite accept `ORDER BY city NULLS LAST`, which makes the order explicit.
+
+## Assumptions
+
+- **A table has no order.** Rows may come back in any order unless the query has an `ORDER BY`.
+- **NULL means "not known".** If a program also uses an empty text or the number 0 for missing values, the rules above do not apply to them.
+- **The sort key is unique if the order must be repeatable.** Add the primary key as the last sort column.
+- **Texts are compared by the rules of the column.** Whether 'leeds' equals 'Leeds' depends on the database and its settings.
+
+## Solved example
+
+**Problem.** Find the three orders with the highest amounts. Orders with equal amounts must come in a fixed order.
+
+<Solve>
+
+<Do title="FROM and WHERE">
+
+The source is `orders` with 12 rows. Order 7 has no amount and cannot be compared, so it is removed with `amount IS NOT NULL`. This leaves 11 rows. It also makes the query independent of the place where the database sorts NULL.
+
+</Do>
+
+<Do title="ORDER BY">
+
+Descending by amount gives 80, 60, 50, 50, and so on. Orders 10 and 11 both have 50. The second key `id` places order 10 first.
+
+</Do>
+
+<Do title="LIMIT">
+
+The first three rows are returned.
+
+```sql
+SELECT id, day, amount
+FROM orders
+WHERE amount IS NOT NULL
+ORDER BY amount DESC, id
+LIMIT 3
+```
+
+| id | day | amount |
+| --- | --- | --- |
+| 6 | 2026-02-04 | 80 |
+| 3 | 2026-01-20 | 60 |
+| 10 | 2026-03-02 | 50 |
+
+</Do>
+
+<Do title="Check the result">
+
+Order 11 has the same amount as order 10 but is not shown. If all orders that share third place are wanted, `LIMIT` is not enough. [Window functions](/topics/sql-window-functions/) solve this with `RANK`.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+A query is easier to write in the logical order than from top to bottom.
+
+<Algo>
+
+<Line title="Start with the source">
+
+Which table has one row for each thing in the result?
+
+```sql
+FROM customers
+```
+
+</Line>
+
+<Line title="Choose the rows">
+
+Ask for each condition: what happens if the value is NULL?
+
+```sql
+WHERE id >= 3 AND city IS NOT NULL
+```
+
+</Line>
+
+<Line title="Choose the columns">
+
+Name the columns instead of writing `*`. Use `DISTINCT` only if repeated rows are expected and not wanted.
+
+```sql
+SELECT DISTINCT city
+```
+
+</Line>
+
+<Line title="Sort and cut">
+
+```sql
+ORDER BY city DESC
+LIMIT 2
+```
+
+</Line>
+
+</Algo>
+
+**Cost.** Without an index, a filter reads all $N$ rows. Sorting the $M$ rows that remain takes about $M \log M$ comparisons. For `LIMIT k`, a database can keep only the best $k$ rows while it reads.
+
+### Complete program
+
+The program creates the shop in memory with SQLite, which is part of Python. The function `show` runs a query and prints its result. Part 4 checks the rule with the minimum and the maximum in all nine cases.
+
+```python
+import sqlite3
+
+# The invented shop: 7 customers, 12 orders and 12 order items
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount INTEGER);
+CREATE TABLE items (order_id INTEGER, product TEXT, quantity INTEGER, price INTEGER);
+INSERT INTO customers VALUES
+  (1, 'Asha', 'Chennai', '2026-01-05'), (2, 'Ben', 'Leeds', '2026-01-12'),
+  (3, 'Chitra', 'Chennai', '2026-01-20'), (4, 'Dan', 'Leeds', '2026-02-03'),
+  (5, 'Elif', NULL, '2026-02-10'), (6, 'Farid', 'Pune', '2026-02-15'),
+  (7, 'Grace', 'Pune', '2026-03-01');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01-06', 40), (2, 2, '2026-01-12', 25), (3, 1, '2026-01-20', 60),
+  (4, 3, '2026-02-02', 25), (5, 1, '2026-02-03', 30), (6, 4, '2026-02-04', 80),
+  (7, 2, '2026-02-16', NULL), (8, 5, '2026-02-17', 40), (9, NULL, '2026-02-18', 15),
+  (10, 6, '2026-03-02', 50), (11, 6, '2026-03-02', 50), (12, 1, '2026-03-03', 40);
+INSERT INTO items VALUES
+  (1, 'pot', 1, 30), (1, 'tea', 2, 5), (2, 'cup', 1, 10), (2, 'tea', 3, 5),
+  (3, 'pot', 2, 30), (4, 'tea', 5, 5), (5, 'cup', 3, 10), (6, 'pot', 2, 30),
+  (6, 'cup', 2, 10), (8, 'cup', 4, 10), (9, 'tea', 3, 5), (12, 'tea', 8, 5);
+""")
+
+def show(title, sql):
+    result = db.execute(sql)
+    table = [[column[0] for column in result.description]]
+    table += [["NULL" if value is None else str(value) for value in row] for row in result]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    print(title)
+    for row in table:
+        print("  " + "  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+    print()
+
+show("1. Rows and columns", """
+SELECT name, city
+FROM customers
+WHERE city = 'Chennai'
+""")
+show("2. All clauses together", """
+SELECT DISTINCT city
+FROM customers
+WHERE id >= 3 AND city IS NOT NULL
+ORDER BY city DESC
+LIMIT 2
+""")
+show("3. Highest known amounts, with a second key for equal amounts", """
+SELECT id, day, amount
+FROM orders
+WHERE amount IS NOT NULL
+ORDER BY amount DESC, id
+LIMIT 3
+""")
+
+# Three-valued logic: 1 is true, 0 is false, None is unknown
+print("4. Three-valued logic")
+for a in (1, None, 0):
+    for b in (1, None, 0):
+        both, either = db.execute("SELECT ? AND ?, ? OR ?", (a, b, a, b)).fetchone()
+        number = lambda value: 0.5 if value is None else value
+        assert number(both) == min(number(a), number(b))
+        assert number(either) == max(number(a), number(b))
+print("  AND is the minimum and OR is the maximum in all 9 cases")
+print()
+
+# A condition and its opposite do not cover the rows with NULL
+print("5. Rows for a condition, for its opposite, and for the test of NULL")
+for condition in ("city = 'Leeds'", "city <> 'Leeds'", "city IS NULL", "city = NULL"):
+    count = len(db.execute("SELECT id FROM customers WHERE " + condition).fetchall())
+    print(f"  {condition:16} {count} rows")
+```
+
+```text
+1. Rows and columns
+  name    city
+  Asha    Chennai
+  Chitra  Chennai
+
+2. All clauses together
+  city
+  Pune
+  Leeds
+
+3. Highest known amounts, with a second key for equal amounts
+  id  day         amount
+  6   2026-02-04  80
+  3   2026-01-20  60
+  10  2026-03-02  50
+
+4. Three-valued logic
+  AND is the minimum and OR is the maximum in all 9 cases
+
+5. Rows for a condition, for its opposite, and for the test of NULL
+  city = 'Leeds'   2 rows
+  city <> 'Leeds'  4 rows
+  city IS NULL     1 rows
+  city = NULL      0 rows
+```
+
+Part 5 shows the effect of NULL in numbers: $2 + 4 + 1 = 7$. The condition `city = NULL` finds nothing, because it is unknown for every row.
+
+## Common mistakes
+
+- **Writing `= NULL`.** The query runs without an error and returns nothing. Use `IS NULL`.
+- **Forgetting NULL in a negative condition.** `city <> 'Leeds'` silently leaves out the unknown cities.
+- **Mixing AND and OR without brackets.** `a OR b AND c` means `a OR (b AND c)`.
+- **Using DISTINCT to hide a problem.** If rows are repeated unexpectedly, the reason is often a wrong [join](/topics/sql-joins/). Find the reason first.
+- **Relying on the order without ORDER BY.** The order can change after an update of the database or when the table grows.
+- **BETWEEN with times.** `BETWEEN '2026-02-01' AND '2026-02-28'` leaves out a value such as `2026-02-28 14:00`. Write `day >= '2026-02-01' AND day < '2026-03-01'`.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Write a query for the names of all customers who joined in February 2026, the newest first.</summary>
+
+```sql
+SELECT name, joined
+FROM customers
+WHERE joined >= '2026-02-01' AND joined < '2026-03-01'
+ORDER BY joined DESC
+```
+
+| name | joined |
+| --- | --- |
+| Farid | 2026-02-15 |
+| Elif | 2026-02-10 |
+| Dan | 2026-02-03 |
+
+The half-open interval works for every month, whatever its length.
+
+</details>
+
+<details class="check">
+<summary>2. The amount of an order is NULL. What is the value of "amount > 50 OR customer_id = 2" if the customer is 2, and what is it if the customer is 3?</summary>
+
+The first part is unknown, $\frac{1}{2}$. For customer 2, the result is $\max(\frac{1}{2}, 1) = 1$, which is true. The row is kept. For customer 3, it is $\max(\frac{1}{2}, 0) = \frac{1}{2}$, which is unknown. The row is removed.
+
+</details>
+
+<details class="check">
+<summary>3. How many rows does SELECT DISTINCT city FROM customers return?</summary>
+
+Four: Chennai, Leeds, Pune and NULL. For `DISTINCT`, NULL values count as equal, so NULL appears once.
+
+```sql
+SELECT DISTINCT city
+FROM customers
+ORDER BY city
+```
+
+| city |
+| --- |
+| NULL |
+| Chennai |
+| Leeds |
+| Pune |
+
+This is the order of SQLite. PostgreSQL would place NULL at the end.
+
+</details>
+
+<details class="check">
+<summary>4. A query should return orders above 30 dollars from customers 1 or 6. It says WHERE customer_id = 1 OR customer_id = 6 AND amount > 30. Which order is wrongly in the result, and how is the query repaired?</summary>
+
+`AND` binds first, so the condition means "customer 1, or customer 6 with more than 30". Order 5 of customer 1 with the amount 30 is wrongly included. With `IN`, no brackets are needed:
+
+```sql
+SELECT id, customer_id, amount
+FROM orders
+WHERE customer_id IN (1, 6) AND amount > 30
+ORDER BY id
+```
+
+| id | customer_id | amount |
+| --- | --- | --- |
+| 1 | 1 | 40 |
+| 3 | 1 | 60 |
+| 10 | 6 | 50 |
+| 11 | 6 | 50 |
+| 12 | 1 | 40 |
+
+</details>
+
+## Further reading
+
+- **PostgreSQL documentation**, [SELECT](https://www.postgresql.org/docs/current/sql-select.html). The section "Description" lists the steps of the evaluation.
+- **SQLite documentation**, [SELECT](https://www.sqlite.org/lang_select.html).
+- **E. F. Codd**, "Extending the Database Relational Model to Capture More Meaning", ACM Transactions on Database Systems, 1979. It discusses missing values and three-valued logic.
+
+Next lesson: [Grouping and aggregating](/topics/sql-grouping/).

@@ -1,0 +1,29 @@
+---
+// Three nodes, a cut network and two clients: refuse requests or answer with old data.
+import Fig from '../Fig.astro';
+---
+<Fig name="partitionchoice" title="The network is cut: refuse or answer?" box="0 0 600 420" alt="Three nodes with their values, a cut between them, and the answers to two clients">
+  <Fragment slot="controls">
+    <label>Moment <select data-k="t"><option value="0">before the cut</option><option value="1" selected>during the cut</option><option value="2">after the repair</option></select></label>
+    <label>Choice <select data-k="m"><option value="c">consistency</option><option value="a">availability</option></select></label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, seg, arrow, C } from '../../lib/fig.js';
+  figure('partitionchoice', (el, $) => {
+    legend(el, [['Newest value', C.main, 'box'], ['Old value', C.grey, 'box'], ['Cut connection', C.red, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const t = +v.t, ap = v.m === 'a', left = t === 0 ? 5 : 4, right = t === 1 ? 5 : left, node = (x, y, n, val, fresh) => `<circle cx="${x}" cy="${y}" r="42" fill="${fresh ? C.main : C.grey}"/>` + label(x, y - 6, n, '#fff', 15) + label(x, y + 20, val, '#fff', 20, 'font-weight="600"');
+      let s = '';
+      s += seg(100, 130, 250, 130, C.grey, 4) + seg(292, 130, 460, 130, t === 1 ? C.pale : C.grey, 4, t === 1 ? 'stroke-dasharray="6 6"' : '');
+      if (t === 1) s += seg(375, 40, 375, 400, C.red, 4, 'stroke-dasharray="12 8"') + label(375, 26, 'cut', C.red, 16);
+      s += node(80, 130, 'node 1', left, true) + node(270, 130, 'node 2', left, true) + node(490, 130, 'node 3', right, t !== 1) + label(175, 60, 'two of three nodes', C.muted, 15) + label(490, 60, 'one node', C.muted, 15);
+      const client = (x, n, q, r, col) => rect(x - 85, 250, 170, 56, C.ink, 'rx="8"') + label(x, 274, n, '#fff', 15) + label(x, 297, q, '#fff', 15) + arrow(x, 246, x, 178, C.gold, 4) + rect(x - 105, 330, 210, 48, '#fff', `rx="8" stroke="${col}" stroke-width="3"`) + label(x, 361, r, col === C.red ? C.red : C.ink, 17, 'font-weight="600"');
+      s += client(175, 'Asha', t === 0 ? 'read seats' : t === 1 ? 'book a seat' : 'read seats', t === 0 ? 'answer: 5' : t === 1 ? 'booked, 4 left' : 'answer: 4', C.main) + client(490, 'Ben', 'read seats', t === 1 ? (ap ? 'answer: 5 (old)' : 'error') : `answer: ${right}`, t === 1 ? (ap ? C.gold : C.red) : C.main);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = t === 0 ? 'All nodes are connected. Every write reaches a majority, and both clients get the same answer. No choice between consistency and availability is needed.' : t === 1 ? (ap ? 'Node 3 answers although it cannot ask the others. Ben gets an answer, but it is old. If Ben could also book, the last seat might be sold twice.' : 'Node 3 is alone and cannot know whether its value is current. It refuses. Nodes 1 and 2 are a majority and continue to work.') : 'The connection is back. Node 3 receives the missing change, and all nodes agree again.' + (ap ? ' If both sides had accepted bookings, the system would now need a rule for the conflict.' : '');
+    }
+    draw();
+  });
+</script>

@@ -1,0 +1,40 @@
+---
+// Downloads on a time axis for four hosts, with one common queue or one queue per host.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="politecrawl" title="Twelve pages on four hosts" box="0 0 600 330" alt="A time line for each host with a bar for every download">
+  <Fragment slot="controls">
+    <label>Frontier <select data-k="m"><option value="one">One common queue</option><option value="host">One queue per host</option></select></label>
+    <Slide k="d" label="Pause per host" min={0} max={6} value={5} unit=" s" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, rect, text, label, C } from '../../lib/fig.js';
+  figure('politecrawl', (el, $) => {
+    const Q = 'AAAABBBCCCDD', H = ['A', 'B', 'C', 'D'], X = (t) => 78 + t * 8.5;
+    legend(el, [['Download (1 second)', C.main, 'box'], ['Host must rest', '#ecd9ae', 'box']]);
+    const [v] = controls(el, () => draw());
+    function plan() {
+      const free = { A: 0, B: 0, C: 0, D: 0 }, left = [...Q], out = []; let now = 0;
+      while (left.length) {
+        let i = 0;
+        if (v.m === 'host') left.forEach((h, j) => { if (Math.max(now, free[h]) < Math.max(now, free[left[i]])) i = j; });
+        const h = left.splice(i, 1)[0]; now = Math.max(now, free[h]); out.push([h, now]); now += 1; free[h] = now + v.d;
+      }
+      return out;
+    }
+    function draw() {
+      const L = plan(), end = L[L.length - 1][1] + 1; let s = '';
+      for (let t = 0; t <= 60; t += 10) s += seg(X(t), 20, X(t), 262, C.line, 1) + text(X(t), 284, t, 'text-anchor="middle" style="font-size:16px"');
+      H.forEach((h, i) => { s += label(34, 58 + i * 58, 'Host ' + h, C.ink, 17) + seg(X(0), 72 + i * 58, 592, 72 + i * 58, C.line, 1.5); });
+      const last = Object.fromEntries(H.map((h) => [h, Math.max(...L.filter((q) => q[0] === h).map((q) => q[1]))]));
+      L.forEach(([h, t]) => { const y = 32 + H.indexOf(h) * 58; if (t !== last[h]) s += rect(X(t + 1), y + 8, v.d * 8.5, 24, '#ecd9ae'); s += rect(X(t), y, 8.5, 40, C.main); });
+      s += seg(X(end), 14, X(end), 264, C.ink, 2, 'stroke-dasharray="5 4"') + label(335, 318, 'Time (seconds)', C.muted, 16);
+      $('[data-main]').innerHTML = s;
+      const idle = end - Q.length;
+      $('[data-says]').textContent = `All 12 pages are loaded after ${end} seconds. The crawler waits for ${idle} of them. ${v.d === 0 ? 'Without a pause there is no waiting, but host A gets many requests directly after each other.' : v.m === 'one' ? 'The first page in the queue often belongs to a host that must rest. All pages behind it wait too, although their hosts are free.' : 'While one host rests, the crawler loads pages from the others. Host A has the most pages, so it sets the total time.'}`;
+    }
+    draw();
+  });
+</script>

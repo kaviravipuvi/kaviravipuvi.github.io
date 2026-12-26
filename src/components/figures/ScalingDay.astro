@@ -1,0 +1,26 @@
+---
+// One day of requests, and the number of replicas that an autoscaler starts, with a delay.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="scalingday" title="Replicas follow the load, with a delay" box="0 0 600 390" alt="Requests per second during one day, and the capacity of the replicas">
+  <Fragment slot="controls">
+    <Slide k="t" label="Target load" min={30} max={100} step={5} value={60} unit="%" />
+    <Slide k="m" label="Minimum replicas" min={1} max={8} value={2} />
+    <Slide k="d" label="Cold start" min={0} max={30} step={5} value={5} unit=" min" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, C } from '../../lib/fig.js';
+  figure('scalingday', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Requests per second', C.ink, 'line'], ['Capacity of the replicas', C.main, 'box'], ['More requests than capacity', C.red, 'box']]);
+    const L = Array.from({ length: 1441 }, (_, i) => { const h = i / 60; return 80 * Math.exp(-(((h - 11) / 2.2) ** 2)) + 45 * Math.exp(-(((h - 16) / 1.8) ** 2)) + 0.3 + (h >= 9.5 && h < 9.75 ? 60 : 0); });
+    function draw() {
+      const c = chart({ h: 390, x: [0, 24], y: [0, 300], xl: 'Hour of the day', yl: 'Requests per second', xt: [0, 6, 12, 18, 24], yt: [0, 100, 200, 300] }), want = L.map((r) => Math.max(v.m, Math.ceil((r * 0.04) / (v.t / 100) - 1e-9))), high = (b) => { let m = v.m; for (let j = Math.max(0, b - 5); j <= b; j++) m = Math.max(m, want[j]); return m; }, n = want.map((_, i) => Math.min(high(i), high(i - v.d)));
+      let bad = 0, sum = 0, s = '', red = ''; n.forEach((k, i) => { if (i === 1440) return; sum += k / 60; const x = c.X(i / 60), w = c.X((i + 1.4) / 60) - x, y = c.Y(Math.min(300, k * 25)); s += `<rect x="${x.toFixed(2)}" y="${y.toFixed(1)}" width="${w.toFixed(2)}" height="${(c.Y(0) - y).toFixed(1)}" fill="${C.main}"/>`; if (L[i] > k * 25) { bad++; red += `<rect x="${x.toFixed(2)}" y="${c.Y(L[i]).toFixed(1)}" width="${(w + 1).toFixed(2)}" height="${(y - c.Y(L[i])).toFixed(1)}" fill="${C.red}"/>`; } });
+      $('[data-main]').innerHTML = c.base + `<g opacity="0.35">${s}</g>` + trace(L.map((r, i) => [c.X(i / 60), c.Y(r)]), C.ink, 2) + red;
+      $('[data-says]').textContent = `Between ${Math.min(...n)} and ${Math.max(...n)} replicas run, together ${sum.toFixed(0)} machine-hours or $${(sum * 0.1).toFixed(2)} a day at $0.10 an hour. ` + (bad ? `For ${bad} minutes, more requests arrive than the replicas can handle, and a queue grows.` : 'The capacity is always sufficient.');
+    }
+    draw();
+  });
+</script>

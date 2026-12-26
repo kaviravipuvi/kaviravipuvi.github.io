@@ -1,0 +1,31 @@
+---
+// The same packets with one loss, as an application receives them over TCP and over UDP.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="packetloss" title="One lost packet with TCP and with UDP" box="0 0 600 400" alt="Times at which seven packets are sent and delivered">
+  <Fragment slot="controls">
+    <Slide k="x" label="Lost packet" min={0} max={4} value={2} />
+    <Slide k="r" label="Round trip" min={20} max={160} step={10} value={100} unit=" ms" />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, seg, C } from '../../lib/fig.js';
+  figure('packetloss', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['On time', C.main], ['Late', C.gold], ['Lost on the way', C.red]]);
+    const X = (t) => 96 + (t / 500) * 484, ball = (t, y, i, col) => `<circle cx="${X(t).toFixed(1)}" cy="${y}" r="15" fill="${col}"/>` + label(X(t), y + 5.5, i, '#fff', 15);
+    function draw() {
+      const x = v.x, d = v.r / 2, sent = (i) => (i - 1) * 40, back = x ? sent(x + 3) + v.r + d : 0;
+      let s = [0, 100, 200, 300, 400, 500].map((t) => seg(X(t), 10, X(t), 344, C.line, 1.5) + text(X(t), 366, t, 'text-anchor="middle"')).join('') + text(X(250), 393, 'Milliseconds', 'text-anchor="middle" class="axis"');
+      s += [['Sent', 30], ['UDP', 90], ['TCP', 150]].map(([t, y]) => text(4, y + 6, t, `style="fill:${C.ink}"`)).join('') + seg(4, 60, 590, 60, C.pale, 1.5) + seg(4, 120, 590, 120, C.pale, 1.5);
+      let last = 0, stack = 0;
+      for (let i = 1; i <= 7; i++) {
+        s += ball(sent(i), 30, i, i === x ? C.red : C.main); if (i !== x) s += ball(sent(i) + d, 90, i, C.main);
+        const own = sent(i) + d, t = x && i >= x ? Math.max(own, back) : own; stack = Math.abs(t - last) < 1 ? stack + 1 : 0; last = t; s += ball(t, 150 + stack * 32, i, t > own ? C.gold : C.main);
+      }
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = !x ? `No packet is lost. Both protocols deliver each packet after ${d} ms.` : `Packet ${x} is lost. UDP delivers the others on time and leaves a gap. TCP sends packet ${x} again after three later packets have been confirmed. It arrives at ${back} ms, and the packets after it must wait, because TCP keeps the order.`;
+    }
+    draw();
+  });
+</script>

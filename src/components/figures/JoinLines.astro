@@ -1,0 +1,39 @@
+---
+// Three customers and four orders: the pairs that each kind of join returns.
+import Fig from '../Fig.astro';
+---
+<Fig name="joinlines" title="Which rows does a join return?" box="0 0 600 520" alt="Two small tables with lines between matching rows, and below them the result of the join">
+  <Fragment slot="controls">
+    <label>Join <select data-k="m"><option value="inner">INNER JOIN</option><option value="left">LEFT JOIN</option><option value="full">FULL JOIN</option><option value="anti">Anti join</option><option value="cross">CROSS JOIN</option></select></label>
+    <button class="btn" type="button" data-next>Next result row</button>
+    <button class="btn" type="button" data-all>All result rows</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, seg, C } from '../../lib/fig.js';
+  figure('joinlines', (el, $) => {
+    const A = [[1, 'Asha'], [4, 'Dan'], [7, 'Grace']], B = [[1, 1, 40], [3, 1, 60], [6, 4, 80], [9, null, 15]];
+    const inner = [[0, 0], [0, 1], [1, 2]], P = { inner, left: [...inner, [2, null]], full: [...inner, [2, null], [null, 3]], anti: [[2, null]], cross: A.flatMap((_, i) => B.map((_, j) => [i, j])) };
+    const T = { inner: 'Only pairs with a match are returned. Grace and order 9 are missing.', left: 'Every customer is kept. Grace has no order, so the columns of the order are NULL.', full: 'Rows without a match from both sides are kept and filled with NULL.', anti: 'Only the customers without any order are returned. No column comes from orders.', cross: 'Every customer is paired with every order: 3 × 4 = 12 rows. There is no condition.' };
+    legend(el, [['Current result row', C.gold, 'line'], ['Row returned before', C.main, 'line']]);
+    let i = 99; const [v] = controls(el, () => { i = 99; draw(); });
+    const t = (x, y, s, col = C.ink, o = '') => `<text x="${x}" y="${y}" font-size="18" fill="${col}" ${o}>${s}</text>`;
+    function draw() {
+      const L = P[v.m], n = Math.min(i, L.length), all = i > L.length, cur = all ? null : L[n - 1];
+      let s = t(12, 22, 'customers', C.ink, 'font-weight="600"') + t(330, 22, 'orders', C.ink, 'font-weight="600"') + t(20, 48, 'id', C.muted) + t(70, 48, 'name', C.muted) + t(338, 48, 'id', C.muted) + t(372, 48, 'customer_id', C.muted) + t(580, 48, 'amount', C.muted, 'text-anchor="end"');
+      const ya = (j) => 56 + j * 42 + 18, used = L.slice(0, n);
+      used.forEach((p) => { if (p[0] !== null && p[1] !== null) { const on = p === cur; s += seg(172, ya(p[0]), 328, ya(p[1]), on ? C.gold : C.main, on ? 6 : v.m === 'cross' ? 1.5 : 3); } });
+      const fr = (side, j) => (cur && cur[side] === j ? [C.gold, 4] : used.some((p) => p[side] === j) ? [C.main, 2] : [C.pale, 2]);
+      A.forEach((a, j) => { const [c, w] = fr(0, j); s += rect(12, 56 + j * 42, 160, 36, '#fff', `rx="5" stroke="${c}" stroke-width="${w}"`) + t(22, 80 + j * 42, a[0]) + t(70, 80 + j * 42, a[1]); });
+      B.forEach((b, j) => { const [c, w] = fr(1, j); s += rect(328, 56 + j * 42, 264, 36, '#fff', `rx="5" stroke="${c}" stroke-width="${w}"`) + t(338, 80 + j * 42, b[0]) + t(420, 80 + j * 42, b[1] ?? 'NULL', b[1] ? C.ink : C.red) + t(580, 80 + j * 42, b[2], C.ink, 'text-anchor="end"'); });
+      const y0 = 262, two = L.length > 6; s += t(12, y0, 'Result', C.ink, 'font-weight="600"');
+      const heads = v.m === 'anti' ? [[12, 'name']] : two ? [[12, 'name'], [95, 'order'], [180, 'amount'], [320, 'name'], [403, 'order'], [488, 'amount']] : [[12, 'name'], [180, 'order'], [340, 'amount']];
+      s += heads.map(([x, h]) => t(x + 8, y0 + 28, h, C.muted)).join('');
+      used.forEach((p, j) => { const x = two && j > 5 ? 308 : 0, y = y0 + 38 + (two ? j % 6 : j) * 35, on = p === cur, W = v.m === 'anti' ? 160 : two ? 276 : 440, xs = two ? [20, 103, 188] : [20, 188, 348], val = v.m === 'anti' ? [A[p[0]][1]] : [p[0] === null ? null : A[p[0]][1], p[1] === null ? null : B[p[1]][0], p[1] === null ? null : B[p[1]][2]];
+        s += rect(12 + x, y, W, 31, on ? '#f6e6c4' : '#fff', `rx="4" stroke="${on ? C.gold : C.pale}" stroke-width="2"`) + val.map((q, k) => t(x + xs[k], y + 22, q ?? 'NULL', q === null ? C.red : C.ink)).join(''); });
+      $('[data-main]').innerHTML = s; $('[data-says]').textContent = (all ? `${L.length} result row${L.length > 1 ? 's' : ''}. ` : `Result row ${n} of ${L.length}. `) + T[v.m];
+    }
+    $('[data-next]').addEventListener('click', () => { i = i >= P[v.m].length ? 1 : i + 1; draw(); });
+    $('[data-all]').addEventListener('click', () => { i = 99; draw(); }); draw();
+  });
+</script>

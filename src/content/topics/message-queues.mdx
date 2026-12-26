@@ -1,0 +1,370 @@
+---
+title: "Message queues"
+summary: "Do slow work later and in another place, without losing it and without doing it twice."
+notes: true
+date: 2026-12-25
+remember:
+  - "A queue separates the sender from the worker. The user gets an answer at once, and the work follows."
+  - "During a burst, the queue grows to $(\\lambda_b - \\mu)\\,D$. It becomes empty only if $\\mu > \\lambda_0$."
+  - "Most queues deliver **at least once**. So the same message can arrive twice, and the worker must be **idempotent**."
+  - "Every queue needs a limit. When it is full, refuse new work clearly instead of becoming slower and slower."
+example: "A burst of 200 messages per second for one minute meets workers that can do 120. The queue grows to 4,800 messages, and the last one waits 40 seconds."
+questions:
+  - q: "When should a request use a queue?"
+    a: "When the work is slow or can fail for a short time, and the user does not need the result at once. Examples are sending an e-mail, resizing a picture or creating a report."
+  - q: "What is the difference between at most once and at least once?"
+    a: "At most once: the message is confirmed before the work, so a crash loses it. At least once: it is confirmed after the work, so a crash leads to a second delivery."
+  - q: "What does idempotent mean?"
+    a: "Doing an operation several times has the same effect as doing it once. Setting a price to 15 is idempotent. Adding 15 to a balance is not."
+  - q: "What is back pressure?"
+    a: "The system tells the sender to slow down when the queue is full, for example with the HTTP status 503. This protects the work that has already been accepted."
+  - q: "What is a dead letter queue?"
+    a: "A separate queue for messages that failed several times. They no longer block the others, and a person can examine them."
+tough:
+  - kind: Case
+    q: "A shop saves an order in its database and then sends the message \"order 88 created\" to a queue, so that the warehouse can pack it. The program does this in two steps, one after the other. The queue is reliable and the workers are idempotent. Still, **a few orders per month are never packed**. Where are they lost, and does it help to send the message first?"
+    hints:
+      - "What happens if the program crashes between the two steps?"
+      - "If the message is sent first, what can happen to the order afterwards?"
+      - "Can the database store the intention to send a message in the same transaction as the order?"
+    a: "The order and the message are in **two different systems**, and there is no transaction for both. If the program crashes after saving and before sending, the order exists but no message does. Nobody notices.\n\nSending first only turns the error around. If the program crashes after sending, the warehouse gets a message about an order that does not exist.\n\n**Solution: an outbox.**\n\n1. In one database transaction, save the order **and** a row in a table called outbox: \"send: order 88 created\".\n2. A separate program reads the outbox, sends each message to the queue, and marks the row as sent.\n3. If this program crashes after sending and before marking, it sends the message again. This is harmless, because the workers are idempotent.\n\nThe transaction makes sure that the order and the intention to send exist together or not at all. Everything after it can be repeated safely.\n\n**A further point:** the same trap appears whenever one step writes to two systems, for example to a database and a search index. Look for such double writes in a design. As a safety net, compare both systems regularly: which orders of yesterday have no package?"
+---
+
+## Definition
+
+<Definition>
+
+A **message queue** is a service that accepts messages, stores them and gives each of them to a worker. The sender does not wait for the work to be finished.
+
+</Definition>
+
+Work that is done during the request is called **synchronous**. Work that is done later is called **asynchronous**. An example is a shop that sends an e-mail after each order:
+
+1. The program saves the order and puts the message "send e-mail for order 41" into the queue.
+2. The user immediately sees "Thank you for your order".
+3. A **worker** takes the message, sends the e-mail and confirms the message.
+
+This has three advantages. The user does not wait for slow work. A short failure of the e-mail service does not stop the orders, because the messages wait. And the queue absorbs a burst that the workers cannot handle at once.
+
+**Task queue.** Some tools add functions for complete jobs: they start a named function with its arguments, repeat it after an error, run it at a planned time and store the result. Celery is an example for Python.
+
+**Log or stream.** Systems such as Apache Kafka keep the messages after they were read. Several groups of readers can each read all messages at their own speed, and also read them again.
+
+## How long does the queue become?
+
+<Key>
+
+$$
+Q = (\lambda_b - \mu)\,D, \qquad W = \frac{Q}{\mu}, \qquad t = \frac{Q}{\mu - \lambda_0}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\lambda_b$ | Messages per second during the burst |
+| $\lambda_0$ | Messages per second in normal times |
+| $\mu$ | Messages per second that all workers together can finish |
+| $D$ | Length of the burst in seconds |
+| $Q$ | Longest queue, if $\lambda_b > \mu$ |
+| $W$ | Waiting time of the last message of the burst |
+| $t$ | Time after the burst until the queue is empty |
+
+</Key>
+
+In the figure, each worker finishes 10 messages per second, and 50 messages per second arrive after the burst.
+
+<QueueBacklog />
+
+A queue helps with a **short** overload. If the arrival rate is higher than $\mu$ all the time, the queue grows without end. Then only more workers, faster work or fewer messages can help.
+
+### Back pressure
+
+A very long queue causes its own problems. It fills the memory, and the messages at its end are so late that nobody needs them any more. **Back pressure** means that the queue has a limit, and new messages are refused when it is reached. The sender gets an error such as HTTP 503 and can decide what to do.
+
+A sender that tries again should wait longer after each failure, for example up to 1, 2, 4 and 8 seconds. This is **exponential backoff**. A random part, called **jitter**, is important: without it, all senders come back at the same moment.
+
+## Delivery guarantees
+
+A worker can crash at any moment. For this reason, the queue does not delete a message when it is delivered. It hides the message for a limited time and waits for a confirmation. If none arrives, it delivers the message again. Amazon SQS calls this time the *visibility timeout*.
+
+The moment of the confirmation decides what a crash causes. Compare the three designs.
+
+<QueueDelivery />
+
+| Guarantee | Confirmation | After a crash |
+|---|---|---|
+| **At most once** | Before the work | The message can be lost |
+| **At least once** | After the work | The work can be done twice |
+| **One effect** | After the work, and the worker recognises repetitions | The work has one effect |
+
+It is not possible in general to guarantee that a message is *delivered* exactly once. If the confirmation is missing, the queue cannot know whether the worker failed before or after the work. But the *effect* can be made to happen once. For this, the worker must be **idempotent**.
+
+**Ways to make a worker idempotent:**
+
+- Write the final value instead of a change: "set the status to paid".
+- Store the number of each finished message. Do this in the *same transaction* as the work, as in the program below.
+- If another service does the work, such as a payment provider, send it a key that identifies the operation. The other service must support this.
+
+**Order.** With several workers, message 2 can be finished before message 1. If the order matters, all messages of one customer must go to the same worker, or each message needs a version number.
+
+## Assumptions
+
+- **The formula** uses constant rates. Real arrivals vary, so there is some waiting even if $\lambda < \mu$. See [latency and throughput](/topics/latency-and-throughput/).
+- **The queue itself stores messages safely.** Some simple queues keep them only in memory, and a restart loses them.
+- **The time limit is longer than the work.** If the work takes 40 seconds and the limit is 30, each message is delivered twice even without a crash.
+- **The work can be delayed.** A login or a price check needs an immediate answer and does not belong in a queue.
+
+## Solved example
+
+**Problem.** After an advertisement, 200 pictures per second are uploaded for one minute. Normally there are 50 per second. Each worker resizes 10 pictures per second, and there are 12 workers. How long is the queue, how long does the last picture wait, and when is everything normal again? How many workers keep the waiting time below 10 seconds?
+
+<Solve>
+
+<Do title="Capacity">
+
+$$
+\mu = 12 \times 10 = 120 \text{ per second}
+$$
+
+This is more than 50, so the queue will become empty again.
+
+</Do>
+
+<Do title="Longest queue">
+
+$$
+Q = (200 - 120) \times 60 = 4{,}800
+$$
+
+</Do>
+
+<Do title="Waiting time of the last picture">
+
+$$
+W = \frac{4{,}800}{120} = 40 \text{ seconds}
+$$
+
+</Do>
+
+<Do title="Time until the queue is empty">
+
+$$
+t = \frac{4{,}800}{120 - 50} = 69 \text{ seconds after the burst}
+$$
+
+</Do>
+
+<Do title="Workers for a wait of 10 seconds">
+
+$$
+\begin{aligned}
+\frac{(200 - \mu) \times 60}{\mu} &\le 10 \\
+12{,}000 &\le 70\,\mu \\
+\mu &\ge 171.4
+\end{aligned}
+$$
+
+So 18 workers are needed. Without a queue, 20 workers would be needed to handle the burst.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Receive: hide the message, do not delete it">
+
+```python
+self.hidden[number] = (body, now + self.hide)
+```
+
+</Line>
+
+<Line title="Deliver again after the time limit">
+
+```python
+if until <= now:                         # no confirmation in time: deliver again
+    del self.hidden[number]
+    self.waiting.append((number, body))
+```
+
+</Line>
+
+<Line title="Do the work and store the number in one transaction">
+
+The number is a primary key. If it exists already, the database refuses the insert, and the rollback also prevents the second charge.
+
+```python
+with db:                                 # one transaction: the number and the charge
+    if remember:
+        db.execute("INSERT INTO done VALUES (?)", (number,))
+    db.execute("INSERT INTO charge VALUES (?, ?)", (number, amount))
+```
+
+</Line>
+
+<Line title="Wait longer after each failure, with a random part">
+
+```python
+wait = rng.uniform(0, min(60, 2**k))
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program contains a small queue. The time is a counter and not a real clock, and the crashes are simulated.
+
+```python
+import random
+import sqlite3
+from collections import deque
+
+# Part 1: a queue that hides a received message until it is confirmed or its time limit ends
+class Queue:
+    def __init__(self, hide=30):
+        self.hide, self.waiting, self.hidden = hide, deque(), {}
+    def send(self, number, body):
+        self.waiting.append((number, body))
+    def receive(self, now):
+        for number, (body, until) in list(self.hidden.items()):
+            if until <= now:                         # no confirmation in time: deliver again
+                del self.hidden[number]
+                self.waiting.append((number, body))
+        if not self.waiting:
+            return None
+        number, body = self.waiting.popleft()
+        self.hidden[number] = (body, now + self.hide)
+        return number, body
+    def confirm(self, number):
+        self.hidden.pop(number, None)
+
+# Part 2: 1,000 payments of $20. A worker crashes in 5% of the cases (simulated).
+def run(confirm_first, remember):
+    rng, queue = random.Random(1), Queue()
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE done (number INTEGER PRIMARY KEY)")
+    db.execute("CREATE TABLE charge (number INTEGER, amount INTEGER)")
+    for number in range(1000):
+        queue.send(number, 20)
+    now = 0
+    while queue.waiting or queue.hidden:
+        now += 1
+        message = queue.receive(now)
+        if message is None:
+            continue
+        number, amount = message
+        crash = rng.random() < 0.05
+        if confirm_first:
+            queue.confirm(number)
+            if crash:
+                continue                             # crash before the work: the message is lost
+        try:
+            with db:                                 # one transaction: the number and the charge
+                if remember:
+                    db.execute("INSERT INTO done VALUES (?)", (number,))
+                db.execute("INSERT INTO charge VALUES (?, ?)", (number, amount))
+        except sqlite3.IntegrityError:
+            pass                                     # the number is known: the work was already done
+        if not confirm_first and not crash:          # a crash here: work done, but not confirmed
+            queue.confirm(number)
+    charges, customers = db.execute("SELECT COUNT(*), COUNT(DISTINCT number) FROM charge").fetchone()
+    return f"{1000 - customers} not charged, {charges - customers} charges too many"
+
+print("confirm before the work:     ", run(True, False))
+print("confirm after the work:      ", run(False, False))
+print("confirm after, and remember: ", run(False, True))
+
+# Part 3: a burst of 200 messages per second for 60 s, then 50 per second. Capacity: 120 per second.
+def burst(limit, capacity=120):
+    length = longest = refused = 0
+    empty = None
+    for second in range(1, 601):
+        arrivals = 200 if second <= 60 else 50
+        free = limit - length + capacity             # places in the queue, after this second's work
+        accepted = min(arrivals, free)
+        refused += arrivals - accepted
+        length = max(0, length + accepted - capacity)
+        longest = max(longest, length)
+        if second > 60 and length == 0 and empty is None:
+            empty = second
+    return f"longest queue {longest:,}, longest wait {longest / capacity:.0f} s, empty after {empty} s, refused {refused:,}"
+print("no limit:       ", burst(10**9))
+print("limit of 1,200: ", burst(1200))
+
+# Part 4: waiting times between repeated attempts, doubled each time, with a random part
+rng = random.Random(1)
+for k in range(4):
+    wait = rng.uniform(0, min(60, 2**k))
+    print(f"attempt {k + 1} failed: wait {wait:.1f} s, at most {min(60, 2**k)} s")
+```
+
+```text
+confirm before the work:      54 not charged, 0 charges too many
+confirm after the work:       0 not charged, 57 charges too many
+confirm after, and remember:  0 not charged, 0 charges too many
+no limit:        longest queue 4,800, longest wait 40 s, empty after 129 s, refused 0
+limit of 1,200:  longest queue 1,200, longest wait 10 s, empty after 78 s, refused 3,600
+attempt 1 failed: wait 0.1 s, at most 1 s
+attempt 2 failed: wait 1.7 s, at most 2 s
+attempt 3 failed: wait 3.1 s, at most 4 s
+attempt 4 failed: wait 2.0 s, at most 8 s
+```
+
+**What the output shows.**
+
+- With about 5% crashes, the first design loses 54 payments, and the second one makes 57 charges too many. The third one has neither error, although messages are delivered twice.
+- The simulation of the burst agrees with the solved example: 4,800 messages, 40 seconds, and an empty queue after $60 + 69 = 129$ seconds.
+- With a limit of 1,200, nobody waits longer than 10 seconds, but 3,600 messages are refused. Which version is better depends on the use.
+
+## Common mistakes
+
+- **Confirming before the work** when a loss is not acceptable.
+- **Hoping that nothing arrives twice.** With at least once delivery, repetitions are normal. Test the worker by sending each message two times.
+- **Storing the number in a separate step.** If the worker crashes between the work and the storing, the work is done again. Both must be in one transaction.
+- **A message that always fails.** It is delivered again and again. After some attempts, move it to a dead letter queue.
+- **Large data in the message.** Store the picture elsewhere, and send only its address.
+- **Watching only the length of the queue.** The age of the oldest message says more about what users notice.
+
+## Practice problems
+
+<details class="check">
+<summary>1. For 5 minutes, 80 messages per second arrive. The workers finish 60 per second. Normal traffic is 40 per second. Calculate the longest queue and the time until it is empty.</summary>
+
+$Q = (80 - 60) \times 300 = 6{,}000$ messages. $t = 6{,}000 / (60 - 40) = 300$ seconds after the burst.
+
+</details>
+
+<details class="check">
+<summary>2. Which operations are idempotent: (a) set the address to "5 Hill Road", (b) add 10 points, (c) delete order 7, (d) send an e-mail?</summary>
+
+(a) and (c) are, because the result is the same after the second time. (b) and (d) are not. For (b), store the number of the message together with the points. For (d), a perfect solution is usually not possible, but storing the number before sending makes a double e-mail rare at the price of a rare loss.
+
+</details>
+
+<details class="check">
+<summary>3. Making a report takes 45 seconds. The queue hides a message for 30 seconds. What happens?</summary>
+
+After 30 seconds, the queue thinks that the worker has failed and delivers the message to a second worker. Both make the same report. Set the limit well above the longest working time, or let the worker extend the limit while it is working.
+
+</details>
+
+<details class="check">
+<summary>4. Messages arrive at 100 per second, and the workers finish 90 per second all day. The queue has a limit of 10,000. What happens?</summary>
+
+The queue grows by 10 per second and is full after 1,000 seconds. From then on, about 10 messages per second are refused, and each accepted one waits about $10{,}000 / 90 = 111$ seconds. The queue does not solve this problem. More capacity is needed.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Amazon SQS**, [Visibility timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html).
+- **RabbitMQ**, [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+- **Marc Brooker**, [Exponential Backoff And Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/), AWS Architecture Blog.
+- **Martin Kleppmann**, *Designing Data-Intensive Applications*, 2017, chapter 11.
+
+Next lesson: [APIs and network protocols](/topics/apis-and-protocols/).

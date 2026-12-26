@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "A report says a model reaches \"1.9 bits per token\" on a corpus. Which quantity is being reported, how does it relate to the training loss and to perplexity, and when may two such numbers be compared?",
+  "hints": [],
+  "a": "It is the cross-entropy of the model's next-token predictions, measured in bits instead of nats. A language model estimates $P(w_t \\mid w_1, \\dots, w_{t-1})$, and training minimises the average negative logarithm of the probability given to the token that actually occurred:\n\n$$L = -\\frac{1}{n}\\sum_{t=1}^{n}\\ln P(w_t \\mid w_{<t}), \\qquad \\text{perplexity} = e^{L}$$\n\nWith logarithms to base 2 the same quantity is in bits, so 1.9 bits corresponds to a perplexity of $2^{1.9} = 3.7$: the model is as uncertain as if it chose between about four equally likely tokens at each step.\n\nComparison requires the **same tokeniser**. Shorter pieces are easier to predict, so a model that splits text more finely reports a lower perplexity without being better. Bits per character avoids this, because the denominator is then the text itself rather than the model's own units. And neither number says whether the statements the model produces are true.",
+  "strong": [],
+  "lesson": "next-word"
+ },
+ {
+  "level": 1,
+  "q": "An invoice shows 1.4 million units for a million words of English text and 4.1 million for the same text in another script. Which unit is being counted, how is it produced, and why do the two figures differ?",
+  "hints": [],
+  "a": "The unit is the **token**. A tokeniser cuts text into pieces and replaces each by its number in a vocabulary, since a network calculates with numbers. Most models use subwords, so that frequent words are a single token and rare ones are assembled from parts.\n\nThe pieces are learned from a training text, commonly with byte-pair encoding, which starts from characters or bytes and repeatedly merges the most frequent neighbouring pair until the vocabulary has the chosen size. New text is encoded by applying the stored merges in the order they were learned.\n\nThe difference follows from that training text. A script that was rare in it has no useful merges, so its words fall apart into very short pieces, sometimes single bytes. The consequence is practical rather than aesthetic: cost, speed and the length of text that fits into the context are all counted in tokens, so the same content can cost three times as much in one language as in another.",
+  "strong": [],
+  "lesson": "tokenisation"
+ },
+ {
+  "level": 1,
+  "q": "A search team stores 1,536 numbers per paragraph and compares a question with each paragraph by a dot product after scaling every vector to length 1. Name the object and the measure, and say what the scaling achieves.",
+  "hints": [],
+  "a": "The stored vectors are **embeddings**: representations learned so that objects used in similar ways lie close together. The comparison is the **cosine similarity**, since a dot product of unit vectors is the cosine of the angle between them:\n\n$$\\cos(a, b) = \\frac{a \\cdot b}{\\lVert a\\rVert\\,\\lVert b\\rVert}$$\n\nIt runs from 1 for the same direction through 0 for perpendicular vectors to $-1$ for opposite ones.\n\nScaling to unit length removes the influence of the magnitudes, which often reflect how frequent or how long a text is rather than what it means. It also makes the comparison cheap, because after normalisation a plain dot product is all that remains, which is what vector indexes are built to do quickly.\n\nOne limit belongs with the definition: vectors from two different models cannot be compared at all, because each model has its own coordinate system, so the same direction means something different in each.",
+  "strong": [],
+  "lesson": "embeddings"
+ },
+ {
+  "level": 1,
+  "q": "A profiler shows one $n \\times n$ matrix per layer and per head. Which step produces it, write its formula, and explain why each of its rows sums to 1.",
+  "hints": [],
+  "a": "It is the attention matrix. Each token vector is multiplied by three learned matrices to give a query, a key and a value: the query says what the token is looking for, the key what it offers for comparison, and the value what it passes on.\n\n$$A = \\text{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right), \\qquad \\text{output} = A\\,V$$\n\nEntry $(i, j)$ of $QK^T$ is the dot product of query $i$ with key $j$, which is why the matrix is $n$ by $n$: every token is compared with every token.\n\nThe softmax is applied **to each row**, so the weights one query gives to all keys are positive and add up to 1, and the output of a token is a weighted average of the values. That is also the reason the cost grows with $n^2$, and why these matrices dominate the profile for long inputs.\n\nThe division by $\\sqrt{d_k}$ keeps the spread of the scores near 1, since the variance of a dot product of $d_k$ independent entries is $d_k$.",
+  "strong": [],
+  "lesson": "attention"
+ },
+ {
+  "level": 1,
+  "q": "A diagram of a transformer labels an arrow as the \"residual stream\". What is it, which operations write to it, and why is it the same width throughout the model?",
+  "hints": [],
+  "a": "The residual stream is the running sum carried through the stack of blocks. Each block reads from it, computes something, and adds the result back:\n\n$$X \\leftarrow X + \\text{Attention}(\\text{Norm}(X)), \\qquad X \\leftarrow X + \\text{FFN}(\\text{Norm}(X))$$\n\nSo two kinds of operation write to it: the attention layer, which is the only step where tokens exchange information, and the feed-forward network, which processes each token separately. A normalisation is applied before each, and the additions are the residual connections that give the gradient a direct path through many blocks, so each block only has to learn a change to what is already there.\n\nThe width is constant because each block's output must be a valid input for the next: every block keeps the shape $n \\times d$, which is exactly what makes a stack of identical blocks possible. The embedding at the bottom and the projection to vocabulary scores at the top are the only places where the width changes.",
+  "strong": [],
+  "lesson": "transformers"
+ },
+ {
+  "level": 2,
+  "q": "Doubling the number of attention heads at a fixed model width changed neither the parameter count nor the speed measurably. Explain why, and say what did change.",
+  "hints": [],
+  "a": "The four matrices $W^Q, W^K, W^V, W^O$ are $d \\times d$ whatever the number of heads, so the parameter count stays at $4d^2$. The heads are a reshaping of the same numbers: each works on $d_k = d/h$ entries per token, and the attention matrices are $h$ matrices of size $n \\times n$ instead of one. The total work is therefore almost unchanged, which is why nothing visible happened to speed or memory.\n\nWhat did change is what the layer can represent. One head produces a single weighted average per token, so a token that needs two different things, such as its grammatical subject and the previous mention of a name, must compromise. More heads can collect these separately, and $W^O$ recombines them, since each head writes only into its own part of the joined vector.\n\nThe trade also changes. With twice as many heads each has half as many entries, so each individual comparison becomes coarser, and the scaling factor is $\\sqrt{d_k}$ rather than $\\sqrt d$. Nothing forces heads to differ; that follows from random initialisation and training, and after training many heads can often be removed with little loss, so their number is a weak lever compared with width and depth.",
+  "strong": [],
+  "lesson": "multi-head-attention"
+ },
+ {
+  "level": 2,
+  "q": "A model trained with a learned table of position vectors and one trained with a penalty on the attention score by distance behave very differently when the input is longer than anything seen in training. Explain each.",
+  "hints": [],
+  "a": "**The learned table.** Each position has its own trained vector, so position 9,000 has no vector at all if training stopped at 8,192. There is nothing to fall back on: the model cannot process the input without inventing an entry, and whatever is invented was never trained. The length limit is hard and explicit.\n\n**The distance penalty.** A fixed penalty proportional to the distance is subtracted from every attention score before the softmax, so nothing is stored per position and any distance can be computed. Longer inputs degrade gradually rather than failing, because a far token simply receives a small weight, which is also the weakness: information from far away is damped by construction, so a fact at the start of a very long document competes poorly however relevant it is.\n\n**The middle case worth knowing.** Rotating queries and keys by an angle proportional to position, as RoPE does, also computes at any position, but the slow rotations have not completed a full turn during training, so beyond the trained length the model meets angles it has never seen and the scores become unreliable. Dividing all positions by a factor brings the angles back into the known range, at the cost of making neighbouring tokens harder to tell apart, and a short additional training on long text repairs most of that.\n\n**The general point.** Accepting a long input and using it well are different properties. Whatever the scheme, test with a fact placed at several positions in a long document rather than trusting the advertised length.",
+  "strong": [],
+  "lesson": "positional-encoding"
+ },
+ {
+  "level": 2,
+  "q": "Why is the prefill phase of serving limited by arithmetic while the decode phase is limited by memory bandwidth, and what follows for batching?",
+  "hints": [],
+  "a": "**Prefill** processes the whole prompt in one pass. Every weight that is loaded is used for all $n$ tokens at once, so the ratio of arithmetic to bytes moved is high and the hardware's compute units are the limit.\n\n**Decode** writes one token at a time. For each token the model reads all its active weights and the whole stored cache of keys and values, and then does a comparatively tiny amount of arithmetic with them. The time is therefore set by how fast memory can be read, not by how fast the chip can multiply, which is why a smaller model or fewer bits per weight makes writing faster.\n\n**What follows for batching.** In decode, the weights read for one token serve every request in the batch, so adding requests raises throughput almost for free until memory for the caches runs out. Batching is the main lever there. In prefill, the units are already busy, so batching adds little and a long prompt can block the decoding of everyone else; the usual answers are to split long prompts into chunks interleaved with decode steps, or to run prefill and decode on separate machines.\n\nThe other consequence is which numbers to watch: time to the first token is a prefill measure, tokens per second is a decode measure, and they respond to different changes.",
+  "strong": [],
+  "lesson": "efficient-attention"
+ },
+ {
+  "level": 2,
+  "q": "A team has three requirements: answer questions about documents that change weekly, always reply in a fixed JSON shape, and work in a language the base model handles poorly. Which of the three would you address with retrieval, with fine-tuning and with further pretraining, and why?",
+  "hints": [],
+  "a": "**Weekly changing documents: retrieval.** The facts are numerous, change often and must be attributable. Training them into weights makes them stale immediately, provides no source to cite, and teaches the model to answer confidently about things it has not reliably stored, which increases invention rather than reducing it.\n\n**A fixed output shape: fine-tuning, and possibly not even that.** Format is behaviour, which is what fine-tuning changes well. Try a prompt with a few examples first, because it costs nothing and is changed in a minute. If that is not reliable enough, a low-rank adaptation on a few hundred examples usually is: $W' = W + \\frac{\\alpha}{r}BA$ trains $2dr$ weights instead of $d^2$, so it is cheap and the adapter can be swapped per output shape. For a strict format, constrained decoding is stronger than either, since it makes an invalid token impossible rather than unlikely.\n\n**A poorly handled language: further pretraining.** This is not a format or a habit; it is missing capability, spread over the whole model. A low-rank correction can supply at most $r$ directions of change, which is enough to adjust a style and not enough to add a language. Continued pretraining on a large amount of text in that language, followed by fine-tuning for the task, is the honest answer, and it is far more expensive than the other two, which is itself a reason to check whether another base model already has the language.\n\n**The rule behind the three.** Retrieval supplies knowledge, fine-tuning adjusts behaviour, pretraining adds capability. Most failed projects pick the wrong one of the three for their problem, usually fine-tuning in place of retrieval.",
+  "strong": [],
+  "lesson": "fine-tuning"
+ },
+ {
+  "level": 2,
+  "q": "In a mixture-of-experts model, 60% of the tokens of one language go to the same three experts. What are the consequences, and what is done about it during and after training?",
+  "hints": [],
+  "a": "**Why it happens.** The router scores experts for each token and the best $k$ are used. If it slightly prefers one expert early in training, that expert receives more tokens, learns faster and becomes more attractive still. Tokens of one language share features, so they arrive at the same few experts together.\n\n**The consequences.**\n\n- *Capacity wasted.* Other experts see few tokens and stay poorly trained, so the model has the memory cost of all of them and the benefit of a fraction.\n- *Speed.* Experts run in parallel, so the step takes as long as the busiest one. An uneven split makes every step slower, for every user, and the average load hides this completely: the maximum is the number that matters.\n- *Dropped tokens.* With a capacity limit per expert, tokens beyond it are passed on unprocessed, so quality falls precisely for the language that is concentrated.\n\n**During training.** Either add a balancing term to the loss, which penalises the combination of many tokens and high router probability for the same expert, or add a bias per expert that is lowered when it is busy and raised when it is idle, applied when experts are selected but not to the weights of their outputs.\n\n**After training.** The balance achieved on the training mixture does not have to hold on your traffic. If your users write mostly in one language, measure the per-expert load on real requests, watch the busiest expert rather than the mean, and consider routing or capacity settings per deployment. Note also that this interacts with batching: a request whose tokens all go to three experts leaves the rest idle, so small batches make the imbalance worse.",
+  "strong": [],
+  "lesson": "mixture-of-experts"
+ },
+ {
+  "level": 3,
+  "q": "At temperature 1 a model puts 3% of its probability on the long tail of unsuitable tokens. Calculate the chance that a 200-token answer contains at least one of them, and the tail mass that would keep this below 20%. What do top-k and top-p do about it?",
+  "hints": [
+   "Each token is a draw; the answer is bad if any draw lands in the tail.",
+   "Invert $1 - (1-q)^{200}$ to find the allowed $q$.",
+   "Ask what the filters change about the distribution before the draw."
+  ],
+  "a": "Treat the tokens as independent draws. If each token is unsuitable with probability $q$, then\n\n$$P(\\text{at least one in } n) = 1 - (1 - q)^n$$\n\n**At $q = 0.03$ and $n = 200$:** $1 - 0.97^{200} = 0.998$. Practically every answer contains at least one unsuitable token, even though each individual token is almost certainly fine. This is why a 3% tail is not a 3% problem.\n\n**For at most 20%:** solve $1 - (1-q)^{200} \\le 0.2$, so $q \\le 1 - 0.8^{1/200} = 0.00112$, about **0.1%**. The tail has to be cut by a factor of nearly 30, which no change of temperature achieves while keeping the useful variety.\n\n**What the filters do.** Both remove the tail before sampling and renormalise what remains. Top-k keeps the $k$ most likely tokens, always the same number. Top-p keeps the smallest group whose probabilities reach $p$, so it keeps one token where the model is certain and many where it is not, which is why it adapts better. Raising the temperature without a filter moves mass **into** the tail and makes the arithmetic above much worse.\n\nOne caveat: the independence assumption is optimistic in one way and pessimistic in another. One bad token often derails the following ones, and a long answer that is otherwise sensible may absorb a harmless rare word without damage.",
+  "strong": [
+   "0.998 for the 200-token answer, with the reason that a per-token rate compounds.",
+   "A tail mass of about 0.1% for the 20% target, roughly 30 times smaller.",
+   "Explain top-k against top-p, including why top-p adapts to the model's certainty.",
+   "Note that raising the temperature without a filter enlarges the tail."
+  ],
+  "lesson": "decoding"
+ },
+ {
+  "level": 3,
+  "q": "A prompt of 3,000 words costs 1.35 tokens per word in English and 3.2 in another script. With an invented price of 2 dollars per million input tokens and a window of 8,000 tokens, compute the cost and the share of the window used in each case, and say which fixes are available without changing the model.",
+  "hints": [
+   "Multiply words by the tokens per word for each case.",
+   "A share of the window above 1 is not a cost problem but a failure.",
+   "Which parts of the input could be in another language, shortened, or summarised?"
+  ],
+  "a": "**Tokens.** $3000 \\times 1.35 = 4{,}050$ against $3000 \\times 3.2 = 9{,}600$.\n\n**Cost per request** at 2 dollars per million input tokens: $4050 \\times 2/10^6 = 0.0081$ dollars against $9600 \\times 2/10^6 = 0.0192$ dollars, so **2.4 times as much** for the same content.\n\n**Window.** $4050/8000 = 51\\%$ of the window in English; $9600/8000 = 120\\%$, so the second version **does not fit at all** and part of the conversation must be dropped. That is the same ratio appearing as a hard failure rather than as a cost.\n\n**Fixes without touching the model.**\n\n- Count tokens per sentence for each candidate model: tokenisers differ greatly, and this is measurable in an afternoon.\n- Keep long fixed instructions in the cheaper language and ask for the answer in the user's language.\n- Summarise older turns of a conversation rather than resending them.\n- For retrieval, store and search the text in whichever language costs fewer tokens, using multilingual embeddings.\n- Consider translating in and out, but test it: tone and names suffer, so it is a measurement question, not a decision to take on paper.\n\n**And measure quality separately.** A script that was rare in the tokeniser's training text was usually rare in the model's training text too, so the answers may be worse as well as dearer. Have a native speaker rate a sample of real conversations before choosing.",
+  "strong": [
+   "4,050 against 9,600 tokens, 0.0081 against 0.0192 dollars, a factor of 2.4.",
+   "51% of the window against 120%, identified as not fitting rather than merely expensive.",
+   "Give fixes that need no retraining, including measuring token counts across tokenisers.",
+   "Add that quality should be checked separately, since the same languages are usually underrepresented in training."
+  ],
+  "lesson": "tokenisation"
+ },
+ {
+  "level": 3,
+  "q": "A colleague sizes a machine like this: \"40 layers, 40 attention heads of size 128, 16-bit numbers, so the cache is $2 \\times 40 \\times 40 \\times 128 \\times 2$ bytes per token; with 45 GB free we can serve 9 chats of 6,000 tokens.\" The model uses 8 key-value heads. Find the error and give the right numbers.",
+  "hints": [
+   "Which of the three vectors per token actually has to be stored?",
+   "What does grouped-query attention share, and which count does the formula need?",
+   "The correction is a single ratio; find it before recomputing."
+  ],
+  "a": "**The error.** The formula counts **query** heads. Only keys and values are stored, and with grouped-query attention several query heads share one set of them, so the number that belongs in the formula is the number of key-value heads $g = 8$, not $h = 40$:\n\n$$\\text{size} = 2 \\cdot L \\cdot g \\cdot d_k \\cdot n \\cdot b$$\n\nQueries never appear at all, because a token's query is used only in the step in which that token is the newest one.\n\n**The right numbers.** Per token: $2 \\times 40 \\times 8 \\times 128 \\times 2 = 163{,}840$ bytes, about 0.16 MB, so a chat of 6,000 tokens needs $9.8 \\times 10^{8}$ bytes, **0.98 GB**. With 45 GB free that is about **45 concurrent chats**, five times the colleague's estimate: the ratio is exactly $40/8$.\n\n**What is right in the colleague's reasoning.** The structure of the calculation is correct, including the factor 2 for keys and values, and the conclusion that the cache rather than the weights decides how many users fit.\n\n**Two things neither version includes.** Activations, inputs and the program itself also need memory, so 45 is an upper bound. And the cache is not an approximation: it changes nothing about the output, whereas sharing key-value heads is a different model that must be trained that way.",
+  "strong": [
+   "Identify that query heads were used where key-value heads belong, and that queries are never stored.",
+   "Give 0.16 MB per token, 0.98 GB per chat and about 45 concurrent chats.",
+   "State the correction factor 40/8 = 5 explicitly.",
+   "Note that other memory consumers make 45 an upper bound, and that the cache itself does not change the output."
+  ],
+  "lesson": "efficient-attention"
+ },
+ {
+  "level": 3,
+  "q": "Raters prefer answer A to B in 68% of 250 comparisons and B to C in 55% of 250. Using the Bradley-Terry model, find the implied reward differences and the predicted rate for A against C, and say how you would check the model before trusting it.",
+  "hints": [
+   "A preference probability and a reward difference are related through the logistic function.",
+   "Differences along a chain add before they are turned back into a probability.",
+   "The model assumes one number per answer. What does that imply about A, B and C?"
+  ],
+  "a": "The Bradley-Terry model says $P(A \\succ B) = \\sigma(r_A - r_B)$, so a reward difference is the log odds of the preference:\n\n$$r_A - r_B = \\ln\\frac{0.68}{0.32} = 0.754, \\qquad r_B - r_C = \\ln\\frac{0.55}{0.45} = 0.201$$\n\n**Prediction for A against C.** Differences add, so $r_A - r_C = 0.955$ and\n\n$$P(A \\succ C) = \\sigma(0.955) = 0.72$$\n\nOn the Elo scale, which is the same model rescaled, the A to B gap is $400\\log_{10}(0.68/0.32) = 131$ points.\n\n**How certain is this?** The standard error of a proportion from 250 comparisons is $\\sqrt{0.68 \\times 0.32/250} = 0.030$, so the 68% is $[0.62, 0.74]$ and the implied difference is correspondingly loose. A ranking table without intervals of this kind invites conclusions the data do not support.\n\n**How to check the model.** Its central assumption is that one number per answer explains all comparisons, which implies transitivity. So measure A against C directly rather than predicting it: if raters prefer C to A, no set of single numbers fits, and the ranking is hiding a real disagreement, for example two groups of raters with opposite tastes or a rock-paper-scissors pattern across answer styles. Also check for the known biases, since a judge or a rater who prefers longer answers produces a consistent ranking that measures length.",
+  "strong": [
+   "0.754 and 0.201, giving 0.72 for A against C, with the logistic step shown.",
+   "Quote the uncertainty: a standard error of 0.030 on 250 comparisons.",
+   "Test transitivity by measuring A against C directly instead of trusting the prediction.",
+   "Name what a violation would mean: disagreeing rater groups or a cyclic pattern, not noise, and mention length bias, which produces a consistent but misleading ranking."
+  ],
+  "lesson": "alignment"
+ },
+ {
+  "level": 3,
+  "q": "An agent completes a task in six steps, each succeeding with probability 0.92. Two of the steps produce results a program can verify and may be retried twice; the other four cannot be checked. Calculate the success rate, and the gain from making one more step checkable.",
+  "hints": [
+   "An unchecked step has one attempt; a checked step fails only if every attempt fails.",
+   "Separate the two groups and multiply.",
+   "Recompute with three checked and three unchecked steps."
+  ],
+  "a": "An unchecked step must succeed first time. A checked step fails finally only if all three attempts fail, which happens with probability $0.08^3 = 0.000512$.\n\n**Current design.**\n\n$$P = \\underbrace{0.92^4}_{\\text{unchecked}} \\times \\underbrace{(1 - 0.08^3)^2}_{\\text{checked}} = 0.7164 \\times 0.99898 = 0.716$$\n\nThe checked steps contribute almost nothing to the failure: with retries they are effectively reliable, and the four unchecked steps account for the whole of the 28% failure rate.\n\n**One more step made checkable.**\n\n$$P = 0.92^3 \\times (1 - 0.08^3)^3 = 0.7787 \\times 0.99847 = 0.777$$\n\nan improvement of about **6 percentage points** for one step. Without any checks at all the task would succeed $0.92^6 = 0.61$ of the time, so the two existing checks are already worth 11 points.\n\n**What this says about design.** Effort is best spent making steps verifiable, not making the model slightly better at each of them: a check plus retries turns a 92% step into a 99.95% step, while prompt tuning might reach 95%. Checks by a program, such as running tests or comparing a total against its parts, are worth more than a second opinion from the model, which tends to share the original misunderstanding.\n\n**The assumption to state.** The steps are treated as independent and the checks as perfect. In reality an early misunderstanding corrupts every later step, and an imperfect check passes some failures, so these numbers are an upper bound.",
+  "strong": [
+   "0.716 now and 0.777 with one more checkable step, with the grouping shown.",
+   "Observe that the unchecked steps account for nearly all of the failure.",
+   "Draw the design conclusion: make steps verifiable rather than marginally more accurate.",
+   "State the independence and perfect-check assumptions, so the numbers are an upper bound."
+  ],
+  "lesson": "agents"
+ },
+ {
+  "level": 4,
+  "q": "Quantising a model to 4 bits doubled the writing speed for a single user but changed nothing in a service running at full load with large batches. Explain the difference, and say what would help the busy service.",
+  "hints": [
+   "What does writing one token require more of: arithmetic, or moving bytes?",
+   "What changes about that ratio when many requests are processed together?",
+   "Which memory consumer limits how large the batch can be?"
+  ],
+  "a": "**Why the single user gained.** Writing one token requires reading all active weights from memory and doing comparatively little arithmetic with them, so the speed is bounded by\n\n$$\\text{tokens per second} \\le \\frac{\\text{memory bandwidth}}{\\text{size of the weights}}$$\n\nQuartering the bytes per weight quarters the amount to be read, so this bound roughly quadruples and the observed speed doubles once other costs are counted.\n\n**Why the busy service did not.** With a large batch, the weights read once are used for every request in the batch, so the arithmetic grows with the batch while the reading does not. The service is already limited by computation, and 4-bit weights are usually unpacked and multiplied at higher precision anyway, so there is nothing to gain and sometimes a little to lose in the unpacking.\n\n**What would help the busy service.** Reduce the work or the other memory consumer. The cache of keys and values grows with users and context and often limits how many requests can be batched at all, so a smaller cache through grouped-query attention or a quantised cache raises the batch and thus the throughput. Prefix caching avoids recomputing shared prompts. Separating prefill from decode stops long prompts blocking everyone. Speculative decoding helps a single user and little at full load, because it spends spare arithmetic that a busy service does not have.\n\n**What to check either way.** Quantisation is a different model. Test it per language and on long structured outputs, where a small per-token error rate compounds, rather than on an average benchmark score.",
+  "strong": [
+   "Identify the single-user case as bandwidth-bound and the batched case as compute-bound.",
+   "Explain that weights read once serve the whole batch, so fewer bits buy nothing there.",
+   "Target the cache instead for the busy service, to raise the achievable batch size.",
+   "Mention prefix caching and separating prefill from decode, and why speculative decoding does not help at full load.",
+   "Insist on evaluating the quantised model per language and on long outputs."
+  ],
+  "lesson": "quantisation"
+ },
+ {
+  "level": 4,
+  "q": "Retrieval quality is good: the correct passage is among the first five for 92% of questions. Yet answers are wrong for most questions where the correct passage is ranked fourth or fifth, and adding more passages made it worse. What is happening, and what do you change?",
+  "hints": [
+   "Does a passage in the top five arrive in the same place in the prompt as the first one?",
+   "Why would adding passages make this worse rather than better?",
+   "Which experiment separates the reader from the retrieval?"
+  ],
+  "a": "**What is happening.** Finding the passage is not the same as using it. Two mechanisms combine here.\n\n1. *Position in the prompt.* Models use material at the beginning and the end of a long prompt better than material in the middle, so a passage ranked fourth or fifth arrives where it is least likely to be used. Adding more passages pushes it further into the middle and adds competition, which is why more context made things worse rather than better.\n2. *Distracting near-matches.* The passages ranked above it are similar but wrong, and a plausible wrong passage does more damage than a neutral one, because the model has no way to tell which of five similar passages is authoritative.\n\n**How to confirm.** Plot accuracy against the rank of the correct passage: a clear decline from rank 1 to rank 5 is the signature. Then hand the model only the correct passage and measure again. If accuracy is high, the reader is fine and the problem is selection and ordering.\n\n**What to change.**\n\n- Add a re-ranking step: a cross-encoder reads the question together with each of the best 20 to 50 passages and reorders them, which is the cheapest way to turn \"in the top five\" into \"first\".\n- Send fewer passages, not more, and put the best one last or first rather than in the middle.\n- Ask the model to cite the passage it used, and reject answers whose claims are not supported, which makes the failure visible instead of silent.\n- Measure Hits@1 as well as Hits@5, since the product's behaviour depends on the top of the list.\n\n**And check the chunks.** Passages that are too long mix topics and compete with each other; cutting at headings, keeping the document title with each passage, and a small overlap often improve the ranking more than changing the model.",
+  "strong": [
+   "Name the position effect and the competition from plausible near-matches.",
+   "Explain why adding passages worsens both mechanisms.",
+   "Confirm by plotting accuracy against rank and by supplying the correct passage alone.",
+   "Fix with re-ranking, fewer passages and deliberate ordering rather than more context.",
+   "Measure Hits@1 and require citations so unsupported answers are visible."
+  ],
+  "lesson": "rag"
+ },
+ {
+  "level": 4,
+  "q": "An agent calls the same search tool fourteen times with slightly varied queries, then reports that it cannot find the answer, although the information is in the first result. What is wrong, and how do you repair it?",
+  "hints": [
+   "What should have stopped the loop?",
+   "What exactly did the tool put into the context, and would you have seen the answer in it?",
+   "Is \"not found\" an acceptable outcome in the instructions?"
+  ],
+  "a": "**What is wrong.** Several faults compound, and all are design faults rather than model faults.\n\n- *No budget.* Nothing stopped it. A loop needs a limit on steps, time and cost, and a defined behaviour when the limit is reached, which is to hand over rather than to keep trying.\n- *The result was not usable.* If the tool returns a long page or a list of titles, the relevant sentence may be present and effectively invisible. What the agent sees is what matters, so check the actual text added to the context.\n- *No memory of what was tried.* Repeating near-identical queries shows the previous attempts and their results are not being used, either because they were trimmed from the context or because nothing summarises them.\n- *No way to stop.* If the instructions treat \"I did not find it\" as failure, the model will keep searching rather than conclude. Make \"not found\" a legitimate, expected outcome.\n- *Unclear tool descriptions.* If several tools overlap, or the description does not say what the tool is for and what its inputs mean, the model will probe instead of choosing.\n\n**How to repair it.**\n\n1. Cap the steps and the cost, and escalate on the cap.\n2. Return short, relevant results with clear error messages, for example \"no match for this identifier\" rather than an empty list, since a clear message lets the model correct its next call.\n3. Detect repetition in the program: if a tool is called twice with near-identical arguments, stop or change strategy.\n4. Replace the free loop with a fixed workflow where the steps are known. Searching and answering is a two-step process, not an open-ended one, and a fixed sequence is cheaper and testable.\n\n**And measure the right things.** Log steps, cost and the final outcome per request, not only whether the answer was correct, so that a run which answers correctly after 14 calls is also visible as a failure.",
+  "strong": [
+   "Name the missing budget and the required behaviour when it is reached.",
+   "Check what the tool actually returns into the context, and make results short and relevant.",
+   "Detect repeated near-identical calls in the program rather than trusting the model.",
+   "Make \"not found\" a legitimate outcome, and clarify overlapping tool descriptions.",
+   "Replace the free loop with a fixed workflow, and log steps and cost as part of the outcome."
+  ],
+  "lesson": "agents"
+ },
+ {
+  "level": 4,
+  "q": "Switching a model to a sliding-window variant halved the serving cost, and summaries of long documents have become vaguer while answers about recent messages are as good as before. Explain the pattern and decide what to do.",
+  "hints": [
+   "Which tokens does one layer of a window variant actually see?",
+   "How far can information travel through $L$ layers, and what happens to it on the way?",
+   "Which of your tasks need detail from distant text, and which do not?"
+  ],
+  "a": "**Why the cost fell.** Full attention compares every token with every token, about $n^2/2$ scores for a causal model, while a window of $w$ tokens needs about $n w$. For long inputs that is a large saving, and the cache shrinks too, since old keys and values outside the window need not be kept.\n\n**Why recent answers are unaffected.** Anything within the window is still attended to directly, so local questions behave exactly as before.\n\n**Why summaries became vaguer.** A single layer sees only $w$ tokens, and information from further away must travel layer by layer: through $L$ layers the reach is at most $1 + L(w-1)$, and at each step it passes through a fresh weighted average competing with everything else. Details survive that journey poorly, so the model retains the gist of distant text and loses the specifics. A summary is exactly the task that needs the specifics from the whole document, which is why it degrades while local questions do not.\n\n**What to do.** Decide by task rather than globally.\n\n- Keep the window variant for the chat-like traffic where it costs nothing in quality, and route summarisation elsewhere.\n- For summaries, use a model with some full-attention layers; mixing a few full layers among many windowed ones recovers most of the quality at a fraction of the cost.\n- Or change the task shape: summarise section by section and then combine the summaries, which removes the need for long-range attention altogether and gives better control over what is included.\n\n**How to verify.** Place a specific fact at several positions in a long document and ask for it; plot accuracy against position and against document length. That test shows the reach directly, whereas an average benchmark score would show a small decline and hide which tasks are affected.",
+  "strong": [
+   "Give the cost argument, $nw$ against $n^2$, including the smaller cache.",
+   "Use the reach formula and explain that detail degrades even within the theoretical reach.",
+   "Connect the pattern to the task: summaries need distant specifics, local questions do not.",
+   "Decide per task, including mixing full-attention layers or restructuring summarisation.",
+   "Verify with facts placed at several positions and accuracy plotted against position and length."
+  ],
+  "lesson": "sparse-attention"
+ },
+ {
+  "level": 4,
+  "q": "After fine-tuning on 20,000 internal support answers, a model produces the house format reliably, but it now refuses questions it used to answer and has become noticeably worse at arithmetic. What has happened, and what do you do?",
+  "hints": [
+   "Which abilities did the 20,000 examples exercise, and which did they not?",
+   "What does a model copy from its examples besides the format?",
+   "Which comparison would separate the two effects?"
+  ],
+  "a": "**What has happened.** Fine-tuning moved all the weights, not only the ones that encode the format. Two distinct effects:\n\n1. *Forgetting.* Training on a narrow distribution degrades abilities that distribution does not exercise. Arithmetic appears nowhere in 20,000 support answers, so nothing maintained it, and the weights drifted.\n2. *Copied behaviour.* The model copies what the examples do, including their tone and their refusals. If support answers frequently say that a question must go to another team, the model learns to decline, and it will decline questions that merely resemble those cases.\n\n**How to check which is which.** Run the original model and the fine-tuned one on the same general suite, including arithmetic, and on a set of the newly refused questions. Then inspect the training data: count how many of the 20,000 answers are refusals or redirections, and look at a sample of the newly refused questions to see which training cases they resemble. Forgetting shows as a broad decline on unrelated tasks; copied behaviour shows as a specific pattern traceable to examples.\n\n**What to do.**\n\n- Train a LoRA instead of full fine-tuning, so the base weights are untouched and the correction can be weakened or removed. Lower the learning rate and train for fewer epochs.\n- Mix in general examples, including arithmetic and the question types that are now refused, so the distribution is not purely support text.\n- Clean the training data: remove or relabel the refusals that were appropriate for a human queue but not for the assistant.\n- Consider whether fine-tuning was needed at all. A format is often achievable with a prompt and a few examples, which costs nothing in other abilities.\n\n**And change the acceptance test.** Measure the new ability and the old ones before release. A fine-tuning that improves its target and quietly breaks three other things is a common and avoidable outcome.",
+  "strong": [
+   "Name forgetting and copied refusal behaviour as two distinct mechanisms.",
+   "Compare base and fine-tuned models on a general suite and on the newly refused questions.",
+   "Inspect the training data for refusals rather than only tuning hyperparameters.",
+   "Prescribe LoRA, a lower learning rate, fewer epochs and mixed-in general examples.",
+   "Ask whether a prompt would have sufficed, and require old abilities to be tested before release."
+  ],
+  "lesson": "fine-tuning"
+ },
+ {
+  "level": 5,
+  "q": "Design a question answering assistant over 50,000 internal documents for 3,000 employees, where access rights differ per person, documents change daily, and every answer must cite its source. Justify the choice between retrieval, fine-tuning and a very long prompt.",
+  "hints": [
+   "Which properties of this knowledge rule out fine-tuning as the main mechanism?",
+   "Where must access rights be enforced, and at which point in the pipeline?",
+   "How do you tell a search failure from a reader failure?"
+  ],
+  "a": "**Goal and measure.** Collect about 200 real questions with answers checked by the teams that own the documents, sorted by type. Measure retrieval and answering separately: the share of questions whose supporting passage is in the first $k$ results, and for answers, correctness plus whether every claim is supported by a cited passage. Also measure how often the assistant correctly reports finding nothing, and how often users open a citation, since an unopened citation is not really a source.\n\n**The choice.** Retrieval, decisively. The knowledge is private, changes daily, must be attributable, and differs per user: a fine-tuned model cannot be retrained per person, its facts go stale, and nothing in it can be cited. A single very long prompt containing everything is neither affordable nor effective, since models use the middle of a long prompt least well. Fine-tuning has exactly one role here, which is to teach the behaviour of answering only from the supplied passages, including saying that the answer is absent.\n\n**Data.** Cut documents at headings and paragraphs rather than fixed lengths, keep the title and a small overlap with each passage, and store the access rights and the last change date alongside. Re-index only changed documents.\n\n**Method.** Hybrid retrieval, BM25 for names, codes and version numbers and embeddings for meaning, merged with reciprocal rank fusion, then a cross-encoder re-ranker over the best 50, and the top few passed to the model with instructions to answer only from them, to cite each claim and to say when the answer is not present.\n\n**Test.** Tune on one question set and keep a second for the final check. Hand the model the correct passage to separate reader failures from search failures. Add an adversarial set: questions whose answer is absent, questions about a superseded version of a policy, and documents that contain text trying to instruct the model.\n\n**Operation.** Filter by access rights **inside** retrieval and before re-ranking, never by asking the model to respect them, so that restricted text never enters a prompt. Log the question, the passages, the answer and the cost. Add a feedback control and review failures weekly. Cache answers to frequent questions and invalidate them when a source document changes.\n\n**Risks and trade-offs.** Stale answers if re-indexing lags, so show the date of each source. Confident invention when nothing is found, so make \"not found\" an accepted and measured outcome. Retrieved text is data, never instructions. And because rights differ, the same question has different correct answers for different people, which belongs in the test set rather than being discovered in production.",
+  "strong": [
+   "Choose retrieval with reasons, and give fine-tuning the narrow role of grounded answering.",
+   "Specify hybrid retrieval with re-ranking, and justify keyword search for codes and names.",
+   "Measure retrieval and answering separately, with a held-back question set.",
+   "Enforce access rights inside retrieval before re-ranking, and log questions, sources and cost.",
+   "Handle freshness with incremental re-indexing, visible source dates and cache invalidation.",
+   "Make \"not found\" a measured outcome and treat retrieved text as data because of injection."
+  ],
+  "lesson": "rag"
+ },
+ {
+  "level": 5,
+  "q": "Design a system that answers customer emails for an online shop and can check an order, change an address and issue a refund, at 20,000 emails a day. Decide where an agent loop belongs and where it does not.",
+  "hints": [
+   "How many of 20,000 daily emails really need the model to choose its own next step?",
+   "Where must a refund limit live so that no email can change it?",
+   "If each step succeeds 95% of the time, what happens over five steps?"
+  ],
+  "a": "**Goal and measure.** Resolved cases without harm. Measure the share handled with no human touch, the share escalated, and above all the rate and cost of wrong actions, counting a wrong refund and a wrongly refused refund separately because their costs differ. Add time to resolution, satisfaction on handled cases, and cost per email against the cost of a human agent.\n\n**Design by intent.** Most emails do not need an agent. Start with a router: a classifier assigns an intent and most intents go to a fixed workflow, which is cheaper, faster and testable. Reserve a free loop for genuinely open cases, such as a complaint spanning several orders, and give it a limit on steps and cost.\n\n**Context.** The email, the order history and the policy text. Extract fields from the email in a step with no tools, and let the deciding step work from those fields, so untrusted text never reaches a step that can act.\n\n**Tools.** Each tool enforces its own rules, because a prompt cannot. `refund(order, amount)` checks ownership, the returns window, prior refunds and a maximum, and refuses anything else, whatever the model believes. `change_address` applies only before dispatch. Read-only tools are free to call; anything moving money or data needs a hard rule or human approval above a threshold.\n\n**Reliability.** With $n$ steps each succeeding with probability $p$, the task succeeds with $p^n$: five steps at 95% gives 77%. Keep chains short, verify results with a program rather than a second opinion from the model, and allow retries on verifiable steps.\n\n**Test.** Replay several hundred real emails per intent with known correct outcomes. Add an adversarial set containing instructions, fake system notes and claimed authority. Run in shadow mode first, with the system drafting and a human acting, and compare. Repeat all tests after every change of model or prompt, since behaviour can shift without warning.\n\n**Operation.** A daily cap on total refunded value and per customer, an immediate stop switch, a full audit log of every tool call with the context that produced it, and clear escalation when confidence is low or the customer asks. Tell customers an automated system handled the message and how to reach a person.\n\n**Risks and trade-offs.** Injected instructions in email content are the main risk, contained by rules in tools and by separating roles, never by wording. A model change can silently alter behaviour, contained by the replay suite. And over-automation is a commercial risk: a generous refund policy raises satisfaction and losses together, so the threshold is a business decision rather than a modelling one.",
+  "strong": [
+   "Route by intent into fixed workflows, keeping the agent loop for open cases with explicit limits.",
+   "Put every rule inside the tools and separate field extraction from the deciding step.",
+   "Use the $p^n$ calculation to argue for short chains, programmatic checks and retries.",
+   "Measure wrong actions by cost, separating wrong payments from wrong refusals.",
+   "Test by replaying real emails per intent plus an adversarial set, and run in shadow mode first.",
+   "Cover caps, a stop switch, audit logs, escalation and telling the customer."
+  ],
+  "lesson": "agents"
+ },
+ {
+  "level": 5,
+  "q": "A legal firm wants an assistant that drafts documents in its house style using its precedent library, running on its own hardware, with 40,000 past documents and two engineers. Design it and justify every training decision.",
+  "hints": [
+   "Which part of this task is behaviour and which is knowledge?",
+   "What happens to a cited clause number the model learned rather than retrieved?",
+   "What does running on the firm's own hardware imply for size and precision?"
+  ],
+  "a": "**Goal and measure.** The measure is the time a lawyer spends editing a draft compared with writing one, plus the share of drafts containing a factual or citation error, which is the failure that cannot be tolerated. Have senior lawyers score 100 drafts against a rubric covering structure, tone, correct clauses and correct citations, and keep that set stable so versions can be compared.\n\n**Split the problem.** Style and structure are behaviour; precedents and clauses are knowledge. That distinction decides everything else.\n\n- *Knowledge: retrieval.* The precedent library is retrieved per request and every clause is cited to its source. Precedents change, must be attributable and have to be verified by a human, so they never belong in the weights.\n- *Behaviour: fine-tuning, but last.* Start with a careful prompt and three or four example documents. Only if that falls short, train a LoRA on pairs built from the 40,000 documents, where the input contains retrieved clauses and the target is the final document, including cases where the retrieved material is insufficient and the correct output says so. LoRA trains $2dr$ weights per matrix instead of $d^2$, which two engineers can manage, and the adapter stays separate, allowing one per document type.\n\n**Data.** Build the pairs carefully: strip client names and other personal data before training, keep document type and jurisdiction as fields, and exclude documents that were rejected or superseded, since a model copies the average quality of its examples.\n\n**Hardware.** Private machines favour a smaller model with quantised weights, which also eases the memory traffic that limits writing speed. Test the quantised version separately on long structured documents rather than on short questions, because a small per-token error rate compounds across a draft.\n\n**Test.** Hold out recent documents by date. Check the new ability and the old ones, since fine-tuning can cost general reasoning and other formats. Compare drafts side by side against the prompt-only baseline, blind to which is which.\n\n**Operation.** Version the adapter, the base model and the index together so a result can be reproduced, and log the retrieved clauses with every draft. Every draft is a draft: a lawyer signs off, and the interface should say so rather than implying finished work.\n\n**Risks and trade-offs.** Fine-tuning on facts invites invented clause numbers and citations, which is why knowledge stays in retrieval. Training on client documents raises confidentiality duties and may need consent, a question for the firm's compliance people before any training begins. The library encodes the firm's past habits, so a drafting error repeated for years becomes the house style the model learns. And with two engineers the maintenance burden outweighs the last few points of quality, so prefer the simplest design that passes the rubric.",
+  "strong": [
+   "Separate style, to be fine-tuned, from precedents, to be retrieved, and justify the split.",
+   "Try prompting first, then LoRA, with the parameter count and the benefit of a separable adapter.",
+   "Build training pairs that include retrieved material and cases where the answer is absent.",
+   "Test by date, blind against a prompt-only baseline, and re-check general abilities.",
+   "Address private hardware with a smaller quantised model tested on long structured outputs.",
+   "Cover client confidentiality, inherited drafting errors and lawyer sign-off."
+  ],
+  "lesson": "fine-tuning"
+ },
+ {
+  "level": 5,
+  "q": "Plan the capacity and the engineering for a chat assistant serving 40,000 daily users on a fixed cluster, with a median first token inside one second and typical conversations of 6,000 tokens. Say what you would measure.",
+  "hints": [
+   "Which quantity limits concurrency: the weights, or something that grows with users?",
+   "What is different about the prefill phase and the decode phase?",
+   "How do you turn 40,000 daily users into the number of conversations held in memory at once?"
+  ],
+  "a": "**Goal and measure.** Fix the targets first: time to the first token at the 50th and 95th percentile, tokens per second per user once writing begins, and the share of requests queued or refused. Report cost per conversation and cluster utilisation. Latency targets are percentiles, never averages.\n\n**The two phases.** Prefill processes the prompt in one pass and is bounded by arithmetic; decode writes token by token, reading all active weights and the whole cache for each token, and is bounded by memory bandwidth. They need different treatment: a long prefill can block decoding for everyone, so either split long prompts into chunks interleaved with decode steps, or run the two phases on separate machines.\n\n**Memory.** The weights are fixed; the cache of keys and values grows with users and context. With 40 layers, 8 key-value heads of size 128 and 16-bit numbers, the cache costs $2 \\times 40 \\times 8 \\times 128 \\times 2 = 163{,}840$ bytes per token, so a 6,000-token conversation needs 0.98 GB and 45 GB of free memory holds about 45 of them. Plan against **concurrency**, estimated from the peak hour, not against 40,000 divided by the seconds in a day.\n\n**Levers, cheapest first.** Grouped-query attention where the model offers it; prefix caching for shared system prompts and shared documents; paged storage of the cache so conversations of different lengths waste nothing; quantised weights to free memory and reduce traffic; a quantised cache at 8 bits with the quality loss measured rather than assumed; speculative decoding; and moving the caches of idle conversations out of accelerator memory.\n\n**Test.** Load-test with the real distribution of prompt and answer lengths, including the long tail, not an average request. Measure latency against concurrency to find where the queue starts growing, and set admission limits below that point.\n\n**Operation.** Queue with a limit rather than accepting everything and degrading for all. Cap or price the context length, since a conversation sixteen times longer uses sixteen times the memory. Monitor cache occupancy, queue depth and both latency percentiles, and alert on occupancy before users notice. Keep a smaller fallback model for overload.\n\n**Risks and trade-offs.** Long contexts are the main threat to capacity, which argues for retrieving a few relevant passages instead of resending everything. Each memory-saving step may cost quality, so each needs its own evaluation before release. And a cluster sized for the average fails at the peak, so plan for the peak hour with headroom for a failed machine.",
+  "strong": [
+   "Separate prefill from decode, including head-of-line blocking by long prompts.",
+   "Compute the cache per token and per conversation, and derive concurrency from free memory.",
+   "Plan against peak concurrency rather than daily users.",
+   "List the memory levers in order and note which change the model and need their own evaluation.",
+   "State latency targets as percentiles and load-test with the real length distribution.",
+   "Cover admission control, context limits, monitoring of occupancy and queue depth, and an overload fallback."
+  ],
+  "lesson": "efficient-attention"
+ },
+ {
+  "level": 5,
+  "q": "Your team must decide whether to replace the model behind a support assistant handling 5,000 requests a day in several languages. Design the evaluation that settles it.",
+  "hints": [
+   "Write down the primary measure and the guard rails before collecting any data.",
+   "Both models can answer the same questions. What does that allow statistically?",
+   "What would an average over mostly English traffic hide?"
+  ],
+  "a": "**Decide what better means, in advance.** A primary measure, for instance the share of requests resolved without escalation, and guard rails that must not worsen: latency, cost per request, and the rate of harmful or wrong answers. Without this written down first, any result can be argued either way afterwards.\n\n**Test data.** 300 to 500 real requests sampled from the logs, stratified by language, request type and difficulty, with answers checked by the support team. Sample from traffic rather than imagination, and keep a second set unseen for the final comparison, because prompts will be tuned on the first.\n\n**Scoring.** Exact checks where the answer is checkable, such as an order status or extracted fields. A model judge for open answers, with a written rubric, each pair shown in both orders to cancel position bias, and its agreement with human raters measured on a sample of 100 before it is trusted. Be careful when the judge shares a family with a candidate.\n\n**Statistics.** Both models answer the same requests, so use a paired test; pairing removes the variation in question difficulty and is the difference between resolving a small gap and not. Calculate the required size before collecting: detecting a true 3 point difference around 80% with 80% power takes roughly 2,800 requests per model if the test is not paired, so either pair the test or accept openly that small differences cannot be settled with 400 questions.\n\n**Beyond the offline set.** Run a shadow comparison, sending a share of live traffic to both models while showing users only the current answers, then a staged rollout with the primary measure and all guard rails watched per language and per request type, since an average over mostly English traffic can hide a clear regression elsewhere.\n\n**Risks and trade-offs.** Public benchmark scores may reflect training data, so they do not decide this. A new model also changes behaviour the current prompt depends on, so the prompt may need rework before the comparison is fair, and that rework must happen on the tuning set rather than on the final one. Cost and latency are part of the decision, not footnotes. And a decision taken on 400 questions should be reported with its uncertainty, so a later disappointment is not treated as a surprise.",
+  "strong": [
+   "Fix the primary measure and guard rails in advance, with a held-out question set.",
+   "Build the test set from real logs, stratified by language and request type, with checked answers.",
+   "Use a paired comparison and say why it resolves smaller differences than an unpaired one.",
+   "Size the test before collecting it, and state plainly when a difference cannot be resolved.",
+   "Validate any model judge against human raters and control for position bias.",
+   "Finish with shadow traffic and a staged rollout monitored per language, and note benchmark contamination."
+  ],
+  "lesson": "llm-evaluation"
+ }
+]

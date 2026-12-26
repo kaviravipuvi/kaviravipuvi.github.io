@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "A monitoring page reports \"PSI = 0.31 on the column *age*\". Which quantity is this, how is it defined, and what does the value not tell you?",
+  "hints": [],
+  "a": "It is the **population stability index**, which compares the distribution of a column today with a reference distribution, bin by bin:\n\n$$\\text{PSI} = \\sum_{i=1}^{B}(q_i - p_i)\\ln\\frac{q_i}{p_i}$$\n\nHere $p_i$ is the share of the reference data in bin $i$ and $q_i$ the share of the new data. It is zero when the two distributions agree and grows as they separate. Values above about 0.2 are usually treated as a large shift, though the limit is a convention and not a law.\n\nIt says nothing about quality. The relation between the inputs and the target may be unchanged, in which case the model is fine, and a shift towards a region where the model is reliable can even improve it. It also cannot see a change in that relation, which leaves the inputs untouched.",
+  "strong": [],
+  "lesson": "drift-and-monitoring"
+ },
+ {
+  "level": 1,
+  "q": "A release note says: \"v12 promoted to champion, v11 kept loadable\". Explain the two ideas in this sentence and why the second one is written down.",
+  "hints": [],
+  "a": "**Champion** is an alias: a name that points to one version in the model registry. The service loads the alias instead of a version number, so a release or a return to an older model is a single recorded step that moves the pointer and needs no change to the service code.\n\n**Kept loadable** means version 11 can still be put back into use. That requires more than keeping the file. The features it expects must still be produced with the same names and types, the libraries that can load it must still be available, and its environment must still exist. A version whose feature was renamed last month is stored but not loadable, and this is discovered during an incident unless it is checked in advance.\n\nEach registered version is also immutable: a changed model is a new number, never an edit of an old one.",
+  "strong": [],
+  "lesson": "model-registry"
+ },
+ {
+  "level": 1,
+  "q": "A colleague refers to a dataset as `a3f91c7e`. What kind of identifier is that, what exactly does it identify, and how is the version of a dataset with 500 files formed?",
+  "hints": [],
+  "a": "It is a **hash**, a short fingerprint computed from the content of the data. Equal content gives the same fingerprint, and in a content-addressed store the fingerprint is also the address, so identical files are stored once and every read can be checked for damage. A file name is not an identifier: two files called `visits.csv` can differ, and the same content can have two names.\n\nFor a dataset of many files, a **manifest** lists each file name with its hash, and the hash of that manifest is the version of the whole dataset:\n\n$$\\text{version} = H\\big(\\{\\text{name}_1 : H(x_1),\\ \\dots,\\ \\text{name}_m : H(x_m)\\}\\big)$$\n\nThe manifest is small, so it can live in version control while the data stay in the store.",
+  "strong": [],
+  "lesson": "data-and-model-versioning"
+ },
+ {
+  "level": 1,
+  "q": "A colleague says the project is reproducible because the random seed is fixed. Which ingredients does a run actually depend on, and give two reasons why the same seed can still give different numbers.",
+  "hints": [],
+  "a": "A run is a function of five ingredients: the data, the code, the settings, the environment and the seed.\n\n$$\\text{result} = f(D, C, \\theta, E, r)$$\n\nFixing only the last one leaves four free. The data must be identified by content, the code by a commit including changes that were never committed, the settings by a configuration file, and the environment by a lock file giving the exact version of every installed library, including the ones that other libraries pull in.\n\nTwo reasons for a difference despite the same seed: the order in which rows or files are read may not be fixed, so the same random numbers are applied to different items; and work that runs in parallel may be added in a different order, which changes the last digits and can change a decision. A third common cause is that the code now draws one extra random number early on, which shifts every later draw.",
+  "strong": [],
+  "lesson": "reproducible-projects"
+ },
+ {
+  "level": 1,
+  "q": "A pipeline log reads: \"412 rows quarantined, 3 checks failed, file accepted\". Which concepts does this line use, and which decision rule produced it?",
+  "hints": [],
+  "a": "The line comes from **data validation**, the checks that a new file must pass before a model or a training job sees it. The expectations are written as a **schema**: the names and types of the columns, the allowed values, which fields may be missing, and which column is a unique key. Beyond the schema, a pipeline also checks the number of rows, the age of the file and the distributions.\n\nThe decision rule has three outcomes. Single bad rows are **quarantined**, that is set aside for inspection while the rest is used. If the fault appears to concern the whole file, such as a missing column, a wrong unit, an old file delivered again or an unusually large share of bad rows, the pipeline **stops** and the last good state is kept. Here 412 rows were set aside and the remainder was judged trustworthy, so the file was accepted.",
+  "strong": [],
+  "lesson": "data-validation"
+ },
+ {
+  "level": 2,
+  "q": "A team has automated tests and automated deployment for their code and says they therefore do MLOps. What is still missing, and why can their system get worse without anybody changing anything?",
+  "hints": [],
+  "a": "What they have is DevOps, which manages changes of **code**. A machine learning system has two further things that change: the **data** and the **model**. Quality can fall while every line of code and every test stays as it was, because the world the training data described has moved on, or because an upstream table quietly changed.\n\nWhat is missing:\n\n- **Versions for data and models**, so that a result can be traced to the exact data, settings and environment that produced it.\n- **Data checks** on every incoming file, since a broken column produces predictions rather than an error.\n- **Model tests**, including a comparison against the model currently in use on the same rows, and the same comparison for important groups separately.\n- **Monitoring after release** of inputs, predictions and, where labels exist, quality.\n- **Continuous training**: the pipeline can produce and test a new model on a schedule or on a trigger, so that renewing a model is routine rather than a project.\n\nThe practical test is simple: can they say which data trained the model now serving, and can they replace it and go back within an hour?",
+  "strong": [],
+  "lesson": "what-is-mlops"
+ },
+ {
+  "level": 2,
+  "q": "A service is comfortable at 70% of its capacity. At 95% the average response time becomes unacceptable, although it still has spare capacity. Explain why, and what follows for capacity planning.",
+  "hints": [],
+  "a": "Requests do not arrive evenly. They cluster, so a queue forms whenever a burst arrives faster than the server can work, and the queue drains only while the server is less busy than average. As the utilisation $\\rho$ rises, the time left for draining shrinks. For random arrivals the waiting time behaves like\n\n$$T = s + \\frac{\\rho\\,s}{2(1 - \\rho)}$$\n\nThe factor $1/(1-\\rho)$ is the whole story: going from 0.7 to 0.95 multiplies the queueing part by about six, and the last few per cent of capacity cost more delay than all the earlier ones together. At $\\rho = 1$ the queue never drains.\n\nFor planning this means three things. Choose a target load well below full, typically around 50% to 70%, and treat the remainder as reserve rather than waste. Size for the peak and for the loss of a machine or a zone, not for the average. And watch the slow tail, since the mean hides it: at 95% utilisation most requests are still fast and the unlucky ones are very slow.",
+  "strong": [],
+  "lesson": "ml-system-design"
+ },
+ {
+  "level": 2,
+  "q": "The image for a model of 50 MB is 6 GB, and the team notices this only when autoscaling becomes slow. Explain how the image grows that large, why deleting files does not help, and what the size costs you.",
+  "hints": [],
+  "a": "An image is a stack of read-only layers, one per instruction. Everything ever added stays in the layer that added it: a base image with a full operating system, compilers and build tools, package caches, and copies of the training data used during the build. Deleting a file in a later instruction does not shrink the image, because the file is still present in the earlier layer and the later layer only marks it as removed. The removal must happen in the same instruction that created the file, or the build must be split into stages where only the finished artefacts are copied into a small final image.\n\nThe cost appears when a new replica starts. The node must pull and unpack the image before the service can answer, which lengthens the cold start. Autoscaling that reacts to load is then slow exactly when load is rising, so the queue grows while new capacity is still being fetched. A large image also makes every build and every rollback slower, and a slow rollback is a problem during an incident.\n\nThe remedies are a small base image, a multi-stage build, no training data in the image, pinned versions, and placing rarely changing instructions early so the cache is reused.",
+  "strong": [],
+  "lesson": "containers-for-models"
+ },
+ {
+  "level": 2,
+  "q": "A training job fails with an out-of-memory error on a single GPU, although the weights are only a third of the memory. Explain where the rest goes, and compare the ways of spreading the job over several GPUs.",
+  "hints": [],
+  "a": "**Where the memory goes.** Training needs far more than the weights. In mixed precision, each weight typically costs about 16 bytes in total: a main copy, two numbers for the optimiser state, a low-precision copy and a gradient. On top of that come the activations stored for the backward pass, which grow with the batch and the sequence length, and temporary buffers. The weights alone are therefore a poor estimate, and a model that is comfortable for inference can be impossible to train on the same device.\n\n**The ways of spreading it.**\n\n- **Data parallelism** copies the whole model to each GPU and splits the batch. It helps with throughput and not with memory, because every GPU still holds a full copy of everything.\n- **Sharded data parallelism**, as in ZeRO or FSDP, distributes the weights, gradients and optimiser state across the GPUs and gathers each piece only while it is needed. The memory for those parts falls roughly in proportion to the number of GPUs, at the cost of more communication.\n- **Pipeline parallelism** gives each GPU a group of layers. It fits models that are deep, and idle time appears at the ends of the pipeline unless the batch is split into micro-batches.\n- **Tensor parallelism** splits individual matrices across GPUs. It needs fast links, so it is normally used inside one machine and combined with the others across machines.\n\n**Cheaper first steps.** Before any of this: gradient checkpointing, which recomputes activations instead of storing them; gradient accumulation for a large effective batch without the memory; a smaller optimiser state; or training only small added matrices. Each trades computation or quality for memory, and all are simpler to operate than a distributed job.",
+  "strong": [],
+  "lesson": "distributed-training"
+ },
+ {
+  "level": 2,
+  "q": "A colleague keeps results in a spreadsheet and the model files in a folder named by date. Which questions can they not answer, and why does it matter months later?",
+  "hints": [],
+  "a": "The spreadsheet records outputs but not inputs. The questions that fail are: which commit produced `model_0412.pkl`, which data version it used, which settings and seed, and which library versions were installed. Without them the number in the spreadsheet cannot be reproduced, defended or improved on, and a file name says nothing about what produced it.\n\nA run record ties the artefact, by its hash, to all of its inputs: code version, data hash, parameters, seed, environment, plus the metrics and plots it produced and a short note about the purpose.\n\nWhy it matters later: a regulator or a colleague asks what trained the model that made a decision in March; a result cannot be repeated after someone's laptop is replaced; a promising setting cannot be found again among 200 rows; and comparisons become unfair, because two rows of the spreadsheet were measured on different data without anyone noticing.\n\nIt also makes a quieter mistake invisible. If the spreadsheet contains 60 attempts and the best one is chosen, that best score is biased upward by the luck in it, and nothing in the spreadsheet records how many attempts there were.",
+  "strong": [],
+  "lesson": "experiment-tracking"
+ },
+ {
+  "level": 3,
+  "q": "A ranked list of customers is handed to a team in blocks of 50. The expected precision is 0.30 in the first block, 0.18 in the second, 0.10 in the third and 0.05 in the fourth. A true case is worth 12 dollars and each contact costs 2 dollars. How many customers should be contacted, and what is the value?",
+  "hints": [
+   "Acting on one case pays when the precision exceeds the cost divided by the benefit.",
+   "Evaluate each block of 50 separately; the precision falls as you go down the list.",
+   "Stop where the next block would subtract value, not where the total is still positive."
+  ],
+  "a": "Acting on $k$ cases with precision $p$ is worth $k\\,p\\,b - k\\,c$, so a case is worth contacting while $p > c/b = 2/12 = 16.7\\%$. The decision is made block by block, since each block has its own precision.\n\nTaking the blocks in turn:\n\n- Block 1: $50(0.30 \\times 12 - 2) = 50 \\times 1.60 = 80$ dollars.\n- Block 2: $50(0.18 \\times 12 - 2) = 50 \\times 0.16 = 8$ dollars.\n- Block 3: $50(0.10 \\times 12 - 2) = -40$ dollars.\n- Block 4: $-70$ dollars.\n\nThe cumulative value is 80, then 88, then 48, then $-22$. The best cut is after the second block, so contact **100 customers** for a value of **88 dollars**.\n\nTwo remarks. Almost all of the value comes from the first 50, so a model that improves the very top of the list is worth far more than one that improves the average. And the cut-off follows from the costs, not from a fixed number: if the contact cost fell to 1 dollar, block 3 would become worth $50(1.2 - 1) = 10$ dollars and would be worth doing.",
+  "strong": [
+   "The threshold is $p > c/b = 16.7\\%$, derived rather than assumed.",
+   "Contact 100 customers, with a total value of 88 dollars, and block 3 explicitly rejected.",
+   "Note that the first block carries 80 of the 88, so improvements at the top of the list matter most.",
+   "Observe that the cut-off moves when the costs change, and recompute for a cheaper contact."
+  ],
+  "lesson": "ml-system-design"
+ },
+ {
+  "level": 3,
+  "q": "On 64 GPUs the gradient exchange takes 0.85 s per step and one GPU processes a batch of 32 examples in 0.5 s. How large must the batch per GPU be for 90% efficiency, and what does that imply?",
+  "hints": [
+   "Write efficiency as work divided by work plus communication, and solve for the work.",
+   "Convert the required work per step into examples using the time per example.",
+   "Ask whether the resulting global batch is one the model can learn from."
+  ],
+  "a": "Efficiency is the share of the step spent on useful work:\n\n$$\\text{efficiency} = \\frac{t_{\\text{work}}}{t_{\\text{work}} + t_{\\text{comm}}}$$\n\nFor 90% we need $t_{\\text{work}} \\ge 9\\,t_{\\text{comm}} = 9 \\times 0.85 = 7.65$ s per step.\n\nOne GPU needs $0.5/32 = 15.6$ ms per example, so the batch per GPU must be $7.65/0.015625 \\approx 490$ examples, say **about 500**. Across 64 GPUs that is a global batch of **31,000 examples**, against 2,048 at the original batch of 32.\n\n**What it implies.** The arithmetic works and the statistics may not. A global batch of 31,000 is far above the point where extra examples per step stop adding learning for most models, so the GPUs would be busy and the loss would fall no faster per hour. The learning rate must also be raised with a warm-up, or the larger batch trains worse rather than faster.\n\nSo treat the number as a diagnosis, not a plan. It says the exchange is too expensive for this configuration, and the cheaper answers are to overlap the exchange with computation, to use faster links within a machine, or to send fewer bytes, for example by training only small added matrices. If efficiency cannot be bought without an unusable batch, fewer GPUs with a sensible batch will finish the run sooner.",
+  "strong": [
+   "Derive $t_{\\text{work}} \\ge 9 t_{\\text{comm}} = 7.65$ s and the batch of about 490 per GPU.",
+   "Multiply out to the global batch of about 31,000 and compare it with the original 2,048.",
+   "Judge the result against the critical batch size and the need to adjust the learning rate.",
+   "Conclude with the alternatives: overlap, faster links, fewer bytes, or simply fewer GPUs."
+  ],
+  "lesson": "distributed-training"
+ },
+ {
+  "level": 3,
+  "q": "A feature changes about 0.5 times a day per customer. The pipeline that computes it lags 2 hours behind the event, and the online store is refreshed daily. At most 5% of predictions may use an outdated value. What refresh interval is needed?",
+  "hints": [
+   "A value can be stale for two reasons: the refresh interval and the delay of the pipeline that produced it.",
+   "Compute the two factors separately before combining them.",
+   "What is the smallest achievable stale share if $h$ goes to zero?"
+  ],
+  "a": "A value is outdated if the feature changed after the data the stored value was computed from. With changes arriving at random at rate $\\lambda$, a pipeline delay $d$ and a refresh every $h$:\n\n$$P = 1 - e^{-\\lambda d}\\,\\frac{1 - e^{-\\lambda h}}{\\lambda h}$$\n\n**Today,** with $\\lambda = 0.5$ per day, $d = 2/24 = 0.083$ days and $h = 1$: the refresh factor is $(1 - e^{-0.5})/0.5 = 0.787$ and the delay factor is $e^{-0.0417} = 0.959$, giving $P = 1 - 0.755 = 0.245$. Nearly a quarter of predictions use a stale value.\n\n**The requirement.** Solving the equation for $h$ gives $h = 0.039$ days, about **56 minutes**. Without the pipeline delay the answer would be 5 hours, so the 2-hour lag costs a factor of five in refresh frequency.\n\n**The more useful observation.** The delay alone contributes $1 - e^{-\\lambda d} = 4.1\\%$, whatever the refresh interval: even refreshing every minute would leave that much. So the 5% target is only just reachable, and the refresh interval has to absorb the remaining 0.9 points, which is why it has to fall from a day to an hour. Any target below 4.1% would be impossible at any refresh rate. Shortening the pipeline is therefore the more effective action: halving the delay to one hour would free about half of the 4.1 points and allow a far gentler refresh schedule.\n\nFinally, decide the target per feature, not for all of them: a date of birth may be a year old, a count of recent payments may not be an hour old. Store a time-to-live with each feature and let the service report a value that is too old instead of using it silently.",
+  "strong": [
+   "Get 24.5% today and about one hour for the 5% target.",
+   "Separate the two contributions and show that the delay alone uses 4.1 of the 5 points, which is why the refresh has to become so frequent.",
+   "State the floor: no refresh rate can reach a target below 4.1% while the delay stays at 2 hours.",
+   "Conclude that shortening the pipeline buys more than refreshing more often, and set the target per feature with a time-to-live."
+  ],
+  "lesson": "feature-stores"
+ },
+ {
+  "level": 3,
+  "q": "A nightly pipeline has 9 steps that each fail with probability 8% for transient reasons. A retry costs 15 minutes. The run must succeed on 99% of nights and must finish inside a 4-hour window. How many retries per step do you allow?",
+  "hints": [
+   "A step fails finally only if every attempt fails.",
+   "Try $r = 0, 1, 2$ and compare with the 99% target.",
+   "Compute both the worst case and the expected additional time."
+  ],
+  "a": "With $r$ retries allowed per step, a step fails finally with probability $q^{r+1}$ and the whole run succeeds with\n\n$$P = \\left(1 - q^{\\,r+1}\\right)^n$$\n\nFor $q = 0.08$ and $n = 9$:\n\n- No retry: $(1 - 0.08)^9 = 0.472$. Half the nights fail.\n- One retry: $(1 - 0.0064)^9 = 0.944$.\n- Two retries: $(1 - 0.000512)^9 = 0.995$.\n\nSo **two retries** are needed for 99%.\n\n**The window.** In the worst case, every step uses both retries: $9 \\times 2 \\times 15 = 270$ minutes of extra time, which exceeds the 4-hour window on its own. The expected cost is far smaller, about $9 \\times 0.087 \\times 15 = 12$ minutes, since a retry is rarely needed, so most nights fit comfortably and an unlucky night does not. That is the honest answer: two retries meet the success target but make the finish time unpredictable.\n\n**What to do with that.** Keep two retries everywhere: with only one retry for a single step, the success rate already falls to 98.95%, just below the target. Cap the total retry time for the run, and raise an alarm early if the cap is reached, so that a person can decide. Then reduce $q$ itself, because retries treat a symptom. One unreliable dependency usually accounts for most failures. If $q$ falls to 3%, **one** retry is enough, with $(1 - 0.0009)^9 = 99.2\\%$, and the worst case shrinks to 135 minutes.\n\n**The assumption to state.** All of this requires the failures to be transient and independent. A missing column or a bug fails identically on every attempt, so retries add delay and change nothing, and they must not be used to hide a fault that should stop the run.",
+  "strong": [
+   "Two retries, with the three probabilities 0.472, 0.944 and 0.995 shown.",
+   "Contrast the 270-minute worst case with the roughly 12-minute expected cost.",
+   "Keep two retries for every step, cap the total retry time, and show that a lower $q$ makes one retry sufficient.",
+   "State the independence and transience assumption, and that retries must not mask a permanent fault."
+  ],
+  "lesson": "training-pipelines"
+ },
+ {
+  "level": 3,
+  "q": "Over 20 release days, a candidate model beats the one in use by 0.8 percentage points a day on average, with a standard deviation of 2.6 points across days. The rule promotes only if the lower confidence limit of the improvement is above zero. Decide, and say how long you would have to wait for a decision.",
+  "hints": [
+   "The decision uses the lower end of the interval, not the mean.",
+   "With 20 days the $t$ value is 1.729, not 1.96.",
+   "For the waiting time, solve the inequality $\\bar d - 1.65\\,s/\\sqrt n > 0$ for $n$."
+  ],
+  "a": "The quantity tested is the mean daily difference, and the rule uses its lower limit:\n\n$$L = \\bar d - t_{0.95,\\,n-1}\\,\\frac{s}{\\sqrt n}$$\n\n**With 20 days:** $s/\\sqrt n = 2.6/\\sqrt{20} = 0.581$ and $t_{0.95,19} = 1.729$, so\n\n$$L = 0.8 - 1.729 \\times 0.581 = -0.21$$\n\nThe limit is below zero, so the candidate is **not promoted**. Note what this does and does not say: the candidate is probably better, but 20 days cannot establish it, and the rule is deliberately asymmetric because replacing a working model has its own cost.\n\n**How long to wait.** Setting $0.8 - 1.65\\,\\frac{2.6}{\\sqrt n} > 0$ gives $\\sqrt n > 5.36$, so $n = 29$ days, about nine more release days than you have. Requiring an improvement of at least 0.3 points instead of zero would need $n = 74$ days, which is a different proposition altogether.\n\n**What to do instead of only waiting.** Reduce the day-to-day variation rather than collecting more of it: compare the two models on the same requests each day, so the difficulty of the day cancels, which is what makes a paired comparison so much cheaper than two separate measurements. Also check whether the 2.6 points come from a few unusual days, since a single outlier inflates $s$ and hides a real improvement.\n\n**And check the groups.** A positive overall limit is not sufficient on its own. Repeat the comparison for the groups that matter, because an average improvement can coexist with a clear loss in a small but important group.",
+  "strong": [
+   "Compute $L = -0.21$ and refuse the promotion, while saying the candidate is probably better.",
+   "Find about 29 days for a limit above zero, and 74 days for a margin of 0.3 points.",
+   "Attack the variance as well as the sample size, through a paired comparison on the same requests.",
+   "Check for outlier days inflating the standard deviation, and require the comparison per group as well as overall."
+  ],
+  "lesson": "ml-testing-and-release"
+ },
+ {
+  "level": 4,
+  "q": "The nightly training run has grown from 40 to 100 minutes. The team doubled the number of machines and nothing changed. The graph has seven steps, three of which can run in parallel. How do you find out where the time goes, and what do you change?",
+  "hints": [
+   "Which steps must wait for which others?",
+   "Which step would have to get faster for the whole run to get faster?",
+   "What has changed over the weeks apart from the code?"
+  ],
+  "a": "**Why more machines did nothing.** The duration of a run is set by its **critical path**, the longest chain of steps that must happen in order:\n\n$$F_j = d_j + \\max_{i \\to j} F_i$$\n\nSteps on that chain cannot overlap with each other, so extra machines only help steps that were waiting for a machine. If the three parallel steps were already running at the same time, doubling the fleet buys nothing.\n\n**How to find it.** Record the start and end of every step for a few runs, build the graph and compute the finish time of each node. The critical path is the chain of steps whose durations add up to the total. Then compare runs over the past weeks: a step that grew from 5 to 55 minutes usually points at a data volume that grew, a join that lost an index, or a step that now reads all history instead of one day.\n\n**What to change, in order.**\n\n1. Shorten the longest step on the critical path. A faster step elsewhere changes nothing at all, which is the most common wasted effort here.\n2. Cache by content: compute a key from the code version, the settings and the hashes of the inputs, and skip the step when an output with that key exists. Feature computation for days that have not changed should not run again every night.\n3. Move work off the path: anything that only produces a report can run after the model, not before it.\n4. Break a long step into independent parts if its work really is parallel.\n\n**What to check while doing this.** A step that is skipped from a cache must have a key that includes everything it depends on, the environment included, or a changed library will silently reuse an old result.",
+  "strong": [
+   "Identify the critical path and explain why extra machines do not shorten it.",
+   "Measure per-step durations over several runs and compare them historically.",
+   "Attack the longest step on the path first, and say that speeding up other steps gains nothing.",
+   "Add caching by a content key, with the warning that the key must include the environment.",
+   "Move non-essential work, such as reports, off the critical path."
+  ],
+  "lesson": "training-pipelines"
+ },
+ {
+  "level": 4,
+  "q": "Weekly retraining has been running for three months. Every single weekly model passed the gate, and the measured precision on the retraining data has slowly risen, yet the business result has got worse. What could cause this, and how do you check?",
+  "hints": [
+   "What does the model change about the data it will be trained on next week?",
+   "Which outcomes never appear in the data at all?",
+   "Which measurement in this system is still honest?"
+  ],
+  "a": "**The most likely cause is the loop.** The model's own output decides who is acted on, and acting changes the outcome, so the next training set no longer describes the world the model is predicting. Two concrete versions:\n\n- *Suppressed outcomes.* Cases the model flagged were handled, so they never became bad outcomes. The next model learns that those warning signs were harmless and stops flagging them, while the model before it was right.\n- *A narrowing view.* The system only ever sees results for the cases it chose. Groups that fell below the threshold early are never shown again, so no data accumulate to correct the mistake, and the model's world shrinks week by week.\n\n**Other candidates to exclude.** Labels that arrive late, so the newest weeks look free of bad outcomes and the model is trained to believe it; a gate whose test days overlap the challenger's training days, which lets every challenger pass by construction; and a rising measured precision caused by a shifting threshold or a changing base rate rather than by the model.\n\n**How to check.**\n\n- Hold out a small random group each week, where it is acceptable to do so, and leave it untouched. Its outcomes are the only honest measurement of what the model finds and what it misses.\n- Record every action taken, with the score that caused it, so that the training data can be corrected for it or the acted-upon cases can be excluded.\n- Compare a model from three months ago against the current one on the same recent, untouched data. If the old one wins, the loop is confirmed.\n- Check how long the label window is and exclude weeks that have not matured.\n\n**What to change.** Measure on the untouched group, not on data the system generated, and keep the champion in place until a challenger beats it there.",
+  "strong": [
+   "Name the feedback loop and describe the mechanism, not just the term.",
+   "Explain that outcomes for acted-upon cases are suppressed and that unselected groups never generate data.",
+   "Exclude the other candidates: late labels, an overlapping gate, a moving threshold.",
+   "Propose an untouched holdout as the honest measurement, with logging of every action and its score.",
+   "Confirm by comparing an old model against the current one on untouched recent data."
+  ],
+  "lesson": "automatic-retraining"
+ },
+ {
+  "level": 4,
+  "q": "A canary ran for 300 requests, showed no errors, and the rule declared the version safe. Two days later a fault appears that affects about 1 in 200 requests. Was the rule wrong, and how would you size such a check?",
+  "hints": [
+   "With a fault rate $r$, how likely is it that $n$ requests contain none?",
+   "Invert that to find the $n$ needed for 95% confidence.",
+   "How long would the larger canary actually take at the current traffic?"
+  ],
+  "a": "**The rule was not wrong, it was weak.** With a fault rate $r$, a canary of $n$ requests sees the fault at least once with probability $1 - (1-r)^n$. For $r = 0.005$ and $n = 300$:\n\n$$1 - 0.995^{300} = 78\\%$$\n\nSo there was a 22% chance of seeing nothing even though the fault was there, and that is what happened. \"No errors in 300 requests\" is not evidence of no fault; it is consistent with a rate of up to about 1%.\n\n**Sizing.** To see a fault of rate $r$ at least once with 95% confidence you need\n\n$$n \\ge \\frac{\\ln 0.05}{\\ln(1 - r)} \\approx \\frac{3}{r}$$\n\nwhich is 600 requests for 1 in 200, and 3,000 for 1 in 1,000. Turning that into time: at 5% of 100 requests per second, 600 requests take two minutes, so the cost of a stronger canary here is small, which is worth saying explicitly.\n\n**Two further points.**\n\n- Deciding how long to run is only half the problem. If the rule checks the canary repeatedly and stops at the first bad look, each look adds its own chance of a false alarm, so a repeated check needs a stricter limit than a single one.\n- A rare fault may also be concentrated in a group of users that a short canary never reaches, so route a deliberate mix of request types through it, and keep monitoring after full rollout. A canary bounds the damage; it does not prove correctness.",
+  "strong": [
+   "Compute the 78% detection chance, so a 22% chance of missing, and state that no errors in 300 requests is weak evidence.",
+   "Give the $3/r$ rule and the required 600 requests, converted into running time.",
+   "Note that repeated looks at the canary inflate the false alarm rate and need a stricter limit.",
+   "Add coverage: a short canary may miss a group of users entirely.",
+   "Conclude that monitoring must continue after full rollout."
+  ],
+  "lesson": "safe-rollout"
+ },
+ {
+  "level": 4,
+  "q": "After a library upgrade, the pipeline produced a new model whose predictions differ noticeably from last week's, although no step was marked as re-run and the cached outputs were reused. What does this tell you about the caching, and what do you fix?",
+  "hints": [
+   "Which inputs go into the cache key, and which does the run also depend on?",
+   "Why is a mixture of old and new results worse than either one alone?",
+   "How would you prove the diagnosis rather than argue it?"
+  ],
+  "a": "**What it tells you.** A step is skipped when a stored output exists for its key, and the key is computed from the code version, the settings and the hashes of the inputs. The library version is none of these, so the environment is invisible to the cache. After the upgrade some steps re-ran with new library behaviour while others served results produced by the old library, and the final model is a mixture of the two. That is worse than either, and it is not reproducible, because the mixture depends on which outputs happened to be cached.\n\n**The fix.**\n\n- Put the environment into the key: hash the lock file, or the image digest, and include it alongside the code version and the input hashes.\n- Pin the versions, so an upgrade is a deliberate, recorded change and not something that arrives with a rebuild.\n- When the environment changes, invalidate the cache for that pipeline rather than letting it mix.\n\n**How to confirm the diagnosis.** Rerun the pipeline with the cache disabled and compare the model with both the mixed one and last week's. If the clean rerun matches neither, the mixing is confirmed. Store with every model the hashes of all five ingredients: data, code, settings, environment and seed.\n\n**The general lesson.** A cache is a statement that nothing relevant has changed. Every input that can change the result and is not in the key is a silent error waiting to happen, and the same applies to anything the step reads but does not declare, such as a shared table or the current date.",
+  "strong": [
+   "Identify the missing environment in the cache key and describe the resulting mixture of old and new outputs.",
+   "Add the lock file or image digest to the key, and pin versions so upgrades are deliberate.",
+   "Invalidate the cache when the environment changes.",
+   "Confirm by rerunning without the cache and comparing all three models.",
+   "Generalise: any undeclared input, including the current date or a shared table, breaks caching in the same way."
+  ],
+  "lesson": "reproducible-projects"
+ },
+ {
+  "level": 4,
+  "q": "Two instances of the same service return different predictions for the same customer within the same minute. Both report that they are running champion, and both are healthy. What are the likely explanations, and what do you add so this is answerable next time?",
+  "hints": [
+   "When does a running process actually load the model it serves?",
+   "If both really are the same model, what else could differ between the two calls?",
+   "What is missing from the logs that would have settled this in a minute?"
+  ],
+  "a": "**Likely explanations, in the order to check them.**\n\n1. *The alias was moved and only one instance noticed.* Many services load the model once at start-up. If the alias moved to a new version, the instance started afterwards serves the new model while the older process keeps the old one in memory. Both honestly report \"champion\", because neither records which version it actually loaded.\n2. *Different features, not different models.* The two instances may read different values: one hit a cache, one read the online store after a refresh, or one fell back to a default because a lookup timed out. The model is the same and the input is not.\n3. *Different environments.* The instances were built from different images, so a library version differs and the same weights produce slightly different numbers. This usually gives tiny differences, not visible ones.\n4. *A fallback path.* One instance silently used a rule or a cached answer after an internal error, and did not say so.\n\n**What to add.**\n\n- Return and log the **resolved version identifier** with every prediction, not the alias, along with a flag when a fallback was used.\n- Log the feature values actually used, or a hash of them, with a request identifier that joins to the stored inputs.\n- Make model reloading explicit: either a controlled rolling restart when the alias moves, or a deliberate reload with the version logged, so that a fleet is never half on one version.\n- Add a start-up check that compares a few stored inputs against expected outputs, so an instance with the wrong model or environment fails loudly instead of serving quietly.\n\nWith those in place, the same question becomes a query rather than an investigation.",
+  "strong": [
+   "Put the stale in-memory model after an alias move first, and explain why both instances report champion.",
+   "Offer input-side explanations: cache, refresh timing, defaulted feature after a timeout.",
+   "Include a silent fallback as a candidate.",
+   "Log the resolved version identifier and the features used, with a request identifier.",
+   "Make reloads controlled, and add a start-up check on stored inputs so a wrong model fails loudly."
+  ],
+  "lesson": "model-registry"
+ },
+ {
+  "level": 5,
+  "q": "Design a daily forecast of demand for 400 shops and about 3,000 products, used to decide how much stock to order. Deliveries take two days, excess stock is thrown away after a week, and an empty shelf loses a sale and annoys the customer.",
+  "hints": [
+   "What is the cost of one unit too many against one unit too few?",
+   "A product that sold out at noon: what does its sales figure actually tell you?",
+   "With 1.2 million series, what can a human usefully look at?"
+  ],
+  "a": "**Start from the decision.** The output is an order quantity per product and shop, not a forecast for its own sake, and the costs are asymmetric: an unsold unit costs its purchase price minus any salvage, an empty shelf costs the margin plus some lasting customer annoyance. The right target is therefore a **quantile** of demand, not the mean. If understocking costs $c_u$ and overstocking costs $c_o$, the order should cover demand up to the quantile $c_u/(c_u + c_o)$: with a margin of 30 and a waste cost of 10, that is the 75th percentile, so the forecast must be probabilistic. Forecasting the mean and then adding a safety margin chosen by hand is the common mistake here.\n\n**Measure.** Report the pinball loss at the chosen quantile, and in business terms the waste and the lost sales that the policy would have produced on held-out weeks. Compare against the two baselines that matter: what the shop managers order today, and last week's sales for the same weekday. A model that cannot beat last week's sales is not worth operating.\n\n**Data and its traps.** Sales are not demand: a product that sold out at noon shows low sales and infinite demand, so censored days must be marked and handled, otherwise the model learns to keep a product out of stock. Promotions, holidays, weather and local events drive most of the variance, and these must be known for the two-day horizon at prediction time, which means forecasts of them, not actuals. New products have no history and need features of their category instead.\n\n**Method.** One model across all shops and products with shop, product and calendar features, rather than 1.2 million separate models; gradient boosting with a quantile loss is a strong and cheap starting point. Group rare products into categories. Judge against the baselines, not against each other.\n\n**Test.** Split by time, with a gap of at least the two-day lead time plus the label window. Evaluate on whole weeks to include weekday effects, and report per shop group and per product group, because an average over 1.2 million series hides the shops where it fails. Simulate the ordering policy on held-out weeks rather than scoring the forecast alone.\n\n**Operation.** A nightly batch job writes the orders; no online serving is needed, which removes most of the complexity. Validate the inputs before the run, and if a shop's data are missing, fall back to last week's order for that shop rather than ordering zero. Cap how far an order may deviate from the previous one, so a bad model cannot empty or flood a shop overnight. Log every forecast, every order and every outcome.\n\n**Risks and trade-offs.** The forecast changes the sales it is later trained on, both through stockouts and through what is available to buy, so keep the censoring flags and consider a small set of shops on a stable policy as a reference. A promotion the model has never seen will be wrong, so let planners override, and record the overrides as data. And monitor by exception: with 1.2 million series, nobody reads a dashboard, so alert on shops whose waste or stockouts move out of their usual range.",
+  "strong": [
+   "Derive a quantile target from the asymmetric costs instead of forecasting the mean.",
+   "Treat censored sales as a distinct problem and say what happens if it is ignored.",
+   "Use one model across series with the right features, against the manager and seasonal-naive baselines.",
+   "Evaluate by simulating the ordering policy on held-out weeks, split by time with a lead-time gap, and report per group.",
+   "Design the operation: nightly batch, input validation, safe fallbacks, limits on order changes, full logging.",
+   "Cover the feedback from stockouts onto future training data, planner overrides, and monitoring by exception."
+  ],
+  "lesson": "ml-system-design"
+ },
+ {
+  "level": 5,
+  "q": "A team of six maintains eight models, released by hand roughly monthly, with occasional bad releases. Plan what to automate, in which order, and how to justify the work to a manager who asks what it buys.",
+  "hints": [
+   "Put a number on the current rate of bad releases before proposing anything.",
+   "Which single capability do all the others depend on?",
+   "How would you test the automation itself?"
+  ],
+  "a": "**Justify it with the failure rate.** A release of $s$ manual steps, each going wrong with probability $q$, fails with probability $1 - (1 - q)^s$. At 15 steps and 1% per step that is 14%, so across eight models released monthly it is about 13 bad releases a year. Removing ten of the steps leaves $1 - 0.99^5 = 4.9\\%$, under 5 a year. Then weigh the build cost against the monthly saving: automation pays back after roughly $B/(r(K_m - K_a) - M)$ months, where $r$ is the release rate and $M$ the upkeep. With frequent releases this is months; for a model released twice a year it may never pay, and saying so is part of a serious answer.\n\n**Order of work, by damage prevented.**\n\n1. **Identification.** Code in version control, data by content hash and manifest, settings in a file, environment in a lock file. Until a run can be identified, nothing else can be trusted.\n2. **Checks on the way in.** Schema and distribution checks on every incoming file, with a clear rule for quarantining rows against stopping the run.\n3. **A registry with aliases,** so release and rollback are one recorded step, with the feature list and environment stored per version and the rollback rehearsed after every release.\n4. **The pipeline.** Declared inputs and outputs, idempotent writes, the run date passed in rather than read from the clock, and a cache key covering code, settings, inputs and environment.\n5. **Comparison before release.** The candidate against the model in use on the same rows, decided on the lower end of the interval, repeated for important groups.\n6. **Staged rollout and monitoring,** with a written rollback rule applied by a program, and alerts with named owners.\n\n**What to build once, not eight times.** One shared pipeline configured per model. Six people cannot maintain eight bespoke stacks, and the discipline of one path is worth more than the flexibility of eight.\n\n**Test the machinery itself.** An automated step that is wrong repeats its mistake in every release until someone notices, so the pipeline needs its own tests: give the comparison gate two copies of one model and expect no difference, give it a model with random weights and expect rejection, and alert when every candidate passes.\n\n**Measure the result.** Count bad releases, time from a finished model to production, and time to roll back. Those three numbers are what the work buys, and none of them is model quality: automation does not make a model better, it makes change cheap and mistakes rare.\n\n**Risks.** Effort moves from release day to maintenance, and that cost is permanent. Keep an escape hatch for the model that genuinely does not fit the shared path, and resist automating a step nobody understands, since that only makes the misunderstanding faster.",
+  "strong": [
+   "Quantify the failure rate and the payback, and admit when automation would not pay.",
+   "Order the work by damage, starting with identification of code, data, settings and environment.",
+   "Include data checks, a registry with rehearsed rollback, and a paired comparison with slice tests before release.",
+   "Build one shared pipeline configured per model rather than eight.",
+   "Test the gate itself with identical and random models, and alert when everything passes.",
+   "Report the outcome as bad releases, lead time and rollback time, not as model quality."
+  ],
+  "lesson": "what-is-mlops"
+ },
+ {
+  "level": 5,
+  "q": "Design continuous training for a model whose labels arrive about six weeks late. Decide what triggers a run, how much history to train on, how a new model is accepted, and how the loop could degrade without anyone noticing.",
+  "hints": [
+   "With labels six weeks late, which triggers and which gates are simply unavailable?",
+   "Which days may a challenger be judged on, given its training window?",
+   "Which recent data are unusable for training, and why?"
+  ],
+  "a": "**What the delay changes.** For six weeks there is no quality measurement at all, so quality cannot be the trigger and cannot be the gate for anything recent. Everything has to be built around that.\n\n**Triggers.** Combine a schedule with events and a maximum age. The schedule gives predictability; the order of magnitude comes from $T^* = \\sqrt{2K/a}$, with $K$ the cost of a run and $a$ the value lost per day of staleness, then rounded to a calendar interval because the cost curve is flat near its minimum. Events worth triggering on: a drift alarm on inputs, a shift in the distribution of predictions, a large batch of new labelled data arriving, and a deliberate change such as a new product or a new region. Note what each can and cannot see: input drift cannot detect a changed relation between inputs and target, and that change is exactly what the six-week delay hides.\n\n**Proxies while waiting.** Early indicators that correlate with the label, the share of predictions above the threshold, the distribution of scores, and a small sample labelled quickly by people each week. None replaces the real label; together they shorten the time to notice.\n\n**How much history.** Test it rather than argue it: train on several window lengths and evaluate each on the days that follow, and repeat occasionally, since the best window moves. Longer windows reduce random error and describe an older world.\n\n**Acceptance.** The new model is a challenger and must beat the champion on labelled days that **neither** has trained on. The usual failure is a gate whose test days lie inside the challenger's training window, which lets every challenger pass while production never improves; if the champion is too recent to be judged fairly, retrain a copy of it with an earlier cut-off. Require a margin larger than the random error, and check important groups separately, not only the overall number. Because of the delay, the gate is always judging a model on a six-week-old world, which is a limitation to state rather than to hide.\n\n**After acceptance.** Promotion moves an alias; the new version runs behind a canary with an automatic rollback rule; the previous version stays loadable with its features and environment.\n\n**Quiet degradation.**\n\n- *Immature labels.* Training on weeks whose labels are incomplete teaches the model that recent positives do not exist. Exclude any period younger than the label window, which here means the last six weeks are unusable for training as well as for testing.\n- *Feedback.* The model's actions change what is later observed, so keep a logged untouched holdout where possible and record every action with its score.\n- *Leaky gates,* as above.\n- *Silent data faults.* Validation runs before every training job and can stop it; a column that becomes constant will otherwise be learned around.\n- *An evaluation window that moves with the data,* which turns a slow decline into apparent stability. Keep some fixed reference cases.\n\n**Test the machinery.** Identical models must tie, a random model must be rejected, and an alert should fire both when nothing is promoted for an unusually long time and when everything passes.",
+  "strong": [
+   "Build the design around the label delay and say explicitly what it rules out.",
+   "Combine schedule, input and prediction triggers and a maximum age, using $T^*$ only for the order of magnitude.",
+   "Use proxy signals and a small quickly labelled sample while waiting for real labels.",
+   "Prevent the leaky gate, including retraining a champion copy with an earlier cut-off, and require a margin with slice checks.",
+   "Exclude immature label periods from training as well as from testing.",
+   "Cover feedback loops, silent data faults, a drifting evaluation window, and tests of the gate itself."
+  ],
+  "lesson": "automatic-retraining"
+ },
+ {
+  "level": 5,
+  "q": "Thirty models from different teams must be served on one platform. Traffic per model ranges from 5 to 5,000 requests per second, some need answers in under 100 ms and some only overnight. Decide what the platform standardises and what it leaves to the teams.",
+  "hints": [
+   "Which of the thirty models should not be a service at all?",
+   "How does deploying one model manage to break a different one?",
+   "Which metric should the autoscaler watch if requests spend their time waiting?"
+  ],
+  "a": "**Classify before designing.** Anything whose answers can wait belongs in a batch job, not a service: a batch job pays only for the time it computes, while a service also pays for quiet hours and for its reserve, often a difference of two orders of magnitude. Classify every model as batch, online or streaming, and resist the pull to put a model online because it sounds better.\n\n**Standardise.** One image base with pinned versions, built so that training and serving cannot drift apart. One registry with aliases, so that every service loads *champion* and a rollback is one recorded step. One routing, scaling and logging layer that records inputs, the resolved model version and a request identifier for every call. One rollout mechanism with shadow, canary and an automatic rollback rule. Thirty bespoke stacks cannot be operated by any realistic team; one shared path configured per model can.\n\n**Leave to the teams.** The feature definitions, the thresholds, the latency target, the fallback behaviour, the evaluation set and the named owner who is called when the model misbehaves.\n\n**Capacity.** Size each model separately as $N = \\lceil \\lambda s/\\rho^* \\rceil$ with a target load well below full, plus enough headroom that losing a zone does not breach the target. Never size for full utilisation: queueing time grows like $1/(1-\\rho)$, so the last few per cent cost more delay than all the rest. Batch requests where throughput matters and the latency budget allows, remembering that the first request of a batch waits for the others. A GPU is worth it only where the load keeps it busy; at 5 requests per second it will be idle and expensive.\n\n**Isolation.** One model taking down another almost always happens through something shared: a feature store, a database, a cache. Set per-model limits on resources and on calls to shared services, measure resource use per request for every version, and multiply by full traffic before each rollout step, because a version that makes three downstream calls instead of one looks harmless at 5% and breaks the shared dependency at 25%. Allow retries in one layer only, with backoff, since repeated attempts can keep a recovered service overloaded.\n\n**Measurement.** Latency percentiles per model from additive histograms or raw timings; never average percentiles across instances, which produces a number describing nothing. Scale on in-flight requests or queue depth rather than CPU, since a model waiting on a feature store shows idle CPU with every slot occupied. Publish cost per 1,000 predictions per model, because a visible cost changes behaviour faster than a policy.\n\n**Risks and trade-offs.** A platform constrains teams, so the constraint must earn its place; keep an escape path for the genuinely unusual model. Scaling to zero saves money and costs a cold start on the first request, acceptable for internal tools and not for users. And the platform improves no model: justify it by release frequency, incident count and cost per prediction.",
+  "strong": [
+   "Classify models as batch, online or streaming first, and keep overnight work out of services.",
+   "Standardise image base, registry with aliases, routing, logging and rollout; leave features, thresholds and owners to teams.",
+   "Size per model below full utilisation with zone headroom, and judge batching and GPUs by load.",
+   "Isolate shared dependencies with per-model limits and per-request resource measurement before scaling a canary.",
+   "Measure latency with additive histograms, scale on in-flight requests, and publish cost per 1,000 predictions.",
+   "State the trade-offs of a shared platform, including cold starts and the need for an escape path."
+  ],
+  "lesson": "serving-cost-and-scaling"
+ },
+ {
+  "level": 5,
+  "q": "An application built on an external language model answers customer questions, about 20,000 a day. Plan how it is versioned, tested, costed, guarded and observed, and say what you would do differently from a model your team trained itself.",
+  "hints": [
+   "What exactly constitutes a version when you did not train the model?",
+   "A test of 100 cases with no failures is consistent with what true fault rate?",
+   "What makes a request reuse a cached prefix, and what breaks it?"
+  ],
+  "a": "**What differs from an own model.** You do not control the weights, cannot retrain, and the provider may change the model underneath you. Behaviour is governed mainly by the prompt and the retrieved context, the output is free text rather than a number, and each request has a cost that depends on its length. So the work shifts from training to versioning, evaluation and guard rails.\n\n**Versioning.** A version is the prompt, the model identifier, the settings and the data sources **together**. Changing any one is a release. Store them as one record whose name is derived from its content, and write that name into every log line, or a past answer can never be explained.\n\n**Testing.** Build the evaluation set from real requests, labelled by the people who own the domain, and mark the cases that must never fail, such as confirming something the customer asked to cancel. Judge those individually, never through an average, because a new prompt can fix many easy cases and break one important one. Use exact checks where an answer is checkable, and a model judge with a written rubric elsewhere, validated against human raters on a sample and shown each pair in both orders.\n\nSize the test honestly: to see a fault of rate $r$ at least once with 95% confidence you need about $3/r$ cases, so a clean run of 100 cases is consistent with a rate near 3%, which at 20,000 requests a day is hundreds of bad answers. Say that aloud when someone reports zero failures.\n\n**Cost.** Cost per request is $\\big(n_{\\text{new}}p_{\\text{in}} + n_{\\text{cached}}p_{\\text{cached}} + n_{\\text{out}}p_{\\text{out}}\\big)/10^6$. Cached input is much cheaper than new input, and a cache hit requires the request to be identical from the very first token, so everything fixed goes at the beginning and everything variable at the end. Record cached tokens in the trace and alert on cost per request, not only on the total, since a layout change can multiply the bill while token counts and quality look unchanged.\n\n**Guards and actions.** Check the input for injected instructions and the output for leaked data, unsafe content and broken formats. Guards lower the risk and do not remove it, so anything that performs an action enforces its own rules in code rather than trusting text, and irreversible actions need a person.\n\n**Observation.** Trace every request: versions, input, retrieved documents, tool calls, answer, token counts, latency, cost and guard decisions, with personal data removed. Watch the time to the first token, which falls when caching breaks, the refusal and guard-trip rates, and a weekly sample of traces read by a person. Automated measures find what you thought of; reading traces finds the rest.\n\n**Risks.** The provider can change or withdraw a model, so pin where you can and keep a regression suite to run when you cannot. Ordinary traffic does not resemble deliberate attacks, so keep an adversarial set apart. And decide the outage plan in advance: a fallback model, a cached answer, or an honest message.",
+  "strong": [
+   "Contrast explicitly with an own model: no weights, provider changes, free-text output, per-request cost.",
+   "Define a version as prompt, model, settings and sources together, recorded and logged.",
+   "Evaluate on real cases with must-never-fail items judged individually, and use the $3/r$ rule on test size.",
+   "Explain prefix caching and prompt layout, and alert on cost per request with cached tokens traced.",
+   "Enforce rules in code rather than in the prompt, with guards on both sides and people for irreversible actions.",
+   "Cover tracing, time to first token, weekly human review, provider change and an outage fallback."
+  ],
+  "lesson": "llmops"
+ }
+]

@@ -1,0 +1,431 @@
+---
+title: "Reproducible projects"
+summary: "How to get the same result again: seeds, lock files, settings, a clear project layout and fingerprints."
+notes: true
+date: 2026-12-25
+remember:
+  - "The result of a run is a function of five ingredients: data, code, settings, environment and seed. Record all five."
+  - "A **lock file** stores the exact version of every library, including the libraries that your libraries need."
+  - "A **hash** is a short fingerprint of a file. Equal fingerprints mean equal content for all practical purposes."
+  - "A fixed seed makes a run repeatable, not correct. Compare settings over several seeds: $SE = s/\\sqrt{k}$."
+example: "With the same data and settings, 20 different seeds give a precision between 23.0% and 25.2% (simulated data)."
+questions:
+  - q: "What is the difference between repeating and replicating a result?"
+    a: "Repeating means running the same code on the same data and getting the same numbers. Replicating means that a new study with new data reaches the same conclusion. The words are not used uniformly, so say which of the two you mean."
+  - q: "Why is a requirements file with library names not enough?"
+    a: "Names without versions are resolved to whatever is newest on the day of the installation. Versions of indirect dependencies are also missing. A lock file stores the exact version of every installed library."
+  - q: "Why can two runs with the same seed still differ?"
+    a: "The order of rows or files may differ, the libraries may have another version, or calculations may run in parallel and be added in another order. Random numbers may also be drawn in another sequence because the code has changed."
+  - q: "How do you compare two settings if training is random?"
+    a: "Train each with several seeds. Compare the means and calculate the standard error of the difference. Never report only the best seed."
+  - q: "What belongs in a configuration file, and what does not?"
+    a: "Everything that you may want to change between runs belongs there: paths, dates, model settings and the seed. Passwords and keys do not. They come from environment variables or a store for secrets."
+tough:
+  - kind: Case
+    q: "A colleague reports a precision of **25.2%** for a new model and gives you the code. Your run gives **23.6%**. Both of you used the seed 3 and the same data file.\n\nDescribe how you find the cause. In which order do you check?"
+    hints:
+      - "Do not compare the scores. Compare the inputs of the two runs, one ingredient at a time."
+      - "Which ingredients can differ although the file name and the seed are equal?"
+      - "If all inputs are equal, compare the intermediate results: after loading, after the features, after the split."
+    a: "**1. Compare fingerprints of the ingredients.** Take the hash of the data file on both computers. The same name does not mean the same content. Then compare the version of the code, including changes that were not saved in version control, the complete settings, and the lists of installed library versions.\n\n**2. Repeat your own run.** If two runs on *your* computer already differ, the cause is inside the program: a random generator without a seed, a parallel calculation, or an order that is not fixed, such as the order of files in a folder.\n\n**3. Compare intermediate results.** Print a hash after loading, after the calculation of the features, after the split and after training. The first step whose hashes differ contains the cause. This is a search from the beginning to the end, not guesswork.\n\n**4. Ask how the number was chosen.** Perhaps 25.2% is the best of many runs. Then your lower result is what you should expect.\n\n**A further point:** the seed fixes only the *sequence* of random numbers. If your colleague's version draws one more random number before the split, for example for a plot, every later draw is different. Give each part of the program its own generator, so that a change in one part does not affect the others."
+---
+
+## Definition
+
+<Definition>
+
+A project is **reproducible** if another person, or you in a year, can run it again and get the same results from the same data and code.
+
+</Definition>
+
+This is a weaker demand than being right. A reproducible result can still be wrong, but then the error can be found, because everybody can look at the same run. Without reproducibility, you cannot tell whether a better score comes from your last idea or from chance.
+
+At the clinic of [the last lesson](/topics/what-is-mlops/), the question arises in daily work: "Last month the model reached 25%, and today it reaches 23%. What did we change?"
+
+## Five ingredients of a run
+
+<Key>
+
+$$
+\text{result} = f(D, C, \theta, E, r)
+$$
+
+$$
+\text{id} = H\big(H(D),\, H(C),\, H(\theta),\, H(E),\, r\big)
+$$
+
+| Symbol | Ingredient | How to fix it |
+|---|---|---|
+| $D$ | Data | Store it unchanged, with a version. See [the next lesson](/topics/data-and-model-versioning/) |
+| $C$ | Code | Version control, for example Git |
+| $\theta$ | Settings (configuration) | One file, stored with the result |
+| $E$ | Environment: Python and libraries | Lock file, or a [container](/topics/containers-for-models/) |
+| $r$ | Seed of the random numbers | One of the settings |
+| $H$ | Hash function, for example SHA-256 | |
+
+If all five ingredients are equal, the result should be equal. If the fingerprint (id) differs, at least one ingredient differs.
+
+</Key>
+
+A **hash function** turns any content into a short text of fixed length. SHA-256 gives 256 bits, usually written as 64 characters. The same content always gives the same hash, and the smallest change gives a completely different one. No two different contents with the same SHA-256 hash are publicly known.
+
+Change the ingredients in the figure. The fingerprints and scores were calculated with the program of this lesson.
+
+<RunFingerprint />
+
+Correct only the one value in the data. The score stays at 24.8%, but the fingerprint changes. **An equal score does not prove that two runs were the same**, so store the fingerprint next to the score.
+
+## Seeds
+
+A computer calculates "random" numbers from a start value, the **seed**. The same seed gives the same sequence. In NumPy, create a generator and pass it on:
+
+```py
+rng = np.random.default_rng(42)      # a generator with its own state
+rng_split, rng_model = rng.spawn(2)  # independent generators for separate parts
+```
+
+The older function `np.random.seed` changes one shared state for the whole program. A new line somewhere else that draws a number then changes everything after it. Separate generators avoid this.
+
+A seed has three limits:
+
+- **It does not cover the library.** NumPy promises an equal stream from its modern generators only for the same version, and only under strict conditions. A new version may produce other numbers.
+- **It does not cover the hardware.** The documentation of PyTorch states that completely reproducible results are not guaranteed across releases or platforms, or between CPU and GPU, even with equal seeds.
+- **It does not make a result reliable.** It fixes one of many possible results.
+
+### How much does the seed matter?
+
+<Key>
+
+$$
+SE_{\text{mean}} = \frac{s}{\sqrt{k}}
+$$
+
+$$
+SE_{\text{difference}} = \sqrt{\frac{s_A^2}{k} + \frac{s_B^2}{k}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $k$ | Number of seeds for each setting |
+| $s$ | [Standard deviation](/topics/describing-data/) of the scores over the seeds |
+| $SE$ | [Standard error](/topics/central-limit/) |
+
+A difference of less than about two standard errors can easily come from the choice of the seeds.
+
+</Key>
+
+<SeedSpread />
+
+Compare 20 and 40 trees first with 2 seeds and then with 20. Then choose a leaf size of 1: this difference is so large that it does not depend on the seed. The intervals describe only the randomness of the training. The test set is itself a random sample, which adds uncertainty that more seeds cannot remove.
+
+## Environment and lock files
+
+A project states which libraries it needs directly, for example "scikit-learn, version 1.7 or later". The installer finds suitable versions for these and for everything that they need in turn. A **lock file** stores the outcome of this search: the exact version of every library.
+
+| File | Contains | Who writes it |
+|---|---|---|
+| `pyproject.toml` | Direct requirements, with version ranges | You |
+| `uv.lock` or a similar lock file | Exact versions of all libraries | The tool |
+
+Both belong in version control. The following commands use the tool uv. This example was not run for this lesson.
+
+```bash
+uv add scikit-learn               # add a requirement and update the lock file
+uv sync                           # install the versions of the lock file
+uv run --locked python train.py   # stop with an error if the lock file is out of date
+```
+
+A lock file does not cover the operating system or the drivers of a graphics card. For these, use a [container](/topics/containers-for-models/).
+
+## Configuration
+
+Numbers that you may want to change do not belong in the middle of the code. Put them in one file:
+
+```yaml
+data: data/raw/visits_2026-11.csv
+test_from: 2026-11-01
+model:
+  trees: 20
+  leaf: 20
+seed: 0
+```
+
+Then the program reads this file, and it saves a copy next to the result. **Secrets**, such as passwords, are never written there. The program reads them from environment variables.
+
+## Project layout
+
+There is no single correct layout. This one is common, and each folder has one clear purpose:
+
+```text
+clinic/
+  README.md          purpose, and the one command that reproduces the result
+  pyproject.toml     direct requirements
+  uv.lock            exact versions
+  configs/           settings of the runs
+  data/raw/          original data, never changed by hand
+  data/processed/    calculated from data/raw, can be deleted
+  src/clinic/        code: load, features, train, evaluate
+  tests/             tests of the code
+  notebooks/         exploration only, nothing depends on it
+  runs/              results, one folder per run
+```
+
+Two rules matter more than the names. **Raw data are read-only**, so every later file can be calculated again. And **one command** goes from the raw data to the result.
+
+Notebooks are good for exploration, but their cells can be run in any order. A notebook may show a result that its cells, run from top to bottom, no longer give. Move finished code into files, and restart and run the whole notebook before you share it.
+
+## Why results differ: a checklist
+
+| Cause | Remedy |
+|---|---|
+| No seed, or one shared generator | Pass a generator to every function that needs one |
+| Files or rows in another order | Sort explicitly after loading. A database query without `ORDER BY` has no guaranteed order |
+| Another library version | Install from the lock file |
+| Parallel additions in another order | Accept tiny differences, or use the deterministic options of the library |
+| The data were changed or updated | Compare the hash of the file |
+| "The last 30 days" in the code | Write the dates into the settings |
+| Changes that were not saved in version control | Store the version of the code, and refuse to run with unsaved changes |
+
+The fourth cause needs an explanation. Computers store decimal numbers with limited precision and round after each addition. So the order of additions matters:
+
+$$
+\begin{aligned}
+(0.1 + 0.2) + 0.3 &= 0.6000000000000001 \\
+0.1 + (0.2 + 0.3) &= 0.6
+\end{aligned}
+$$
+
+On several processor cores, partial sums can arrive in any order. The differences are tiny, but a decision tree may then choose another split, and later steps can enlarge the difference. See [errors in numerical computing](/topics/numerical-errors/). Compare such results with a tolerance, for example with `np.allclose`, and not with `==`.
+
+## Assumptions
+
+- **The hash covers everything that matters.** An ingredient that you forget, such as a file that is downloaded during the run, is not in the fingerprint.
+- **The data may be kept.** Personal data may have to be deleted. Then exact repetition is no longer possible, and the record of the run must say so.
+- **The seeds are chosen in advance.** The standard error is meaningless if you try many seeds and report the best ones.
+
+## Solved example
+
+**Problem.** The clinic compares setting A (20 trees) with setting B (40 trees). Each is trained with $k = 20$ seeds. A has a mean precision of 23.92% with $s_A = 0.55$ percentage points, and B has 24.05% with $s_B = 0.44$. With seed 0 alone, both reach 24.8%. Is B better?
+
+<Solve>
+
+<Do title="Find the difference">
+
+$$
+24.05 - 23.92 = 0.13 \text{ percentage points}
+$$
+
+</Do>
+
+<Do title="Find its standard error">
+
+$$
+SE = \sqrt{\frac{0.55^2 + 0.44^2}{20}} = \sqrt{\frac{0.4961}{20}} = 0.158
+$$
+
+</Do>
+
+<Do title="Compare">
+
+$$
+\frac{0.13}{0.158} = 0.8
+$$
+
+The difference is smaller than one standard error, so it can easily be chance.
+
+</Do>
+
+<Do title="Estimate the number of seeds that would be needed">
+
+To see a true difference of 0.13 at two standard errors, we need
+
+$$
+k = \frac{4 \times 0.4961}{0.13^2} \approx 118
+$$
+
+seeds for each setting.
+
+</Do>
+
+<Do title="Decide">
+
+A gain of 0.13 percentage points means one additional correct call in about 770 calls, or in 15 days with 50 calls each. This is hardly worth twice the calculation time. The clinic keeps setting A.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Fingerprint of a text">
+
+$$
+H(x)
+$$
+
+```python
+return hashlib.sha256(text.encode()).hexdigest()
+```
+
+</Line>
+
+<Line title="Combine the ingredients">
+
+Hash each ingredient, and then hash the list of hashes. `sort_keys` makes sure that the order of the settings does not matter. The seed is one of the settings.
+
+```python
+parts = {"data": sha(repr(np.column_stack([X, y]).tolist())), "code": sha(code),
+         "config": sha(json.dumps(config, sort_keys=True)), "environment": sha(lock)}
+return sha(json.dumps(parts, sort_keys=True))[:12]
+```
+
+</Line>
+
+<Line title="Check that a run can be repeated">
+
+Compare all predictions, not only the score.
+
+```python
+print("same ingredients, identical predictions:", np.array_equal(first, again))
+```
+
+</Line>
+
+<Line title="Repeat with several seeds">
+
+$$
+SE = \frac{s}{\sqrt{k}}
+$$
+
+```python
+s = np.array([run(X, y, base | change | {"seed": k})[1] for k in range(20)])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The visits are simulated. The model is a [random forest](/topics/random-forests/), whose training uses random numbers. The score is the share of missed visits among the 500 of 2,000 test patients with the highest predicted risk. The code version and the lock file are short stand-in texts here. In a real project, you would hash the files.
+
+```python
+import hashlib, json
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+
+# Part 1: one run is a function of five ingredients
+def visits(n=6000, seed=0):              # simulated clinic: wait, missed_before, age
+    rng = np.random.default_rng(seed)
+    wait, before, age = rng.exponential(14, n).round(1), rng.poisson(0.4, n), rng.integers(18, 90, n)
+    z = -3.3 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50)
+    return np.column_stack([wait, before, age]), rng.random(n) < 1 / (1 + np.exp(-z))
+
+def run(X, y, config):                   # first 4,000 visits for training, 2,000 for the test
+    model = RandomForestClassifier(n_estimators=config["trees"], min_samples_leaf=config["leaf"],
+                                   random_state=config["seed"]).fit(X[:4000], y[:4000])
+    chance = model.predict_proba(X[4000:])[:, 1]
+    top = np.argsort(-chance, kind="stable")[:500]
+    return chance, y[4000:][top].mean()
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+def fingerprint(X, y, code, config, lock):
+    parts = {"data": sha(repr(np.column_stack([X, y]).tolist())), "code": sha(code),
+             "config": sha(json.dumps(config, sort_keys=True)), "environment": sha(lock)}
+    return sha(json.dumps(parts, sort_keys=True))[:12]
+
+X, y = visits()
+base = {"trees": 20, "leaf": 20, "seed": 0}
+code, lock = "train.py, version 1", "numpy==2.3.1\nscikit-learn==1.7.0"   # stand-ins for real files
+first, score = run(X, y, base)
+again, _ = run(X, y, base)
+print("same ingredients, identical predictions:", np.array_equal(first, again))
+other, score2 = run(X, y, base | {"seed": 1})
+print(f"seed 1 instead of 0, identical: {np.array_equal(first, other)}, score {score:.3f} -> {score2:.3f}")
+order = np.r_[np.random.default_rng(5).permutation(4000), np.arange(4000, 6000)]
+mixed, _ = run(X[order], y[order], base)
+print("same training rows in another order, identical:", np.array_equal(first, mixed))
+
+ids = {"original": fingerprint(X, y, code, base, lock),
+       "settings in another order": fingerprint(X, y, code, {"seed": 0, "leaf": 20, "trees": 20}, lock),
+       "other seed": fingerprint(X, y, code, base | {"seed": 1}, lock),
+       "other library version": fingerprint(X, y, code, base, lock.replace("1.7.0", "1.7.1"))}
+for name, value in ids.items():
+    print(f"  {name}: same fingerprint {value == ids['original']}")
+
+# Part 2: rounding depends on the order of additions
+print("0.1 + 0.2 + 0.3 =", (0.1 + 0.2) + 0.3, "or", 0.1 + (0.2 + 0.3))
+
+# Part 3: how much does the seed alone change the score?
+for name, change in (("A: 20 trees", {}), ("B: 40 trees", {"trees": 40})):
+    s = np.array([run(X, y, base | change | {"seed": k})[1] for k in range(20)])
+    print(f"{name}: seeds 0 to 19 give {s.min():.3f} to {s.max():.3f}, mean {s.mean():.4f}, "
+          f"sd {s.std(ddof=1):.4f}, standard error {s.std(ddof=1) / np.sqrt(20):.4f}")
+```
+
+```text
+same ingredients, identical predictions: True
+seed 1 instead of 0, identical: False, score 0.248 -> 0.234
+same training rows in another order, identical: False
+  original: same fingerprint True
+  settings in another order: same fingerprint True
+  other seed: same fingerprint False
+  other library version: same fingerprint False
+0.1 + 0.2 + 0.3 = 0.6000000000000001 or 0.6
+A: 20 trees: seeds 0 to 19 give 0.230 to 0.252, mean 0.2392, sd 0.0055, standard error 0.0012
+B: 40 trees: seeds 0 to 19 give 0.232 to 0.248, mean 0.2405, sd 0.0044, standard error 0.0010
+```
+
+The third line surprises many people: the same rows in another order give another model. A random forest draws random row *numbers*, so the same seed now selects other patients. This is why data should be sorted before training.
+
+## Common mistakes
+
+- **Treating the seed as a setting to optimise.** The best of 20 seeds is lucky, not better. On new data the advantage disappears.
+- **Storing only the score.** Without the five ingredients, nobody can find out how it came about.
+- **Correcting raw data by hand.** The correction is lost at the next export. Write it as code.
+- **Installing the newest libraries at every start.** The project then changes on days when nobody has changed it.
+- **Relying on a notebook with cells run in an unknown order.**
+- **Expecting equality to the last digit everywhere.** Across different hardware, agree on a tolerance and write it down.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Setting A has a mean score of 80.0 with standard deviation 1.2 over 9 seeds. Setting B has 81.5 with standard deviation 0.9 over 9 seeds. Is the difference larger than two standard errors?</summary>
+
+$SE = \sqrt{(1.44 + 0.81)/9} = 0.5$. The difference of 1.5 is three standard errors. The choice of the seeds alone hardly explains it.
+
+</details>
+
+<details class="check">
+<summary>2. The standard deviation over seeds is 0.6 points. How many seeds are needed for a standard error of the mean of 0.1 points?</summary>
+
+$k = (0.6/0.1)^2 = 36$.
+
+</details>
+
+<details class="check">
+<summary>3. A program reads all files of a folder and joins them. On one computer the result differs from that on another, although all files have equal hashes. What is a likely cause?</summary>
+
+The operating systems list the files in different orders, so the rows are joined in different orders. The seed then selects other rows. Sort the file names before reading, and sort the rows by a unique key.
+
+</details>
+
+<details class="check">
+<summary>4. A program computes the training period as "the last 90 days". The code, the settings and the lock file are under version control. Why can the result of last month not be reproduced?</summary>
+
+The current date is a hidden ingredient. A run today selects other visits. Write the first and last day into the settings, and store the hash of the selected data.
+
+</details>
+
+## Further reading
+
+- **Pineau and others**, ["Improving Reproducibility in Machine Learning Research"](https://jmlr.org/papers/v22/20-303.html), Journal of Machine Learning Research, 2021. A report on the NeurIPS 2019 programme, with a checklist.
+- **NumPy documentation**, [Compatibility policy](https://numpy.org/doc/stable/reference/random/compatibility.html) of the random generators.
+- **PyTorch documentation**, [Reproducibility](https://docs.pytorch.org/docs/stable/notes/randomness.html).
+- **uv documentation**, [Project structure and files](https://docs.astral.sh/uv/concepts/projects/layout/).
+
+Next lesson: [Versioning data and models](/topics/data-and-model-versioning/).

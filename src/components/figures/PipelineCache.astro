@@ -1,0 +1,30 @@
+---
+// A training pipeline as a graph: which steps run again after a change, and the longest path in time.
+import Fig from '../Fig.astro';
+---
+<Fig name="pipelinecache" title="Which steps must run again?">
+  <Fragment slot="controls">
+    <label>Change <select data-k="c"><option value="all">New data</option><option value="none">Nothing</option><option value="forest">Forest setting</option><option value="features">Feature code</option><option value="check">Check code, same output</option></select></label>
+  </Fragment>
+  <svg class="half" data-pic viewBox="0 -4 400 374" role="img" aria-label="Seven steps joined by arrows: load, check, features, rule, logistic, forest and compare"></svg>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, trace, C } from '../../lib/fig.js';
+  figure('pipelinecache', (el, $) => {
+    const P = { load: [200, 0, 10], check: [200, 80, 5], features: [268, 160, 20], rule: [88, 240, 5], logistic: [208, 240, 10], forest: [328, 240, 40], compare: [208, 320, 10] };
+    const E = [['load', 'check'], ['check', 'features'], ['check', 'rule'], ['check', 'compare'], ['features', 'logistic'], ['features', 'forest'], ['rule', 'compare'], ['logistic', 'compare'], ['forest', 'compare']];
+    const R = { all: Object.keys(P), none: [], forest: ['forest', 'compare'], features: ['features', 'logistic', 'forest', 'compare'], check: ['check'] };
+    const S = { all: 'The new data change the input of every step.', none: 'All keys are already in the cache, so no step runs.', forest: 'Only the forest and the steps after it have new inputs.', features: 'The rule does not use these features, so it stays in the cache.', check: 'The check runs again, but its output has the same hash. The steps after it keep their keys and do not run.' };
+    legend(el, [['Runs again', C.main, 'box'], ['From the cache', C.pale, 'box'], ['Critical path', C.gold, 'line']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const on = R[v.c], fin = {}, prev = {}; let sum = 0;
+      Object.keys(P).forEach((n) => { E.filter(([, b]) => b === n).forEach(([a]) => { if (on.includes(a) && (!prev[n] || fin[a] > fin[prev[n]])) prev[n] = a; }); const d = on.includes(n) ? P[n][2] : 0; fin[n] = d + (prev[n] ? fin[prev[n]] : 0); sum += d; });
+      const crit = []; let n = on.length ? on.reduce((a, b) => (fin[b] > fin[a] ? b : a)) : null; const max = n ? fin[n] : 0; while (n) { crit.push(n); n = prev[n]; }
+      const edge = ([a, b]) => { const hot = crit.includes(a) && crit.includes(b) && prev[b] === a, col = hot ? C.gold : C.grey, w = hot ? 4 : 2, [x1, y1] = P[a], [x2, y2] = P[b]; return a === 'check' && b === 'compare' ? trace([[142, 103], [16, 103], [16, 343], [130, 343]], col, w) + arrow(130, 343, 148, 343, col, w) : arrow(x1 + (x2 - x1) * 0.12, y1 + 46, x2 - (x2 - x1) * 0.12, y2 - 2, col, w); };
+      $('[data-pic]').innerHTML = E.map(edge).join('') + Object.entries(P).map(([k, [x, y, d]]) => { const o = on.includes(k), w = y === 240 ? 104 : 116, ink = o ? '#fff' : C.ink; return rect(x - w / 2, y, w, 46, o ? C.main : C.pale, `rx="8"${crit.includes(k) ? ` stroke="${C.gold}" stroke-width="4"` : ''}`) + label(x, y + 20, k, ink, 16, 'font-weight="600"') + label(x, y + 39, d + ' min', ink, 15); }).join('');
+      $('[data-says]').textContent = S[v.c] + (on.length ? ` Work: ${sum} minutes. With parallel steps, the run takes ${max} minutes.` : '');
+    }
+    draw();
+  });
+</script>

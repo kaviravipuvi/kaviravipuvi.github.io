@@ -1,0 +1,48 @@
+---
+// Backtracking over four yes-or-no decisions, with and without pruning.
+import Fig from '../Fig.astro';
+import StepButtons from '../StepButtons.astro';
+---
+<Fig name="subsettree" title="Which of the loads 8, 6, 5 and 3 add up to 11?" box="0 0 600 415" alt="A tree with four levels. Each node shows the sum of the loads chosen so far">
+  <Fragment slot="controls">
+    <StepButtons />
+    <label><input type="checkbox" data-k="cut" checked /> Prune</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, seg, rect, label, text, C } from '../../lib/fig.js';
+  import { stepper } from '../../lib/steps.js';
+  figure('subsettree', (el, $) => {
+    const A = [8, 6, 5, 3], T = 11, pos = (d, j) => [56 + (532 * (2 * j + 1)) / 2 ** (d + 1), 40 + d * 88];
+    const key = (d, j) => d + '-' + j; let S = [];
+    legend(el, [['Current node', C.gold], ['Visited', C.main], ['Cut off', C.red], ['Solution', C.ink, 'ring'], ['Not visited', C.pale]]);
+    const [v] = controls(el, () => { build(); st.restart(); });
+    function build() {
+      const kind = {}; S = [];
+      const visit = (d, j, s, set) => {
+        const rest = A.slice(d).reduce((a, b) => a + b, 0), have = set.length ? set.join(' + ') + (set.length > 1 ? ' = ' + s : '') : 'nothing, sum 0';
+        const over = s > T, low = s + rest < T, cut = v.cut && (over || low), hit = d === 4 && s === T; let say = `Chosen: ${have}. `;
+        if (cut) say += over ? `The sum ${s} is already above 11. Loads are positive, so it can only grow. Go back.` : `Even with all remaining loads, the sum is only ${s} + ${rest} = ${s + rest}. Go back.`;
+        else if (d === 4) say += hit ? 'The sum is 11. This is a solution.' : `All loads are decided, and the sum is ${s}, not 11.`;
+        else say += `Next decision: load ${A[d]}. First take it, later leave it out.`;
+        kind[key(d, j)] = cut ? 'cut' : hit ? 'hit' : 'on'; S.push({ at: key(d, j), kind: { ...kind }, say });
+        if (cut || d === 4) return;
+        visit(d + 1, 2 * j, s + A[d], [...set, A[d]]); visit(d + 1, 2 * j + 1, s, set);
+      };
+      visit(0, 0, 0, []);
+    }
+    function draw(f) {
+      let e = '', n = '';
+      for (let d = 0; d <= 4; d++) for (let j = 0; j < 2 ** d; j++) {
+        const [x, y] = pos(d, j), q = f.kind[key(d, j)], now = f.at === key(d, j); let s = 0; for (let i = 0; i < d; i++) if (!((j >> (d - 1 - i)) & 1)) s += A[i];
+        if (d) { const [px, py] = pos(d - 1, j >> 1); e += seg(px, py, x, y, q ? C.ink : C.line, q ? 2.5 : 1.5); }
+        const w = d === 4 ? 30 : 38;
+        n += rect(x - w / 2, y - 16, w, 32, now ? C.gold : q === 'cut' ? C.red : q ? C.main : '#eeeeea', `rx="8"${q === 'hit' ? ` stroke="${C.ink}" stroke-width="4"` : ''}`) + label(x, y + 6, s, q ? '#fff' : C.muted, 17, 'font-weight="600"');
+      }
+      A.forEach((a, i) => { n += text(2, 90 + i * 88, a + '?', 'font-size="17"'); });
+      n += text(110, 80, `take 8`, 'font-size="15"') + text(410, 80, 'leave out 8', 'font-size="15"');
+      $('[data-main]').innerHTML = e + n;
+    }
+    build(); const st = stepper(el, () => S, draw);
+  });
+</script>

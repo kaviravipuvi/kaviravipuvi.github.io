@@ -1,0 +1,479 @@
+---
+title: "Design a web crawler"
+summary: "Visit billions of pages without overloading any site, without visiting a page twice, and without getting lost."
+notes: true
+date: 2026-12-25
+remember:
+  - "The frontier is the store of addresses that still have to be visited. It decides about priority and politeness."
+  - "One queue per host and a pause between two requests keep the crawler polite. The rate is then at most $H/(D + s)$ for $H$ hosts."
+  - "Read robots.txt before the first page of a host, and obey it."
+  - "A Bloom filter needs about 9.6 bits per address for 1% false positives. It never forgets an address that was stored."
+example: "One billion addresses need about 100 GB as text, but only 1.2 GB in a Bloom filter with 1% false positives."
+questions:
+  - q: "What is the frontier of a crawler?"
+    a: "It is the store of all addresses that were found but not visited yet. It answers the question which page comes next, and it takes care of the priority and of the pause for each host."
+  - q: "What is politeness, and how is it implemented?"
+    a: "A crawler must not overload a site. It follows robots.txt, opens only one connection to a host at a time, and waits some seconds between two requests. A common solution is one queue per host and a heap that contains the time from which each host may be asked again."
+  - q: "What can a Bloom filter tell you, and what not?"
+    a: "If it says that an address is new, this is certain. If it says that the address was seen, this can be wrong with a small probability. It cannot list its entries, and a simple Bloom filter cannot delete them."
+  - q: "How does a crawler avoid endless loops?"
+    a: "It stores every address that it has seen, so cycles of links do no harm. Against pages that create new addresses without end, it limits the number of pages and the depth for each host, and it recognises equal contents."
+  - q: "How do you find pages with the same or almost the same content?"
+    a: "For equal contents, compare a hash of the text. For almost equal contents, use a signature that changes little when the text changes little, such as SimHash, and compare the number of different bits."
+tough:
+  - kind: Case
+    q: "A crawler is planned for 1,500 pages per second but reaches only **about 270**. The processors are at 10%, the network is almost idle, and the frontier holds **800 million addresses**. They belong to 3,000 hosts. The pause per host is 10 seconds, and a page loads in 1 second.\n\nA colleague wants to buy more machines. What do you say?"
+    hints:
+      - "How many pages per second can one host deliver at most if the pause is respected?"
+      - "Multiply this by the number of hosts."
+      - "Which resource is missing: machines, addresses or hosts?"
+    a: "**Calculation:** a host delivers at most one page in $10 + 1 = 11$ seconds. With 3,000 hosts, the limit is\n\n$$\n\\frac{3{,}000}{11} \\approx 273 \\text{ pages per second}\n$$\n\nThis is exactly what is measured. The limit is the number of hosts, and more machines would only wait in parallel.\n\n**What is needed?** For 1,500 pages per second, about $1{,}500 \\times 11 = 16{,}500$ hosts must have work at the same time. The frontier has many addresses but too few hosts. This happens when the crawler follows links mostly within the same sites.\n\n**Measures:**\n\n- Give a higher priority to addresses of new hosts, and add starting pages from other areas.\n- Limit the number of waiting addresses per host. With 800 million addresses on 3,000 hosts, each has about 270,000 on average. At one page in 11 seconds, this takes 34 days.\n- Use a shorter pause only for hosts that clearly allow it, for example large sites that answer quickly.\n\n**Do not** ignore the pause. The load moves to other people's servers, and they will block the crawler.\n\n**A further point:** count hosts by the real server as well. Many host names can belong to one machine, so 1,000 names with one request each can still overload it. Limit the rate per IP address in addition."
+---
+
+## Definition
+
+<Definition>
+
+A **web crawler** starts with some known addresses, downloads these pages, extracts their links, and continues with the new addresses. The **frontier** is the store of addresses that have been found but not visited.
+
+</Definition>
+
+This is a search through a [graph](/topics/graphs/): pages are nodes and links are edges. The algorithm is short. The difficulty is the size of the web, and the fact that all servers belong to other people. This lesson follows the [four steps](/topics/system-design-method/).
+
+## Step 1: Requirements
+
+**Use cases:** the service visits pages, visits them again regularly, and stores their contents for a search index. **Left out:** the search itself, pages behind a sign-in, and pages that need a program in the browser.
+
+| Assumption | Value |
+|---|---|
+| Known addresses | 1 billion |
+| Downloads | 4 billion per month, so each page about once a week |
+| Stored size of a page | 500 KB |
+| Pause between two requests to a host | 10 seconds |
+| Time to load a page | 1 second |
+
+This gives 1,543 pages per second, 6.2 Gbit/s of network traffic and 2 PB of new contents per month. Two limits are important: the crawler must not overload any site, and it must not run in circles.
+
+## Step 2: High-level design
+
+| Part | Task |
+|---|---|
+| Frontier | Chooses the next address by priority and politeness |
+| Name resolver | Finds the IP address of a host and stores it for some time |
+| Downloader | Checks robots.txt and loads the page, with a time limit and a size limit |
+| Content check | Skips contents that are already stored |
+| Link extractor | Finds links and brings them into a standard form |
+| Address check | Drops addresses that were seen before |
+| Page store | Keeps the contents, for example in a file store |
+
+The parts form a circle: new addresses from the last steps go back to the frontier. A [queue](/topics/message-queues/) passes each stored page to the index service, so that a slow index does not stop the crawler.
+
+## Step 3: Core components
+
+### Politeness
+
+A site can limit crawlers with the file **robots.txt** in its top directory. RFC 9309 (2022) describes the rules:
+
+- If several rules fit an address, the longest one counts. If no rule fits, the address is allowed.
+- If the server answers with a status from 400 to 499, the file does not exist for the crawler, and it may visit the pages.
+- If the server is not reachable or answers with a status from 500 to 599, the crawler must assume that everything is forbidden.
+- A stored copy should not be used for more than 24 hours, unless the file is not reachable.
+
+This short example comes from an invented site.
+
+```text
+User-agent: *
+Disallow: /private/
+Allow: /private/press/
+```
+
+The field `Crawl-delay` is not part of the RFC, although some sites use it. The file is a request, and not a protection. A page that nobody may see needs a sign-in.
+
+In addition, a polite crawler opens only one connection to a host at a time, waits between two requests, and names itself and a contact page in the field `User-Agent`.
+
+### The frontier
+
+One common queue is not enough. Pages contain many links to their own site, so addresses of the same host stand directly behind each other. The figure shows the result for 12 pages in the order A A A A B B B C C C D D and one downloader.
+
+<PoliteCrawl />
+
+The better solution has one queue **per host**. A heap contains each host with the time from which it may be asked again. The downloader always takes the host with the earliest time. The crawler Mercator by Heydon and Najork (1999) made a design of this kind well known.
+
+<Key>
+
+$$
+\lambda \le \frac{H}{D + s}, \qquad H \ge \lambda\,(D + s)
+$$
+
+$$
+\text{open connections} = \lambda \cdot s
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $\lambda$ | Downloads per second |
+| $H$ | Number of hosts that have work at the same time |
+| $D$ | Pause between two requests to the same host |
+| $s$ | Time to load a page |
+
+</Key>
+
+The second line is [Little's law](/topics/latency-and-throughput/). For 1,543 pages per second, about 17,000 hosts must be in rotation, with 1,543 open connections. One machine can hold many connections, because it mostly waits. The formula also shows that more machines do not help if there are too few hosts.
+
+A second set of queues in front of the host queues can sort addresses by **priority**, for example by the number of links to the page or by how often it changes.
+
+### Standard form of an address
+
+`http://a.test/news#top` and `http://A.test:80/news` lead to the same page. Before the check, the crawler makes relative links complete, writes the host in small letters, removes the standard port, and removes the part after `#`.
+
+### Has this address been seen?
+
+One billion addresses of 100 bytes need 100 GB. A **Bloom filter** (Bloom, 1970) answers the question with much less memory. It has $m$ bits, all 0 at the start. To store an address, $k$ hash functions choose $k$ places, and these bits are set to 1. An address is reported as seen if all its $k$ bits are 1.
+
+<BloomBits />
+
+<Key>
+
+$$
+P = \left(1 - e^{-kn/m}\right)^k
+$$
+
+$$
+k = \frac{m}{n}\ln 2, \qquad m = -\frac{n \ln P}{(\ln 2)^2}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of stored addresses |
+| $m$ | Number of bits |
+| $k$ | Number of places per address |
+| $P$ | Chance of a **false positive**: a new address is reported as seen |
+
+</Key>
+
+**Where does the formula come from?** Storing $n$ addresses sets a randomly chosen bit $kn$ times. A certain bit stays 0 with probability $(1 - 1/m)^{kn} \approx e^{-kn/m}$. So it is 1 with probability $1 - e^{-kn/m}$. A new address is reported as seen if $k$ bits are all 1. The second line gives the best $k$ and the necessary $m$ for a wanted $P$.
+
+A stored address is always recognised, so there is no endless repetition. A false positive means that a page is never visited. If this is not acceptable, keep the full list on disk and ask it only when the filter says "seen". The simple filter cannot delete entries, and it becomes worse when more than $n$ addresses are stored, so plan its size in advance.
+
+### Has this content been seen?
+
+The same text often appears under several addresses. A hash of the text finds **equal** pages. Pages that differ only in a date or an advertisement need another method. The **Jaccard index** divides the number of common word groups by the number of all word groups of two pages. It is too slow for all pairs, so each page gets a short signature. Manku and others (2007) use a 64-bit SimHash. For 8 billion pages, they found it reasonable to treat two pages as almost equal if at most 3 bits differ.
+
+### Traps
+
+A calendar with a link to the next day has no end. Each page has a new address and a new text, so the two checks above do not help. Useful limits are a maximum number of pages per host, a maximum length of an address, and a maximum number of links from the start page.
+
+### When to visit a page again
+
+Visiting every page once a week wastes work on pages that never change and is too slow for news. Store for each page whether it had changed at each visit. Then visit pages that change often more frequently, and others less often. The interval should have a lower and an upper limit.
+
+## Step 4: Scaling
+
+1. **Divide the work by host.** Each machine is responsible for the hosts that a hash function assigns to it. Then the pause can be checked without asking other machines. Links to other hosts are sent to the responsible machine. [Consistent hashing](/topics/replication-and-sharding/) limits the changes when a machine is added.
+2. **Keep the results of the name resolver.** Each new host needs a [DNS](/topics/dns-and-cdn/) request, which can take longer than the download.
+3. **Keep most of the frontier on disk.** Only the beginning of each queue is needed in memory.
+4. **Save the state regularly.** After a failure, the crawler continues from the last saved state. A few pages are then loaded twice, which does no harm.
+5. **Store only what is needed.** Compress the pages, and do not store a page again if its content has not changed.
+
+## Assumptions
+
+- **The hash functions** of the Bloom filter spread the addresses evenly and independently.
+- **The number $n$ is known in advance.** Otherwise add a second filter when the first is full.
+- **The pause is equal for all hosts.** In reality, large sites can accept more requests than small ones. A rule such as "wait ten times as long as the last download took" adapts to the server.
+- **A host is one server.** Many small sites can share a machine, so limit the rate per IP address too.
+- **The rules of the site and the law allow the crawl.** Contents can be protected by copyright or contain personal data. robots.txt does not answer these questions.
+
+## Solved example
+
+**Problem.** How large must a Bloom filter be for one billion addresses and 1% false positives? How much does 0.1% cost?
+
+<Solve>
+
+<Do title="Number of bits">
+
+$$
+\frac{m}{n} = -\frac{\ln 0.01}{(\ln 2)^2} = \frac{4.605}{0.4805} = 9.59
+$$
+
+</Do>
+
+<Do title="Memory">
+
+$$
+\frac{9.59 \times 10^9}{8} \approx 1.2 \text{ GB}
+$$
+
+This fits into the memory of one machine. The addresses themselves need about 100 GB.
+
+</Do>
+
+<Do title="Places per address">
+
+$$
+k = 9.59 \times 0.693 = 6.6 \quad\Rightarrow\quad k = 7
+$$
+
+</Do>
+
+<Do title="Effect of the errors">
+
+If the filter is full, 1% of the new addresses are skipped.
+
+</Do>
+
+<Do title="Smaller error">
+
+$$
+\frac{m}{n} = \frac{6.908}{0.4805} = 14.4
+$$
+
+This is 1.8 GB with $k = 10$. A ten times smaller error costs only 50% more memory.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Choose the size of the Bloom filter">
+
+$$
+m = -\frac{n \ln P}{(\ln 2)^2}
+$$
+
+```python
+self.m = math.ceil(-items * math.log(chance) / math.log(2) ** 2)
+self.k = round(self.m / items * math.log(2))
+```
+
+</Line>
+
+<Line title="Get k places from two hash values">
+
+Kirsch and Mitzenmacher (2008) show that two hash functions are enough: $g_i = a + i\,b$.
+
+```python
+return [(a + i * b) % self.m for i in range(self.k)]      # k places from two hash values
+```
+
+</Line>
+
+<Line title="Take the host that may be asked first">
+
+```python
+allowed, host = heapq.heappop(ready)
+now = max(now, allowed)
+url = queues[host].popleft()
+```
+
+</Line>
+
+<Line title="After a download, the host must rest">
+
+```python
+now += loading
+free_at[host] = now + delay
+```
+
+</Line>
+
+<Line title="Add only new addresses in standard form">
+
+```python
+new = urljoin(url, link).split("#")[0]           # full address without the part after #
+if new not in known and count.get(urlsplit(new).netloc, 0) < per_host:
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The web in Part 3 is simulated: three hosts, one double page, one forbidden page and one endless calendar. No real site is contacted. This small crawler keeps the seen addresses in an exact set.
+
+```python
+import hashlib
+import heapq
+import math
+from collections import deque
+from urllib.parse import urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
+
+# Part 1: load (all numbers are assumptions)
+PAGES, SIZE, DELAY, LOADING = 4_000_000_000, 500_000, 10, 1     # pages per month, bytes, seconds, seconds
+rate = PAGES / (30 * 86400)
+print(f"{rate:,.0f} pages/s, {rate * SIZE * 8 / 1e9:.1f} Gbit/s, {PAGES * SIZE / 1e15:.0f} PB per month")
+print(f"hosts in rotation: {rate * (DELAY + LOADING):,.0f}, open connections: {rate * LOADING:,.0f}")
+
+# Part 2: a Bloom filter for addresses that were seen
+class BloomFilter:
+    def __init__(self, items, chance):
+        self.m = math.ceil(-items * math.log(chance) / math.log(2) ** 2)
+        self.k = round(self.m / items * math.log(2))
+        self.bits = bytearray(self.m // 8 + 1)
+
+    def places(self, item):
+        digest = hashlib.sha256(item.encode()).digest()
+        a, b = int.from_bytes(digest[:8], "big"), int.from_bytes(digest[8:16], "big") | 1
+        return [(a + i * b) % self.m for i in range(self.k)]      # k places from two hash values
+
+    def add(self, item):
+        for p in self.places(item):
+            self.bits[p // 8] |= 1 << (p % 8)
+
+    def __contains__(self, item):
+        return all(self.bits[p // 8] >> (p % 8) & 1 for p in self.places(item))
+
+n = 20_000
+seen = BloomFilter(n, 0.01)
+for i in range(n):
+    seen.add(f"https://example.com/{i}")
+wrong = sum(f"https://example.org/{i}" in seen for i in range(50_000)) / 50_000
+formula = (1 - math.exp(-seen.k * n / seen.m)) ** seen.k
+print(f"\n{seen.m / n:.2f} bits per address, k = {seen.k}: false positives {wrong:.2%}, formula {formula:.2%}")
+print("lost addresses:", sum(f"https://example.com/{i}" not in seen for i in range(n)))
+print(f"for one billion addresses: {seen.m / n * 1e9 / 8 / 1e9:.1f} GB")
+
+# Part 3: a crawler for a small simulated web. Each page has a text and links.
+WEB = {
+    "http://a.test/": ("home of a", ["/news", "/news#top", "http://b.test/", "/private/plan"]),
+    "http://a.test/news": ("news", ["/", "http://c.test/copy", "/old"]),
+    "http://a.test/old": ("old news", []),
+    "http://b.test/": ("home of b", ["http://a.test/news", "http://c.test/", "/day/1"]),
+    "http://c.test/": ("home of c", ["/copy"]),
+    "http://c.test/copy": ("news", ["/never-followed"]),
+}
+ROBOTS = {"a.test": "User-agent: *\nDisallow: /private/"}
+
+def download(url):
+    if url.startswith("http://b.test/day/"):                 # a calendar without an end: a crawler trap
+        day = int(url.rsplit("/", 1)[1])
+        return f"calendar, day {day}", [f"/day/{day + 1}"]
+    return WEB.get(url, ("not found", []))
+
+def crawl(start, delay=10, loading=1, per_host=4):
+    queues, ready, robots, count, free_at = {}, [], {}, {}, {}
+    known, texts = {start}, set()
+    now, log = 0, []
+
+    def add(url):
+        host = urlsplit(url).netloc
+        if host not in queues:
+            queues[host] = deque()
+            robots[host] = RobotFileParser()
+            robots[host].parse(ROBOTS.get(host, "").splitlines())
+            free_at[host] = 0                                # the time from which the host may be asked
+        if not queues[host]:
+            heapq.heappush(ready, (free_at[host], host))     # a host is in the heap if it has work
+        queues[host].append(url)
+
+    add(start)
+    while ready:
+        allowed, host = heapq.heappop(ready)
+        now = max(now, allowed)
+        url = queues[host].popleft()
+        permitted = robots[host].can_fetch("LessonBot", url)
+        if permitted:
+            now += loading
+            free_at[host] = now + delay
+        if queues[host]:
+            heapq.heappush(ready, (free_at[host], host))
+        if not permitted:
+            log.append((now, url, "forbidden by robots.txt"))
+            continue
+        text, links = download(url)
+        count[host] = count.get(host, 0) + 1
+        signature = hashlib.sha256(text.encode()).hexdigest()
+        if signature in texts:
+            log.append((now, url, "same content as another page"))
+            continue
+        texts.add(signature)
+        log.append((now, url, "stored"))
+        for link in links:
+            new = urljoin(url, link).split("#")[0]           # full address without the part after #
+            if new not in known and count.get(urlsplit(new).netloc, 0) < per_host:
+                known.add(new)
+                add(new)
+    return log
+
+print()
+for time, url, result in crawl("http://a.test/"):
+    print(f"{time:3d} s  {url:<28} {result}")
+```
+
+```text
+1,543 pages/s, 6.2 Gbit/s, 2 PB per month
+hosts in rotation: 16,975, open connections: 1,543
+
+9.59 bits per address, k = 7: false positives 1.02%, formula 1.00%
+lost addresses: 0
+for one billion addresses: 1.2 GB
+
+  1 s  http://a.test/               stored
+  2 s  http://b.test/               stored
+  3 s  http://c.test/               stored
+ 12 s  http://a.test/news           stored
+ 13 s  http://b.test/day/1          stored
+ 14 s  http://c.test/copy           same content as another page
+ 22 s  http://a.test/private/plan   forbidden by robots.txt
+ 23 s  http://a.test/old            stored
+ 24 s  http://b.test/day/2          stored
+ 35 s  http://b.test/day/3          stored
+```
+
+The measured share of false positives agrees with the formula, and no stored address is lost. In the crawl, the three hosts are visited in turn, so the crawler loads pages while a host rests. The copy on host c is recognised, the forbidden page is not loaded, and the calendar ends after four pages of host b.
+
+The module `urllib.robotparser` of Python was enough here. Check how a library treats several fitting rules before you use it for real sites, because RFC 9309 demands the longest one.
+
+## Common mistakes
+
+- **Using one common queue.** Pages of one host block the rest, or the pause is ignored.
+- **Adding machines when hosts are missing.** The limit $H/(D+s)$ does not depend on the machines.
+- **Trusting the content check against traps.** A trap can produce new texts for ever.
+- **Reading "seen" as certain.** Only the answer "new" of a Bloom filter is certain.
+- **Treating an unreachable robots.txt as permission.** After a server error, everything is forbidden for the time being.
+- **Forgetting time and size limits for downloads.** A very slow server or an endless file can block a downloader.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A crawler should load 200 pages per second. The pause is 5 seconds, and a page loads in 0.5 seconds. How many hosts must have work, and how many connections are open?</summary>
+
+$200 \times 5.5 = 1{,}100$ hosts and $200 \times 0.5 = 100$ connections.
+
+</details>
+
+<details class="check">
+<summary>2. A Bloom filter has 8 bits per address and uses 6 places. What is the chance of a false positive?</summary>
+
+$(1 - e^{-6/8})^6 = 0.5276^6 \approx 2.2\%$.
+
+</details>
+
+<details class="check">
+<summary>3. The filter of problem 2 receives twice as many addresses as planned. What happens?</summary>
+
+Only 4 bits per address remain: $(1 - e^{-6/4})^6 = 0.7769^6 \approx 22\%$. More than a fifth of the new pages would be skipped. Watch the share of bits that are 1. At the planned size it is about one half.
+
+</details>
+
+<details class="check">
+<summary>4. A site has 2 million pages, and the pause plus the loading time is 11 seconds. How long does a full visit take? Can each page be visited once a week?</summary>
+
+$2 \times 10^6 \times 11 \approx 2.2 \times 10^7$ seconds, or about 255 days. A weekly visit is impossible with this pause. Choose the most important pages, use a list of changed pages if the site offers one (a sitemap), or agree on a higher rate with the owner.
+
+</details>
+
+## Further reading
+
+- **Donne Martin**, [The System Design Primer](https://github.com/donnemartin/system-design-primer), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This lesson follows its structure; the text, figures and code are new.
+- **Heydon and Najork**, "Mercator: A Scalable, Extensible Web Crawler", 1999.
+- **RFC 9309**, [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309.html), 2022.
+- **Burton Bloom**, "Space/Time Trade-offs in Hash Coding with Allowable Errors", 1970.
+- **Kirsch and Mitzenmacher**, "Less Hashing, Same Performance: Building a Better Bloom Filter", 2008.
+- **Manku, Jain and Das Sarma**, "Detecting Near-Duplicates for Web Crawling", 2007.
+
+Next lesson: [Design a key-value store](/topics/design-key-value-store/).

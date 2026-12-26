@@ -1,0 +1,352 @@
+[
+ {
+  "level": 1,
+  "q": "What does the **universal approximation theorem** say about neural networks, and what does it *not* say?",
+  "hints": [],
+  "a": "It says: a network with a single hidden layer and a suitable nonlinear activation can approximate every continuous function on a bounded region as closely as you like, if the layer has **enough units**.\n\nIt does not say how many units are needed, and the number can be enormous. It does not say that training will find the right weights. And it says nothing about new data: a close fit to the training examples can still be overfitting. So the theorem shows what is possible in principle and is not a guide for building a network.",
+  "strong": [],
+  "lesson": "neural-networks"
+ },
+ {
+  "level": 1,
+  "q": "The **Huber loss** is often used when a network predicts numbers and some targets are extreme. How is it defined, and what is its slope for large errors?",
+  "hints": [],
+  "a": "For an error $e = \\hat{y} - y$ and a chosen limit $\\delta$:\n\n$$L(e) = \\begin{cases} \\frac{1}{2}e^2 & \\text{if } |e| \\le \\delta \\\\ \\delta\\left(|e| - \\frac{\\delta}{2}\\right) & \\text{otherwise} \\end{cases}$$\n\nSmall errors are squared, and large errors count only in proportion to their size. The slope for large errors is $\\pm\\delta$, so it does not grow any further. A single wrong target therefore cannot dominate a training step. With the plain squared error, the slope would be as large as the error itself.",
+  "strong": [],
+  "lesson": "activation-functions"
+ },
+ {
+  "level": 1,
+  "q": "Deep learning libraries build a **computational graph**. What are its nodes, and which two pieces of information does each operation have to provide for training?",
+  "hints": [],
+  "a": "The nodes are values and simple operations, such as a multiplication, an addition or a ReLU. The edges show which result goes into which operation. The loss is the last node.\n\nEach operation must provide:\n\n1. its **result** for given inputs, for the way forwards,\n2. its **local derivatives**: how a given gradient of the result is converted into gradients of its inputs, for the way backwards.\n\nThe library then combines the local derivatives by the chain rule. So new networks can be put together freely without calculating a derivative by hand.",
+  "strong": [],
+  "lesson": "backpropagation"
+ },
+ {
+  "level": 1,
+  "q": "What is a **dilated convolution**? How wide is the region that a filter of width 3 covers with dilation 1, 2 and 4?",
+  "hints": [],
+  "a": "A dilated convolution leaves gaps between the inputs that the filter uses. With the dilation $d$, a filter of width $f$ takes every $d$-th value and covers a region of the width\n\n$$f + (f - 1)(d - 1)$$\n\nFor $f = 3$, this is 3, 5 and 9. The number of weights stays 3. So the network sees further without more weights and without making the picture smaller. This is useful for segmentation and for long signals. A dilation of 1 is the ordinary convolution.",
+  "strong": [],
+  "lesson": "convolution"
+ },
+ {
+  "level": 1,
+  "q": "What is **data augmentation**, and which condition must every change fulfil? Give one suitable and one unsuitable example for reading handwritten digits.",
+  "hints": [],
+  "a": "Data augmentation creates additional training examples by changing existing ones, for example by shifting, rotating or adding noise. The network sees a new version in every epoch and cannot learn single pictures by heart.\n\nThe condition is that the **label stays correct** after the change, and that the result could occur in reality.\n\nFor digits, a rotation by 10 degrees is suitable. A rotation by 180 degrees is not, because a 6 becomes a 9. The test data are not changed in this way, or only as a deliberate extra measurement.",
+  "strong": [],
+  "lesson": "dropout"
+ },
+ {
+  "level": 2,
+  "q": "A network has 10 million weights but was trained on only 50,000 pictures. By the classical rule, it should overfit hopelessly. Nevertheless, it works well on new pictures. How can this be explained?",
+  "hints": [],
+  "a": "The number of weights is a poor measure of the flexibility that is *used*. Several things limit it:\n\n- **The training itself.** Gradient descent starts with small random weights and stops after a limited time. Of the many solutions that fit the training data, it tends to find simple ones, with small weights and smooth changes.\n- **The architecture.** A convolutional network uses the same filter everywhere. It cannot represent arbitrary rules, only those that suit pictures.\n- **Explicit measures.** Weight decay, augmentation and early stopping restrict it further.\n- **The data.** Real pictures have a lot of structure. They fill only a small part of all possible pixel values.\n\nThis is not a guarantee. The same network can learn 50,000 pictures with *random* labels by heart. It then has a training error near 0 and is worthless on new pictures. So the ability to memorise exists, but with real labels, the simple rule is found more easily.\n\nThe practical consequence: do not judge a network by its number of weights. Measure the error on validation data. It is often best to take a rather large network and to regularise it.",
+  "strong": [],
+  "lesson": "neural-networks"
+ },
+ {
+  "level": 2,
+  "q": "To use more GPUs, you raise the batch size from 128 to 4,096 and keep the number of epochs. What changes in the training, and what do you have to adjust?",
+  "hints": [],
+  "a": "**What changes:**\n\n- There are 32 times fewer steps per epoch. With the same learning rate, the weights move far less in total, and the network is undertrained at the end.\n- The gradient is an average over more examples, so it is less noisy. This permits larger steps.\n- The noise of small batches also has a good side: it helps to leave narrow, unfavourable minima. With very large batches, the results on new data are sometimes slightly worse.\n\n**What to adjust:**\n\n- **Raise the learning rate.** For SGD, a common starting point is a factor equal to that of the batch size. For Adam, it is often about the square root of the factor.\n- **Let it rise slowly at the start.** A learning rate 32 times larger would destroy the random starting weights in the first steps.\n- Check weight decay and augmentation again, and allow a few more epochs if necessary.\n- Batch norm usually calculates its statistics on each GPU separately. Its effective batch is then the part on one GPU.\n\n**Is it worthwhile?** The time per epoch falls, but above a certain batch size, the number of epochs needed rises in return. From this point on, more GPUs cost more and save little time. So measure the *time until the target quality is reached*, and not the pictures per second.",
+  "strong": [],
+  "lesson": "optimisers"
+ },
+ {
+  "level": 2,
+  "q": "You use a network that was pretrained on ordinary photos for a new task with 2,000 X-ray images. Which layers do you train, and why? When can pretraining do harm?",
+  "hints": [],
+  "a": "The first layers of a picture network recognise edges, spots and textures. These are useful in almost every picture, also in X-rays. The later layers are more and more specialised in the original task, such as dogs and cars.\n\n**With 2,000 images, step by step:**\n\n1. Replace the last layer and train only this one. The random new weights would otherwise send large, meaningless gradients through the whole network.\n2. Then release the last block, with a learning rate about 10 to 100 times smaller than usual.\n3. If the validation error still falls, release further blocks. Leave the first layers fixed or almost fixed.\n\nThe preparation of the pictures must match the pretraining: the same size, the same scaling and three channels, so the grey picture is repeated three times. Batch norm layers in fixed blocks should keep their stored averages.\n\n**It can do harm** if the pictures are very different, for example spectrograms of sounds or pictures with 16-bit depth whose fine differences are lost by the scaling. It also carries over unwanted preferences, for example for textures instead of shapes. So always compare it with a smaller network trained from scratch. With a large amount of own data, the advantage often shrinks to a shorter training time.",
+  "strong": [],
+  "lesson": "residual-networks"
+ },
+ {
+  "level": 2,
+  "q": "For a signal with 250 values that arrive one after the other, you can use a recurrent network or a **causal convolution** in one dimension. Compare reach, training and use in live operation.",
+  "hints": [],
+  "a": "**Reach.** A causal convolution uses only the present and past values. With filters of width 3 and the dilations 1, 2, 4, …, 64 in seven layers, it sees $1 + 2 \\times 127 = 255$ values, so it covers the signal. The reach is fixed and known exactly. A recurrent network has no fixed limit, but in practice, its memory fades.\n\n**Training.** The convolution processes all 250 positions in parallel. The gradient passes through 7 layers and not through 250 steps, so it is stable. A recurrent network must go through the steps in order.\n\n**Live operation.** For each new value, a recurrent network needs one step and its small stored state. This saves memory and time. A convolution must store past values for each layer. If this is programmed cleverly, one new value also needs only one filter calculation per layer, but the buffers are larger.\n\n**Choice.** I would start with the convolution: it trains faster, and its behaviour is easier to understand. The recurrent network is better if the important past has no fixed length, if values arrive at irregular times, or if the memory of the device is extremely small. In both cases, test with the values in the correct order, without any look into the future.",
+  "strong": [],
+  "lesson": "recurrent-networks"
+ },
+ {
+  "level": 2,
+  "q": "An ordinary autoencoder copies its input. A **denoising** autoencoder gets a damaged input and must return the clean original. Why does it often learn a better representation?",
+  "hints": [],
+  "a": "An ordinary autoencoder with a large code can solve its task by passing the values through. The error is then small, but nothing about the data has been understood. Only a narrow code prevents this.\n\nIn a denoising autoencoder, copying is *not* a solution, because the input is wrong. To replace a missing pixel or remove noise, the network must know which values usually occur together: that a line continues, or that a wheel is round. It learns how normal data look and how to lead a damaged example back to them. This works even if the code is larger than the input.\n\nThe kind of damage determines what is learned. With a little random noise, the network learns mainly to smooth. If large parts of the picture are hidden, it must understand the content. So choose damage that hides information that can be concluded from the rest.\n\nThe idea reaches far: language models that fill in hidden words and diffusion models that remove noise step by step follow the same principle. For practical use, you need no labels, only clean examples. If the examples are already noisy, the network learns the noise as part of the original.",
+  "strong": [],
+  "lesson": "autoencoders"
+ },
+ {
+  "level": 3,
+  "q": "A small network uses the **same weight twice**: $h = wx$ and $\\hat{y} = wh$. The input is $x = 2$, the weight is $w = 3$, the target is 20, and the loss is $\\frac{1}{2}(\\hat{y} - 20)^2$.\n\nCalculate $\\frac{dL}{dw}$. A colleague gets −12. Which mistake was made, and how can you prove the correct value without calculus?",
+  "hints": [
+   "In how many places does $w$ influence the result?",
+   "Calculate the contribution of each way and add them.",
+   "What is $\\hat{y}$ if you write it only with $w$ and $x$?"
+  ],
+  "a": "**Forward.** $h = 6$ and $\\hat{y} = 18$. The loss is $\\frac{1}{2} \\times 4 = 2$, and the error is $\\hat{y} - 20 = -2$.\n\n**Backward.** The weight influences the result in **two ways**:\n\n- directly in the second step: $\\frac{\\partial \\hat{y}}{\\partial w} = h = 6$\n- through $h$ in the first step: $\\frac{\\partial \\hat{y}}{\\partial h}\\cdot\\frac{\\partial h}{\\partial w} = w \\cdot x = 6$\n\nThe contributions are added: $6 + 6 = 12$. So\n\n$$\\frac{dL}{dw} = -2 \\times 12 = -24$$\n\nAs a check: $\\hat{y} = w^2x$, and its derivative is $2wx = 12$.\n\n**The colleague's mistake.** They followed only one of the two ways and got $-2 \\times 6 = -12$. The *sign* is right, so the training still works, but with half the step. In larger networks with several ways, even the direction would be wrong.\n\n**Proof without calculus.** Change the weight a little and calculate the loss twice, at $w = 3.001$ and $w = 2.999$. The difference divided by 0.002 is −24.0. This numerical check finds errors of this kind reliably.\n\n**Where it matters:** shared weights are everywhere. A recurrent network uses the same matrix in each step, and a convolution uses the same filter at each position. The gradients of all uses are added. This is also why libraries *add* gradients and do not overwrite them.",
+  "strong": [
+   "Gets the loss 2 and the gradient −24.",
+   "Finds the missing second way in the colleague's calculation.",
+   "Suggests the numerical check with a small change.",
+   "Connects this with recurrent networks and convolutions."
+  ],
+  "lesson": "backpropagation"
+ },
+ {
+  "level": 3,
+  "q": "A layer gets 56 × 56 positions with 128 channels and returns 128 channels, with 3 × 3 filters and padding. For a phone, someone replaces it by two steps: first one 3 × 3 filter **per channel**, then a 1 × 1 convolution that mixes the channels.\n\nCompare the multiplications and the weights of both versions, without biases. What is lost?",
+  "hints": [
+   "How many weights does one output channel have in the ordinary layer?",
+   "Count the two new steps separately and add them.",
+   "The number of multiplications is the number of weights times the number of positions."
+  ],
+  "a": "**Ordinary convolution.** Each of the 128 outputs uses $3 \\times 3 \\times 128$ weights.\n\n- Weights: $9 \\times 128 \\times 128 = 147{,}456$\n- Multiplications: $56^2 \\times 147{,}456 = 462$ million\n\n**In two steps.**\n\n- One filter per channel: $9 \\times 128 = 1{,}152$ weights\n- Mixing with 1 × 1: $128 \\times 128 = 16{,}384$ weights\n- Weights together: 17,536\n- Multiplications: $56^2 \\times 17{,}536 = 55$ million\n\nBoth numbers fall by the factor **8.4**. In general, the share that remains is $\\frac{1}{128} + \\frac{1}{9} = 11.9\\%$. With many channels, the saving comes close to a factor of 9. Almost all of the remaining work is in the mixing.\n\n**What is lost.** The ordinary layer can have a different spatial pattern for each *pair* of input and output channel. The new version has one pattern per input channel, and all outputs share it. It is less flexible, so the accuracy usually falls a little if the number of channels stays the same. Often, part of the saving is used for more channels or layers.\n\n**A warning for the phone:** 8 times fewer multiplications do not mean 8 times faster. The first step does little calculation for much data, so the memory often limits the speed. So measure the time on the real device.\n\nThis building block is called depthwise separable convolution.",
+  "strong": [
+   "Gets 462 million against 55 million multiplications.",
+   "Gets 147,456 against 17,536 weights.",
+   "Explains the loss of separate patterns for each pair of channels.",
+   "Points out that the real time must be measured."
+  ],
+  "lesson": "convolution"
+ },
+ {
+  "level": 3,
+  "q": "A GPU has space for batches of 64, but you want a batch of 512. A colleague writes:\n\n- `for i, (x, y) in enumerate(loader):`\n- `loss = criterion(model(x), y)`\n- `loss.backward()`\n- `if (i + 1) % 8 == 0: optimizer.step()`\n\nThe criterion returns the mean over the batch. Find the **two mistakes**. For a constant gradient $g$ and plain SGD, how large are the first three steps compared with the correct ones?",
+  "hints": [
+   "What is the mean over 512 examples, if you know the means of eight groups of 64?",
+   "What does `backward()` do with gradients that are already stored?",
+   "Write down the stored gradient after 8, 16 and 24 small batches."
+  ],
+  "a": "The idea is right: add up the gradients of 8 small batches and then make one step. In PyTorch, `backward()` adds to the stored gradients.\n\n**Mistake 1: the sum is not divided by 8.** Each small batch gives the *mean* over 64 examples. The mean over 512 is the mean of the eight means. So it should be `(loss / 8).backward()`. Without this, the gradient is 8 times too large.\n\n**Mistake 2: the gradients are never reset.** After `optimizer.step()`, the line `optimizer.zero_grad()` is missing. So the old gradients stay and are used again in every later step.\n\n**The first three steps.** Correct would be $g$ each time. With the mistakes:\n\n- Step 1: the sum of 8 gradients, $8g$\n- Step 2: the sum of 16, $16g$\n- Step 3: the sum of 24, $24g$\n\nAfter three steps, the weights have moved by $48g$ instead of $3g$, 16 times too far. The steps keep growing, and the loss will soon explode.\n\n**If only mistake 1 is present,** the training behaves as if the learning rate were 8 times larger. With Adam, one would hardly notice it, because it divides by the size of the gradients.\n\n**One difference remains** even in the correct version: batch norm calculates its averages over 64 and not over 512 examples. With layer norm, there is no difference. Also make sure that the last incomplete group of an epoch is treated deliberately.",
+  "strong": [
+   "Finds the missing division by 8.",
+   "Finds the missing reset of the gradients.",
+   "Gets the steps $8g$, $16g$ and $24g$.",
+   "Names batch norm as the remaining difference."
+  ],
+  "lesson": "optimisers"
+ },
+ {
+  "level": 3,
+  "q": "Two classifiers are tested on 100 cases. Model A gives the correct class a probability of 0.99 in 99 cases and of $10^{-10}$ in one case. Model B gives the correct class 0.80 in all 100 cases.\n\nCalculate the mean log loss of both. Which model is better? What changes if all probabilities are limited to at least 0.001?",
+  "hints": [
+   "The loss of a case is $-\\ln$ of the probability of the correct class.",
+   "How much does the one bad case contribute to the mean of model A?",
+   "$-\\ln 0.001 = 6.91$."
+  ],
+  "a": "**Model A.** 99 cases cost $-\\ln 0.99 = 0.01005$ each, and one costs $-\\ln 10^{-10} = 23.03$.\n\n$$\\frac{99 \\times 0.01005 + 23.03}{100} = 0.240$$\n\nA single case causes 96% of the loss.\n\n**Model B.** Each case costs $-\\ln 0.80 = 0.223$, so the mean is **0.223**.\n\nBy the log loss, B is better. By the accuracy, A has 99% and B 100%, if 0.80 is the highest probability.\n\n**With the limit of 0.001,** the bad case of A costs only $-\\ln 0.001 = 6.91$, and the mean falls to **0.079**. Now A is clearly better.\n\n**What does this mean?** The log loss punishes certainty in a wrong case without limit. Whether this is right depends on the use. If someone bets money on the probabilities, $10^{-10}$ is a catastrophe. If only the most probable class is used, the difference between 0.1 and $10^{-10}$ does not matter.\n\n**In practice:**\n\n- If the validation loss rises while the accuracy also rises, a few cases of this kind are often the reason.\n- Look at the cases with the largest loss. They are often *wrong labels*, and then A was right.\n- Label smoothing during training, or a temperature chosen afterwards, prevents such extreme probabilities.\n- Always state the limit if you report a log loss, since it can decide the comparison.",
+  "strong": [
+   "Gets 0.240 and 0.223.",
+   "Gets 0.079 for A with the limit.",
+   "Explains the influence of a single certain mistake.",
+   "Judges the models by the use and looks at the labels."
+  ],
+  "lesson": "activation-functions"
+ },
+ {
+  "level": 3,
+  "q": "A network with **25 million weights** is trained with Adam in 32-bit numbers. The stored activations need 90 MB per picture. The GPU has 12 GB.\n\nHow much memory do the weights, gradients and the optimiser need? Which batch size is possible at most? Name two ways to double it.",
+  "hints": [
+   "Adam stores two additional numbers for each weight.",
+   "Which part does not depend on the batch size?",
+   "Which part is the largest, and how can you make it smaller?"
+  ],
+  "a": "**Fixed part.** Each number has 4 bytes, so 25 million numbers are 100 MB.\n\n- Weights: 100 MB\n- Gradients: 100 MB\n- Adam: two running averages for each weight, 200 MB\n\nTogether, these are **400 MB**. They do not depend on the batch.\n\n**Part that grows with the batch.** For each picture, the activations need 90 MB, because the backward pass uses them again.\n\n$$\\frac{12{,}000 - 400}{90} = 128.9$$\n\nSo at most **128** pictures are possible in theory. In practice, leave 10 to 20% for buffers, so plan about 100.\n\n**What dominates?** With 128 pictures, the activations need 11.5 GB, almost 30 times as much as all the rest. So saving on the weights or on the optimiser brings hardly anything here.\n\n**Ways to double the batch:**\n\n1. **16-bit numbers** for the activations: 45 MB instead of 90 MB per picture. The weights are kept in 32 bits so that small steps are not lost. This also makes most GPUs faster.\n2. **Checkpointing:** store only some layers and calculate the others again on the way back. This costs about one more forward pass.\n3. **Smaller pictures.** With 70% of the width and height, half of the pixels remain. This can cost accuracy.\n\nIf the only aim is a large batch for the *optimiser*, the gradients of several small batches can be added up. This needs no additional memory but also saves no time.\n\nFor use without training, neither gradients nor stored activations are needed. The 100 MB of weights and a small working memory are then enough.",
+  "strong": [
+   "Gets 400 MB for weights, gradients and Adam.",
+   "Gets a batch of at most 128 and keeps a reserve.",
+   "Recognises the activations as the dominating part.",
+   "Names 16-bit numbers, checkpointing or smaller pictures."
+  ],
+  "lesson": "optimisers"
+ },
+ {
+  "level": 4,
+  "q": "You train a network for **10 classes**. The loss starts at 2.30 and is still at **2.30** after 5,000 steps. The accuracy is 10%.\n\nWhat does the number tell you? Describe how you search for the error.",
+  "hints": [
+   "Calculate $\\ln 10$.",
+   "Can the network learn 20 examples by heart?",
+   "How do you find out whether the gradient reaches the first layer?"
+  ],
+  "a": "**The number.** $-\\ln(1/10) = 2.303$. So the network gives each class 10%. It has learned nothing, not even something wrong. The cause is probably an error and not a poor setting.\n\n**Search, from cheap to expensive:**\n\n1. **Learn one batch by heart.** Train on only 20 examples without dropout or data augmentation. A correct network reaches a loss near 0. If it does not, the error is in the code or in the learning rate, and not in the amount of data.\n2. **Look at the gradients.** Print their size for each layer. Are they exactly 0 or `None`? Then a part of the network is cut off, for example by a `detach`, or its parameters were not passed to the optimiser. Are they tiny in the first layers? Then they vanish.\n3. **Do the weights change?** Compare them before and after a step. If they do not, the learning rate may be 0 because of a wrong schedule, or `optimizer.step()` is missing.\n4. **Look at the data after loading.** Show pictures with their labels *as the network gets them*. Were the pictures shuffled without the labels? Are all values almost 0, because they were divided by 255 twice?\n5. **Check the output.** Is softmax applied and then a loss that applies softmax again? This makes learning slow. Is there a ReLU after the last layer?\n6. **Learning rate.** Try 0.1, 0.01, 0.001 and 0.0001 for a few hundred steps each. With a very large value, all ReLU units may have died in the first steps, and the output is then constant.\n\n**Which error fits best?** If step 1 succeeds, but the full training stays at 2.30, wrong or shuffled labels in the loader are the first suspect. If step 1 fails as well, it is the gradient path or the learning rate.",
+  "strong": [
+   "Recognises 2.30 as the loss of guessing among 10 classes.",
+   "Tests with a single small batch first.",
+   "Checks gradients and weight changes for each layer.",
+   "Looks at inputs and labels as the network gets them.",
+   "Draws conclusions from the result of each test."
+  ],
+  "lesson": "backpropagation"
+ },
+ {
+  "level": 4,
+  "q": "The training of an image network takes four times as long as planned. The new GPU is **busy only 32% of the time**. For a batch of 64 pictures, the GPU needs 0.08 seconds. The batches arrive every **0.25 seconds**. The boss wants to buy a second GPU.\n\nWhat do you advise?",
+  "hints": [
+   "Compare 0.08 with 0.25. What does the GPU do in the rest of the time?",
+   "How many pictures per second does the GPU need, and how many arrive?",
+   "How can you measure the speed of the network without loading data?"
+  ],
+  "a": "**No second GPU.** The GPU waits for data. $0.08/0.25 = 32\\%$ fits the measured value exactly. A second GPU would wait as well, and the time would not change.\n\n**The bottleneck** is somewhere between the disk and the GPU: reading, unpacking the JPEG files, changing the size, augmentation, or the copy to the GPU. At present, $64/0.25 = 256$ pictures arrive per second, and $64/0.08 = 800$ are needed, about 3 times as many.\n\n**Find the slowest step:**\n\n1. Put one batch into the memory of the GPU and use it again and again. If the step then takes 0.08 seconds, the network is confirmed as innocent.\n2. Read the files without unpacking them. How many per second?\n3. Unpack without augmentation, and then with it. The largest jump shows the place.\n\n**Typical repairs, cheap ones first:**\n\n- More parallel processes for loading, for example one for each processor core, and a few batches prepared in advance.\n- Make the pictures smaller **once** beforehand. If photos of 4,000 × 3,000 pixels are reduced to 224 × 224 in every epoch, most of the work is wasted.\n- Pack thousands of small files into a few large ones, so that the disk reads in one go. Copy the data from the network drive to a fast local disk.\n- Move the augmentation to the GPU, which has spare time.\n\n**Result:** if 800 pictures per second arrive, the training becomes 3 times faster without new hardware. Only when the GPU is busy more than about 90% of the time is a second one worth considering. And then the supply of data must be doubled as well.\n\nThe training was planned four times faster, and this repair explains a factor of 3.1. So also check whether the plan itself was realistic, for example whether it was based on 16-bit calculation.",
+  "strong": [
+   "Calculates that the GPU waits for data.",
+   "Advises against the second GPU and gives a reason.",
+   "Finds the slowest step by measuring one after the other.",
+   "Names the reduction of the pictures beforehand as a strong measure.",
+   "Compares the possible gain with the planned time."
+  ],
+  "lesson": "optimisers"
+ },
+ {
+  "level": 4,
+  "q": "You train a convolutional network with 20 million weights **from scratch** on 3,000 medical images. The training accuracy is **99%** and the validation accuracy **71%**. A colleague suggests raising the dropout from 0.3 to 0.8.\n\nWhat do you think of this? Name your measures in order.",
+  "hints": [
+   "Which part of the network is left at $p = 0.8$?",
+   "Does dropout work as well in convolutional layers as in fully connected ones?",
+   "What can replace the missing images?"
+  ],
+  "a": "**The diagnosis is right.** The gap of 28 points is strong overfitting. With 20 million weights and 3,000 images, the network can learn every image by heart.\n\n**The measure is not a good one.** At $p = 0.8$, only a fifth of the units is left in each step. The signal becomes so noisy that the network may underfit. In addition, dropout helps little in convolutional layers, because neighbouring pixels contain nearly the same information. If one value is missing, the next one replaces it.\n\n**My order:**\n\n1. **Check the split.** Are images of the same patient in both parts? Then even the 71% is too high. Do the validation images come from another machine? Then the gap is not only overfitting.\n2. **A pretrained network.** Take a network that was trained on a large collection of images. First train only the last layer, then the upper blocks with a small learning rate. With 3,000 images, this usually brings the largest gain.\n3. **Data augmentation** that fits the subject: small rotations, shifts, brightness and contrast. Mirroring only if left and right have no meaning.\n4. **A smaller network** with global average pooling instead of large fully connected layers.\n5. **Weight decay and early stopping.** Both are cheap.\n6. **Dropout** of 0.2 to 0.5 only before the last layer, chosen by validation.\n7. **More labelled images.** A learning curve with 1,000, 2,000 and 3,000 images shows whether this is worthwhile.\n\nChange one thing at a time and use 5 folds, grouped by patient. With 600 validation images, the accuracy has a standard error of almost 2 points. So differences of 1 or 2 points in a single split mean nothing.",
+  "strong": [
+   "Diagnoses overfitting but rejects a dropout of 0.8 with reasons.",
+   "Checks first whether patients are separated between the parts.",
+   "Puts a pretrained network and augmentation at the top.",
+   "Chooses augmentation that makes sense for medical images.",
+   "Takes the random error of the validation accuracy into account."
+  ],
+  "lesson": "dropout"
+ },
+ {
+  "level": 4,
+  "q": "A network recognises 200 products with an accuracy of 94%. The shop adds 20 new products. A colleague trains the network further for 10 epochs, **only with pictures of the 20 new ones**. It now recognises the new products with 97%. For the old products, the accuracy has fallen to **41%**.\n\nWhat has happened? How do you do it correctly, also for the next extension?",
+  "hints": [
+   "Which loss held the knowledge about the old products during the 10 epochs?",
+   "What did the last layer learn about the probability of old classes?",
+   "How could a new product be added without any training?"
+  ],
+  "a": "**What has happened.** The network has *forgotten*. During the 10 epochs, no loss reminded it of the old products. Every weight was free to move wherever it helped the 20 new classes. The last layer also learned that the answer is always one of the new products: their scores rose, and those of the old ones fell. This is called catastrophic forgetting.\n\n**Which part is to blame?** Test it: use the changed network without the last layer, and train only a new last layer with old and new pictures. If the accuracy for the old products then returns to about 90%, the inner layers are still good, and only the last layer was distorted.\n\n**Correct procedure:**\n\n1. **Train with old and new pictures together.** If all old pictures still exist, this is the simplest and best way. Draw the classes evenly, since otherwise the 200 old ones dominate.\n2. If the training takes too long, keep a **selection**, for example 50 pictures of each old product, and mix them into each batch.\n3. Use a small learning rate for the inner layers, or keep them fixed.\n4. If old pictures may no longer be stored: let the *old network* give its probabilities for the new pictures, and punish deviations for the old classes (distillation). This helps, but less than real pictures.\n\n**For the next extension,** a fixed last layer with 220 outputs is inconvenient. Alternative: the network returns a *vector* for each picture, and a product is recognised by the nearest stored example. A new product then needs only a few reference pictures and no training. Train the vectors anew perhaps once a quarter.\n\n**The test must change as well.** Before each release: accuracy for old and new products *separately*, and no old product may lose more than 2 points. The total accuracy would have been misleading: with 200 old and 20 new products, it is about 46% here, but with a test of new pictures only, it is a proud 97%.",
+  "strong": [
+   "Names and explains catastrophic forgetting.",
+   "Mixes old and new pictures in the training.",
+   "Checks whether the inner layers or only the last layer are damaged.",
+   "Suggests a solution for frequent extensions.",
+   "Tests old and new classes separately before the release."
+  ],
+  "lesson": "residual-networks"
+ },
+ {
+  "level": 4,
+  "q": "A diffusion model was trained for a very long time on **500 photos** of a furniture brand. The new pictures look excellent. An employee discovers that many of them agree almost exactly with **training photos**, including a customer's dog. The training loss is the lowest of all versions.\n\nWhat has happened? How do you measure it, and what do you change?",
+  "hints": [
+   "What is the easiest way for a large network to predict the noise for 500 known photos?",
+   "With what can you compare the distance to the nearest training photo?",
+   "What does the loss on photos show that were not in the training?"
+  ],
+  "a": "**What has happened.** The model has learned the photos by heart. With 500 examples and a large network, the best answer to \"which noise was added?\" is to recognise the photo and subtract it. This lowers the training loss, and the pictures look excellent because they *are* photographs. The low loss is no sign of quality here, but a warning.\n\n**How to measure it:**\n\n- For 1,000 generated pictures, find the nearest training photo with an image network that turns pictures into vectors. Do not compare pixels, because a slightly shifted copy would be overlooked.\n- To judge the distances, calculate the same for 50 *real* photos that were not used in the training. If generated pictures lie much closer to the training photos than real new photos do, they are copies.\n- Calculate the loss on the 50 withheld photos during the training. The point at which it starts to rise marks the beginning of learning by heart.\n\n**What to change:**\n\n1. **Do not start from nothing.** Take a model that was pretrained on many pictures, and adapt only a small part, for example with LoRA. It then learns the style and not every photo.\n2. **Stop earlier**, at the lowest loss on the withheld photos. Earlier versions are probably stored.\n3. Remove **copies** from the training data. A photo that occurs 20 times is learned first.\n4. Use more pictures, crop and mirror them.\n5. A filter at the end: a generated picture that is too similar to a training photo is thrown away.\n\n**The dog is also a legal matter.** The photo of a customer appears in advertising without permission. Take these pictures offline at once. Check for all 500 photos whether their use for this purpose is allowed. Train the new model only with cleared photos, because a filter is not a guarantee.\n\nAfter the correction, the training loss will be *higher* and the variety greater. This is right.",
+  "strong": [
+   "Recognises learning by heart, in spite of the low loss.",
+   "Measures the similarity with vectors and compares it with real new photos.",
+   "Uses withheld photos to choose the stopping point.",
+   "Starts from a pretrained model and removes copies.",
+   "Deals with the rights to the customer's photo."
+  ],
+  "lesson": "diffusion-models"
+ },
+ {
+  "level": 5,
+  "q": "A factory line produces **60 metal parts a minute** for 16 hours a day. About 0.2% of them have a defect. You have 400 pictures of defective parts and as many good ones as you like. A missed defect costs ₹5,000, and a false alarm costs ₹20 for a second look.\n\nDesign the visual inspection.",
+  "hints": [
+   "How many defects and how many good parts are there per day?",
+   "Compare the cost of a missed defect with that of a false alarm.",
+   "What do you do about kinds of defects that are not in the 400 pictures?"
+  ],
+  "a": "**1. Goal in numbers.** The line makes 57,600 parts a day, with about 115 defects. One missed defect costs as much as 250 false alarms, so recall comes first. A false positive rate of 1% means about 575 second looks a day, which cost ₹11,500. A recall of 98% misses about 2 defects a day, which cost about ₹11,500 as well. These two numbers are a good first target.\n\n**2. Pictures before models.** A fixed camera, diffuse light and possibly a second light from the side for scratches often bring more than a better network. A defect must be at least about 5 pixels wide. The time limit is 1 second per part.\n\n**3. Data.** Label the *place* of each defect and not only yes or no. Split by production batch and day, so that parts from the same batch are not on both sides. Create more examples by rotation and brightness, and by copying real scratches onto good parts. These artificial pictures are for training only, never for the test.\n\n**4. Model.** Start with a pretrained ResNet on enlarged tiles of the picture, so that small defects do not disappear when the picture is made smaller. In addition, use an anomaly score that was learned from good parts only, for defects that are missing in the 400 pictures. An alarm from either leads to a second look. Weight the classes, and choose the threshold from the costs.\n\n**5. Test.** Show recall for each type and size of defect. With few examples, the uncertainty is large: even if none of 400 defects were missed, the true rate of missed defects could be up to about 0.75% (95% limit). Then let the system run next to the present inspection for 4 weeks without deciding.\n\n**6. Operation.** A small computer with a GPU next to the line, without the internet. If the camera or the program fails, the parts go to the present manual inspection, never through unchecked. Check the brightness and sharpness of the pictures all the time, with a reference part every hour.\n\n**7. Improvement.** Second looks give new labels every day. In addition, a person checks 50 random parts a day that were passed as good. Train again after a change of material or tool, and compare on a fixed test set before the exchange.\n\n**Trade-off:** a lower threshold costs little here, since a false alarm is cheap. The limit is the time of the person who does the second look: 575 parts a day are already one every 100 seconds.",
+  "strong": [
+   "Calculates the daily numbers and derives a target for recall and false alarms.",
+   "Improves camera and light before the network.",
+   "Splits by batch and keeps artificial pictures out of the test.",
+   "Combines a classifier with a method for unknown defects.",
+   "Defines what happens if the system fails.",
+   "Knows how uncertain a recall from 400 defects is."
+  ],
+  "lesson": "residual-networks"
+ },
+ {
+  "level": 5,
+  "q": "A wrist device measures movement with **4 channels at 250 values per second**. It should recognise a fall within 2 seconds. The chip has **1 MB of memory**, and the battery must last for a week. Falls are extremely rare.\n\nDesign the recognition.",
+  "hints": [
+   "In which unit should false alarms be measured, so that users can judge them?",
+   "Must the network run all the time?",
+   "How much memory do 50,000 weights with 8 bits need?"
+  ],
+  "a": "**1. Goal.** Recall for falls, for example at least 90%, with at most one false alarm per person and *month*. \"Accuracy\" says nothing, because nearly every second is without a fall. A false alarm calls relatives or an ambulance, so people switch off a device that raises too many.\n\n**2. Two stages save energy.** 1,000 values per second arrive. A rule on the motion chip checks all the time whether there is a strong peak in the acceleration. This happens perhaps 50 times a day. Only then does the network wake up and look at the last seconds and the following 1 to 2 seconds. A fall also has a typical course: free fall, impact, little movement afterwards.\n\n**3. Data.** Falls performed by volunteers on mats, everyday movements with strong peaks (sitting down, clapping, sport), and, above all, **thousands of hours of normal life**. Performed falls differ from real falls of older people. So collect the few real ones that exist, and use them only for the test. Split by *person*.\n\n**4. Model.** Reduce the signal to 50 values per second, and use a window of 4 seconds, which has 200 steps. A small convolutional network in one dimension, or a GRU with about 32 units, is enough. A first layer with 32 filters of width 7 has only $32 \\times (4 \\times 7 + 1) = 928$ weights. The whole model should have fewer than 50,000 weights. As 8-bit numbers, these are 50 kB. Train with 8-bit effects included, because the accuracy may otherwise suffer.\n\nA convolution uses the chip better, and a GRU can process a continuous stream. I would start with the convolution, since the first stage delivers a fixed window.\n\n**5. Baseline.** Three rules with thresholds: free fall, peak, rest. Measure whether the network is really better.\n\n**6. Test.** False alarms per person and month on whole days of normal life, recall for each type of fall, time until the alarm, and the consumption measured on the real chip.\n\n**7. Behaviour.** After a detection, the device vibrates and waits 20 seconds. The person can cancel. This removes most false alarms. If there is no connection, the device sounds a tone. The data stay on the device, and only confirmed events are sent, if the person has agreed.\n\n**8. Operation.** Updates in small groups first. Cancelled alarms give labels for the next version.\n\n**Trade-off:** the wait of 20 seconds delays help a little but makes it possible to set a more sensitive threshold.",
+  "strong": [
+   "Measures false alarms per person and month and not per window.",
+   "Uses two stages to save energy.",
+   "Splits by person and tests on whole days of normal life.",
+   "Estimates the size of the model against the memory.",
+   "Knows that performed falls differ from real ones.",
+   "Lets the user cancel an alarm and protects the data."
+  ],
+  "lesson": "recurrent-networks"
+ },
+ {
+  "level": 5,
+  "q": "An online shop wants a search by photo: a customer takes a picture of a piece of furniture and sees **similar products from a catalogue of 20 million pictures** within 300 milliseconds.\n\nDesign the system.",
+  "hints": [
+   "Which part of the calculation can be done before the customer sends a photo?",
+   "How do customer photos differ from catalogue pictures?",
+   "How much memory do the vectors need, and must the search be exact?"
+  ],
+  "a": "**1. Goal.** Among the first 10 results there should be a suitable product. Offline measure: the share of customer photos for which the same or an equivalent product is among the first 10 (recall at 10). Online measure: clicks and purchases after a photo search.\n\n**2. Principle.** An image network turns each picture into a vector, so that similar products lie close together. All catalogue vectors are calculated in advance. For a photo, only one vector is calculated, followed by a search for the nearest neighbours.\n\n**3. Model.** Start with a pretrained image network, without training of your own. This is the baseline. Then train it further with pairs: *the same product* in a customer photo and in a catalogue picture should be close, and other products far apart (contrastive loss). Difficult counterexamples, such as similar chairs of another make, matter most. The pairs come from review photos and from clicks.\n\nThe main difficulty is the difference between a dark living room and a studio picture. So train with real customer photos, and cut out the main object first with a detector. If there are several objects, let the customer choose.\n\n**4. Search.** 20 million vectors with 256 numbers of 4 bytes need about 20 GB. This fits into the memory of one large machine, or of several with copies. An approximate index such as HNSW finds the neighbours in a few milliseconds. First filter by category and availability.\n\n**5. Time budget.** Transfer 100 ms, detection and vector 60 ms on a GPU, search 20 ms, sorting by price, stock and size 30 ms. This leaves about 90 ms in reserve.\n\n**6. Test.** 5,000 customer photos with suitable products marked by people, divided by category, light and type of phone. Also measure the loss through the approximate search compared with an exact one. Then run an A/B test.\n\n**7. Operation.** New products get their vector within minutes. If the *model* changes, all 20 million vectors must be calculated again. Build the second index next to the first and switch at once, because vectors of different models cannot be compared. If the photo search fails, offer the text search.\n\n**8. Data protection.** Photos show homes and people. Delete them after the search, unless the customer agrees to storage.\n\n**Trade-off:** more numbers per vector and a more exact search raise the quality but also the memory and the time. Test 128, 256 and 512 numbers.",
+  "strong": [
+   "Uses vectors calculated in advance and a neighbour search.",
+   "Trains with pairs of customer and catalogue pictures.",
+   "Estimates the memory of about 20 GB and divides up the 300 ms.",
+   "Measures the loss of the approximate search separately.",
+   "Plans the change of the model with a second index.",
+   "Handles several objects, personal data and failures."
+  ],
+  "lesson": "convolution"
+ },
+ {
+  "level": 5,
+  "q": "A marketplace wants to place product photos of its sellers on **attractive backgrounds**, for 30,000 products a day. The product itself must not change. One picture takes 3 seconds on a GPU.\n\nDesign the service based on a diffusion model.",
+  "hints": [
+   "How can you make sure that the model cannot change the product?",
+   "How many GPUs do 30,000 pictures need if they are made in 10 hours?",
+   "Which negative effect could better pictures have on the shop?"
+  ],
+  "a": "**1. Goal.** More sales through better pictures, **without a false impression of the product**. So the first condition is that shape, colour, text and logo stay as they are. The measures are the share of pictures accepted by sellers and the effect on sales and *returns*.\n\n**2. Principle.** Do not let the model draw the product at all. First cut it out with a segmentation network. Then let a latent diffusion model fill in only the background (inpainting). At the end, copy the original pixels of the product back into the picture. The model only adds shadow and light at the border. This guarantees the condition far better than any instruction in the text.\n\n**3. Model.** Take a pretrained model whose licence allows commercial use. Fine-tune it with a small adapter (LoRA) on about 2,000 good pictures of the shop. Offer 20 tested styles for each category instead of free text. This prevents surprises and simplifies the test.\n\n**4. Load.** 30,000 pictures of 3 seconds are 25 hours of GPU time. If they are made in 10 hours at night, 2.5 GPUs are needed, so plan 4, with a reserve for repetitions. Three suggestions per product would triple this. A distilled model with 4 to 8 steps lowers the time clearly. Test whether its quality is sufficient.\n\n**5. Automatic checks for each picture.**\n\n- Is the product area identical, apart from the border?\n- Did the model add parts, for example a second handle? The segmentation of the finished picture must agree with the original mask.\n- Is the size plausible? A cup must not be as large as a table.\n- Are there people, brands or unsuitable contents?\n\nIf a check fails, try once more with another random start. After that, use a plain white background.\n\n**6. Test.** People rate 1,000 pictures by the question \"Would you expect exactly this product?\". Then an A/B test over products, with returns observed for 6 weeks.\n\n**7. Operation.** A queue separates the upload from the calculation. Store the model version, style and random start, so that each picture can be repeated. The seller approves the picture, and the original stays visible as the second one. Label it as edited, as far as the rules require it.\n\n**Trade-off:** more freedom for the model gives livelier pictures, but also more false impressions. I would start strictly, with a few categories such as furniture and kitchen goods, and leave out jewellery and transparent objects, since they are hard to cut out.",
+  "strong": [
+   "Copies the original product into the picture and generates only the background.",
+   "Calculates the GPU time and plans a reserve.",
+   "Checks each picture automatically and has a safe fallback.",
+   "Measures returns as well as sales.",
+   "Limits the choice of styles and categories at the start.",
+   "Thinks of licences, approval by the seller and labelling."
+  ],
+  "lesson": "diffusion-models"
+ },
+ {
+  "level": 5,
+  "q": "Your team wants to train an image classifier on **10 million pictures for 90 epochs**. There are 8 GPUs, and each processes 2,500 pictures a second. You have the GPUs for **5 days**.\n\nPlan the training: time, settings, monitoring and protection against failure.",
+  "hints": [
+   "How many pictures do all GPUs process together per second?",
+   "Which quantities must be stored so that a run can continue exactly?",
+   "What do you test on day 1 before you use all GPUs for hours?"
+  ],
+  "a": "**1. Time.** All GPUs together process 20,000 pictures a second. The run needs\n\n$$\\frac{90 \\times 10^7}{20{,}000} = 45{,}000 \\text{ s} = 12.5 \\text{ hours}$$\n\nIn 5 days, there are 120 hours. This is enough for about 9 full runs in theory. In practice, plan **3 full runs** and use the rest for tests, evaluation and failures. The disks and processors must deliver 20,000 prepared pictures a second as well. Measure this first, because it is often the real limit.\n\n**2. Batch and learning rate.** 256 pictures per GPU give a batch of 2,048 and 4,883 steps per epoch. The whole run has about 440,000 steps. As a start, use SGD with momentum 0.9 and a learning rate of 0.1 for each 256 pictures, which is 0.8 here, or AdamW for a transformer. Let the rate rise over the first 5 epochs, and then let it fall along a cosine curve to nearly 0.\n\n**3. Day 1: tests on a small scale.**\n\n- Learn one batch by heart.\n- Train on 5% of the data to compare learning rates and augmentation.\n- Run all 8 GPUs for 30 minutes. Is the speed close to 8 times that of one GPU?\n\n**4. Settings.** 16-bit calculation with full precision where needed, weight decay but not for biases and normalisation layers, label smoothing of 0.1, random crops and mirroring. Clip the gradient if it is a transformer. Keep a moving average of the weights for the evaluation.\n\n**5. Data.** Remove copies between training and validation. Check 500 random labels. Different random seeds on each GPU, so that they do not see the same pictures.\n\n**6. Monitoring.** Every 100 steps: loss, learning rate, length of the gradient, pictures per second and memory. Every epoch: validation accuracy. An automatic stop if the loss is NaN or more than three times its recent mean.\n\n**7. Failure.** Every 30 minutes, store weights, state of the optimiser, step, random numbers and position in the data. Then a failure costs at most 30 minutes. **Test** the restart on day 1. Keep the last three states and the best one.\n\n**8. Decisions.** Run 1 uses the standard settings. For run 2, change what run 1 showed: more augmentation if it overfits, a larger network if it underfits. Run 3 is the reserve. Use the test set once at the end.\n\n**Trade-off:** a larger batch shortens the time only as long as the GPUs are not yet full, and very large batches need more care with the learning rate. A pretrained network with 10 epochs of further training could reach the goal in 1.4 hours. Ask this question *before* the big run.",
+  "strong": [
+   "Calculates 12.5 hours per run and plans a reserve.",
+   "Derives steps, batch and learning rate, with a slow rise at the start.",
+   "Tests on a small scale first.",
+   "Checks whether loading the data limits the speed.",
+   "Stores the complete state and tests the restart.",
+   "Asks whether a pretrained network would be enough."
+  ],
+  "lesson": "optimisers"
+ }
+]

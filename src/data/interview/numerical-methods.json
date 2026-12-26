@@ -1,0 +1,347 @@
+[
+ {
+  "level": 1,
+  "q": "A log file of a simulation contains the values `inf` and `nan`. What do they mean, and how does each of them arise?",
+  "hints": [],
+  "a": "- `inf` means infinity. It arises when a result is larger than the largest number that can be stored, which is about $1.8 \\times 10^{308}$ for `float64`, or in NumPy from a division such as 1/0.\n- `nan` means \"not a number\". It arises from operations without a defined result, such as 0/0, $\\infty - \\infty$ or the square root of a negative number.\n\nAlmost every calculation with `nan` gives `nan` again, so one bad value spreads. The comparison `x == x` is false for `nan`. Test with `np.isnan`, and look for the first step at which it appears.",
+  "strong": [],
+  "lesson": "numerical-errors"
+ },
+ {
+  "level": 1,
+  "q": "A program solves $x = \\sqrt{x + 2}$ by inserting the result again and again: 0, 1.414, 1.848, 1.962, 1.990, ... What is this method called, and when does it converge?",
+  "hints": [],
+  "a": "It is a **fixed-point iteration**: $x_{k+1} = g(x_k)$. A fixed point is a value with $g(x) = x$, here $x = 2$.\n\nIt converges from a nearby start if $|g'(x)| < 1$ at the fixed point. The error is then multiplied by about $g'(x)$ in each step. Here, $g'(2) = \\frac{1}{2\\sqrt{4}} = 0.25$, so the error becomes about 4 times smaller each time: 0.0096 after four steps and 0.0024 after five.",
+  "strong": [],
+  "lesson": "root-finding"
+ },
+ {
+  "level": 1,
+  "q": "A file describes a matrix with 1 million rows and columns by three lists: row number, column number and value, with 5 million entries. What is such a matrix called, and why is it stored like this?",
+  "hints": [],
+  "a": "It is a **sparse** matrix: almost all of its elements are zero, and only the others are stored. The form with three lists is called the coordinate format (COO). For calculations, it is usually converted to compressed rows (CSR), which makes the product with a vector fast.\n\nWith 16 bytes per entry, the lists need 80 MB. As a full table of `float64` numbers, the matrix would need $10^{12} \\times 8$ bytes, which is 8 TB. Such matrices arise from networks, grids and texts, where each element is connected with only a few others.",
+  "strong": [],
+  "lesson": "iterative-solvers"
+ },
+ {
+  "level": 1,
+  "q": "A solver for $Ax = b$ reports \"residual $10^{-10}$\". What is the residual, and how does it differ from the error?",
+  "hints": [],
+  "a": "For the calculated solution $\\hat x$, the **residual** is $r = b - A\\hat x$: how badly the equations are fulfilled. It can always be calculated. The **error** is $\\hat x - x$, the distance from the true solution, and it is usually unknown.\n\nA small residual does not guarantee a small error. The relative error can be larger than the relative residual by up to the factor $\\kappa(A)$, the condition number of the matrix.",
+  "strong": [],
+  "lesson": "gaussian-elimination"
+ },
+ {
+  "level": 1,
+  "q": "A material was tested at temperatures from 20 °C to 100 °C. One engineer reads the strength at 55 °C from the fitted curve, another at 140 °C. Which terms describe the two cases, and which value do you trust more?",
+  "hints": [],
+  "a": "The first is **interpolation**: the value lies between measured points. The second is **extrapolation**: it lies outside the measured range.\n\nThe interpolated value is much more reliable, because measurements on both sides limit the curve. Outside the range, curves that fit the data equally well can separate quickly, and the material itself can change, for example melt. For 140 °C, a new measurement is needed.",
+  "strong": [],
+  "lesson": "interpolation"
+ },
+ {
+  "level": 2,
+  "q": "The same program with the same data runs on 8 cores. Two runs differ in the last digits of a large sum. A user reports an error in the program. What do you answer?",
+  "hints": [],
+  "a": "This can be normal. Addition of floating-point numbers is **not associative**, because each partial sum is rounded: `(0.1 + 0.2) + 0.3` gives 0.6000000000000001, but `0.1 + (0.2 + 0.3)` gives 0.6. With 8 cores, the partial sums can be combined in a different order in each run, depending on which core finishes first.\n\nA relative difference near $10^{-16}$ to $10^{-13}$ is plausible. A difference in the fourth digit is not. It would point to a real error, such as two threads that write to the same variable, or to a calculation that is very sensitive to rounding.\n\nIf identical results are required, for example for an audit, fix the order: divide the data into the same blocks each time, and add the partial sums in a fixed order. Exact summation (`math.fsum`) also gives a result that does not depend on the order. Both cost some speed. Tests should compare with a tolerance and not for equality.",
+  "strong": [],
+  "lesson": "numerical-errors"
+ },
+ {
+  "level": 2,
+  "q": "Which number format do you choose for (a) account balances, (b) the weights of a neural network, (c) the orbit of a satellite over ten years: `float32`, `float64` or a decimal format? Give reasons.",
+  "hints": [],
+  "a": "**(a) Decimal, or whole numbers of paise.** Amounts such as 0.10 have no exact binary form. Accounts must agree exactly, and the rounding rules are fixed by law or contract. The slower calculation does not matter here.\n\n**(b) `float32` or less.** The training itself is noisy, and errors of $10^{-7}$ disappear in it. Half the memory means larger models and faster calculation on graphics cards. Formats with 16 bits are common too. Sums over many values are kept in a larger format.\n\n**(c) `float64`.** A distance of 7,000 km with 7 digits is known only to about one metre, and rounding errors add up over millions of steps. With 16 digits, the rounding error is far below the error of the model.\n\nThe general question is: how large is the error of the format compared with the other errors, and how often does it add up? More digits do not help if the data or the model is inaccurate.",
+  "strong": [],
+  "lesson": "numerical-errors"
+ },
+ {
+  "level": 2,
+  "q": "You need $\\ln(e^{1000} + e^{1001})$, for example for probabilities on a log scale. The direct formula returns `inf`. Which transformation solves the problem, and why does it work?",
+  "hints": [],
+  "a": "$e^{1000}$ is far above the largest `float64`, which is reached near $e^{709.8}$. But the result itself is an ordinary number. Take out the largest exponent $m = 1001$:\n\n$$\n\\ln\\sum_i e^{x_i} = m + \\ln\\sum_i e^{x_i - m} = 1001 + \\ln(e^{-1} + 1) = 1001.313\n$$\n\nThis is exact algebra, not an approximation. After the transformation, all exponents are zero or negative, so nothing can overflow. The largest term is exactly 1, so the logarithm never receives 0. Very small terms can become 0, but these would not change the sum in a visible way.\n\nThe same transformation protects against the opposite problem: for $x_i = -1000$, all terms would be rounded to 0 and the logarithm would be $-\\infty$. Use the ready function, such as `scipy.special.logsumexp`. The softmax function is calculated with the same idea.",
+  "strong": [],
+  "lesson": "numerical-errors"
+ },
+ {
+  "level": 2,
+  "q": "You simulate planets over thousands of orbits. RK4 is more accurate per step than the leapfrog method, but many astronomers prefer leapfrog for this task. Why?",
+  "hints": [],
+  "a": "For long simulations, the *kind* of error matters more than its size in one step. A planet should keep its energy. Many methods make a tiny energy error with the **same sign** in each step, so it grows without limit, and the orbit slowly changes. The simplest example is Euler's method for an oscillation: the energy is multiplied by $1 + h^2$ per step (with frequency 1). For $h = 0.01$ and 10,000 steps, this is a factor of 2.7. RK4 has the same kind of drift, only much smaller.\n\nLeapfrog is **symplectic**: it preserves a geometric property of such systems. For suitable steps, its energy error oscillates around zero and does not grow steadily. It also needs only one evaluation of the forces per step.\n\nFor a short time with high accuracy, for example the flight of a probe for some days, a method of higher order is better. Leapfrog loses its advantage if the step size is changed carelessly during the calculation. So choose the method by the property that must be kept, and check this property during the run.",
+  "strong": [],
+  "lesson": "numerical-solvers"
+ },
+ {
+  "level": 2,
+  "q": "A gradient can be calculated by finite differences, by symbolic algebra or by automatic differentiation. Compare the three for a program with 10,000 input values and one output.",
+  "hints": [],
+  "a": "- **Finite differences** change one input at a time. This needs at least 10,001 runs of the program, and the result has errors from the step and from rounding. The method needs no knowledge of the program, so it is useful for tests and for few inputs.\n- **Symbolic algebra** gives a formula. It is exact, but formulas can become extremely long, and a program with loops and conditions does not have one simple formula.\n- **Automatic differentiation** applies the chain rule to each elementary operation while the program runs. It has no step error and is accurate up to rounding. In reverse mode, the complete gradient costs only a small multiple of one run, independent of the number of inputs.\n\nFor this case, choose automatic differentiation in reverse mode, and check it with finite differences for some inputs. The disadvantages are the memory for intermediate results, and that the program must be written in a language or package that supports it. At points with a jump or a corner, all three need care.",
+  "strong": [],
+  "lesson": "numerical-differentiation-integration"
+ },
+ {
+  "level": 3,
+  "q": "A dealer offers a loan: \"You receive ₹1,00,000 and pay back 12 monthly instalments of ₹9,000. That is only 8% interest per year.\"\n\nFind the true monthly rate with two steps of the secant method, starting with 1% and 2%. The present values of the instalments are 101,296 at 1% and 95,178 at 2%. What does the dealer hide?",
+  "hints": [
+   "Which condition connects the loan with the present value of the instalments?",
+   "The secant method takes the zero of the line through two points.",
+   "How much do you still owe after six months?"
+  ],
+  "a": "The rate $r$ makes the present value of all instalments equal to the loan:\n\n$$\nf(r) = 9000\\,\\frac{1 - (1 + r)^{-12}}{r} - 100{,}000 = 0\n$$\n\n$f(0.01) = 1{,}296$ and $f(0.02) = -4{,}822$. The signs differ, so there is a root between them.\n\n**Step 1.** The line through both points has its zero at\n\n$$\nr = 0.01 + 0.01 \\times \\frac{1296}{1296 + 4822} = 0.01212\n$$\n\nThere, $f = -47$.\n\n**Step 2.** The line through the last two points, 0.02 and 0.01212, gives $r = 0.01204$ with $f = 1.7$. The exact value is 0.012043, so the rate is **1.204% per month**.\n\n**Per year.** This is $12 \\times 1.204\\% = 14.5\\%$, or $1.01204^{12} - 1 = 15.4\\%$ with compound interest.\n\n**The trick.** The dealer divides the total interest of ₹8,000 by ₹1,00,000. But you do not owe the full amount for the whole year. With each instalment, the debt falls, and on average it is only a little more than half.",
+  "strong": [
+   "You write the task as an equation with a root.",
+   "You check the change of sign.",
+   "You convert the monthly rate correctly into a yearly one.",
+   "You explain the error of the 8% in simple words."
+  ],
+  "lesson": "root-finding"
+ },
+ {
+  "level": 3,
+  "q": "Solve $x + y = 2$ and $x + 1.001y = 2.001$. Then change the last number to 2.002 and solve again. The right side is a measurement with an accuracy of 0.001.\n\nWhat do you tell the person who needs $x$ and $y$? Would a better solver help?",
+  "hints": [
+   "Subtract the first equation from the second.",
+   "Draw both equations as lines.",
+   "Which combination of $x$ and $y$ is equal in both solutions?"
+  ],
+  "a": "**First system.** The difference of the equations is $0.001y = 0.001$, so $y = 1$ and $x = 1$.\n\n**Second system.** Now $0.001y = 0.002$, so $y = 2$ and $x = 0$.\n\nA change of 0.05% in one number changed the solution completely. The problem is **ill-conditioned**. The condition number of the matrix is about 4,000, so relative errors in the data can grow by up to this factor.\n\n**Picture.** Both equations describe almost the same line. Where two nearly parallel lines cross is very uncertain.\n\n**Answer.** The measurement does not determine $x$ and $y$ separately. Their **sum** is well determined: it is 2 in both cases. If only the sum is needed, everything is fine. Otherwise, a different second measurement is necessary, for example one that gives $x - y$.\n\n**A better solver does not help.** Both solutions above are exact. The uncertainty is in the data and not in the calculation. More digits would only give a more precise answer to a question that the measurement cannot answer.",
+  "strong": [
+   "You separate the sensitivity of the problem from the accuracy of the method.",
+   "You find the combination that is well determined.",
+   "You propose another measurement instead of a better program."
+  ],
+  "lesson": "gaussian-elimination"
+ },
+ {
+  "level": 3,
+  "q": "A weather model gives temperatures at the four corners of a square cell: 20 °C (bottom left), 24 °C (bottom right), 22 °C (top left) and 30 °C (top right). A town lies at 25% of the width and 50% of the height.\n\nEstimate its temperature with bilinear interpolation. Is the resulting surface a plane?",
+  "hints": [
+   "Calculate one value on the bottom edge and one on the top edge.",
+   "Interpolate between these two.",
+   "Compare the rise along the bottom with the rise along the top."
+  ],
+  "a": "Interpolate first along the width, and then along the height.\n\n- Bottom edge at 25%: $20 + 0.25 \\times 4 = 21$\n- Top edge at 25%: $22 + 0.25 \\times 8 = 24$\n- Halfway between them: $\\frac{21 + 24}{2} = 22.5$ °C\n\nThe other order gives the same result: left edge at 50% is 21, right edge is 27, and $21 + 0.25 \\times 6 = 22.5$.\n\n**As weights:** the four corners receive 0.375, 0.125, 0.375 and 0.125. They add up to 1, and near corners count more.\n\n**Not a plane.** The temperature rises by 4 along the bottom and by 8 along the top. The formula contains a term with the product of both coordinates, $20 + 4u + 2v + 4uv$. Along each edge direction, the surface is straight, but along the diagonal it is curved.\n\nThe estimate lies always between the smallest and the largest corner value. So it cannot show a hot city centre inside the cell, and it ignores the altitude of the town. A usual correction is about 0.65 °C per 100 m of difference in height.",
+  "strong": [
+   "You show that the order does not matter.",
+   "You interpret the result as a weighted mean.",
+   "You name effects that the interpolation cannot know."
+  ],
+  "lesson": "interpolation"
+ },
+ {
+  "level": 3,
+  "q": "You may evaluate a function at only **two** points to estimate $\\int_{-1}^{1} f(x)\\,dx$. One colleague takes the ends $-1$ and 1. Another takes $\\pm\\frac{1}{\\sqrt 3} = \\pm 0.577$ and adds the two values.\n\nTest both for $f(x) = x^3 + x^2 + 1$ and for $f(x) = e^x$. Why is the second choice so good?",
+  "hints": [
+   "Calculate the exact integrals first.",
+   "What happens to the part with $x^3$ at two symmetric points?",
+   "How many numbers can you choose freely with two points and two weights?"
+  ],
+  "a": "**Polynomial.** The exact value is $\\frac{2}{3} + 2 = \\frac{8}{3} = 2.667$, because $x^3$ contributes 0.\n\n- Ends: $f(-1) + f(1) = 1 + 3 = 4$\n- Inner points: the parts with $x^3$ cancel, and $2 \\times (\\frac{1}{3} + 1) = \\frac{8}{3}$. This is **exact**.\n\n**Exponential function.** The exact value is $e - \\frac{1}{e} = 2.3504$.\n\n- Ends: $e + \\frac{1}{e} = 3.086$, an error of 31%\n- Inner points: $e^{0.577} + e^{-0.577} = 2.3427$, an error of 0.3%\n\n**Reason.** With two points and two weights, you can choose four numbers. This is enough to fulfil four conditions: exact results for $1$, $x$, $x^2$ and $x^3$. The rule is therefore exact for all polynomials up to degree 3. This is **Gaussian quadrature**. With fixed points, only the weights are free.\n\nSimpson's rule needs three points for the same degree and gives 2.3621 here.\n\nThe method is ideal if each evaluation is expensive and the function is smooth. It is not suitable for data that was already measured at fixed times, because you cannot choose the points.",
+  "strong": [
+   "You calculate the exact values as a reference.",
+   "You count the free numbers and the conditions.",
+   "You say when the points cannot be chosen."
+  ],
+  "lesson": "numerical-differentiation-integration"
+ },
+ {
+  "level": 3,
+  "q": "Make **one** implicit Euler step with $h = 2$ for $y' = -y^2$, $y(0) = 1$. Compare it with the explicit step and with the exact solution $y = \\frac{1}{1 + t}$.\n\nThe implicit step gives two solutions. Which one do you take?",
+  "hints": [
+   "Write the equation with the unknown $y_1$ on both sides.",
+   "You get a quadratic equation.",
+   "Which solution approaches the old value when $h$ becomes very small?"
+  ],
+  "a": "**Explicit:** $y_1 = 1 + 2 \\times (-1) = -1$. This is impossible, because the exact solution stays positive.\n\n**Implicit:** the slope is taken at the new point, so the unknown appears on both sides:\n\n$$\ny_1 = 1 - 2y_1^2 \\quad\\Rightarrow\\quad 2y_1^2 + y_1 - 1 = 0 \\quad\\Rightarrow\\quad y_1 = \\frac{-1 \\pm 3}{4}\n$$\n\nThe solutions are $0.5$ and $-1$. Take **0.5**. The right solution is the one that approaches $y_0 = 1$ when $h$ becomes 0. The other moves to $-\\infty$ in this case.\n\n**Exact:** $y(2) = \\frac{1}{3} = 0.333$. The implicit step has an error of 0.17. It is not accurate, because the step is very large, but it has the right sign and size.\n\n**What a program does.** It cannot use a formula in general, so it solves the equation with Newton's method, usually starting from the old value or from an estimate. If the step is too large, Newton's method can find the wrong solution or none. This is one reason why solvers reduce the step when Newton's method does not converge quickly.",
+  "strong": [
+   "You choose the solution with a reason and not only because it is positive.",
+   "You separate stability from accuracy.",
+   "You connect the equation with Newton's method in real solvers."
+  ],
+  "lesson": "numerical-solvers"
+ },
+ {
+  "level": 4,
+  "q": "A monitoring service calculates the variance as \"mean of the squares minus square of the mean\". For the values $10^9 + 4$, $10^9 + 7$, $10^9 + 13$ and $10^9 + 16$ it returns $-128$, and the square root then stops the service.\n\nExplain the result, and repair the calculation for a stream of data.",
+  "hints": [
+   "How large are the squares, and how many digits can be stored?",
+   "What is the distance between neighbouring `float64` numbers near $10^{18}$?",
+   "What happens to the variance if you subtract $10^9$ from all values?"
+  ],
+  "a": "**Cause.** The squares are about $10^{18}$. A `float64` has about 16 digits, so neighbouring numbers of this size are **128** apart. The true variance is 22.5, much smaller than this distance. Each mean carries a rounding error of the size of one or more such steps, and the subtraction removes all digits that agree. What remains is rounding error. It can also be negative, although a variance never is. This is catastrophic cancellation.\n\n**Check.** The deviations from the mean $10^9 + 10$ are $-6, -3, 3, 6$. The mean of their squares is $90/4 = 22.5$. Subtracting $10^9$ from all values first must not change a variance. If the result of the program changes, the calculation is wrong.\n\n**Repair**\n\n- With all values in memory: subtract the mean first, and then square. `np.var` does this.\n- For a stream: use Welford's method. For each new value $x$, increase $n$, and with the old mean $m$ and the new mean $m'$ calculate\n\n$$\nm' = m + \\frac{x - m}{n}, \\qquad S' = S + (x - m)(x - m')\n$$\n\nThe variance is $S/n$, or $S/(n-1)$ for a sample. Only small differences are squared, and $S$ is a sum of terms that are not negative.\n\n**Not a repair:** replacing negative results by 0. The service would no longer stop, but the wrong values would remain hidden.\n\n**Protection.** Add a test with a large constant offset. Look for the same formula in SQL queries and in rolling statistics. Time stamps and coordinates are typical data with a large offset and a small spread. With `float32`, the problem appears much earlier: at $10^9$, neighbouring numbers are already 64 apart.",
+  "strong": [
+   "You compare the distance between numbers with the size of the result.",
+   "You calculate the correct value 22.5 as a reference.",
+   "You give a method that works for a stream.",
+   "You reject cutting off negative values as a repair."
+  ],
+  "lesson": "numerical-errors"
+ },
+ {
+  "level": 4,
+  "q": "A river station sometimes fails for some hours. The gaps in the water level are filled with straight lines. A flood warning model that was trained with this data predicts high levels systematically too low. In one gap, the level was 410 cm before and 430 cm after, but a mark on a bridge shows that it had reached 720 cm.\n\nExplain the connection, and improve the treatment of the gaps.",
+  "hints": [
+   "Which values can a straight line between 410 and 430 have?",
+   "In which weather does a station fail most often?",
+   "How can you test a method for gaps with data that you know?"
+  ],
+  "a": "**Cause.** A straight line lies always between the two neighbours, here between 410 and 430 cm. It can never create a peak. So every flood that falls into a gap disappears from the data. The model learns that heavy rain led to only 430 cm.\n\n**The gaps are not random.** Stations probably fail more often during floods and storms, through a power failure or water in the device. Then exactly the most important hours are missing. Even a few such cases have a large effect, because high levels are rare.\n\n**Check**\n\n1. Compare the rain and the level at the neighbouring stations during the gaps and at other times. More rain during the gaps confirms the suspicion.\n2. Test the method: remove measured periods around known floods, fill them with lines and compare. This shows the size of the error.\n3. Train the model without the filled hours, and look at the error for high levels again.\n\n**Improvement**\n\n- Short gaps up to about two hours in quiet weather: a line is acceptable.\n- Longer gaps: estimate the level from stations up and down the river and from the rain, with the usual delay. Give the uncertainty as well.\n- Mark all filled values in an additional column. Do not use them as target values in training, or give them less weight.\n- Use marks and photographs to correct the highest levels of important floods.\n\n**Protection.** The better solution is outside the software: a second sensor with its own battery at each important station. In operation, a missing value during heavy rain is itself a warning. The system must not calmly show a straight line.",
+  "strong": [
+   "You explain why interpolation removes peaks.",
+   "You suspect that the gaps depend on the floods.",
+   "You test with artificial gaps around known floods.",
+   "You mark filled values and exclude them as targets.",
+   "You suggest a second sensor and an alarm for failures."
+  ],
+  "lesson": "interpolation"
+ },
+ {
+  "level": 4,
+  "q": "A model for the concentration of a drug is $c(t) = c_0\\,e^{-(a+b)t}$, where $a$ stands for the kidneys and $b$ for the liver. A fitting program returns $a = 0.10, b = 0.30$ from one start and $a = 0.25, b = 0.15$ from another. Both fits are equally good. The doctor asks which one is right.\n\nWhat do you answer, and what do you do?",
+  "hints": [
+   "Calculate $a + b$ for both results.",
+   "How does the curve change if you raise $a$ by 0.1 and lower $b$ by 0.1?",
+   "Which additional measurement would depend on only one of the two parameters?"
+  ],
+  "a": "**Answer.** The data cannot decide. In both results, $a + b = 0.40$, and the curve depends **only on this sum**. Every pair with the sum 0.40 gives exactly the same curve. The parameters are **not identifiable** from this measurement.\n\nThis is not a weakness of the solver. Another method, a better start or more precise measurements of the same curve would not change it.\n\n**Check.** The columns of the Jacobian for $a$ and for $b$ are equal, because both derivatives are $-t\\,c$. So the matrix $J^TJ$ is singular, and the solver moves along a valley with a constant error. Many programs then report extremely large or infinite standard errors. Also start from 20 random points and plot the results: they lie on a line.\n\n**What to do**\n\n1. If only the course in the blood is needed, use one parameter $k = a + b$. It is well determined, and the half-life is $\\ln 2/0.40 = 1.7$ hours if the time is in hours.\n2. If the share of the kidneys matters, measure something else: the amount of the drug in the urine. This depends on $a$ alone.\n3. A known value from the literature for one of the two can be used, but then the result depends on it. Say so clearly.\n\n**Danger.** A program that returns only one pair looks convincing. The doctor could change the dose for a patient with weak kidneys because of a number that came only from the starting value.\n\n**Protection.** Before each new model, simulate data with known parameters, and test whether the fit finds them again. Always report the uncertainties and the correlation between the parameters.",
+  "strong": [
+   "You find the sum as the only determined quantity.",
+   "You explain that the solver is not the reason.",
+   "You show it with the equal columns of the Jacobian.",
+   "You propose a simpler model or another measurement.",
+   "You warn against decisions based on one of the pairs."
+  ],
+  "lesson": "nonlinear-systems"
+ },
+ {
+  "level": 4,
+  "q": "A program solves the equation for the heat distribution in a plate on a grid of $100 \\times 100$ points with conjugate gradients. It needs 306 iterations. The grid is refined to $400 \\times 400$. You expect 16 times the time, but it is about 60 times, and the program often stops at its limit of 1,000 iterations.\n\nWhy, and what do you change?",
+  "hints": [
+   "Separate the cost of one iteration from the number of iterations.",
+   "How does the condition number change when the grid spacing is divided by 4?",
+   "The number of iterations of conjugate gradients grows with the square root of the condition number."
+  ],
+  "a": "**Cause.** The work is *cost per iteration* times *number of iterations*. The cost per iteration grows with the number of points, by the factor 16. But the number of iterations grows too, because the condition number of this matrix is proportional to $1/h^2$, and conjugate gradients need a number of steps proportional to its square root.\n\nFor the coarse grid, the condition number is about 4,100, and for the fine one about 65,000. So it is 16 times larger, and the number of iterations about 4 times. A test with a random right side gave 306 and 1,158 iterations. Together, the work grows by $16 \\times 3.8 = 61$.\n\nWith the limit of 1,000, the program ends before the accuracy is reached. If nobody checks the return value, the plate has a wrong temperature without an error message.\n\n**Check.** Draw the residual against the iteration for grids with 100, 200 and 400 points per side. The curves fall at a steady rate, only more slowly for the finer grid. A curve that stagnates or grows would point to another error, for example a matrix that is not symmetric.\n\n**Repair**\n\n1. *Preconditioner.* An incomplete Cholesky decomposition reduces the number of iterations clearly, but it still grows with the grid. A **multigrid** method removes the slow, smooth errors on coarser grids. Its number of iterations stays nearly constant, often 10 to 20.\n2. *Better start.* Interpolate the solution of the coarse grid. This saves some iterations.\n3. *Direct solver.* With 160,000 unknowns in two dimensions, a sparse direct solver is a good alternative, especially for several right sides.\n4. *Suitable accuracy.* The residual does not need to be much smaller than the error of the grid itself.\n\nOnly raising the limit gives correct results, but keeps the unfavourable growth: the next refinement by 2 costs about 8 times as much.\n\n**Protection.** Test the return value of the solver, and calculate $\\lVert b - Ax\\rVert/\\lVert b\\rVert$ at the end.",
+  "strong": [
+   "You explain the factor 60 with two separate factors.",
+   "You notice that a solver that stops early returns a wrong result.",
+   "You propose a preconditioner and know why multigrid helps.",
+   "You compare it with a sparse direct solver.",
+   "You check the final residual."
+  ],
+  "lesson": "iterative-solvers"
+ },
+ {
+  "level": 4,
+  "q": "You test your RK4 program with $y' = -y$. The error is $3 \\times 10^{-7}$ for $h = 0.1$ and 16 times smaller for each halving. Then you simulate a heater that switches on at $t = 0.314$: $y' = -y + u(t)$, where $u$ jumps from 0 to 1. Now the errors for $h = 0.1$, $0.05$, $0.025$ and $0.0125$ are $-0.0012$, $0.0029$, $-0.0034$ and $-0.0002$.\n\nIs there an error in the program?",
+  "hints": [
+   "Which condition does the theory of order 4 demand from the right side?",
+   "What do the four slopes see in the step that contains the jump?",
+   "What happens if a step ends exactly at the jump?"
+  ],
+  "a": "**The program is probably correct.** The first test shows the right order: the error falls by $2^4 = 16$. The second problem breaks a condition of the theory. RK4 has order 4 only if the right side is **smooth**, and here it jumps.\n\n**Explanation.** In the one step that contains the jump, some of the four slopes are calculated with $u = 0$ and others with $u = 1$. Their weighted mean assumes a moment for the switching that depends only on which of the points $t$, $t + h/2$ and $t + h$ lie after the jump. The error of this step is therefore of the order $h$, and it depends on where the jump lies inside the step. This explains the changing sign and the irregular size. The other steps contribute almost nothing.\n\n**Check.** Choose $h$ so that the jump lies exactly between two steps. If the order 4 returns, the explanation is confirmed.\n\n**Repair**\n\n1. If the time of the jump is **known**, integrate in two parts: from 0 to 0.314, and from 0.314 to the end. Each part is smooth. At the border, use the correct value of $u$ for each part: 0 for the last slope of the first part, and 1 for the first slope of the second part.\n2. If it depends on the solution, as with a thermostat, search for the moment. Many solvers offer **events**: they find the zero of a function such as $T - 20$ inside the step and continue from there with the new right side.\n3. An adaptive solver reduces the step near the jump. This works, but it needs many rejected steps, and it can miss a short pulse completely. Set `max_step` below the length of the shortest pulse.\n4. Smoothing the jump is an option if the real heater also needs some seconds. Then the step must be shorter than this time.\n\n**General lesson.** Do not estimate the error by comparing only two step sizes. With the values above, you would get a wrong picture. Look at three or more, and first check whether the expected order appears.",
+  "strong": [
+   "You use the first test as proof that the method was programmed correctly.",
+   "You find the error in the one step with the jump.",
+   "You propose to divide the integration at the jump, or to use events.",
+   "You warn that an adaptive solver can miss a short pulse.",
+   "You check the observed order with several step sizes."
+  ],
+  "lesson": "numerical-solvers"
+ },
+ {
+  "level": 5,
+  "q": "You simulate the temperature in an electronic device: a block of plastic with copper parts, on a grid of $100 \\times 100 \\times 100$ points with 5 mm spacing. The simulated time is 24 hours, with changing heat sources. Engineers want a result in less than 15 minutes on one workstation.\n\nDesign the calculation.",
+  "hints": [
+   "Which material limits the explicit time step?",
+   "Estimate the total work for both schemes: steps times work per step.",
+   "How do you prove that grid and time step are fine enough?"
+  ],
+  "a": "**Goal and measure.** Temperatures at the critical components with an error below 1 °C, in less than 15 minutes, for changing inputs.\n\n**Size.** There are 1 million unknowns. A dense matrix would need 8 TB, so elimination without use of the zeros is impossible. Each point is connected with 6 neighbours, so the sparse matrix has 7 million entries, which is about 84 MB with 12 bytes each.\n\n**Explicit scheme.** The step is limited by $\\Delta t \\le \\Delta x^2/(6\\alpha)$. The copper with $\\alpha \\approx 1.1 \\times 10^{-4}$ m²/s decides: 0.038 s. For 24 hours, these are 2.3 million steps. With about $10^7$ operations per step and an assumed $5 \\times 10^9$ operations per second, this takes about 76 minutes. It is simple, but too slow, and a finer grid makes it much worse.\n\n**Implicit scheme.** Use steps of 60 s, so 1,440 steps. Each needs the solution of $(M + \\Delta t\\,K)\\,u_{\\text{new}} = M\\,u_{\\text{old}} + \\Delta t\\,q$. The matrix is symmetric and positive definite, so conjugate gradients are suitable. With a multigrid preconditioner, assume 15 iterations of about $10^8$ operations. This gives $2.2 \\times 10^{12}$ operations, or about 7 minutes. The solution of the last step is the start for the next one.\n\n**Details that decide about accuracy**\n\n- At the border between copper and plastic, use the harmonic mean of the conductivities. The ordinary mean gives far too much heat flow.\n- Use a second-order method such as BDF2, and shorter steps after a sudden change of a heat source.\n- Include the heat transfer to the air in the boundary equations. Its coefficient is often the largest uncertainty of the whole model.\n\n**Test**\n\n1. A simple block with a known formula.\n2. Energy balance: heat in minus heat out equals the stored heat, in every step.\n3. Half the grid spacing and half the time step, for one case. The change is the estimate of the numerical error.\n4. Comparison with a measured device at 5 to 10 points.\n\n**Operation.** Store only the temperatures of the components at each step, and full fields every hour. Stop with a message if the solver does not converge. Record the version of the inputs.\n\n**Risks and trade-offs.** Large steps are stable, but they smooth fast peaks, so a chip with pulses of a few seconds needs a local model. Thin copper layers do not fit a 5 mm grid: describe them with an effective conductivity, or refine locally. If the engineers need hundreds of variants, train a reduced model from some full simulations, because the equation is linear as long as the properties do not depend on the temperature.",
+  "strong": [
+   "You estimate memory and work before you choose a method.",
+   "You see that stability, not accuracy, limits the explicit step.",
+   "You use the symmetry of the matrix and a good preconditioner.",
+   "You check with the energy balance and with a finer grid.",
+   "You name the uncertain physical parameters.",
+   "You say what the large time step cannot show."
+  ],
+  "lesson": "iterative-solvers"
+ },
+ {
+  "level": 5,
+  "q": "A company wants a digital copy of a chemical reactor. The model has 60 equations for concentrations and temperatures. The fastest reactions take about 0.0001 seconds, and a batch lasts one hour. The copy must run in parallel with the real reactor and simulate the next 30 minutes every 10 seconds.\n\nDesign the solver and its surroundings.",
+  "hints": [
+   "Compare the smallest time scale with the length of the batch.",
+   "What does an implicit solver need in every step, and how large are these systems here?",
+   "How does the simulation stay close to the real reactor over an hour?"
+  ],
+  "a": "**Goal and measure.** A forecast over 30 minutes in less than 2 seconds, so that there is a reserve within the 10 seconds. Temperature error below 2 °C and no wrong \"safe\" message in the tests.\n\n**Type of problem.** The time scales differ by more than $10^7$, so the problem is **stiff**. The explicit Euler method needs steps below about $2 \\times 10^{-4}$ s, which is 18 million steps for a batch. An implicit method with adaptive steps typically needs some hundreds to a few thousand.\n\n**Solver**\n\n- Use a tested library with BDF or Radau methods, such as CVODE or `solve_ivp` with `method=\"BDF\"`. Do not write your own.\n- Provide the Jacobian exactly, by formulas or automatic differentiation. With 60 unknowns, the linear systems are small, and a dense LU decomposition takes well below a millisecond.\n- Set tolerances for each variable. A concentration of $10^{-6}$ needs another absolute tolerance than a temperature of 350 K.\n- Start a new integration at each switching of a valve, because the right side jumps there.\n\n**Robust behaviour.** Concentrations can become slightly negative through numerical errors, and a reaction rate can then become meaningless. Tight absolute tolerances help. Check conserved quantities, such as the total mass of each element, after each run.\n\n**Connection with the real reactor.** The model drifts away from reality without correction. Every 10 seconds, combine the simulated state with the measurements, for example with an extended Kalman filter. Also estimate one or two slowly changing parameters, such as the heat transfer coefficient, which falls when the wall becomes dirty.\n\n**Uncertainty.** Run about 20 forecasts with slightly different parameters in parallel on several cores. Show the range, not only one line.\n\n**Test**\n\n1. Compare with a calculation with 100 times smaller tolerances.\n2. Play back 50 old batches, including those with problems. The parameters come from other batches.\n3. Simulate failed sensors, delayed data and a missing connection.\n4. Measure the longest calculation time, not only the average.\n\n**Operation.** If a calculation takes too long or fails, show the last valid forecast with its age. The display must never look current when it is not. The copy gives advice only. The independent safety system of the reactor remains unchanged.\n\n**Risks and trade-offs.** A simplified model without the fastest reactions, which are assumed to be in equilibrium, is less stiff and faster. But it can be wrong exactly in unusual situations. Begin with the full model if it meets the time limit. The largest risk is not the solver, but unknown reactions outside the normal range. So mark forecasts that leave the range of the calibration data.",
+  "strong": [
+   "You recognise stiffness and support it with a number.",
+   "You use a tested implicit library with a good Jacobian.",
+   "You choose tolerances for each variable.",
+   "You correct the state with measurements.",
+   "You plan what is shown when the calculation fails.",
+   "You keep the safety system independent."
+  ],
+  "lesson": "numerical-solvers"
+ },
+ {
+  "level": 5,
+  "q": "A trading platform must calculate the implied volatility for 5 million option quotes every minute. This means finding the $\\sigma$ for which the Black-Scholes price equals the market price. Some quotes are old or impossible.\n\nDesign a calculation that is fast and never returns a wrong number silently.",
+  "hints": [
+   "Does the equation have a solution for every quote, and can it have more than one?",
+   "Where is the derivative almost zero, and what does Newton's method do there?",
+   "What must a later program see when no solution exists?"
+  ],
+  "a": "**Goal and measure.** All quotes in less than 10 seconds. For each accepted result, the calculated price agrees with the quote within a small fraction of the smallest price step. Every other quote receives a clear status.\n\n**Mathematics.** The option price rises with $\\sigma$ without exception, so there is at most one solution. For a valid quote, the price must lie between a lower and an upper limit that do not depend on $\\sigma$. Test this first. A quote outside the limits has **no** solution, and no method can find one.\n\n**Method**\n\n1. Transform the problem. Use only options out of the money, by converting the others with put-call parity. This avoids the subtraction of two large, nearly equal numbers.\n2. Calculate a good start with a known approximation formula, or use the result of the previous minute.\n3. Make Newton steps. The derivative, called vega, is available almost for free.\n4. Keep an interval that contains the root, for example from 0.001 to 5. If a step leaves the interval or does not improve enough, use bisection for this quote.\n5. Stop after a fixed maximum number of steps, for example 20, and give a status.\n\n**Why not Newton alone?** Far from the money or shortly before the expiry, vega is almost zero. The curve is flat, and the step becomes huge. There, a price step of the market corresponds to a very large range of $\\sigma$. The number is then uncertain even with a perfect solver. So return the range as well, calculated from half a price step divided by vega.\n\n**Speed.** Work with arrays, not with a loop in Python: all quotes make the same step together, and finished quotes are removed. With an assumed 100 nanoseconds per evaluation and 8 evaluations, 5 million quotes need about 4 seconds on one core. The quotes are independent, so more cores divide this time.\n\n**Status values:** valid, price below the lower limit, price above the upper limit, quote too old, not converged, vega too small. Later programs must see the status and must not read a 0 or $-1$ as a volatility.\n\n**Test.** Choose random $\\sigma$, calculate the price and then recover $\\sigma$. Include extreme cases: one day to expiry, very high and very low strike prices. Compare a sample with Brent's method at high accuracy. Test with a recorded day of real quotes, including the opening minutes.\n\n**Operation.** Watch the share of each status and the calculation time. A sudden rise of \"below the lower limit\" usually means an error in the interest rate, the dividend or the time of the stock price, and not a strange market.\n\n**Risks and trade-offs.** `float32` on a graphics card is faster, but the small prices far from the money lose their digits. A table with interpolation is faster still, but difficult near the borders. American options do not follow this formula and need a separate, slower method, so handle them separately.",
+  "strong": [
+   "You test for the existence of a solution before you search.",
+   "You combine Newton's method with a safe interval.",
+   "You explain why the result is uncertain for a small vega.",
+   "You vectorise and estimate the time.",
+   "You return a status for every quote.",
+   "You test by going from volatility to price and back."
+  ],
+  "lesson": "root-finding"
+ },
+ {
+  "level": 5,
+  "q": "A bridge has 50 acceleration sensors with 200 measurements per second. The engineers want the **displacement** of the bridge when a train passes, and a warning if the behaviour changes over the years. A first program integrates the acceleration twice, and after one minute it shows a movement of 18 metres.\n\nExplain the error and design a better system.",
+  "hints": [
+   "What does a constant offset become after two integrations?",
+   "What do you know about the velocity of the bridge before and after the train?",
+   "Which part of the movement does a high-pass filter remove?"
+  ],
+  "a": "**Explanation.** Every sensor has a small constant error. An offset of only 0.01 m/s² gives, after two integrations, $\\frac{1}{2} \\times 0.01 \\times 60^2 = 18$ m. The integration rule is not the reason. A more accurate rule than the trapezoid rule would integrate the offset just as faithfully. Slow noise adds a further drift that differs in each run.\n\n**Goal and measure.** Displacement during a passage with an error below 1 mm, or below 5% of the largest value. For the long-term task: detect a change of the first natural frequency of 1%, with at most one false warning a year.\n\n**Displacement for one passage**\n\n1. Cut out a window with a quiet time before and after the train.\n2. Subtract the mean of the quiet time, and remove slow parts with a high-pass filter. Use a filter that runs forward and backward, so that it does not shift the curve in time.\n3. Integrate with the trapezoid rule. At 200 Hz and movements of a few hertz, its error is negligible.\n4. Before and after the train, the velocity must be zero. Use this condition to remove the remaining straight-line drift.\n\n**The limit of this method.** While the train stands or passes slowly, the bridge has an almost constant deflection. The high-pass filter removes exactly this part. Acceleration alone cannot give it. Add another sensor at 2 or 3 points, such as an inclinometer, a laser or satellite positioning, and combine: slow parts from this sensor, fast parts from the acceleration.\n\n**Long-term warning.** This does not need the displacement. Calculate the natural frequencies from the free vibration after each train, as the peaks of the spectrum. They depend on the stiffness. The temperature also changes them, often more than damage does. So first learn the relation between temperature and frequency for a year, and then give a warning for a lasting deviation from this relation.\n\n**Data.** $50 \\times 200 \\times 86{,}400 = 864$ million values a day. With 4 bytes, this is 3.5 GB. Store the raw data of the passages and only summaries of the quiet times. All sensors need a common clock.\n\n**Test.** In the laboratory, move a sensor by a known distance. On the bridge, compare 20 passages with a laser. Use trains with a known weight. For the warning, simulate a loss of stiffness in the calculation model and check whether it would be found.\n\n**Operation.** Check the offset of each sensor every night. A sensor that drifts or fails must not lead to a warning about the bridge. An engineer examines each warning, because the system says that something changed, and not what.\n\n**Risks and trade-offs.** A higher limit of the filter gives less drift and loses more of the slow movement. More sensors cost less than one closed bridge, but each one needs maintenance for years.",
+  "strong": [
+   "You explain the 18 metres with a calculation.",
+   "You see that a better integration rule does not help.",
+   "You use known conditions before and after the passage.",
+   "You say which part acceleration cannot measure and add another sensor.",
+   "You separate the warning from the displacement and use frequencies.",
+   "You remove the influence of the temperature."
+  ],
+  "lesson": "numerical-differentiation-integration"
+ },
+ {
+  "level": 5,
+  "q": "A simulation calls an exact function for the properties of steam 10 billion times. Each call takes 20 microseconds. The function depends on pressure and temperature.\n\nDesign a replacement that is much faster, with a relative error below 0.1%. How do you guarantee the error?",
+  "hints": [
+   "Calculate the present time and the time allowed for each call.",
+   "Where between the grid points is the error largest, and how does it depend on the spacing?",
+   "What happens when you interpolate across the boiling line?"
+  ],
+  "a": "**Goal and measure.** The exact calls would need $10^{10} \\times 20\\,\\mu s = 2 \\times 10^5$ s, which is 56 hours. The replacement should need about 20 ns per call, which gives 200 seconds. Relative error below 0.1% for every point of the allowed range, and no jumps that disturb the solver.\n\n**First check.** Does the simulation really need 10 billion calls? Repeated inputs or an unnecessarily small step may be a simpler solution. Also compare existing fast formulas for steam.\n\n**Idea.** Calculate the function once on a grid, and interpolate between the grid points.\n\n**Table**\n\n- With 500 pressures and 500 temperatures, there are 250,000 exact calls, which take 5 seconds.\n- Several properties at the same point are stored next to each other, because the processor then loads them together. With 5 properties in `float64`, the table needs 10 MB. A smaller table fits better into the fast memory of the processor and is quicker.\n- Use the logarithm of the pressure as the variable if the pressure covers several powers of ten.\n\n**Which interpolation?** For linear interpolation, the error is at most $\\frac{h^2}{8}\\max|f''|$. Half the spacing makes it 4 times smaller. Cubic interpolation has the order $h^4$ and continuous slopes, but needs more operations and more neighbours. If the solver uses derivatives, choose a method with continuous slopes. A single polynomial of high degree over the whole range is not suitable, because it swings near the borders.\n\n**The difficult place.** At the boiling line, the properties **jump**. No smooth interpolation across this line is correct. So use separate tables for liquid and steam, store the boiling line as its own function of the pressure, and decide first on which side the point lies. Near the critical point, the properties change extremely fast. There, use a finer local grid, or call the exact function.\n\n**Guarantee of the error.** Test between the grid points, because at the points the error is zero. Calculate 10 million random points, and in addition the centre of each cell, where the error of linear interpolation is usually largest. Refine cells whose error is above 0.05%. This leaves a reserve of the factor 2. Then compare one complete simulation with exact calls on a short period: the final results count, not only the single values.\n\n**Operation.** Refuse points outside the table, or call the exact function and count these cases. Never extrapolate silently. The table is created by a script, with the version of the exact function and the list of measured errors.\n\n**Risks and trade-offs.** Properties that are interpolated separately no longer fulfil the physical relations between them exactly. This can create small errors in the energy balance, so check it. If the grid must be very fine only in some places, a grid with cells of different size saves memory, but the search for the right cell costs time. With more than about four input variables, a table becomes too large, and a small neural network or another approximation is then more suitable.",
+  "strong": [
+   "You estimate time and memory and ask whether all calls are necessary.",
+   "You choose the interpolation by error and smoothness.",
+   "You treat the jump at the boiling line separately.",
+   "You measure the error between the points with a reserve.",
+   "You check the result of the complete simulation.",
+   "You prevent silent extrapolation."
+  ],
+  "lesson": "interpolation"
+ }
+]

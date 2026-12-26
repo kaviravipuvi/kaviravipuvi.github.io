@@ -1,0 +1,493 @@
+---
+title: "Training pipelines"
+summary: "Describe training as steps with inputs and outputs, so that it can run again without manual work."
+notes: true
+date: 2026-12-25
+remember:
+  - "A pipeline is a directed acyclic graph: the steps are the nodes, and the arrows show which output is needed where."
+  - "A step runs again only if its code, its settings or the content of its inputs has changed."
+  - "With $r$ retries, $n$ steps all succeed with the chance $(1 - q^{r+1})^n$."
+  - "The critical path is the longest path in time. Only a faster step on this path makes the run shorter."
+example: "Seven steps that each fail with a chance of 5% all work in 70% of the runs. With one retry for each step, it is 98%."
+questions:
+  - q: "Why is a training pipeline described as a directed acyclic graph?"
+    a: "The arrows show which step needs the output of which other step. Without a cycle, there is always an order in which every step finds its inputs ready. The graph also shows which steps can run at the same time."
+  - q: "What does idempotent mean?"
+    a: "Running a step twice with the same inputs leaves the same state as running it once. For example, a step replaces the rows of a day and does not append them again."
+  - q: "How does a pipeline decide whether a step can be skipped?"
+    a: "It calculates a key from the code version, the settings and the hashes of the inputs. If an output with this key is already stored, it is used and the step does not run."
+  - q: "What is the critical path?"
+    a: "The path through the graph with the largest sum of durations. It gives the shortest possible time for the whole run, even with unlimited machines."
+  - q: "When do retries not help?"
+    a: "When the reason for the failure is permanent, such as an error in the code or a missing column. Every attempt then fails in the same way. Retries help against short, random faults, such as a lost network connection."
+tough:
+  - kind: Case
+    q: "A pipeline runs every night at 02:00. One step reads \"all visits up to **now**\" and **appends** the calculated rows to a table. Last night, the step failed after half of the rows and was retried at 02:20. Today the table has too many rows, and the model cannot be reproduced.\n\nWhat are the errors in the design, and how do you repair it?"
+    hints:
+      - "What does the table contain after the failed attempt?"
+      - "Does the second attempt read the same visits as the first?"
+      - "Which value should the step receive from outside, so that every attempt has the same input?"
+    a: "**First error: appending.** The failed attempt left half of its rows, and the second attempt added all rows again. The step is not idempotent.\n\n**Second error: the clock.** \"Now\" was 02:00 in the first attempt and 02:20 in the second. The two attempts read different data. A run for an older day can never be repeated.\n\n**Repair:** give the day of the run to the step as a setting. The step reads only visits before midnight of this day. It deletes the rows of this day and writes the new ones in one transaction. Then the table shows either the old state or the complete new state.\n\n**Clean up:** delete the affected days and run them again. This is safe after the repair.\n\n**A further point:** late data remain a problem. If a clinic sends the visits of Monday on Wednesday, a new run for Monday gives another result than the first run. Store for each row when it arrived, and store the version of the data with every model."
+---
+
+## Definition
+
+<Definition>
+
+A **training pipeline** is a program that carries out all steps from raw data to a tested model in a fixed order, with declared inputs and outputs for each step.
+
+</Definition>
+
+In a notebook, a person runs the cells one after another and remembers what must be repeated. A pipeline does not depend on this memory. It can be started by a schedule, it can continue after a fault, and it gives the same result for the same inputs.
+
+The example is the invented clinic from [Designing a machine learning system](/topics/ml-system-design/), which predicts missed visits. The data are simulated, and the durations of the steps are invented.
+
+## The steps as a graph
+
+Each step is a **node**. An **arrow** from A to B means that B needs the output of A. The graph must be **directed** (arrows have a direction) and **acyclic** (no path leads back to its start). The short name is **DAG**, for directed acyclic graph.
+
+| Step | Needs | Result | Minutes |
+|---|---|---|---|
+| load | nothing | Table of the visits | 10 |
+| check | load | Valid rows, see [data validation](/topics/data-validation/) | 5 |
+| features | check | Table of the features | 20 |
+| rule | check | Score of the simple baseline | 5 |
+| logistic | features | Score of a logistic model | 10 |
+| forest | features | Score of a random forest | 40 |
+| compare | check, rule, logistic, forest | Precision at 50 of each candidate | 10 |
+
+A **topological order** is a list of all steps in which each step comes after all steps that it needs. Kahn's algorithm finds one: take all steps without open inputs, remove them from the graph, and repeat. If steps remain but none of them is ready, the graph contains a cycle.
+
+## Running only what has changed
+
+Loading and training can take hours. If only the setting of the forest changes, the first steps give the same output as before. So each step gets a **key**:
+
+<Key>
+
+$$
+\text{key} = H(\text{code version}, \text{settings}, H(\text{input}_1), \dots, H(\text{input}_m))
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $H$ | Hash function: the same content always gives the same short text, and other content practically always gives another one |
+| $\text{input}_i$ | Output of the $i$-th step that this step needs |
+| $m$ | Number of inputs |
+
+</Key>
+
+If the store already contains an output for this key, the pipeline uses it. Otherwise, the step runs and its output is stored. Choose a change in the figure.
+
+<PipelineCache />
+
+The last choice shows why the key contains the **content** of the inputs and not their date. The code of the check was changed, but its output stayed the same. The steps after it therefore do not run again.
+
+## Idempotent steps
+
+A step is **idempotent** if running it twice with the same inputs leaves the same state as running it once. This property is needed because a step can fail after it has done half of its work, and it is then started again.
+
+- **Replace, do not append.** Delete the rows of the day and write them again, in one transaction.
+- **Do not read the clock.** Give the day of the run to the step as a setting. "All visits until now" is another input at every attempt.
+- **Fix the seed.** Otherwise, the second attempt gives another model.
+- **Write files under a temporary name** and rename them at the end, so that nobody reads a half-written file.
+
+## Retries
+
+Many faults are short: a connection is lost, or a server restarts. It is then enough to try the step again after a pause.
+
+<Key>
+
+$$
+P(\text{all steps work}) = (1 - q^{\,r+1})^n
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $q$ | Chance that one attempt of a step fails |
+| $r$ | Number of retries, so there are up to $r + 1$ attempts |
+| $n$ | Number of steps |
+
+</Key>
+
+A step fails for good only if all $r + 1$ attempts fail, which has the chance $q^{\,r+1}$ for [independent](/topics/probability/) faults. All $n$ steps must work, so the chance of success is multiplied $n$ times.
+
+<RetrySuccess />
+
+Long pipelines need reliable steps. Usually the pause between the attempts grows, for example 1, 2 and 4 minutes, so that an overloaded service can recover. A permanent error, such as a missing column, should stop the run at once with a clear message.
+
+## The critical path
+
+Steps that do not depend on each other can run at the same time. The earliest time at which a step can finish is
+
+<Key>
+
+$$
+F_j = d_j + \max_{i \to j} F_i
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $F_j$ | Earliest finish of step $j$ |
+| $d_j$ | Duration of step $j$ |
+| $i \to j$ | All steps $i$ whose output step $j$ needs. Without inputs, the maximum is 0 |
+
+</Key>
+
+The largest $F_j$ is the time of the whole run. The path that leads to it is the **critical path**. A step outside this path has time in reserve, and making it faster does not shorten the run.
+
+## Assumptions
+
+- **The declared inputs are complete.** If a step secretly reads another file, the key does not notice a change of this file.
+- **The steps are deterministic.** With the same inputs and the same seed, a step gives the same output.
+- **The faults are independent.** If the database is down for an hour, all attempts within this hour fail, and the formula is too optimistic.
+- **There are enough machines.** The critical path assumes that all ready steps can start at once.
+
+## Solved example
+
+**Problem.** Use the table of steps above. How long does the run take with one machine, and how long with parallel steps? Each attempt fails with a chance of 5%. With which chance does the whole run work without retries and with one retry for each step?
+
+<Solve>
+
+<Do title="One machine">
+
+$$
+10 + 5 + 20 + 5 + 10 + 40 + 10 = 100 \text{ minutes}
+$$
+
+</Do>
+
+<Do title="Earliest finish of each step">
+
+$$
+\begin{aligned}
+F_{\text{load}} &= 10 \\
+F_{\text{check}} &= 5 + 10 = 15 \\
+F_{\text{features}} &= 20 + 15 = 35 \\
+F_{\text{rule}} &= 5 + 15 = 20 \\
+F_{\text{logistic}} &= 10 + 35 = 45 \\
+F_{\text{forest}} &= 40 + 35 = 75
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Finish of the last step">
+
+$$
+F_{\text{compare}} = 10 + \max(15, 20, 45, 75) = 85
+$$
+
+The run takes 85 minutes. The critical path is load, check, features, forest, compare.
+
+</Do>
+
+<Do title="Without retries">
+
+$$
+(1 - 0.05)^7 = 0.95^7 = 0.698
+$$
+
+About three of ten nights fail.
+
+</Do>
+
+<Do title="With one retry">
+
+$$
+(1 - 0.05^2)^7 = 0.9975^7 = 0.983
+$$
+
+Now about one night in 57 fails. The retry costs time only when it is needed.
+
+</Do>
+
+</Solve>
+
+## When does the pipeline start?
+
+| Start | Suitable for |
+|---|---|
+| By hand | Experiments and repairs |
+| By a schedule, for example every Sunday at 02:00 | Data that arrive regularly |
+| By new data | Data that arrive at irregular times |
+| By an alarm from [monitoring](/topics/drift-and-monitoring/) | Falling quality or changed inputs |
+
+A new model does not have to go into use automatically. The pipeline ends with a comparison, and the [model registry](/topics/model-registry/) decides with fixed rules. More about the start of a new training is in [Automatic retraining](/topics/automatic-retraining/).
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Find the steps that are ready">
+
+```python
+ready = sorted(name for name, inputs in waiting.items() if not inputs)
+```
+
+</Line>
+
+<Line title="Remove them and repeat">
+
+```python
+for name in ready:
+    done.append(name)
+    del waiting[name]
+for inputs in waiting.values():
+    inputs.difference_update(ready)
+```
+
+</Line>
+
+<Line title="Calculate the key of a step">
+
+$$
+H(\text{code}, \text{settings}, H(\text{inputs}))
+$$
+
+```python
+key = digest([name, version.get(name, 1), settings.get(name, {}), [digest(out[i]) for i in inputs]])
+```
+
+</Line>
+
+<Line title="Run the step only for a new key">
+
+```python
+if key not in store:
+    store[key] = function(*[out[i] for i in inputs], **settings.get(name, {}))
+```
+
+</Line>
+
+<Line title="Calculate the earliest finish">
+
+$$
+F_j = d_j + \max_{i \to j} F_i
+$$
+
+```python
+last[name] = max(inputs, key=finish.get, default=None)
+finish[name] = minutes + (finish[last[name]] if inputs else 0)
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program contains the seven steps of the clinic, a cache in memory, the critical path, a simulation of retries and a test of idempotence. The steps are written in the wrong order on purpose, because the program must find the order itself.
+
+```python
+import hashlib, json, sqlite3
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+
+def digest(x):                             # the same content always gives the same hash
+    if isinstance(x, np.ndarray):
+        return hashlib.sha256(str(x.shape).encode() + x.tobytes()).hexdigest()
+    return hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
+
+# The steps of the pipeline. Each one gets its inputs and its settings, and returns an array.
+def load(days):                            # simulated visits: day, wait, missed before, age, missed
+    rng = np.random.default_rng(0)
+    n = 200 * days
+    wait, before, age = rng.exponential(14, n), rng.poisson(0.4, n), rng.uniform(18, 90, n)
+    z = -3.3 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50)
+    return np.column_stack([np.repeat(np.arange(days), 200), wait, before, age, rng.random(n) < 1 / (1 + np.exp(-z))])
+def check(v, max_age):
+    return v[(v[:, 1] >= 0) & (v[:, 3] <= max_age)]
+def features(v, log_wait):                 # keep day and label, change the wait if asked
+    w = np.log1p(v[:, 1]) if log_wait else v[:, 1]
+    return np.column_stack([v[:, 0], w, v[:, 2:]])
+def scores(model, f):
+    train = f[:, 0] < 60
+    return model.fit(f[train, 1:4], f[train, 4]).predict_proba(f[~train, 1:4])[:, 1]
+def logistic(f, steps):
+    return scores(LogisticRegression(max_iter=steps), f)
+def forest(f, depth):
+    return scores(RandomForestClassifier(30, max_depth=depth, random_state=0), f)
+def rule(v):
+    return v[v[:, 0] >= 60, 2]
+def compare(v, *candidates):               # precision at 50 on the last days
+    test = v[v[:, 0] >= 60]
+    result = []
+    for s in candidates:
+        rows = [np.flatnonzero(test[:, 0] == d) for d in np.unique(test[:, 0])]
+        result.append(np.mean([test[r[np.argsort(-s[r], kind="stable")[:50]], 4].mean() for r in rows]))
+    return np.array(result)
+
+STEPS = {                                  # name: (function, inputs, minutes on an invented server)
+    "compare": (compare, ["check", "rule", "logistic", "forest"], 10),
+    "rule": (rule, ["check"], 5),
+    "forest": (forest, ["features"], 40),
+    "logistic": (logistic, ["features"], 10),
+    "features": (features, ["check"], 20),
+    "check": (check, ["load"], 5),
+    "load": (load, [], 10),
+}
+
+def order(steps):                          # Kahn's algorithm
+    waiting = {name: set(inputs) for name, (_, inputs, _) in steps.items()}
+    done = []
+    while waiting:
+        ready = sorted(name for name, inputs in waiting.items() if not inputs)
+        if not ready:
+            raise ValueError("the graph has a cycle")
+        for name in ready:
+            done.append(name)
+            del waiting[name]
+        for inputs in waiting.values():
+            inputs.difference_update(ready)
+    return done
+
+store = {}                                 # cache: key of a step -> its output
+def run(settings, version):
+    out, new = {}, []
+    for name in order(STEPS):
+        function, inputs, _ = STEPS[name]
+        key = digest([name, version.get(name, 1), settings.get(name, {}), [digest(out[i]) for i in inputs]])
+        if key not in store:
+            store[key] = function(*[out[i] for i in inputs], **settings.get(name, {}))
+            new.append(name)
+        out[name] = store[key]
+    return out, new
+
+print("order:", " > ".join(order(STEPS)))
+base = {"load": {"days": 80}, "check": {"max_age": 120}, "features": {"log_wait": False},
+        "logistic": {"steps": 1000}, "forest": {"depth": 4}}
+out, new = run(base, {})
+print("precision at 50: rule {:.3f}, logistic {:.3f}, forest {:.3f}".format(*out["compare"]))
+print("first run:         ", ", ".join(new))
+print("nothing changed:   ", ", ".join(run(base, {})[1]) or "-")
+print("other forest depth:", ", ".join(run({**base, "forest": {"depth": 6}}, {})[1]))
+print("new code in check: ", ", ".join(run(base, {"check": 2})[1]))
+print("ten more days:     ", ", ".join(run({**base, "load": {"days": 90}}, {})[1]))
+
+# Critical path: a step can start when its last input is ready
+finish, last = {}, {}
+for name in order(STEPS):
+    _, inputs, minutes = STEPS[name]
+    last[name] = max(inputs, key=finish.get, default=None)
+    finish[name] = minutes + (finish[last[name]] if inputs else 0)
+path, name = [], max(finish, key=finish.get)
+while name:
+    path.append(name)
+    name = last[name]
+print(f"one after another {sum(s[2] for s in STEPS.values())} min, in parallel {max(finish.values())} min")
+print("critical path:", " > ".join(path[::-1]))
+
+# Retries: every attempt of a step fails with chance q, independently
+rng, q, steps = np.random.default_rng(1), 0.05, 7
+for r in (0, 1, 2):
+    works = (rng.random((200_000, steps, r + 1)) >= q).any(axis=2).all(axis=1).mean()
+    print(f"{r} retries: formula {(1 - q ** (r + 1)) ** steps:.4f}, simulation {works:.4f}")
+
+# Idempotence: the step that stores the call list runs twice for day 80
+db = sqlite3.connect(":memory:")
+db.execute("create table added (day int, patient int)")
+db.execute("create table keyed (day int, patient int, primary key (day, patient))")
+for attempt in range(2):
+    rows = [(80, patient) for patient in range(50)]
+    db.executemany("insert into added values (?, ?)", rows)
+    db.execute("delete from keyed where day = 80")
+    db.executemany("insert into keyed values (?, ?)", rows)
+print("rows after two runs:", *[f"{t} {db.execute(f'select count(*) from {t}').fetchone()[0]}" for t in ("added", "keyed")])
+```
+
+```text
+order: load > check > features > rule > forest > logistic > compare
+precision at 50: rule 0.199, logistic 0.242, forest 0.227
+first run:          load, check, features, rule, forest, logistic, compare
+nothing changed:    -
+other forest depth: forest, compare
+new code in check:  check
+ten more days:      load, check, features, rule, forest, logistic, compare
+one after another 100 min, in parallel 85 min
+critical path: load > check > features > forest > compare
+0 retries: formula 0.6983, simulation 0.6966
+1 retries: formula 0.9826, simulation 0.9829
+2 retries: formula 0.9991, simulation 0.9992
+rows after two runs: added 100 keyed 50
+```
+
+The second run does nothing, because all keys are known. With another depth, only the forest and the comparison run. New code in the check runs only the check, because its output is unchanged. New data change the input of every step.
+
+The logistic model is better than the forest here. The forest is also the longest step on the critical path, so leaving it out would shorten the run from 85 to 55 minutes. The last line shows the danger of appending: after two runs, the table contains 100 rows for a list of 50 patients.
+
+## A tool for pipelines
+
+Tools such as Apache Airflow run pipelines on a schedule, repeat failed steps and show the state of each run. This example was not run for this lesson. The functions `read_visits`, `make_features` and `train_model` stand for your own code.
+
+```py
+import pendulum
+from airflow.sdk import dag, task
+
+@dag(schedule="0 2 * * 0", start_date=pendulum.datetime(2026, 1, 4, tz="UTC"), catchup=False)
+def missed_visits():
+    @task(retries=2)
+    def load():
+        return read_visits()          # returns the path of a file, not the data
+
+    @task()
+    def features(path):
+        return make_features(path)
+
+    @task()
+    def train(path):
+        return train_model(path)
+
+    train(features(load()))
+
+missed_visits()
+```
+
+The text `0 2 * * 0` is a cron expression. It means minute 0, hour 2, any day of the month, any month, Sunday. The arrows of the graph follow from the function calls. With `catchup=False`, the tool does not start runs for all the past weeks since the start date.
+
+## Common mistakes
+
+- **One large step for everything.** A fault at the end then repeats all the work. Split where an output is worth storing.
+- **Too many tiny steps.** Each step costs time for starting, storing and loading.
+- **Hidden inputs.** A step that reads "the newest file" has an input that nobody declared.
+- **Retrying permanent errors.** It only delays the alarm.
+- **Making the wrong step faster.** Look at the critical path first.
+- **No check before the training.** A pipeline without supervision will also train on broken data. Stop the run if the check fails.
+
+## Practice problems
+
+<details class="check">
+<summary>1. Step D needs B and C. Steps B and C need A. Write all topological orders.</summary>
+
+A, B, C, D and A, C, B, D. Step A must be first and D must be last. B and C do not depend on each other.
+
+</details>
+
+<details class="check">
+<summary>2. In the clinic pipeline, the features step is made twice as fast, and the logistic step too. How long does the parallel run take?</summary>
+
+The features now need 10 minutes, so they finish at 25. The forest finishes at 65 and the comparison at 75. The run takes 75 minutes. The faster logistic step does not matter, because it is not on the critical path.
+
+</details>
+
+<details class="check">
+<summary>3. A pipeline has 12 steps, and each attempt fails with a chance of 2%. Compare no retries with one retry.</summary>
+
+Without retries, the chance of success is $0.98^{12} = 0.785$. With one retry, it is $(1 - 0.02^2)^{12} = 0.9996^{12} = 0.995$.
+
+</details>
+
+<details class="check">
+<summary>4. Which of these steps are idempotent: "add 1 to the counter", "set the status to done", "send an email to the patient", "write the list of day 80 to the file day-80.csv"?</summary>
+
+Setting the status and writing the file of a fixed day are idempotent. The counter grows with every run. The email is sent twice. To make it safe, store which message was sent to whom, and check this record before sending.
+
+</details>
+
+## Further reading
+
+- **Arthur B. Kahn**, "Topological sorting of large networks", Communications of the ACM, 1962.
+- **Google Cloud**, [MLOps: Continuous delivery and automation pipelines in machine learning](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning).
+- **Apache Airflow documentation**, [Best Practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html). It recommends treating tasks like transactions.
+
+Next lesson: [Feature stores](/topics/feature-stores/).

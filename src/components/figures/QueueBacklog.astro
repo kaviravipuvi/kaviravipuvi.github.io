@@ -1,0 +1,26 @@
+---
+// Length of a queue during and after a burst, with an optional limit.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="queuebacklog" title="A burst of 60 seconds fills the queue" box="0 0 600 370" alt="Number of waiting messages against time">
+  <Fragment slot="controls">
+    <Slide k="b" label="Burst, per second" min={50} max={300} step={10} value={200} />
+    <Slide k="w" label="Workers" min={6} max={30} value={12} />
+    <Slide k="q" label="Longest queue" min={500} max={12000} step={500} value={12000} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, chart, trace, rect, seg, C } from '../../lib/fig.js';
+  figure('queuebacklog', (el, $) => {
+    legend(el, [['Messages waiting', C.main, 'line'], ['Burst', '#f3e3c0', 'box'], ['Limit of the queue', C.red, 'dash']]);
+    const [v] = controls(el, () => draw());
+    function draw() {
+      const c = chart({ h: 370, x: [0, 300], y: [0, 12000], xl: 'Seconds since the start of the burst', yl: 'Messages waiting', xt: [0, 60, 120, 180, 240, 300], yt: [0, 4000, 8000, 12000], l: 72 }), mu = v.w * 10, grow = Math.max(0, v.b - mu), want = grow * 60, peak = Math.min(want, v.q), rej = want - peak, full = grow ? peak / grow : 60, drain = peak / (mu - 50), pts = [[0, 0], [full, peak], [60, peak]], end = 60 + drain;
+      if (end <= 300) pts.push([end, 0], [300, 0]); else pts.push([300, peak - (mu - 50) * 240]);
+      $('[data-main]').innerHTML = rect(c.X(0), c.Y(12000), c.X(60) - c.X(0), c.Y(0) - c.Y(12000), '#f3e3c0', 'opacity="0.6"') + c.base + seg(c.X(0), c.Y(v.q), c.X(300), c.Y(v.q), C.red, 2.5, 'stroke-dasharray="7 5"') + trace(pts.map(([x, y]) => [c.X(x), c.Y(y)]), C.main, 4);
+      $('[data-says]').textContent = !grow ? `${v.w} workers finish ${mu} messages per second, and no more than ${v.b} arrive. No queue builds up.` : `The queue grows by ${v.b} − ${mu} = ${grow} per second, up to ${peak.toLocaleString('en')} messages. The last one waits ${(peak / mu).toFixed(0)} s. After the burst, it takes ${drain.toFixed(0)} s until the queue is empty.${rej ? ` The limit refused ${rej.toLocaleString('en')} messages.` : ''}`;
+    }
+    draw();
+  });
+</script>

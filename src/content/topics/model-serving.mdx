@@ -1,0 +1,498 @@
+---
+title: "Model serving"
+summary: "Deliver predictions to people and programs: in time, with checked inputs and with a plan for failures."
+notes: true
+date: 2026-12-25
+remember:
+  - "Use **batch** prediction if the answers can wait, **online** prediction if each request needs an answer at once, and **streaming** for a continuous flow of events."
+  - "Check every input, limit the waiting time, and prepare a fallback."
+  - "A batch of $b$ requests with the time $a + cb$ gives the throughput $\\mu = b/(a + cb)$, but its first request must wait for the others."
+  - "Loading a pickle file can run any code. Load only files that you trust."
+example: "At 200 requests per second, one server without batching is overloaded. With batches of at most 16, the slowest 1% wait more than 41 ms (simulated)."
+questions:
+  - q: "What is the difference between batch, online and streaming prediction?"
+    a: "Batch prediction calculates many answers on a schedule and stores them. Online prediction answers a single request while the caller waits. Streaming prediction processes events continuously as they arrive, often without a waiting caller."
+  - q: "What should a prediction service return besides the prediction?"
+    a: "The version of the model, and a note if a fallback was used. An identifier of the request helps to find the stored inputs and to join the true result later."
+  - q: "Why do you report the 99th percentile and not only the mean time?"
+    a: "The mean hides the slow requests. The 99th percentile is the time that 99% of the requests do not exceed, so it describes the slowest 1%. Users who make many requests meet these slow cases often."
+  - q: "Why does batching raise the throughput?"
+    a: "Each calculation has a fixed cost, for example for starting it and for moving data. A batch pays this cost once for many requests. In return, the first requests wait until the batch is complete."
+  - q: "Why is an unknown pickle file dangerous?"
+    a: "A pickle file contains instructions for rebuilding an object, and they can call any function. So loading the file can run harmful code, even if the model is never used. Files saved with joblib have the same problem."
+tough:
+  - kind: Maths
+    q: "A model service can process **100 requests per second** and normally receives **60**. Every caller repeats a failed request up to **3 times** without a pause.\n\nWhat load arrives while all requests fail? What share of failures can the service tolerate before the repetitions overload it? Why may the problem continue after its cause has gone?"
+    hints:
+      - "If each attempt fails with the probability $p$, the second attempt happens with the probability $p$, the third with $p^2$, and so on."
+      - "The mean number of attempts is $1 + p + p^2 + p^3$."
+      - "What happens to the share of failures when the service has more load than it can process?"
+    a: "**All requests fail:** with $p = 1$, each request causes 4 attempts. The load is $60 \\times 4 = 240$ per second, more than twice the capacity.\n\n**The limit:** the load must stay below 100, so $1 + p + p^2 + p^3 < 100/60 = 1.667$. For $p = 0.42$ the sum is about 1.67. So the repetitions overload the service when about **42%** of the attempts fail.\n\n**Why it continues:** with 240 attempts per second and room for 100, most attempts wait too long and reach the time limit. They count as failures and are repeated, which keeps the load at 240. The service cannot recover by itself, although the first cause has gone.\n\n**Corrections:** repeat only once, with a pause that grows and has a random part. Limit the repetitions to a share of all requests, for example 10%, so that the load is at most 66 per second. Let the service reject requests early when its queue is long. Use the fallback instead of a further attempt.\n\n**A further point:** repetitions multiply across layers. If three services call each other and each makes up to 4 attempts, one request can cause $4^3 = 64$ attempts at the last one. Repeat in one layer only."
+  - kind: Case
+    q: "Ten servers share the traffic equally. A dashboard shows the **mean of the ten 99th percentiles: 126 ms**, and the limit is 200 ms. Users still complain. Nine servers have a 99th percentile of 40 ms, and one has 900 ms, because 20% of its requests take 900 ms.\n\nWhat is the true 99th percentile of all requests? How many users notice the problem if a page makes 5 independent requests?"
+    hints:
+      - "Can percentiles be averaged?"
+      - "Which share of **all** requests is slow?"
+      - "The page is slow if at least one of the 5 requests is slow."
+    a: "**The mean of percentiles has no useful meaning.** $(9 \\times 40 + 900)/10 = 126$ ms is not the time of any group of requests.\n\n**All requests:** the bad server receives 10% of the traffic, and 20% of this is slow. So $0.1 \\times 0.2 = 2\\%$ of all requests take 900 ms. This is more than 1%, so the true 99th percentile is **900 ms**, far above the limit.\n\n**The page:** the chance of at least one slow request is $1 - 0.98^5 = 9.6\\%$. Almost one page in ten is slow, although only 2% of the requests are.\n\n**Correction:** collect the times of all requests, or a histogram with the same classes from each server. Histograms can be added, and the percentile is then calculated from the sum. In addition, show each server separately, so that a single bad one is visible.\n\n**A further point:** also ask what is measured. Times that the server measures do not contain the waiting in front of it or the network. Measure at the caller too."
+---
+
+## Definition
+
+<Definition>
+
+**Model serving** means making the predictions of a trained model available to the people and programs that use them. A **prediction service** is a program that receives inputs, checks them, applies the model and returns the answer within an agreed time.
+
+</Definition>
+
+The model of the invented clinic predicts missed appointments from three inputs: the days since the booking (`wait`), the number of earlier missed visits (`missed_before`) and the age. It is packed in a [container](/topics/containers-for-models/). Now it must reach its users.
+
+## Three ways of serving
+
+| Kind | How it works | Suitable for | Clinic |
+|---|---|---|---|
+| **Batch** | A job calculates all answers on a schedule and stores them | Answers that can wait | The list of 50 calls, every night |
+| **Online** | A caller sends a request and waits for the answer | Inputs that are known only at this moment | The risk is shown while an appointment is booked |
+| **Streaming** | A program processes each event as it arrives | A continuous flow of events | An update after each cancellation |
+
+Batch is the simplest kind. It has no time limit per answer, it can be repeated after a failure, and yesterday's list is a natural fallback. Its answers are as old as the last run. Choose online serving only if fresh inputs change the decision.
+
+## The path of a request
+
+An online service usually speaks [HTTP](/topics/apis-and-protocols/), with inputs and answers as JSON. A request and its answer can look like this:
+
+```text
+POST /predict   {"wait": 30, "missed_before": 2, "age": 35}
+200             {"chance": 0.479, "model": "1.4.0"}
+```
+
+Choose a case in the figure and follow the request.
+
+<ServingRequestPath />
+
+### Input checks
+
+A model calculates an answer for almost any numbers, also for an age of 350. So the service checks each input before the model sees it: is it present, does it have the right type, and does it lie in a possible range? The status code tells the caller what to do.
+
+| Status | Meaning | Should the caller try again? |
+|---|---|---|
+| 200 | The answer is valid | Not necessary |
+| 400 | The request cannot be read, for example broken JSON | No, correct it first |
+| 422 | The request can be read, but its content is not acceptable | No, correct it first |
+| 503 | The service is overloaded or not available at the moment | Yes, once, after a pause |
+
+### Health checks
+
+A **health check** is an address of the service, such as `/health`, that other programs ask regularly. Two questions must be separated:
+
+- **Is the process alive?** If not, start it again.
+- **Is it ready?** The process may be running but still loading the model. Until it is ready, it should get no requests.
+
+Kubernetes calls these two checks the liveness probe and the readiness probe. A good readiness check also calculates one stored example and compares the result with the known answer.
+
+### Time limits and fallback
+
+A **timeout** is the longest time for which a caller waits. Without it, a slow model blocks the caller, and later the caller of the caller. A **fallback** is a simpler answer for the case that the model gives none: yesterday's stored prediction, a rule, or a fixed value. The clinic uses the rule "missed a visit before". Always mark answers of the fallback, and count them. Otherwise a model that has failed for a week may stay unnoticed.
+
+## Batches of requests
+
+A calculation usually has a fixed cost, which does not depend on the number of rows. If the service collects several requests and calculates them together, it pays this cost only once. This is called **batching of requests**. It is not the same as batch prediction, because each caller still waits for an answer.
+
+<Key>
+
+$$
+\mu(b) = \frac{b}{a + c\,b}
+$$
+
+$$
+T_{\text{first}} = \frac{b - 1}{\lambda} + a + c\,b
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $b$ | Number of requests in a batch |
+| $a$ | Fixed time of a calculation |
+| $c$ | Additional time for each request |
+| $\mu(b)$ | **Throughput**: requests that can be processed per unit of time |
+| $\lambda$ | Requests that arrive per unit of time |
+| $T_{\text{first}}$ | Mean **latency** of the first request, if the service waits for a full batch and is free then |
+
+</Key>
+
+The throughput rises with $b$, but it can never exceed $1/c$. The latency rises without a limit. The figure uses the invented values $a = 8$ ms and $c = 2$ ms.
+
+<ServingBatchSize />
+
+The service is stable only if $\mu(b) > \lambda$. A practical rule is to take the smallest batch size that is stable with a reserve. Real services set two limits, a largest batch size and a longest waiting time, and start the calculation as soon as one of them is reached.
+
+## Percentiles of the latency
+
+The **99th percentile**, written p99, is the time that 99% of the requests do not exceed. The median is p50. Latencies usually have a long tail to the right, so the mean says little about the slow requests.
+
+The tail matters more when one action needs several requests. If each of $n$ independent requests is slow with the probability $q$, then
+
+<Key>
+
+$$
+P(\text{at least one is slow}) = 1 - (1 - q)^n
+$$
+
+</Key>
+
+With $q = 1\%$ and $n = 20$, this is $1 - 0.99^{20} = 18.2\%$. So a rare event for one request is a common event for a page that makes 20 of them.
+
+## Model files
+
+| Format | Contents | Can loading run code? |
+|---|---|---|
+| pickle, joblib | Instructions for rebuilding a Python object | **Yes, any code** |
+| skops | A scikit-learn object, with a list of types to check | Only types that you trust are loaded |
+| ONNX | The calculation as a graph, usable without Python | It describes a calculation, not Python code. Its documentation still advises a protected environment |
+| safetensors | Only arrays of numbers | No. The code of the model must exist separately |
+| JSON | Numbers and texts | No. Suitable for small models |
+
+The documentation of Python states that the `pickle` module is not secure and that you should only load data that you trust. For models of your own, keep the file in a protected [registry](/topics/model-registry/) and compare its hash before loading. A hash proves that the file has not changed since it was registered. It does not prove that the file was harmless at that time.
+
+Also use the same versions of the packages for saving and loading. scikit-learn does not support loading a model that was saved with another version.
+
+## Assumptions
+
+- **The time of a batch is $a + cb$.** This is an approximation. With large batches, the memory can become the limit.
+- **Requests arrive at a constant mean rate.** In reality, there are peaks, so plan with a reserve. See [the formula for the waiting time](/topics/ml-system-design/).
+- **Slow requests are independent** in the formula for $n$ requests. If a whole server is slow, they are not.
+- **The features are calculated as in training.** If they are not, the service is correct and the predictions are still wrong. See [feature stores](/topics/feature-stores/).
+
+## Solved example
+
+**Problem.** A model needs 8 ms per calculation plus 2 ms per request. 200 requests arrive per second. Is one server without batching enough? What is the smallest stable batch size, and how long does the first request take? What changes with a batch size of 16?
+
+<Solve>
+
+<Do title="Without batching">
+
+$$
+\mu(1) = \frac{1}{8 + 2} = 0.1 \text{ per ms} = 100 \text{ per second}
+$$
+
+This is less than 200, so the queue would grow without limit.
+
+</Do>
+
+<Do title="Smallest stable batch">
+
+We need $\frac{b}{8 + 2b} > 0.2$, so $b > 1.6 + 0.4b$ and $b > 2.67$. The smallest size is $b = 3$, with a throughput of $3/14 = 0.214$ per ms, which is 214 per second.
+
+</Do>
+
+<Do title="Latency for b = 3">
+
+One request arrives every 5 ms on average.
+
+$$
+T_{\text{first}} = 2 \times 5 + 14 = 24 \text{ ms}
+$$
+
+This leaves out the waiting for the batch before. The load is $200/214 = 93\%$, so in practice this waiting is long. A larger batch gives more reserve.
+
+</Do>
+
+<Do title="Batch size 16">
+
+$$
+\begin{aligned}
+\mu(16) &= \frac{16}{40} = 400 \text{ per second} \\
+T_{\text{first}} &= 15 \times 5 + 40 = 115 \text{ ms}
+\end{aligned}
+$$
+
+</Do>
+
+<Do title="Interpret">
+
+A batch of 16 gives twice the necessary throughput, but always waiting for 16 requests is slow. It is better to use 16 only as the **largest** size and to start as soon as the server is free. The program below simulates this rule: at 200 requests per second, half of the requests are answered within 22 ms, and 99% within 41 ms.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Check the input">
+
+```python
+problems = check(visit)
+if problems:
+    return self.answer(422, {"error": problems})
+```
+
+</Line>
+
+<Line title="Calculate the prediction">
+
+$$
+\frac{1}{1 + e^{-(w_0 + w^T x)}}
+$$
+
+```python
+z = model["bias"] + sum(w * visit[name] for w, name in zip(model["weights"], LIMITS))
+return round(1 / (1 + math.exp(-z)), 3)
+```
+
+</Line>
+
+<Line title="Return the answer with the version">
+
+```python
+self.answer(200, {"chance": predict(visit), "model": model["version"]})
+```
+
+</Line>
+
+<Line title="Use the rule if there is no answer">
+
+```python
+except OSError:                       # includes timeouts and refused connections
+    pass
+return (0.25 if visit["missed_before"] > 0 else 0.10), "rule"
+```
+
+</Line>
+
+<Line title="Collect the waiting requests in a batch">
+
+```python
+waiting = np.searchsorted(arrive, start, side="right") - i
+b = min(largest, waiting)         # take what is there, up to the largest size
+free = start + A + COST * b
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The visits are simulated. The service runs on a free port of the own computer, answers four requests and is stopped again. The values 0.25 and 0.10 of the rule are invented. Part 3 uses simulated time, so it does not depend on the speed of the computer.
+
+```python
+import hashlib, io, json, math, pickle, threading, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+# Part 1: train on simulated visits and save only the numbers of the model as JSON
+rng = np.random.default_rng(0)
+n = 20000
+X = np.column_stack([rng.exponential(14, n), rng.poisson(0.4, n), rng.uniform(18, 90, n)])
+z = -3.3 + 0.04 * X[:, 0] + 0.9 * X[:, 1] - 0.01 * (X[:, 2] - 50)
+missed = rng.random(n) < 1 / (1 + np.exp(-z))
+fitted = LogisticRegression(max_iter=1000).fit(X, missed)
+saved = json.dumps({"version": "1.4.0", "bias": fitted.intercept_[0], "weights": fitted.coef_[0].tolist()})
+model = json.loads(saved)
+
+LIMITS = {"wait": (0, 365), "missed_before": (0, 100), "age": (0, 120)}
+
+def check(visit):
+    """Return a list of problems. An empty list means that the input is valid."""
+    if not isinstance(visit, dict):
+        return ["the body must be an object"]
+    problems = []
+    for name, (low, high) in LIMITS.items():
+        value = visit.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            problems.append(f"{name}: a number is required")
+        elif not low <= value <= high:
+            problems.append(f"{name}: must be between {low} and {high}")
+    return problems
+
+def predict(visit):
+    z = model["bias"] + sum(w * visit[name] for w, name in zip(model["weights"], LIMITS))
+    return round(1 / (1 + math.exp(-z)), 3)
+
+# Part 2: a small service with a health check
+class Service(BaseHTTPRequestHandler):
+    def answer(self, status, content):
+        body = json.dumps(content).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        ok = self.path == "/health"
+        self.answer(200 if ok else 404, {"status": "ok", "model": model["version"]} if ok else {"error": "not found"})
+    def do_POST(self):
+        try:
+            visit = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except ValueError:
+            return self.answer(400, {"error": "the body is not valid JSON"})
+        problems = check(visit)
+        if problems:
+            return self.answer(422, {"error": problems})
+        self.answer(200, {"chance": predict(visit), "model": model["version"]})
+    def log_message(self, *args):
+        pass
+
+def call(url, data=None):
+    body = None if data is None else json.dumps(data).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, body), timeout=5) as reply:
+            return reply.status, json.load(reply)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+def chance_or_rule(url, visit):
+    """Use the model. If it cannot be reached in time, use the simple rule."""
+    try:
+        status, reply = call(url, visit)
+        if status == 200:
+            return reply["chance"], "model"
+    except OSError:                       # includes timeouts and refused connections
+        pass
+    return (0.25 if visit["missed_before"] > 0 else 0.10), "rule"
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Service)       # port 0: any free port
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{server.server_port}"
+visit = {"wait": 30, "missed_before": 2, "age": 35}
+print("health:", *call(url + "/health"))
+print("valid:", *call(url + "/predict", visit))
+print("wrong:", *call(url + "/predict", {"wait": -5, "age": "35"}))
+print("service running:", chance_or_rule(url + "/predict", visit))
+server.shutdown()
+server.server_close()
+print("service stopped:", chance_or_rule(url + "/predict", visit))
+
+# Part 3: simulated waiting times with batches. A batch of b requests needs a + c*b milliseconds.
+A, COST = 8.0, 2.0
+def simulate(rate, largest, n=60000):
+    arrive = np.cumsum(np.random.default_rng(1).exponential(1000 / rate, n))
+    free, i, total, batches = 0.0, 0, np.zeros(n), 0
+    while i < n:
+        start = max(free, arrive[i])
+        waiting = np.searchsorted(arrive, start, side="right") - i
+        b = min(largest, waiting)         # take what is there, up to the largest size
+        free = start + A + COST * b
+        total[i:i + b] = free - arrive[i:i + b]
+        i, batches = i + b, batches + 1
+    return total, n / batches
+
+for rate in (50, 90, 200):
+    for largest in (1, 16):
+        limit = 1000 * largest / (A + COST * largest)
+        if rate >= limit:
+            print(f"{rate} per second, largest batch {largest}: too much load, the limit is {limit:.0f} per second")
+            continue
+        t, size = simulate(rate, largest)
+        p50, p99 = np.percentile(t, [50, 99])
+        print(f"{rate} per second, largest batch {largest}: mean batch {size:.1f}, p50 {p50:.0f} ms, p99 {p99:.0f} ms")
+
+# Part 4: loading a pickle can run code. This harmless example only calls print.
+class Trap:
+    def __reduce__(self):
+        return print, ("this text was printed while the file was loaded",)
+data = pickle.dumps(Trap())
+pickle.loads(data)
+
+class OnlyData(pickle.Unpickler):
+    def find_class(self, module, name):
+        raise pickle.UnpicklingError(f"{module}.{name} is not allowed")
+try:
+    OnlyData(io.BytesIO(data)).load()
+except pickle.UnpicklingError as error:
+    print("blocked:", error)
+known = hashlib.sha256(saved.encode()).hexdigest()
+print("model file unchanged:", hashlib.sha256(saved.encode()).hexdigest() == known)
+```
+
+```text
+health: 200 {'status': 'ok', 'model': '1.4.0'}
+valid: 200 {'chance': 0.479, 'model': '1.4.0'}
+wrong: 422 {'error': ['wait: must be between 0 and 365', 'missed_before: a number is required', 'age: a number is required']}
+service running: (0.479, 'model')
+service stopped: (0.25, 'rule')
+50 per second, largest batch 1: mean batch 1.0, p50 10 ms, p99 44 ms
+50 per second, largest batch 16: mean batch 1.1, p50 10 ms, p99 23 ms
+90 per second, largest batch 1: mean batch 1.0, p50 41 ms, p99 205 ms
+90 per second, largest batch 16: mean batch 1.3, p50 15 ms, p99 27 ms
+200 per second, largest batch 1: too much load, the limit is 100 per second
+200 per second, largest batch 16: mean batch 2.8, p50 22 ms, p99 41 ms
+this text was printed while the file was loaded
+blocked: builtins.print is not allowed
+model file unchanged: True
+```
+
+- **Part 2:** the wrong request gets a list of all problems, so the caller can correct them at once. After the service has stopped, the caller still gets an answer, which is marked as "rule".
+- **Part 3:** at 90 requests per second, the load without batching is 90%, and the p99 is 205 ms. With batches it is 27 ms, because a waiting queue is processed together. The mean batch contains only 1.3 requests. At low load, a batch that takes only waiting requests costs nothing.
+- **Part 4:** the text was printed by `pickle.loads` itself. A harmful file could delete data instead. The class `OnlyData` refuses everything that has to be imported. This would also refuse a real scikit-learn model, so for models from strangers another format is the better answer.
+
+### The same service with a web framework
+
+The server from the standard library is suitable for learning, not for real use. A framework such as FastAPI checks the inputs from their description and returns the status 422 by itself. This example was not run for this lesson.
+
+```py
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+class Visit(BaseModel):
+    wait: float = Field(ge=0, le=365)
+    missed_before: int = Field(ge=0, le=100)
+    age: float = Field(ge=0, le=120)
+
+app = FastAPI()
+
+@app.post("/predict")
+def predict_visit(visit: Visit):
+    return {"chance": predict(visit.model_dump()), "model": model["version"]}
+```
+
+## Common mistakes
+
+- **Online serving without a need.** A nightly table is often enough and much simpler.
+- **Loading the model again for every request.** Load it once at the start.
+- **Returning a prediction for impossible inputs.** An error message is more useful than a wrong number.
+- **No timeout.** One slow part then stops the whole system.
+- **Repeating failed requests without a limit.** This increases the load exactly when the service is weakest.
+- **Averaging percentiles of several servers.** Combine the times or the histograms first.
+- **Not storing the inputs and the version of the model.** Later errors can then not be explained, and [drift](/topics/drift-and-monitoring/) cannot be measured.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A model on a GPU needs 20 ms per calculation plus 0.5 ms per request. What are the throughputs for batches of 1 and 40? What is the upper limit?</summary>
+
+$\mu(1) = 1/20.5 = 0.0488$ per ms, about 49 per second. $\mu(40) = 40/(20 + 20) = 1$ per ms, which is 1,000 per second. The limit is $1/c = 1/0.5 = 2$ per ms, which is 2,000 per second.
+
+</details>
+
+<details class="check">
+<summary>2. The model of problem 1 uses batches of 40, and 500 requests arrive per second. How long does the first request of a full batch take?</summary>
+
+One request arrives every 2 ms. $T_{\text{first}} = 39 \times 2 + 40 = 118$ ms.
+
+</details>
+
+<details class="check">
+<summary>3. A page makes 10 independent requests. At most 5% of the pages may contain a slow request. Which share of slow requests is allowed?</summary>
+
+$1 - (1 - q)^{10} \le 0.05$ gives $q \le 1 - 0.95^{1/10} = 0.51\%$. So the limit must hold for about 99.5% of the requests, and p99 is not strict enough.
+
+</details>
+
+<details class="check">
+<summary>4. The clinic wants to show the risk of a missed visit on the page where the staff book an appointment. Which kind of serving, which time limit and which fallback do you suggest?</summary>
+
+Online serving, because the waiting time until the visit is known only during the booking. The staff wait for the page, so a limit of a few hundred milliseconds is suitable. The fallback is the simple rule about earlier missed visits, or no display at all. A booking must never fail because the model is not available. A table for all possible waiting times and all known patients, calculated every night, would be an alternative without any online model.
+
+</details>
+
+## Further reading
+
+- **Crankshaw and others**, "Clipper: A Low-Latency Online Prediction Serving System", NSDI 2017. Adjusts the batch size to a latency limit.
+- **Dean and Barroso**, "The Tail at Scale", *Communications of the ACM*, 2013. Why rare slow answers matter in large systems.
+- **Python documentation**, [pickle](https://docs.python.org/3/library/pickle.html), and **scikit-learn documentation**, [Model persistence](https://scikit-learn.org/stable/model_persistence.html).
+- **Kubernetes documentation**, [Liveness, readiness and startup probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+
+Next lesson: [Automated testing and release](/topics/ml-testing-and-release/).

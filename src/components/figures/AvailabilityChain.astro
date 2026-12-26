@@ -1,0 +1,30 @@
+---
+// Availability of a small service: three stages in series, with copies in parallel inside two of them.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="availabilitychain" title="Three stages in series, copies in parallel" box="0 0 600 400" alt="A load balancer, web servers and databases with their availability">
+  <Fragment slot="controls">
+    <Slide k="a" label="One server" min={95} max={99.9} step={0.1} value={99} dp={1} unit="%" />
+    <Slide k="w" label="Web servers" min={1} max={4} value={2} />
+    <Slide k="d" label="Databases" min={1} max={4} value={1} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, seg, C } from '../../lib/fig.js';
+  figure('availabilitychain', (el, $) => {
+    legend(el, [['Server', C.main, 'box'], ['Weakest stage', C.red, 'ring']]);
+    const [v] = controls(el, () => draw());
+    const pc = (q) => { if (1 - q < 1e-7) return '&gt; 99.99999%'; const k = Math.min(7, Math.max(2, Math.ceil(-Math.log10(1 - q) - 1e-6) - 1)); return (Math.floor(q * 100 * 10 ** k + 1e-3) / 10 ** k).toFixed(k) + '%'; }, time = (u) => { const m = u * 365 * 1440; return m >= 1440 ? (m / 1440).toFixed(1) + ' days' : m >= 60 ? (m / 60).toFixed(1) + ' hours' : m >= 1 ? m.toFixed(0) + ' minutes' : (m * 60).toFixed(0) + ' seconds'; };
+    function draw() {
+      const u = 1 - v.a / 100, S = [['Balancer', 1, 0.0001], ['Web', v.w, u ** v.w], ['Database', v.d, u ** v.d]], worst = Math.max(...S.map((q) => q[2])), A = S.reduce((p, q) => p * (1 - q[2]), 1); let s = '';
+      s += seg(4, 160, 596, 160, C.grey, 3);
+      S.forEach(([n, k, f], i) => { const x = 20 + i * 196, red = f > worst * 0.999; s += rect(x, 40, 168, 240, '#fff', `rx="10" stroke="${red ? C.red : C.pale}" stroke-width="3"`) + label(x + 84, 26, n, C.ink, 17, 'font-weight="600"'); for (let j = 0; j < k; j++) { const y = 160 - (k * 52) / 2 + j * 52 + 5; s += seg(x + 2, 160, x + 26, y + 21, C.grey, 2) + seg(x + 142, y + 21, x + 166, 160, C.grey, 2) + rect(x + 26, y, 116, 42, C.main, 'rx="6"') + label(x + 84, y + 27, i ? v.a.toFixed(1) + '%' : '99.99%', '#fff', 16); } s += label(x + 84, 308, pc(1 - f), red ? C.red : C.ink, 18, 'font-weight="600"'); });
+      s += label(206, 308, '×', C.muted, 18) + label(402, 308, '×', C.muted, 18) + label(300, 356, `Total: ${pc(A)}`, C.ink, 22, 'font-weight="600"') + label(300, 388, `${time(1 - A)} of downtime a year`, C.muted, 16);
+      $('[data-main]').innerHTML = s;
+      const L = S.filter((q) => q[2] > worst * 0.999).map((q) => q[0].toLowerCase());
+      $('[data-says]').textContent = `The total is lower than the availability of each single stage. ${L.length > 1 ? `The weakest stages are equal: ${L.join(' and ')}.` : `The ${L[0]} stage is the weakest one, so an improvement there helps most.`} The copies are assumed to fail independently.`;
+    }
+    draw();
+  });
+</script>

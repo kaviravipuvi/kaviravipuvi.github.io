@@ -1,0 +1,31 @@
+---
+// W nodes that confirmed a write and R nodes that are read: do they always share a node?
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="quorumoverlap" title="Do the read and the write meet?" box="0 0 600 330" alt="A row of nodes with the group that has the new value and the group that is read">
+  <Fragment slot="controls">
+    <Slide k="n" label="Copies N" min={1} max={7} value={3} />
+    <Slide k="w" label="Write W" min={1} max={7} value={2} />
+    <Slide k="r" label="Read R" min={1} max={7} value={2} />
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, C } from '../../lib/fig.js';
+  figure('quorumoverlap', (el, $) => {
+    legend(el, [['Has the new value', C.main], ['Has the old value', C.grey], ['Group that is read', C.gold, 'line']]);
+    const [v, set] = controls(el, (k) => { if (v.w > v.n) set('w', v.n); if (v.r > v.n) set('r', v.n); draw(); });
+    const ch = (n, k) => { let a = 1; for (let i = 0; i < k; i++) a = (a * (n - i)) / (i + 1); return k > n ? 0 : a; };
+    function draw() {
+      const { n, w, r } = v, d = 560 / n, x = (i) => 20 + d * (i + 0.5), rad = Math.min(34, d * 0.38), o = w + r - n; let s = '';
+      s += rect(20 + d * (n - r) + 3, 92, d * r - 6, 120, '#fbf1dc', `rx="14" stroke="${C.gold}" stroke-width="4"`);
+      s += rect(20 + 3, 74, d * w - 6, 8, C.main, 'rx="4"') + label(20 + (d * w) / 2, 58, `W = ${w}`, C.ink, 18, 'font-weight="600"') + label(20 + d * (n - r / 2), 246, `R = ${r}`, C.ink, 18, 'font-weight="600"');
+      for (let i = 0; i < n; i++) s += `<circle cx="${x(i)}" cy="152" r="${rad}" fill="${i < w ? C.main : C.grey}"/>` + label(x(i), 159, i < w ? 'new' : 'old', '#fff', 16);
+      s += label(300, 304, `${w} + ${r} ${o > 0 ? '&gt;' : o === 0 ? '=' : '&lt;'} ${n}: ${o > 0 ? `at least ${o} in common` : 'they can miss each other'}`, o > 0 ? C.ink : C.red, 20, 'font-weight="600"');
+      $('[data-main]').innerHTML = s;
+      const p = ch(n - w, r) / ch(n, r);
+      $('[data-says]').textContent = `This is the worst case: the read starts from the other end. ${o > 0 ? 'Even here, it finds the new value.' : `If the ${r} read nodes are chosen at random, all of them are old in ${(100 * p).toFixed(0)}% of the cases.`} Writes still work if ${n - w} ${n - w === 1 ? 'node fails' : 'nodes fail'}, and reads if ${n - r} ${n - r === 1 ? 'fails' : 'fail'}.${2 * w <= n ? ' Two writes at the same time may reach separate groups, because W is not a majority.' : ''}`;
+    }
+    draw();
+  });
+</script>

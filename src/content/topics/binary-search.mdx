@@ -1,0 +1,420 @@
+---
+title: "Binary search"
+summary: "Test the middle, drop the half that cannot contain the answer, and repeat. It works for sorted arrays and for every question whose answers change once from no to yes."
+notes: true
+date: 2026-12-26
+remember:
+  - "Binary search finds the border between \"no\" and \"yes\" in a row that changes only once. A sorted array is one example."
+  - "Invariant for the open range $lo$ to $hi$: everything before $lo$ is \"no\", and everything from $hi$ on is \"yes\"."
+  - "First value $\\ge x$ and first value $> x$: two searches that give the first position, the last position and the count."
+  - "About $\\log_2 n$ steps: 20 for a million values. Calculate the middle as $lo + \\lfloor (hi - lo)/2 \\rfloor$ if integers have a limit."
+example: "In a sorted array with a million values, 20 comparisons are enough to find the position of any value."
+questions:
+  - q: "What must be true so that binary search can be used?"
+    a: "There must be a yes-or-no question whose answers along the row change at most once, from no to yes. For a sorted array the question is whether a value is at least x. The array itself does not have to be sorted in every case."
+  - q: "How do you find the first and the last position of a value that occurs several times?"
+    a: "Search for the first value that is at least x. This is the first position if x occurs. Then search for the first value that is greater than x. The last position is directly before it. The difference of the two results is the number of occurrences."
+  - q: "What does \"search on the answer\" mean?"
+    a: "The possible answers form an ordered row, and a test tells whether an answer is sufficient. If every larger answer is sufficient too, binary search finds the smallest sufficient one. The cost is the number of steps times the cost of one test."
+  - q: "Why can the line mid = (lo + hi) / 2 fail?"
+    a: "In languages with integers of limited size, the sum can be larger than the largest integer and become negative. The form lo + (hi - lo) / 2 avoids this. Python integers have no such limit, but NumPy integers do."
+  - q: "Is it worthwhile to sort an array only for one search?"
+    a: "No. Sorting costs n log n steps, and a simple search from the front costs at most n. Sorting pays if there are many searches. For questions about exact equality only, a hash table is another choice."
+tough:
+  - kind: Case
+    q: "A forecast was good 1,000 nightly versions ago, and today it is bad. You want to find the **first bad version** by binary search. One test takes 30 minutes. But the test is noisy: it gives the **wrong answer in 10% of the cases**, independently each time.\n\nHow likely is the right result with a simple binary search? How can you improve it, and what does this cost?"
+    hints:
+      - "How many tests does the simple search need, and how many of them must be correct?"
+      - "Repeat each test five times and take the majority. When is the majority wrong?"
+      - "Compare the total time with that of testing all versions."
+    a: "**Simple search:** the border is at one of 1,000 places, so about $\\log_2 1000 \\approx 10$ tests are needed, which is 5 hours. A single wrong answer sends the search into the wrong half, and it never comes back. All 10 answers must be correct:\n\n$$\n0.9^{10} = 34.9\\%\n$$\n\n**Majority of five:** it is wrong if at least 3 of the 5 tests are wrong.\n\n$$\n\\binom{5}{3} 0.1^3\\, 0.9^2 + \\binom{5}{4} 0.1^4\\, 0.9 + 0.1^5 = 0.86\\%\n$$\n\nThe search is correct with the chance $(1 - 0.0086)^{10} = 91.8\\%$. It needs 50 tests, or 25 hours. With several computers, the five repetitions can run at the same time.\n\n**Comparison:** testing all 1,000 versions once would take 500 hours.\n\n**Check at the end:** test the version that was found and the one before it several more times. If the result is not \"good, then bad\", an earlier answer was wrong.\n\n**A further point:** the search assumes that the quality changes only once. If the forecast became bad, was repaired, and became bad again, the search still finds a change from good to bad, but not necessarily the first one."
+  - kind: Maths
+    q: "Show that **no method** that only compares $x$ with elements of a sorted array of $n$ values can always find the position of the first value $\\ge x$ with fewer than $\\log_2(n+1)$ comparisons.\n\nWhat does this mean for a million values? Why does a hash table not contradict the result?"
+    hints:
+      - "How many different results are possible?"
+      - "Each comparison has two outcomes. How many cases can you tell apart with k comparisons?"
+      - "What does a hash table do with the key, apart from comparing it?"
+    a: "**Number of results:** the position can be $0, 1, \\dots, n$. These are $n + 1$ different results, and each one is possible for a suitable $x$.\n\n**Information of k comparisons:** each comparison has two outcomes, \"smaller than $x$\" or not. After $k$ comparisons, there are at most $2^k$ different sequences of outcomes. A method that always finds the right result must have at least one sequence for each result:\n\n$$\n2^k \\ge n + 1 \\quad \\Longrightarrow \\quad k \\ge \\log_2(n+1)\n$$\n\n**For a million values:** $\\log_2(1{,}000{,}001) = 19.93$, so at least 20 comparisons are needed in the worst case. Binary search needs at most 20. It is therefore optimal among all methods that only compare.\n\n**Hash tables:** they calculate a position from the key itself. This is more than a comparison, so the limit does not apply. In return, a hash table answers only questions about equality. It cannot find the next larger value.\n\n**A further point:** the same argument gives the lower limit for sorting. There are $n!$ possible orders, so at least $\\log_2(n!)$ comparisons are needed."
+---
+
+## Definition
+
+<Definition>
+
+**Binary search** finds a border in an ordered row. It tests the element in the middle, rules out the half that cannot contain the border, and continues with the other half until one place is left.
+
+</Definition>
+
+The usual example is a sorted array. For a value $x$, every element answers the question "are you at least $x$?" In a sorted array, the answers are first "no" and then "yes", and they change only once:
+
+| Position | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| Value | 2 | 4 | 7 | 9 | 9 | 12 |
+| At least 9? | no | no | no | **yes** | yes | yes |
+
+Binary search finds the first "yes". This view is more useful than "find $x$". It also covers repeated values, missing values, and questions without any array.
+
+## Formula
+
+<Key>
+
+$$
+mid = lo + \left\lfloor \frac{hi - lo}{2} \right\rfloor
+$$
+
+$$
+\text{steps} \le \lfloor \log_2 n \rfloor + 1
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n$ | Number of elements, at least 1 |
+| $lo$ | Start of the range that is not decided yet |
+| $hi$ | End of this range. The position $hi$ itself does not belong to it |
+| $mid$ | Position that is tested next |
+| $\lfloor \cdot \rfloor$ | Round down to a whole number |
+
+</Key>
+
+The number of undecided positions is $hi - lo$. It is at least halved in every step, so it reaches 0 after about $\log_2 n$ steps. A million elements need 20 steps, and a billion need 30. The additional memory is $O(1)$.
+
+## The invariant
+
+The most frequent errors in binary search are results that are wrong by one position, and loops that never end. Both are avoided by a clear **invariant**, a statement that is true before and after every step:
+
+> Everything **before** $lo$ is known to be "no". Everything **from** $hi$ on is known to be "yes".
+
+<BisectSteps />
+
+The code follows from the invariant:
+
+- **Start:** $lo = 0$ and $hi = n$. Nothing is known, so both known groups are empty. The value $hi = n$ is necessary, because all elements may be "no".
+- **The middle is "no":** all elements before it are "no" too. So $lo = mid + 1$.
+- **The middle is "yes":** all elements after it are "yes" too. So $hi = mid$, and not $mid - 1$, because the middle may be the first "yes".
+- **End:** when $lo = hi$, every element is decided. The first "yes" is at $lo$. If $lo = n$, there is none.
+
+**Why the loop ends.** While $lo < hi$, we have $lo \le mid < hi$. So either $lo$ becomes larger than $mid$, or $hi$ becomes smaller than before. The range gets shorter in every step.
+
+## First and last position
+
+If a value occurs several times, two questions are enough:
+
+| Search | Question | Test for "no" | Function in Python |
+|---|---|---|---|
+| First value $\ge x$ | Where does $x$ begin? | $a[mid] < x$ | `bisect_left(a, x)` |
+| First value $> x$ | Where does $x$ end? | $a[mid] \le x$ | `bisect_right(a, x)` |
+
+With the results $s$ and $e$:
+
+- $x$ occurs $e - s$ times. If $s = e$, it does not occur.
+- The first position is $s$, and the last position is $e - 1$.
+- The number of values from $u$ to $v$, both included, is $e(v) - s(u)$. For a sorted list of times, this counts the events in a period with two searches.
+
+The module [`bisect`](https://docs.python.org/3/library/bisect.html) is part of Python. Since version 3.10, both functions accept a `key`, which is applied to the elements but not to $x$. The function `insort` inserts a value at the right place. The documentation points out that this takes $O(n)$ steps, because the later elements must be moved.
+
+## Search on the answer
+
+Sometimes no array is given, but the possible **answers** form an ordered row. Assume that a test can tell whether an answer is sufficient, and that every larger answer is sufficient too. Then binary search finds the smallest sufficient answer.
+
+An example with invented numbers: nine jobs must run in a fixed order. They take 4, 7, 3, 5, 6, 2, 9, 4 and 5 hours of computing time. A job cannot be split over two days. How many hours per day must be rented so that everything is finished in 4 days?
+
+<AnswerSearch />
+
+The lower row shows why the method works. With more capacity per day, the number of days never increases. So the row changes only once from "not enough" to "enough".
+
+The recipe has four parts:
+
+1. **Range:** the smallest possible answer is the longest job, 9 hours. An answer that is certainly sufficient is the sum of all jobs, 45 hours.
+2. **Test:** fill each day with jobs as long as the next one fits, and count the days. Filling each day as far as possible is optimal, because starting a job later never helps the jobs after it.
+3. **Order:** check that a larger answer is never worse.
+4. **Search** for the first "enough".
+
+If the range contains $R$ whole numbers and one test costs $n$ steps, the search costs $O(n \log R)$.
+
+For real numbers, there is no last step. Repeat the halving until the range is small enough: 50 rounds reduce it by a factor of $2^{50} \approx 10^{15}$. The [bisection method](/topics/root-finding/) for the zero of a function works in this way.
+
+## Assumptions
+
+- **The answers change at most once.** If the array is not sorted, the result is wrong, and there is no error message.
+- **Every position can be reached in one step.** This holds for arrays, but not for linked lists.
+- **The order of the search is the order of sorting.** An array that was sorted without regard to upper and lower case must be searched in the same way.
+- **There are many searches.** For a single search in an unsorted array, a pass from the front is cheaper than sorting.
+
+## Solved example
+
+**Problem.** Find all positions of the value 9 in the sorted array 2, 4, 4, 7, 9, 9, 9, 12, 15, 15, 18, 19.
+
+<Solve>
+
+<Do title="Search for the first value of at least 9">
+
+| $lo$ | $hi$ | $mid$ | Value | Smaller than 9? | New range |
+|---|---|---|---|---|---|
+| 0 | 12 | 6 | 9 | no | $hi = 6$ |
+| 0 | 6 | 3 | 7 | yes | $lo = 4$ |
+| 4 | 6 | 5 | 9 | no | $hi = 5$ |
+| 4 | 5 | 4 | 9 | no | $hi = 4$ |
+
+The result is $s = 4$.
+
+</Do>
+
+<Do title="Search for the first value greater than 9">
+
+| $lo$ | $hi$ | $mid$ | Value | At most 9? | New range |
+|---|---|---|---|---|---|
+| 0 | 12 | 6 | 9 | yes | $lo = 7$ |
+| 7 | 12 | 9 | 15 | no | $hi = 9$ |
+| 7 | 9 | 8 | 15 | no | $hi = 8$ |
+| 7 | 8 | 7 | 12 | no | $hi = 7$ |
+
+The result is $e = 7$.
+
+</Do>
+
+<Do title="Combine the results">
+
+The value 9 is at the positions 4 to 6 and occurs $7 - 4 = 3$ times.
+
+</Do>
+
+<Do title="Check the edge cases">
+
+For $x = 10$, both searches give 7, so 10 does not occur. For $x = 1$, both give 0, and for $x = 20$, both give 12. In an empty array, the loop does not start, and both results are 0. Before reading `a[s]`, always check that $s < n$.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Start: nothing is known">
+
+$$
+lo = 0, \quad hi = n
+$$
+
+```python
+lo, hi, steps = 0, len(a), 0
+```
+
+</Line>
+
+<Line title="Test the middle">
+
+$$
+mid = lo + \left\lfloor \frac{hi - lo}{2} \right\rfloor
+$$
+
+```python
+while lo < hi:
+    mid = lo + (hi - lo) // 2
+```
+
+</Line>
+
+<Line title="Keep the invariant">
+
+```python
+if a[mid] < x:
+    lo = mid + 1                 # a[0..mid] are all smaller than x
+else:
+    hi = mid                     # a[mid..] are all at least x
+```
+
+</Line>
+
+<Line title="First and last position">
+
+```python
+start, end = first_at_least(a, x)[0], first_greater(a, x)
+return (start, end - 1) if start < end else None
+```
+
+</Line>
+
+<Line title="Search on the answer">
+
+```python
+if need <= days:
+    hi = mid                     # enough: the answer is mid or smaller
+else:
+    lo = mid + 1                 # not enough: the answer is larger
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+```python
+import random
+from bisect import bisect_left, bisect_right
+
+def first_at_least(a, x):
+    lo, hi, steps = 0, len(a), 0
+    while lo < hi:
+        mid = lo + (hi - lo) // 2
+        steps += 1
+        if a[mid] < x:
+            lo = mid + 1                 # a[0..mid] are all smaller than x
+        else:
+            hi = mid                     # a[mid..] are all at least x
+    return lo, steps
+
+def first_greater(a, x):
+    lo, hi = 0, len(a)
+    while lo < hi:
+        mid = lo + (hi - lo) // 2
+        if a[mid] <= x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+def positions(a, x):
+    start, end = first_at_least(a, x)[0], first_greater(a, x)
+    return (start, end - 1) if start < end else None
+
+def days_needed(jobs, capacity):
+    days, free = 1, capacity
+    for j in jobs:                       # fill the day as long as the next job fits
+        if j > free:
+            days, free = days + 1, capacity
+        free -= j
+    return days
+
+def smallest_capacity(jobs, days, show=False):
+    lo, hi = max(jobs), sum(jobs)
+    while lo < hi:
+        mid = lo + (hi - lo) // 2
+        need = days_needed(jobs, mid)
+        if show:
+            print(f"  between {lo} and {hi}: test {mid}, {need} days")
+        if need <= days:
+            hi = mid                     # enough: the answer is mid or smaller
+        else:
+            lo = mid + 1                 # not enough: the answer is larger
+    return lo
+
+a = [2, 4, 4, 7, 9, 9, 9, 12, 15, 15, 18, 19]
+print("9 is at positions", positions(a, 9), "and 10 at", positions(a, 10))
+print("values from 4 to 9:", first_greater(a, 9) - first_at_least(a, 4)[0])
+jobs = [4, 7, 3, 5, 6, 2, 9, 4, 5]       # hours of computing time (invented)
+print("smallest capacity for 4 days:")
+print("  result:", smallest_capacity(jobs, 4, show=True), "hours")
+
+# Test against searches from the front, and against the standard library
+random.seed(4)
+for _ in range(3000):
+    a = sorted(random.randint(0, 9) for _ in range(random.randint(0, 10)))
+    x = random.randint(-1, 10)
+    slow = next((i for i, y in enumerate(a) if y >= x), len(a))
+    assert first_at_least(a, x)[0] == slow == bisect_left(a, x)
+    assert first_greater(a, x) == sum(y <= x for y in a) == bisect_right(a, x)
+    jobs = [random.randint(1, 9) for _ in range(random.randint(1, 8))]
+    d, c = random.randint(1, 8), max(jobs)
+    while days_needed(jobs, c) > d:      # slow: try one capacity after the other
+        c += 1
+    assert smallest_capacity(jobs, d) == c
+print("3000 random tests passed")
+
+print("        n   most steps   search from the front")
+for n in (1000, 1000000):
+    a = range(n)                         # behaves like a sorted array
+    tests = [0, n - 1, n] + [random.randrange(n) for _ in range(2000)]
+    print(f"{n:9d}{max(first_at_least(a, x)[1] for x in tests):13d}{n:24d}")
+
+# The middle in a language with 32-bit integers
+def int32(z):
+    return (z + 2**31) % 2**32 - 2**31
+lo, hi = 1_500_000_000, 2_000_000_000
+print("(lo + hi) in 32 bits:", int32(lo + hi), " lo + (hi - lo) / 2:", int32(lo + int32(hi - lo) // 2))
+```
+
+```text
+9 is at positions (4, 6) and 10 at None
+values from 4 to 9: 6
+smallest capacity for 4 days:
+  between 9 and 45: test 27, 2 days
+  between 9 and 27: test 18, 3 days
+  between 9 and 18: test 13, 5 days
+  between 14 and 18: test 16, 4 days
+  between 14 and 16: test 15, 4 days
+  between 14 and 15: test 14, 4 days
+  result: 14 hours
+3000 random tests passed
+        n   most steps   search from the front
+     1000           10                    1000
+  1000000           20                 1000000
+(lo + hi) in 32 bits: -794967296  lo + (hi - lo) / 2: 1750000000
+```
+
+How to read the output:
+
+- The smallest sufficient capacity is 14 hours per day. Six tests replaced up to 37 possible answers from 9 to 45.
+- For a million values, at most 20 steps were needed.
+- The last line shows the error with limited integers, which is explained in the next section.
+
+## Limits of integers
+
+In many languages, a normal integer has 32 bits and ends at $2^{31} - 1 = 2{,}147{,}483{,}647$. If $lo + hi$ is larger, the sum can become **negative**, and the program reads outside the array or stops with an error. Joshua Bloch described in 2006 that this error had been in the binary search of the Java library for years. It appears only for arrays with about a billion elements or more, so ordinary tests do not find it.
+
+The form $lo + \lfloor (hi - lo)/2 \rfloor$ is safe, because no intermediate result is larger than $hi$. Integers in Python have no limit, so both forms work. Integers in NumPy arrays have a fixed size and can overflow.
+
+When searching on the answer, the range can be much larger than any array. Then the limit is reached sooner, also in the test itself, for example when many large amounts are added up.
+
+## Common mistakes
+
+- **Mixing two styles.** With $hi = n$ as an excluded end, use `lo < hi` and `hi = mid`. With $hi = n - 1$ as an included end, use `lo <= hi` and `hi = mid - 1`. A mixture gives endless loops or missed elements.
+- **Writing `lo = mid`** without rounding the middle up. For two neighbouring positions, the middle is $lo$ again, and the loop never ends.
+- **Stopping at the first match** when the first or last position is needed. With repeated values, any of them could be found.
+- **Reading `a[lo]` without a check.** The result can be $n$.
+- **Not checking the order for a search on the answer.** Give a reason why a larger answer is never worse.
+- **Using `insort` for a large sorted list.** Each insertion takes $O(n)$ steps. For many insertions, use a [heap or a search tree](/topics/trees-and-heaps/).
+
+## Practice problems
+
+<details class="check">
+<summary>1. How many steps does binary search need at most for 100, 10,000 and 1,000,000,000 elements?</summary>
+
+The formula $\lfloor \log_2 n \rfloor + 1$ gives 7, because $2^6 = 64 \le 100 < 128$. For 10,000, it gives 14, because $2^{13} = 8192$. For a billion, it gives 30, because $2^{29} \approx 5.4 \times 10^8$.
+
+</details>
+
+<details class="check">
+<summary>2. A log contains 5 million events, sorted by time. How do you count the events from 14:00:00 up to, but not including, 15:00:00? How many comparisons are needed?</summary>
+
+Search twice with "first value $\ge$": $s$ for 14:00:00 and $e$ for 15:00:00. The count is $e - s$. An event at exactly 14:00:00 is included, and one at exactly 15:00:00 is not. Each search needs at most $\lfloor \log_2 5{,}000{,}000 \rfloor + 1 = 23$ comparisons, so 46 in total.
+
+</details>
+
+<details class="check">
+<summary>3. Find the largest whole number r with r² ≤ n for n = 150 by binary search. Which question changes only once?</summary>
+
+The question is "is $r^2 > n$?" It is "no" for small $r$ and "yes" for large $r$. The answer is the position directly before the first "yes".
+
+Start with $lo = 0$ and $hi = 151$, where $151^2 > 150$ is certainly "yes". The middles are 75 (yes), 37 (yes), 18 (yes), 9 (no), 14 (yes), 12 (no) and 13 (yes). Now $lo = hi = 13$, so the first "yes" is 13, and the result is 12. Check: $12^2 = 144 \le 150 < 169$.
+
+</details>
+
+<details class="check">
+<summary>4. A battery with a whole number of kWh must cover the evening load on at least 90% of 365 days. For each capacity, a simulation counts the covered days in 2 seconds. The capacity is between 1 and 500 kWh, and 500 is sufficient. How long does the search take, and what must be checked?</summary>
+
+There are 500 possible answers, so at most 9 tests are needed, because $2^9 = 512$. This takes about 18 seconds instead of 1,000 seconds for all capacities.
+
+It must be true that a larger battery never covers fewer days. This is plausible if only the capacity changes. It can be violated if the simulation uses a strategy that depends on the capacity, or random numbers that differ from run to run. Use the same random numbers in all runs.
+
+</details>
+
+## Further reading
+
+- **T. H. Cormen, C. E. Leiserson, R. L. Rivest and C. Stein**, *Introduction to Algorithms*, 4th edition, MIT Press, 2022. Loop invariants and recurrences.
+- **R. Sedgewick and K. Wayne**, *Algorithms*, 4th edition, Addison-Wesley, 2011. Binary search in ordered tables.
+- **J. Bloch**, [Nearly All Binary Searches and Mergesorts are Broken](https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/), Google Research Blog, 2006. The error in the calculation of the middle.
+- **Python documentation**, [bisect](https://docs.python.org/3/library/bisect.html).
+
+Next lesson: [Sorting](/topics/sorting/).

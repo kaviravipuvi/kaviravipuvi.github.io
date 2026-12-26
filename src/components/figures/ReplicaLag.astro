@@ -1,0 +1,33 @@
+---
+// One write, two replicas that receive it later, and what a failure of the primary means at each moment.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="replicalag" title="The price changes from $10 to $12: who knows it?" box="0 0 600 430" alt="A primary and two replicas with the value that each of them has at the chosen time">
+  <Fragment slot="controls">
+    <Slide k="t" label="Time" min={0} max={400} step={10} value={100} unit=" ms" />
+    <label>Confirm <select data-k="m"><option value="a">at once</option><option value="s">after replica 1 has it</option></select></label>
+    <label><input type="checkbox" data-k="f" /> Primary fails now</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, seg, arrow, dot, C } from '../../lib/fig.js';
+  figure('replicalag', (el, $) => {
+    legend(el, [['New value', C.main, 'box'], ['Old value', C.grey, 'box'], ['Failed', C.red, 'box']]);
+    const [v] = controls(el, () => draw()), L1 = 120, L2 = 300;
+    function draw() {
+      const ack = v.m === 'a' ? 10 : 150, one = v.t >= L1, two = v.t >= L2, ok = v.t >= ack, node = (x, y, n, val, fresh, dead) => rect(x, y, 170, 78, dead ? C.red : fresh ? C.main : C.grey, 'rx="8"') + label(x + 85, y + 31, n, '#fff', 17, 'font-weight="600"') + label(x + 85, y + 60, dead ? 'failed' : 'price $' + val, '#fff', 17);
+      let s = node(215, 14, 'Primary', 12, true, v.f);
+      if (!v.f || one) s += arrow(250, 96, 135, 166, one ? C.main : C.pale, 4); else s += seg(250, 96, 135, 166, C.pale, 3, 'stroke-dasharray="6 6"');
+      if (!v.f || two) s += arrow(350, 96, 465, 166, two ? C.main : C.pale, 4); else s += seg(350, 96, 465, 166, C.pale, 3, 'stroke-dasharray="6 6"');
+      s += node(40, 172, 'Replica 1', one ? 12 : 10, one) + node(390, 172, 'Replica 2', two ? 12 : 10, two) + label(100, 128, L1 + ' ms', C.muted, 15) + label(500, 128, L2 + ' ms', C.muted, 15);
+      if (v.f) s += label(125, 278, 'new primary', C.ink, 16, 'font-weight="600"');
+      const X = (q) => 50 + q * 1.25, Y = 360; s += seg(X(0), Y, X(400), Y, C.grey, 3);
+      [[0, 'write'], [ack, 'confirmed']].forEach(([q, n], i) => { s += dot(X(q), Y, 6, i ? C.gold : C.ink) + (i ? seg(X(q), Y, X(q) + 14, Y - 26, C.gold, 2) + text(X(q) + 18, Y - 28, n) : text(X(q) - 20, Y + 30, n)); });
+      s += seg(X(v.t), Y - 16, X(v.t), Y + 16, v.f ? C.red : C.main, 4) + label(Math.min(540, Math.max(125, X(v.t))), Y + 40, `now: ${v.t} ms`, C.ink, 15);
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = !v.f ? `${ok ? 'The user has been told that the write succeeded.' : 'The user is still waiting for the confirmation.'} ${two ? 'All copies are equal again.' : `A read from replica ${one ? '2' : '1 or 2'} still gives the old price of $10.`}` : one ? `Replica 1 becomes the primary. It has the new price, so nothing is lost.${two ? '' : ' Replica 2 must now copy the change from replica 1.'}` : ok ? 'Replica 1 becomes the primary, but it never received the change. The user was told that the write succeeded, and it is lost.' : 'Replica 1 becomes the primary with the old price. The user did not receive a confirmation, so the program knows that it must check and try again.';
+    }
+    draw();
+  });
+</script>

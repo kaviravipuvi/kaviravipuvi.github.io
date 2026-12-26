@@ -1,0 +1,50 @@
+---
+// Three copies of a value: switch nodes off, write and read with W and R.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="storereplicas" title="Three copies of one value" box="0 0 600 390" alt="Client, coordinator and three nodes with the version that each of them stores">
+  <Fragment slot="controls">
+    <Slide k="w" label="Confirmations W" min={1} max={3} value={2} />
+    <Slide k="r" label="Nodes read R" min={1} max={3} value={2} />
+    <label><input type="checkbox" data-k="a" checked /> Node 1 works</label>
+    <label><input type="checkbox" data-k="b" checked /> Node 2 works</label>
+    <label><input type="checkbox" data-k="c" checked /> Node 3 works</label>
+    <button class="btn" type="button" data-write>Write a new version</button>
+    <button class="btn" type="button" data-read>Read</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('storereplicas', (el, $) => {
+    legend(el, [['Newest version', C.main, 'box'], ['Older version', C.gold, 'box'], ['Node does not work', C.grey, 'box']]);
+    let has = [1, 1, 1], last = 1, used = [], head = 'version 1 everywhere', bad = false, says = 'Switch off node 3 and write a new version. Then switch it on again and read.';
+    const [v] = controls(el, (k) => { used = []; if ('abc'.includes(k)) { const i = 'abc'.indexOf(k), on = v[k]; head = `node ${i + 1} ${on ? 'works again' : 'has failed'}`; bad = false; says = on ? (has[i] < last ? `Node ${i + 1} is back, but it missed a write and has version ${has[i]}.` : `Node ${i + 1} is back with the newest version.`) : `Node ${i + 1} does not answer. Its data are kept on its disk.`; } else { head = `W + R = ${v.w + v.r}`; bad = v.w + v.r <= 3; says = bad ? 'W + R is not larger than 3. A read can miss the newest version.' : 'W + R is larger than 3. Each read asks at least one node that confirmed the last write.'; } draw(); });
+    const up = () => [0, 1, 2].filter((i) => v['abc'[i]]);
+    function draw() {
+      const Y = [14, 136, 258], ok = up(); let s = arrow(114, 185, 168, 185, C.muted, 3);
+      Y.forEach((y, i) => { const u = used.includes(i); s += arrow(328, 185, 408, y + 50, u ? C.gold : C.pale, u ? 5 : 3); });
+      s += rect(6, 141, 104, 88, C.ink, 'rx="8"') + label(58, 191, 'Client', '#fff', 18, 'font-weight="600"') + rect(172, 141, 152, 88, C.blue === C.main ? C.purple : C.blue, 'rx="8"') + label(248, 180, 'Coordinator', '#fff', 18, 'font-weight="600"') + label(248, 208, `W = ${v.w}, R = ${v.r}`, '#fff', 17);
+      Y.forEach((y, i) => { const on = ok.includes(i), old = has[i] < last, ink = on && old ? C.ink : '#fff'; s += rect(414, y, 180, 100, on ? (old ? C.gold : C.main) : C.grey, 'rx="8"') + label(504, y + 42, `Node ${i + 1}`, ink, 18, 'font-weight="600"') + label(504, y + 74, on ? `version ${has[i]}` : 'no answer', ink, 18); });
+      s += label(205, 330, head, bad ? C.red : C.ink, 20, 'font-weight="600"');
+      $('[data-main]').innerHTML = s; $('[data-says]').textContent = says;
+    }
+    $('[data-write]').addEventListener('click', () => {
+      const ok = up();
+      if (ok.length < v.w) { used = []; bad = true; head = 'write refused'; says = `Only ${ok.length} of 3 nodes ${ok.length === 1 ? 'works' : 'work'}, but W = ${v.w} confirmations are needed.`; }
+      else { last += 1; ok.forEach((i) => { has[i] = last; }); used = ok; bad = false; head = `version ${last} is written`; says = `The value goes to all nodes that work. The write is confirmed after ${v.w} ${v.w === 1 ? 'answer' : 'answers'}.${ok.length < 3 ? ' The failed node misses this version.' : ''}`; }
+      draw();
+    });
+    $('[data-read]').addEventListener('click', () => {
+      const ok = up();
+      if (ok.length < v.r) { used = []; bad = true; head = 'read refused'; says = `Only ${ok.length} of 3 nodes ${ok.length === 1 ? 'works' : 'work'}, but R = ${v.r} answers are needed.`; }
+      else {
+        used = ok.sort((p, q) => has[p] - has[q]).slice(0, v.r); const got = Math.max(...used.map((i) => has[i])), fix = used.filter((i) => has[i] < got); fix.forEach((i) => { has[i] = got; });
+        bad = got < last; head = `the read gives version ${got}`;
+        says = `This is the hardest case: the nodes with the oldest versions answer first. ${bad ? `The newest version is ${last}, so the client gets an old value.` : 'The client gets the newest version.'}${fix.length ? ` The coordinator also repairs node ${fix.map((i) => i + 1).join(' and ')}.` : ''}`;
+      }
+      draw();
+    });
+    draw();
+  });
+</script>

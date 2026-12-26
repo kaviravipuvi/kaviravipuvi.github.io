@@ -1,0 +1,422 @@
+---
+title: "Versioning data and models"
+summary: "Give every state of the data and every model a version, and be able to trace a model back to its origin."
+notes: true
+date: 2026-12-25
+remember:
+  - "In a **content-addressed store**, the address of a file is the hash of its content. Equal content is stored only once."
+  - "A **manifest** is a list of file names and hashes. Its own hash is the version of the whole dataset."
+  - "Storage: full copies need $N S$. A store needs about $S + (N-1)\\,c\\,S$, where $c$ is the share of the data in new files."
+  - "**Lineage** leads from a model back to its data, code and settings, and from a wrong file forward to all affected models."
+example: "52 weekly versions of a 50 GB dataset need 2,600 GB as full copies, but only 75.5 GB in a store if 1% of the files change each week."
+questions:
+  - q: "Why not simply store large data files in Git?"
+    a: "Git keeps the whole history, and every copy of the project contains it. Large files that change often make this history very large and slow. So Git stores only a small file with the hash, and the data lie in a separate store."
+  - q: "What is a content-addressed store?"
+    a: "A store in which the address of an object is the hash of its content. Equal contents have the same address and are stored once, and every reading can check whether the content is undamaged."
+  - q: "What is a manifest?"
+    a: "A list that assigns a hash to every file name of a dataset. It describes one exact version of the dataset, and it is so small that it can be kept under version control."
+  - q: "What is lineage?"
+    a: "The record of what a result was made from. For a model, these are the version of the data, the code, the settings and the environment. It can be read backwards to explain a model and forwards to find everything that an error affects."
+  - q: "Why should data be split into several files?"
+    a: "A store recognises equal files, not equal parts of a file. If all data are in one file, one new row creates a new file with the full size. With one file per day or month, only the new file is added."
+tough:
+  - kind: Case
+    q: "A patient asks the clinic to **delete all their data**. The data are in a content-addressed store with 60 versions, and 14 models were trained with them. Colleagues say: \"Our versions can never be changed, so deletion is impossible.\"\n\nWhat do you answer? What has to happen, and what is lost?"
+    hints:
+      - "Old versions contain the rows of this person as well. Which files are these?"
+      - "What happens to the hash of a file if one row is removed, and to all manifests that contain it?"
+      - "Can the runs of the past still be repeated exactly? What can be kept instead?"
+    a: "**Unchangeable means that the content of an address never changes. It does not mean that an object may never be deleted.**\n\n**Steps:**\n\n- *Find the files.* Search for the person's rows in all stored objects, including those that only old versions use.\n- *Write new files* without these rows. They have new hashes. Write new manifests for the versions that are still needed, and note which old version each one replaces.\n- *Delete the old objects* in the store, in all copies, caches and backups, according to the rules that apply to backups.\n- *Use the lineage forwards* to list the models that were trained with these rows. Whether they must be trained again is a question for the person responsible for data protection. It depends on the law and on whether the model can reveal personal data.\n\n**What is lost:** the 14 runs can no longer be repeated exactly. Keep the record of each run, with the old hash and the note that the data were deleted on request.\n\n**A further point:** plan for this from the beginning. Keep names and other direct identifiers in one separate table, and use a random number for each patient in the training data. If each patient's data are encrypted with a separate key, destroying the key makes all copies unreadable at once. Whether this is sufficient as deletion must be clarified legally."
+---
+
+## Definition
+
+<Definition>
+
+**Data versioning** gives every state of a dataset an unchanging name, so that exactly this state can be restored later. **Model versioning** does the same for trained models and records which data, code and settings each model was made from.
+
+</Definition>
+
+Code has had this for a long time: a version control system such as Git stores every state of the program. In machine learning, this is not enough. The same code gives another model with other data. File names such as `visits_final_2_new.csv` do not solve the problem, because a name does not guarantee a content.
+
+## The address is the content
+
+[The last lesson](/topics/reproducible-projects/) introduced the hash as a fingerprint of a file. A **content-addressed store** uses this fingerprint as the address:
+
+<Key>
+
+$$
+\text{address}(x) = H(x)
+$$
+
+$$
+\text{version} = H\big(\{\text{name}_1 : H(x_1),\; \dots,\; \text{name}_m : H(x_m)\}\big)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $x_i$ | Content of file $i$ |
+| $H$ | Hash function, for example SHA-256 |
+| $m$ | Number of files in the dataset |
+
+The list in the second line is the **manifest**. If one file changes, its hash, the manifest and the version all change.
+
+</Key>
+
+Three useful properties follow directly:
+
+- **Equal content is stored once**, even if it appears in many versions or under several names.
+- **A stored object never changes.** Changed content has another address, so nothing can be overwritten by mistake.
+- **Damage is noticed.** After reading, calculate the hash again and compare it with the address.
+
+The figure shows the simulated visits of the clinic with one file per month. The four characters are the beginning of the real hashes. Save one version after another.
+
+<ContentStore />
+
+A version is only a list of references. This is why going back to an earlier version is fast and needs no space for the data.
+
+## How much space does it need?
+
+<Key>
+
+$$
+\text{full copies} = N \cdot S
+$$
+
+$$
+\text{store} \approx S + (N - 1) \cdot c \cdot S
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $N$ | Number of versions |
+| $S$ | Size of one version, taken as constant |
+| $c$ | Share of the data that is in new or changed **files** from one version to the next |
+
+</Key>
+
+The word **files** is important. A simple store compares whole files. If the dataset is one single file, a single new row changes the hash of the whole file. Then $c = 1$, and nothing is saved. So divide the data into files that rarely change once they are complete, for example one file per day or month.
+
+### Can two files have the same hash?
+
+A hash with $b$ bits has $2^b$ possible values. For $n$ different files, the probability that any two have the same hash by chance is about
+
+$$
+P \approx \frac{n^2}{2^{\,b+1}}
+$$
+
+For SHA-256 and $10^{12}$ files, this is about $4 \times 10^{-54}$. In practice, other errors are far more likely. The older hash functions MD5 and SHA-1 are good enough to detect accidental changes. They do not protect against an attacker, because different files with the same hash can be produced on purpose.
+
+## Tools: the idea of data version control
+
+Git should contain code and small text files. The usual solution is therefore:
+
+- The **data** lie in a content-addressed store, on a disk or in a cloud storage.
+- A **small text file with the hash** lies in Git, together with the code.
+
+One saved state (commit) in Git then fixes code and data together. The open-source tool DVC works in this way. The commands below store a file, share it, and later restore the state of an earlier version. This example was not run for this lesson.
+
+```bash
+dvc init
+dvc add data/visits.csv              # copy to the store, write data/visits.csv.dvc
+git add data/visits.csv.dvc data/.gitignore
+git commit -m "Visits until November"
+dvc push                             # upload the data to the shared store
+
+git checkout <earlier version>       # get the old code and the old hash
+dvc checkout                         # get the data that belong to this hash
+```
+
+`dvc push` needs a shared store, which is set once with `dvc remote add`. The file `visits.csv.dvc` contains the hash and the name of the data file, so it is only a few lines long. If `dvc add` is used on a folder, DVC stores a list of all files in it with their hashes, which is a manifest.
+
+Other solutions use the same idea at another level. Table formats for data lakes, such as Delta Lake and Apache Iceberg, store the versions of a table as lists of files, and a query can ask for the table as it was at an earlier version.
+
+## Lineage
+
+**Lineage** (also called **provenance**) is the record of what something was made from. For a model, store at least:
+
+| Entry | Example | Answers the question |
+|---|---|---|
+| Version of the data | Hash of the manifest | With which visits was it trained? |
+| Version of the code | Commit in Git | How were the features calculated? |
+| Settings, with the seed | Copy of the configuration file | Which model settings were used? |
+| Environment | Hash of the lock file | With which libraries? |
+| Hash of the model file | Address in the store | Is the file in use really this model? |
+| Results of the test | Precision at 50 | Why was it released? |
+| Time and responsible person | | Whom can I ask? |
+
+These entries form a graph that can be read in two directions. Select a question in the figure.
+
+<ModelLineage />
+
+- **Backwards**, from a model to its origin: this explains a prediction or a change of quality.
+- **Forwards**, from a file or a code version to all models: this shows what an error affects.
+
+Without lineage, the forward question can only be answered by training everything again.
+
+## Assumptions
+
+- **Raw data are not changed in place.** If a source overwrites its own records, save a copy at the time of the training.
+- **All ways to the data go through the store.** A file that somebody reads directly from a shared folder has no version.
+- **Old versions are allowed to exist.** Laws on data protection may require deletion. Then the affected objects must also be removed from old versions.
+- **The formula for the space** assumes a constant size and the same share of changes in every version. It ignores the manifests, which are small.
+
+## Solved example
+
+**Problem.** A chain of clinics has a dataset of 50 GB in 500 files of equal size. Every week, 5 files are new or changed, while the total size stays the same. The weekly versions of one year are kept, so $N = 52$. How much space is needed with full copies, and how much with a store? What if all data were in one file? (Invented numbers.)
+
+<Solve>
+
+<Do title="Full copies">
+
+$$
+N S = 52 \times 50 = 2{,}600 \text{ GB}
+$$
+
+</Do>
+
+<Do title="Share of the files that change">
+
+$$
+c = \frac{5}{500} = 1\%
+$$
+
+</Do>
+
+<Do title="Content-addressed store">
+
+$$
+\begin{aligned}
+S + (N-1)\,c\,S &= 50 + 51 \times 0.01 \times 50 \\
+&= 75.5 \text{ GB}
+\end{aligned}
+$$
+
+This is about 34 times less.
+
+</Do>
+
+<Do title="One single file">
+
+Now every version is a new file, so $c = 1$ and the store needs $50 + 51 \times 50 = 2{,}600$ GB. The store brings no saving here. The way in which the data are divided decides, not the tool.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Store an object">
+
+Calculate the hash and write the content only if this address does not exist yet. The first two characters become a folder, so that no folder contains too many files.
+
+```python
+h = hashlib.sha256(content).hexdigest()
+if not self.path(h).exists():    # equal content is stored only once
+    self.path(h).parent.mkdir(parents=True, exist_ok=True)
+    self.path(h).write_bytes(content)
+return h
+```
+
+</Line>
+
+<Line title="Read an object and check it">
+
+```python
+content = self.path(h).read_bytes()
+if hashlib.sha256(content).hexdigest() != h:
+    raise ValueError(f"object {h[:8]} is damaged")
+```
+
+</Line>
+
+<Line title="Save a version of the dataset">
+
+The manifest is stored like any other object. Its hash is the version.
+
+```python
+manifest = {name: store.put(content) for name, content in parts.items()}
+versions[v] = store.put_json(manifest)
+```
+
+</Line>
+
+<Line title="Record the origin of a model">
+
+```python
+return {"data": versions[data], "code": code, "model": model, "rows": len(table)}
+```
+
+</Line>
+
+<Line title="Find all models affected by a wrong file">
+
+```python
+print("models trained with the wrong October file:",
+      [m for m, r in runs.items() if bad in store.get_json(r["data"]).values()])
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+The program builds a small store in a temporary folder, which is deleted at the end. The visits are simulated. The code versions `c1` and `c2` are only labels here.
+
+```python
+import hashlib, json, tempfile
+from pathlib import Path
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+class Store:                             # a content-addressed store in a folder
+    def __init__(self, folder):
+        self.folder = Path(folder)
+    def path(self, h):
+        return self.folder / h[:2] / h[2:]
+    def put(self, content):
+        h = hashlib.sha256(content).hexdigest()
+        if not self.path(h).exists():    # equal content is stored only once
+            self.path(h).parent.mkdir(parents=True, exist_ok=True)
+            self.path(h).write_bytes(content)
+        return h
+    def get(self, h):
+        content = self.path(h).read_bytes()
+        if hashlib.sha256(content).hexdigest() != h:
+            raise ValueError(f"object {h[:8]} is damaged")
+        return content
+    def put_json(self, value):
+        return self.put(json.dumps(value, sort_keys=True).encode())
+    def get_json(self, h):
+        return json.loads(self.get(h))
+
+def month_file(seed, n=4000):            # simulated visits of one month as CSV text
+    rng = np.random.default_rng(seed)
+    wait, before, age = rng.integers(0, 60, n), rng.poisson(0.4, n), rng.integers(18, 90, n)
+    z = -3.3 + 0.04 * wait + 0.9 * before - 0.01 * (age - 50)
+    missed = (rng.random(n) < 1 / (1 + np.exp(-z))).astype(int)
+    rows = "\n".join(",".join(map(str, r)) for r in zip(wait, before, age, missed))
+    return ("wait,missed_before,age,missed\n" + rows + "\n").encode()
+
+with tempfile.TemporaryDirectory() as folder:
+    store = Store(folder)
+    files = {m: month_file(i) for i, m in enumerate(["sep", "oct", "nov", "dec"])}
+    fixed = files["oct"].replace(b"\n59,", b"\n30,")          # a correction in October
+
+    # Part 1: versions of the data are manifests: name -> hash
+    contents = {"v1": {m: files[m] for m in ("sep", "oct", "nov")}, "v2": dict(files),
+                "v3": files | {"oct": fixed}, "v4": dict(files)}
+    versions, full, unique = {}, 0, {}
+    for v, parts in contents.items():
+        manifest = {name: store.put(content) for name, content in parts.items()}
+        versions[v] = store.put_json(manifest)
+        full += sum(map(len, parts.values()))
+        unique |= {manifest[name]: len(content) for name, content in parts.items()}
+        print(v, {name: h[:4] for name, h in manifest.items()}, "manifest", versions[v][:4],
+              f"| copies {full / 1000:.0f} kB, store {sum(unique.values()) / 1000:.0f} kB")
+    print("v4 is the same version as v2:", versions["v4"] == versions["v2"])
+
+    # Part 2: every run records what went into the model
+    def train(data, code):
+        text = b"".join(store.get(h).split(b"\n", 1)[1] for h in store.get_json(versions[data]).values())
+        table = np.array([r.split(",") for r in text.decode().split()], float)
+        fit = LogisticRegression(max_iter=1000).fit(table[:, :3], table[:, 3])
+        model = store.put_json([round(c, 4) for c in [*fit.intercept_, *fit.coef_[0]]])
+        return {"data": versions[data], "code": code, "model": model, "rows": len(table)}
+    runs = {"m1": train("v1", "c1"), "m2": train("v2", "c1"), "m3": train("v2", "c2"), "m4": train("v3", "c2")}
+
+    # Part 3: lineage in both directions
+    r = runs["m3"]
+    print("m3 was made from", {n: h[:4] for n, h in store.get_json(r["data"]).items()}, "and code", r["code"])
+    bad = store.put(files["oct"])
+    print("models trained with the wrong October file:",
+          [m for m, r in runs.items() if bad in store.get_json(r["data"]).values()])
+
+    # Part 4: a damaged file is noticed
+    store.path(bad).write_bytes(b"something else")
+    try:
+        store.get(bad)
+    except ValueError as error:
+        print("error:", error)
+
+# Part 5: storage of 52 weekly versions, 500 files of 0.1 GB, 5 files new or changed each week
+N, files_count, size, changed = 52, 500, 0.1, 5
+print(f"copies: {N * files_count * size:.1f} GB, store: {files_count * size + (N - 1) * changed * size:.1f} GB")
+print(f"chance of any equal hash among 10^12 objects: {1e12 ** 2 / 2 ** 257:.1e}")
+```
+
+```text
+v1 {'sep': 'adc2', 'oct': '54c0', 'nov': '1a6d'} manifest 779a | copies 118 kB, store 118 kB
+v2 {'sep': 'adc2', 'oct': '54c0', 'nov': '1a6d', 'dec': 'c2f4'} manifest 6ee7 | copies 275 kB, store 157 kB
+v3 {'sep': 'adc2', 'oct': '251a', 'nov': '1a6d', 'dec': 'c2f4'} manifest e47d | copies 433 kB, store 197 kB
+v4 {'sep': 'adc2', 'oct': '54c0', 'nov': '1a6d', 'dec': 'c2f4'} manifest 6ee7 | copies 590 kB, store 197 kB
+v4 is the same version as v2: True
+m3 was made from {'dec': 'c2f4', 'nov': '1a6d', 'oct': '54c0', 'sep': 'adc2'} and code c2
+models trained with the wrong October file: ['m1', 'm2', 'm3']
+error: object 54c037ee is damaged
+copies: 2600.0 GB, store: 75.5 GB
+chance of any equal hash among 10^12 objects: 4.3e-54
+```
+
+Version 4 has the same files as version 2, so it has the same hash. Nobody needs to compare the data: equal versions are recognised by their names. The program also finds the three models that used the wrong October file, and it notices the damaged object at the next reading.
+
+## Which versions should be kept?
+
+Keeping everything forever costs money and can conflict with data protection. A common rule is:
+
+- **Keep** every version that a released model was trained with, as long as the model is in use or its decisions may be questioned.
+- **Keep** the raw data according to the legal rules.
+- **Delete** intermediate results, because they can be calculated again.
+- **Delete** objects that no remaining manifest refers to. This cleaning is called garbage collection.
+
+## Common mistakes
+
+- **Versions in file names.** Names such as `final_2` can be overwritten, and nobody knows what is in them.
+- **One large file.** Then each version needs the full space again.
+- **Storing the model without its origin.** The file can be used, but not explained, repeated or corrected.
+- **"The table in the database" as a version.** The table changes every day. Save an extract, or use a database that can return an earlier state.
+- **Forgetting the unsaved changes.** The commit in Git describes the code only if all changes were committed. Refuse to train otherwise.
+- **Personal data in Git.** The history is copied to every computer, and deleting it later is laborious.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A dataset of 200 GB has 30 versions. From one version to the next, 4% of the files change. How much space do full copies and a store need?</summary>
+
+Full copies need $30 \times 200 = 6{,}000$ GB. The store needs $200 + 29 \times 0.04 \times 200 = 432$ GB.
+
+</details>
+
+<details class="check">
+<summary>2. Two people save the same dataset independently, and each has renamed one file. Do they get the same version? How much additional space is needed?</summary>
+
+The contents are equal, so the files are stored only once. The names are part of the manifest, so the manifests and versions differ. The additional space is only one small manifest.
+
+</details>
+
+<details class="check">
+<summary>3. A CSV file is saved again after the rows were sorted in another way. No value has changed. Why is this a new version, and is that desirable?</summary>
+
+The hash depends on the bytes of the file, and these have changed. This is often desirable, because the order of the rows can influence the training. If it does not matter in your case, sort the rows by a unique key before saving, so that equal tables give equal files.
+
+</details>
+
+<details class="check">
+<summary>4. A short hash of 32 bits (8 characters) is used for 10,000 files. How likely is it that two different files have the same short hash?</summary>
+
+$P \approx \frac{(10^4)^2}{2^{33}} = \frac{10^8}{8.59 \times 10^9} = 1.2\%$. This is too much for an address. Use the full hash for storage, and the short form only for display.
+
+</details>
+
+## Further reading
+
+- **DVC documentation**, [Get started](https://doc.dvc.org/start) and [Internal files](https://doc.dvc.org/user-guide/project-structure/internal-files), which describes the structure of the store.
+- **Scott Chacon and Ben Straub**, *Pro Git*, chapter [Git Objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects). Git itself is a content-addressed store.
+- **Buneman, Khanna and Tan**, "Why and Where: A Characterization of Data Provenance", 2001. A basic paper on lineage in databases.
+- **Chip Huyen**, *Designing Machine Learning Systems*, 2022.
+
+Next lesson: [Data validation](/topics/data-validation/).

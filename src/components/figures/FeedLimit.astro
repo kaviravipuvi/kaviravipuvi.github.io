@@ -1,0 +1,32 @@
+---
+// Mixed feed strategy: longest delivery and lists to merge, as the limit for large accounts moves.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="feedlimit" title="Where should the limit for large accounts be?">
+  <Fragment slot="controls">
+    <Slide k="e" label="Limit, 10 to the power" min={3} max={6} step={0.1} value={5} dp={1} />
+    <Slide k="w" label="Inserts per second" min={50} max={200} step={10} value={50} unit=",000" />
+  </Fragment>
+  <div class="panels">
+    <svg class="half" data-a viewBox="0 0 400 330" role="img" aria-label="Longest delivery time against the limit"></svg>
+    <svg class="half" data-b viewBox="0 0 400 330" role="img" aria-label="Lists to merge for each read against the limit"></svg>
+  </div>
+</Fig>
+<script>
+  import { figure, controls, chart, legend, seg, dot, plot, label, clamp, C } from '../../lib/fig.js';
+  figure('feedlimit', (el, $) => {
+    legend(el, [['Longest delivery of a post', C.gold, 'line'], ['Lists to merge per read', C.main, 'line']]);
+    const up = { 3: '1,000', 4: '10,000', 5: '100,000', 6: '1 million' }, ax = { w: 400, h: 330, x: [3, 6], xl: 'Limit (followers)', xt: [3, 4, 5, 6], fx: (v) => up[v], l: 44, r: 30 };
+    const a = chart({ ...ax, y: [0, 20], yl: 'Seconds', yt: [0, 5, 10, 15, 20] }), b = chart({ ...ax, y: [0, 60], yl: 'Lists', yt: [0, 20, 40, 60] });
+    const [v] = controls(el, () => draw()), lists = (e) => 200 * Math.sqrt(200 / 3 / 10 ** e);
+    function draw() {
+      const time = (e) => 10 ** e / (v.w * 1000), top = Math.min(6, Math.log10(20 * v.w * 1000)), x = a.X(v.e), t = time(v.e), n = lists(v.e), T = 10 ** v.e, side = (e) => (e < 4.5 ? 46 : -46);
+      $('[data-a]').innerHTML = a.base + plot(a, time, 3, top, C.gold, 4) + seg(x, a.Y(0), x, a.Y(20), C.ink, 1.5, 'stroke-dasharray="5 4"') + dot(x, a.Y(Math.min(20, t)), 8, C.gold) + label(x + side(v.e), clamp(a.Y(Math.min(20, t)) - 14, 60, 330), t.toFixed(t < 1 ? 2 : 1) + ' s', C.ink, 17, 'font-weight="600"');
+      $('[data-b]').innerHTML = b.base + plot(b, lists, 3, 6, C.main, 4) + seg(x, b.Y(0), x, b.Y(60), C.ink, 1.5, 'stroke-dasharray="5 4"') + dot(x, b.Y(n), 8, C.main) + label(x + side(v.e) * (v.e < 4.5 ? 1 : -1) * (v.e > 5.6 ? -1 : 1), b.Y(n) - 16, n.toFixed(1), C.ink, 17, 'font-weight="600"');
+      const acc = Math.round(1e7 * (200 / 3 / T) ** 1.5);
+      $('[data-says]').textContent = `Accounts with more than ${(+T.toPrecision(2)).toLocaleString('en')} followers are not copied. These are about ${acc.toLocaleString('en')} of 10 million accounts. The longest delivery takes ${t.toFixed(t < 1 ? 2 : 1)} seconds, and each read merges ${n.toFixed(1)} additional lists.`;
+    }
+    draw();
+  });
+</script>

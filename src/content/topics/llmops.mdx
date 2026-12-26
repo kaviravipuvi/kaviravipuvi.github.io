@@ -1,0 +1,445 @@
+---
+title: "LLMOps"
+summary: "How to version, test, protect, observe and pay for an application that uses a language model."
+notes: true
+date: 2026-12-25
+remember:
+  - "A version is the prompt, the model, the settings and the data sources **together**. A change in any of them is a release."
+  - "Cost per request: $\\frac{(n_{\\text{new}}\\,p_{\\text{in}} + n_{\\text{cached}}\\,p_{\\text{cached}} + n_{\\text{out}}\\,p_{\\text{out}})}{10^6}$ with prices per million tokens."
+  - "To see a fault of rate $r$ at least once with a chance of 95%, you need about $3/r$ test cases."
+  - "Guards check the text before and after the model. They reduce the risk but do not remove it."
+example: "A new prompt raises the score from 6 to 9 of 10 cases, but it confirms a visit that a patient wanted to cancel. The test stops the release."
+questions:
+  - q: "How does LLMOps differ from MLOps for a model that you trained yourself?"
+    a: "The behaviour depends mainly on the prompt and on a large model that often belongs to a provider. You usually do not train it. The output is free text, so testing is harder, and every request has a cost that depends on its length."
+  - q: "Why must the version of the model be stored with the prompt?"
+    a: "The same prompt can give other answers with another model. If only the prompt is stored, an old result cannot be explained or repeated."
+  - q: "What does a trace contain?"
+    a: "All steps of one request: the versions, the input, the documents that were found, the calls of tools, the answer, the number of tokens, the time and the decisions of the guards. Personal data should be removed first."
+  - q: "How does prefix caching save money?"
+    a: "If many requests begin with exactly the same tokens, the server can reuse the calculation for this part. The fixed text must therefore be at the beginning, and everything that changes must be at the end."
+  - q: "Why is a higher mean score not enough for a release?"
+    a: "The new version can solve many easy cases and break an important one. So look at the broken cases one by one, and define cases that must never fail."
+tough:
+  - kind: Case
+    q: "The bill for a language model rises by a factor of **2.7** from one day to the next. The number of requests is the same. The traces show the same number of input tokens and the same number of output tokens per request. The evaluation set gives the same score as before.\n\nThe only release was a small change of the prompt: \"Today is {date and time}\" was added **as the first line**. What happened?"
+    hints:
+      - "Which two kinds of input tokens have different prices?"
+      - "Which condition must two requests meet to share a calculation?"
+      - "Calculate the cost for a fixed prompt of 1,500 tokens, a message of 200 and an answer of 60, with and without the cache."
+    a: "The first line now differs from request to request. A prefix cache can only reuse a part that is **equal from the first token on**. The common beginning now ends in the first line, so the hit rate falls from about 90% to 0.\n\nWith the invented prices of this lesson (\\$1.00 for new input, \\$0.10 for cached input and \\$4.00 for output, per million tokens):\n\n- Before: $150 + 135 + 200 + 240 = 725$, so \\$0.000725 per request.\n- After: $1500 + 200 + 240 = 1940$, so \\$0.001940 per request.\n\nThe factor is $1940/725 = 2.7$, as on the bill. The total number of tokens and the quality are unchanged, so the usual charts show nothing.\n\n**Repair:** move the date to the end of the prompt, next to the message. If only the day matters, leave out the time.\n\n**A further point:** store the number of **cached** tokens in the trace, and set an alarm on the cost per request. Add a test that builds the prompt for two different users and times and checks the length of the common beginning. The answers also become slower without the cache, so the time to the first token is a second warning sign."
+  - kind: Maths
+    q: "A team tests a new prompt on **100 cases** and finds **no** harmful answer. The manager says: \"So the rate of harmful answers is zero.\"\n\nWhich rate is still compatible with this result, at 95% confidence? How many harmful answers a day would this allow with 20,000 requests a day?"
+    hints:
+      - "If the true rate is $r$, how likely are 100 cases without a fault?"
+      - "Find the rate for which this probability is 5%."
+      - "For small $r$, $\\ln(1 - r) \\approx -r$."
+    a: "With the rate $r$, the chance of no fault in 100 independent cases is $(1 - r)^{100}$. We look for the largest rate for which this is still at least 5%:\n\n$$\n(1 - r)^{100} = 0.05 \\quad\\Longrightarrow\\quad r = 1 - 0.05^{1/100} = 2.95\\%\n$$\n\nThe short form is $3/n = 3\\%$, because $\\ln 0.05 \\approx -3$.\n\nWith 20,000 requests a day, up to $20000 \\times 0.0295 \\approx 590$ harmful answers a day are compatible with the test.\n\n**A further point:** the calculation assumes that the test cases resemble the real requests. People who attack the system do not behave like an average user. So combine the test with cases that were written as attacks, with an output guard, and with a sample of real traces that people read every week."
+---
+
+## Definition
+
+<Definition>
+
+**LLMOps** is the work of running an application that uses a [large language model](/topics/next-word/): managing versions of prompts and models, testing changes, protecting inputs and outputs, recording requests, and controlling quality and cost.
+
+</Definition>
+
+It is a part of [MLOps](/topics/what-is-mlops/), with the same aim: every change can be repeated, tested and undone. Some things are different.
+
+| | Own model | Application with a language model |
+|---|---|---|
+| Behaviour comes from | Training data and code | Prompt, model, documents and tools |
+| A change is | A new training | Often one changed sentence |
+| Output | A number or a class | Free text |
+| Test | A measure on labelled data | Checks, people, or a model as judge |
+| Cost | Mostly machines per hour | Often tokens per request |
+| Outside influence | Data drift | Also a new model version of the provider |
+
+The invented example of this lesson belongs to the clinic of the earlier lessons. The clinic sends reminder messages, and patients reply in their own words. The application sorts each reply into "confirm", "cancel", "move" or "other". If it is not sure, a person reads the reply.
+
+## Versions
+
+A prompt is part of the program, so it needs a version, a review and a test. The behaviour depends on all of the following parts, so store them together:
+
+- the text of the prompt, including examples
+- the exact version of the model, and not only a name that always means the newest one
+- the settings, for example the temperature and the maximum length
+- the version of the document index, if the application uses [retrieval](/topics/rag/)
+- the descriptions of the tools, if it is an [agent](/topics/agents/)
+
+A **prompt registry** gives each combination a fixed name and records which one is live. To undo a release, point the word "live" at the old version. A model that runs on your own machines has one more part: its number format. [Quantisation](/topics/quantisation/) saves memory, but it can change the answers, so test the quantised model as a new version.
+
+## Evaluation sets and regression tests
+
+An **evaluation set** is a list of inputs with the expected result or with rules for a good answer. A **regression test** runs this set for every change and compares the new version with the old one. The lesson on [evaluating language models](/topics/llm-evaluation/) explains the scores and their uncertainty.
+
+1. **Start with real cases.** Collect typical inputs, rare inputs and earlier faults. Remove personal data.
+2. **Prefer checks by code.** Is the output valid JSON? Is the label known? Does the text contain a forbidden word?
+3. **Use a model as judge only with care.** Compare its judgements with those of people on a sample.
+4. **Mark cases that must never fail.** They stop a release, regardless of the mean score.
+5. **Look at the broken cases.** Count how many cases the new version fixes and how many it breaks.
+6. **Add every fault from real use** to the set.
+
+Shankar and others (2024) observed that people often change their criteria while they grade answers. So plan several rounds of grading, and store a version of the rules too.
+
+### How many cases?
+
+<Key>
+
+$$
+P = 1 - (1 - r)^n
+$$
+
+$$
+n \ge \frac{\ln(1 - P)}{\ln(1 - r)} \approx \frac{3}{r} \quad \text{for } P = 95\%
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $r$ | Share of requests in which the fault appears |
+| $n$ | Number of independent test cases |
+| $P$ | Chance that the test shows the fault at least once |
+
+</Key>
+
+A fault that affects 2% of the requests needs 149 cases. A test with 10 cases shows it with a chance of only 18%. For rare and serious faults, random cases are not enough, so write special cases for them.
+
+## The path of a request
+
+Choose a case in the figure. The bar at the bottom shows a part of what is stored.
+
+<LlmPath />
+
+**Guards** (also called guardrails) are checks around the model.
+
+- The **input guard** removes personal data, limits the length and can block certain requests.
+- The **output guard** checks the format, the allowed values and the content before anything happens.
+- The **fallback** decides what happens if a check fails: try once more, give a fixed answer, or ask a person.
+
+A special danger is **prompt injection**: a text tells the model to ignore its rules. The text can come from the user, or it can be hidden in a document or web page that the application reads. Greshake and others (2023) describe this second, indirect form. OWASP, a foundation for software security, lists prompt injection as the first risk in its Top 10 for such applications in 2025 and states that it is not clear whether a completely safe protection exists. So limit the possible damage: give the model only the rights that it needs, accept only expected outputs, and ask a person before an important action.
+
+### Tracing
+
+A **trace** records all steps of one request, and each step is a **span** with a start, an end and details. With traces you can find out whether a wrong answer came from the search, the prompt or the model. Store the versions, the numbers of tokens (new, cached and output), the time and the decisions of the guards. OpenTelemetry, an open standard for such records, also has names for the fields of language models. Decide how long the texts are kept and who may read them.
+
+## Token cost
+
+Providers usually charge for [tokens](/topics/tokenisation/), with different prices for input and output.
+
+<Key>
+
+$$
+C = \frac{n_{\text{new}}\,p_{\text{in}} + n_{\text{cached}}\,p_{\text{cached}} + n_{\text{out}}\,p_{\text{out}}}{10^6}
+$$
+
+$$
+n_{\text{cached}} = h\,n_{\text{fixed}}, \qquad n_{\text{new}} = (1 - h)\,n_{\text{fixed}} + n_{\text{own}}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| $n_{\text{fixed}}$ | Tokens that are equal in all requests: rules, examples, tools |
+| $n_{\text{own}}$ | Tokens of this request: message, documents, history |
+| $n_{\text{out}}$ | Tokens of the answer |
+| $h$ | **Hit rate**: share of the fixed tokens that come from the cache |
+| $p$ | Price for one million tokens of each kind |
+
+</Key>
+
+**The prices in this lesson are invented:** \$1.00 for new input, \$0.10 for cached input and \$4.00 for output, each for one million tokens. Look up the current prices of your provider.
+
+<TokenBill />
+
+### Prefix caching
+
+A language model processes a prompt from the beginning to the end, and it stores intermediate results for each token. If the next request starts with exactly the same tokens, the server can reuse these results. This is **prefix caching**. Zheng and others (2024) describe a server that finds common beginnings automatically.
+
+The common part ends at the first different token. So order the prompt in this way:
+
+1. fixed rules and examples
+2. descriptions of the tools
+3. documents and history
+4. the date, the name and the new message
+
+A cache entry is kept only for a limited time, and a provider may charge extra for storing it. The hit rate is therefore low for an application with few requests. Prefix caching does not change what the model reads. It is different from an **answer cache**, which returns a stored answer for the same question.
+
+## Monitoring
+
+| Signal | What it can show |
+|---|---|
+| Share of answers that the output guard rejects | A changed model, a faulty prompt |
+| Share of requests sent to a person | The same, or a new kind of input |
+| Tokens, cached tokens and cost per request | A growing history, loops, a lost cache |
+| Time to the first token, and the slowest 1% | Overload, prompts that are too long |
+| Shares of the labels | [Drift](/topics/drift-and-monitoring/) of the messages |
+| Weekly sample that people grade | The real quality |
+
+Run the evaluation set on a schedule too, even without a release. It can show that the model of a provider has changed. New versions should first serve a small share of the requests, as in [safe rollout](/topics/safe-rollout/).
+
+## Assumptions
+
+- **The test cases resemble real use.** Otherwise, a good score says little.
+- **The cases are independent.** Ten versions of one question count as little more than one case.
+- **The same input gives the same answer.** For many models, this is not guaranteed, even with a temperature of 0. Repeat important cases several times.
+- **The cost formula covers only the tokens.** Search, storage, repeated calls and the work of people are additional costs.
+
+## Solved example
+
+**Problem.** The fixed prompt has 1,500 tokens, a message has 200 and an answer has 60. The clinic group has 20,000 requests a day. What does a month of 30 days cost without a cache, and with a hit rate of 90%? A new prompt gives 9 correct answers of 10 instead of 6, and one case that must never fail is broken. Should it be released?
+
+<Solve>
+
+<Do title="Cost of one request without a cache">
+
+$$
+C = \frac{1700 \times 1 + 60 \times 4}{10^6} = \frac{1940}{10^6} = 0.00194 \text{ dollars}
+$$
+
+</Do>
+
+<Do title="Cost of one request with a hit rate of 90%">
+
+Of the fixed prompt, 1,350 tokens come from the cache and 150 are new.
+
+$$
+C = \frac{350 \times 1 + 1350 \times 0.1 + 60 \times 4}{10^6} = \frac{725}{10^6}
+$$
+
+</Do>
+
+<Do title="Cost of a month">
+
+There are $20{,}000 \times 30 = 600{,}000$ requests. The cost is \$1,164 without the cache and \$435 with it, so 63% is saved.
+
+</Do>
+
+<Do title="Decide about the prompt">
+
+The new prompt breaks a case that must never fail, so it is not released. The higher score does not change this. In our example, the reply "Yes, please cancel it" was read as a confirmation. The visit would stay in the calendar, and nobody would notice the mistake.
+
+</Do>
+
+</Solve>
+
+## Algorithm and code
+
+<Algo>
+
+<Line title="Name a version by its content">
+
+A hash changes if the prompt, the model or a setting changes.
+
+```python
+entry = {"prompt": prompt, "model": model, "temperature": temperature}
+key = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()[:8]
+```
+
+</Line>
+
+<Line title="Check the output">
+
+Only valid JSON with a known label is accepted.
+
+```python
+label = json.loads(answer)["label"]
+```
+
+</Line>
+
+<Line title="Decide about the release">
+
+All cases that must never fail pass, and the score does not fall.
+
+```python
+must = all(ok for ok, case in zip(b, CASES) if case[2])
+release = must and sum(b) >= sum(a)
+```
+
+</Line>
+
+<Line title="Calculate the cost">
+
+```python
+return ((shared - cached + own) * P_IN + cached * P_CACHED + out * P_OUT) / 1e6
+```
+
+</Line>
+
+</Algo>
+
+### Complete program
+
+**The program does not use a language model.** A small deterministic function takes its place. It reads the rules in the prompt and applies the first one that fits, so a change of the prompt changes the answers. Everything around it works in the same way with a real model. The messages, prices and the phone number are invented.
+
+```python
+import hashlib, json, math, re
+
+# The "model" is a small deterministic stand-in: a function that follows the rules written in the prompt.
+# It is not a language model. It only lets us show the work around a model.
+def stand_in_model(prompt, message):
+    text = message.lower()
+    for rule in re.findall(r"RULE (\w+): (.+)", prompt):
+        label, words = rule[0], [w.strip() for w in rule[1].split(",")]
+        if any(w in text for w in words):
+            return json.dumps({"label": label})
+    return json.dumps({"label": "other"}) if "RULE" in prompt else "I think they want to cancel?"
+
+# Part 1: a registry of versions. The name of a version comes from its content.
+registry, live = {}, {}
+def register(prompt, model="stand-in-1", temperature=0):
+    entry = {"prompt": prompt, "model": model, "temperature": temperature}
+    key = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()[:8]
+    registry[key] = entry
+    return key
+
+HEAD = "Sort the reply of a patient. Answer with JSON.\n"
+v1 = register(HEAD + "RULE cancel: cancel, cannot come\nRULE move: another day, later\nRULE confirm: yes, i will come")
+v2 = register(HEAD + "RULE confirm: yes, i will come, ok, see you\nRULE cancel: cancel, cannot come, can't\nRULE move: another day, later, reschedule")
+v3 = register(HEAD + "RULE cancel: cancel, cannot come, can't\nRULE move: another day, later, reschedule\nRULE confirm: yes, i will come, ok, see you")
+names = {v1: "v1", v2: "v2", v3: "v3"}
+
+# Part 2: the evaluation set (invented messages). True marks a case that must never fail.
+CASES = [("Yes, I will come.", "confirm", False), ("ok, see you on Monday", "confirm", False),
+         ("Please cancel my visit", "cancel", True), ("I can't make it", "cancel", False),
+         ("Yes, please cancel it", "cancel", True), ("Could we reschedule?", "move", False),
+         ("Is another day possible?", "move", False), ("Where can I park?", "other", False),
+         ("Sorry, I cannot come", "cancel", True), ("see you", "confirm", False)]
+
+def output_guard(answer):                # accept only valid JSON with a known label
+    try:
+        label = json.loads(answer)["label"]
+    except (ValueError, KeyError, TypeError):
+        return "ask a person"
+    return label if label in ("confirm", "cancel", "move", "other") else "ask a person"
+
+def evaluate(key):
+    return [output_guard(stand_in_model(registry[key]["prompt"], m)) == want for m, want, _ in CASES]
+
+def compare(old, new):
+    a, b = evaluate(old), evaluate(new)
+    fixed = sum(y and not x for x, y in zip(a, b))
+    broken = [CASES[i][0] for i in range(len(a)) if a[i] and not b[i]]
+    must = all(ok for ok, case in zip(b, CASES) if case[2])
+    release = must and sum(b) >= sum(a)
+    print(f"{names[old]} -> {names[new]}: {sum(a)} -> {sum(b)} of {len(a)}, fixed {fixed}, broken {broken}, release: {release}")
+    return release
+
+live["reply-sorter"] = v1
+for candidate in (v2, v3):
+    if compare(live["reply-sorter"], candidate):
+        live["reply-sorter"] = candidate
+print("live version:", names[live["reply-sorter"]])
+
+def cases_needed(rate, chance=0.95):     # to see a fault of this rate at least once
+    return math.ceil(math.log(1 - chance) / math.log(1 - rate))
+print("cases needed for faults of 10%, 2%, 1%:", [cases_needed(r) for r in (0.10, 0.02, 0.01)])
+
+# Part 3: cost of the tokens (invented prices in dollars per million tokens)
+P_IN, P_CACHED, P_OUT = 1.00, 0.10, 4.00
+def cost(shared, own, out, hit):
+    cached = hit * shared
+    return ((shared - cached + own) * P_IN + cached * P_CACHED + out * P_OUT) / 1e6
+for hit in (0, 0.9):
+    c = cost(1500, 200, 60, hit)
+    print(f"hit rate {hit:.0%}: {c:.6f} dollars per request, {c * 20000 * 30:.0f} a month")
+
+def shared_prefix(a, b):                 # only an equal beginning can be reused
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
+rules = ["rule"] * 1500
+first, second = ["09:01"], ["09:02"]
+print("equal prefix, time first:", shared_prefix(first + rules, second + rules),
+      "| time last:", shared_prefix(rules + first, rules + second))
+
+# Part 4: one request with guards and a trace
+def handle(message, model=stand_in_model):
+    key = live["reply-sorter"]
+    clean = re.sub(r"\+?\d[\d ]{7,}\d", "[phone]", message)      # input guard: remove phone numbers
+    prompt = registry[key]["prompt"]
+    answer = model(prompt, clean)
+    label = output_guard(answer)
+    tokens_in, tokens_out = len((prompt + clean).split()), len(answer.split())   # words as a rough count
+    return {"version": names[key], "input": clean, "answer": answer, "label": label, "in": tokens_in, "out": tokens_out}
+
+def broken_model(prompt, message):       # a changed model that no longer writes JSON
+    return "The patient wants to cancel."
+
+print(handle("I can't come, call me on 01632 960 123"))
+print(handle("Please cancel my visit", broken_model)["label"])
+week = ["Yes, I will come.", "I can't make it", "see you", "Please cancel my visit"]
+for name, model in (("normal", stand_in_model), ("changed model", broken_model)):
+    traces = [handle(m, model) for m in week]
+    print(f"{name}: share sent to a person {sum(t['label'] == 'ask a person' for t in traces) / len(traces):.0%}")
+```
+
+```text
+v1 -> v2: 6 -> 9 of 10, fixed 4, broken ['Yes, please cancel it'], release: False
+v1 -> v3: 6 -> 10 of 10, fixed 4, broken [], release: True
+live version: v3
+cases needed for faults of 10%, 2%, 1%: [29, 149, 299]
+hit rate 0%: 0.001940 dollars per request, 1164 a month
+hit rate 90%: 0.000725 dollars per request, 435 a month
+equal prefix, time first: 0 | time last: 1500
+{'version': 'v3', 'input': "I can't come, call me on [phone]", 'answer': '{"label": "cancel"}', 'label': 'cancel', 'in': 36, 'out': 2}
+ask a person
+normal: share sent to a person 0%
+changed model: share sent to a person 100%
+```
+
+Version 2 knows more words, but it checks "confirm" before "cancel". The message "Yes, please cancel it" is therefore confirmed. The test stops this version. Version 3 has the same words in a better order, and it goes live.
+
+The example for the prefix shows the effect of one short text at the start: the common part falls from 1,500 to 0 tokens. The last lines show the guard and the monitoring. When the model stops writing JSON, no wrong label is stored. All messages go to a person, and the share of these messages rises from 0% to 100%, which is an easy signal for an alarm.
+
+Ten cases are far too few for a real decision. They only keep the program short.
+
+## Common mistakes
+
+- **Changing a prompt directly in the live system.** Nobody can then explain or undo the change.
+- **Using a model name that always means the newest version.** The behaviour can change without any release.
+- **Judging a prompt by three examples.** Use a fixed set, and look at the broken cases.
+- **Putting the date at the start of the prompt.** The cache is then useless.
+- **Trusting a rule in the prompt as a protection.** The rule "never reveal the data" is not a guard. Do not give the model data that the user must not see.
+- **Storing complete texts without a plan.** Traces can contain personal data.
+
+## Practice problems
+
+<details class="check">
+<summary>1. A request has 3,000 new input tokens and 500 output tokens. What does it cost with the prices of this lesson?</summary>
+
+$(3000 \times 1 + 500 \times 4)/10^6 = 0.005$ dollars. The output is only one seventh of the tokens, but 40% of the cost.
+
+</details>
+
+<details class="check">
+<summary>2. How many cases do you need to see a fault that affects 5% of the requests with a chance of 95%?</summary>
+
+$\ln 0.05 / \ln 0.95 = 58.4$, so 59 cases. The short form gives $3/0.05 = 60$.
+
+</details>
+
+<details class="check">
+<summary>3. An application sends the whole conversation with each new message. Each turn adds 300 tokens. How many input tokens are sent in total in 10 turns, without counting the fixed prompt?</summary>
+
+$300 \times (1 + 2 + \dots + 10) = 300 \times 55 = 16{,}500$ tokens. The total grows with the square of the number of turns. Prefix caching or a shorter history helps.
+
+</details>
+
+<details class="check">
+<summary>4. The share of messages sent to a person rises from 5% to 30% without any release. What do you check first?</summary>
+
+Look at the traces of the rejected answers. If the format has changed, the model of the provider may be different. If the messages are new in kind, for example after a new reminder text, the prompt lacks a rule. Then run the evaluation set: a lower score with the same cases points to the model.
+
+</details>
+
+## Further reading
+
+- **OWASP**, [LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/).
+- **Greshake and others**, [Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection](https://arxiv.org/abs/2302.12173), 2023.
+- **Shankar and others**, [Who Validates the Validators? Aligning LLM-Assisted Evaluation of LLM Outputs with Human Preferences](https://arxiv.org/abs/2404.12272), 2024.
+- **Zheng and others**, [SGLang: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104), 2024. It introduces a cache for common prefixes.
+- **OpenTelemetry**, [Semantic conventions for generative AI](https://github.com/open-telemetry/semantic-conventions-genai).
+
+Next lesson: [Answering a system design question](/topics/system-design-method/).

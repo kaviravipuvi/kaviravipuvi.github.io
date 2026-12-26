@@ -1,0 +1,38 @@
+---
+// Search on the answer: the smallest daily capacity with which all jobs fit into the days.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="answersearch" title="How much computing time per day is enough?" box="0 0 600 440" alt="Nine jobs in a fixed order, distributed over days for the chosen capacity, and the number of days for every capacity">
+  <Fragment slot="controls">
+    <Slide k="d" label="Days allowed" min={3} max={6} value={4} />
+    <Slide k="c" label="Capacity per day" min={9} max={45} value={12} unit=" h" />
+    <button class="btn" type="button" data-next>Next step of the search</button>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, text, seg, C } from '../../lib/fig.js';
+  figure('answersearch', (el, $) => {
+    const jobs = [4, 7, 3, 5, 6, 2, 9, 4, 5]; let lo = 9, hi = 45, last = null, why = '';
+    legend(el, [['Enough', C.main, 'box'], ['Not enough', C.gold, 'box'], ['Free time', '#e6e8e3', 'box']]);
+    const reset = () => { lo = 9; hi = 45; last = null; why = ''; };
+    const [v, set] = controls(el, (k) => { if (k === 'd') reset(); why = ''; last = null; draw(v.c); });
+    const plan = (c) => { const days = [[]]; let free = c; for (const j of jobs) { if (j > free) { days.push([]); free = c; } days[days.length - 1].push(j); free -= j; } return days; };
+    function draw(c) {
+      const days = plan(c), ok = days.length <= v.d, u = 520 / Math.max(24, c), h = 36; let s = '';
+      s += label(300, 26, `capacity ${c} h: ${days.length} ${days.length === 1 ? 'day' : 'days'} ${ok ? '≤' : '>'} ${v.d}`, C.ink, 23, 'font-weight="600"');
+      days.forEach((list, i) => { const y = 44 + i * 42; s += text(8, y + 24, `Day ${i + 1}`, 'style="font-size:17px"') + rect(68, y, c * u, h, '#e6e8e3', 'rx="4"'); let x = 68; list.forEach((j) => { s += rect(x + 1, y, j * u - 2, h, i < v.d ? C.main : C.gold, 'rx="4"') + label(x + (j * u) / 2, y + 24, j, '#fff', 18); x += j * u; }); });
+      const y = 366, w = 34.5; s += text(8, 356, 'Days needed for each capacity from 9 to 24 h', 'style="font-size:17px"');
+      for (let q = 9; q <= 24; q++) { const k = plan(q).length, x = 24 + (q - 9) * w; s += rect(x, y, w - 3, 30, k <= v.d ? C.main : C.gold, `rx="4" ${q === c ? `stroke="${C.ink}" stroke-width="4"` : ''}`) + label(x + w / 2 - 1.5, y + 21, k, '#fff', 17) + label(x + w / 2 - 1.5, y + 52, q, C.muted, 16); }
+      $('[data-main]').innerHTML = s;
+      $('[data-says]').textContent = why || `With ${c} hours per day, the jobs need ${days.length} ${days.length === 1 ? 'day' : 'days'}. This is ${ok ? 'enough, so every larger capacity is enough too' : 'not enough, so every smaller capacity is not enough either'}.`;
+    }
+    $('[data-next]').addEventListener('click', () => {
+      if (lo === hi) reset();
+      const mid = Math.floor((lo + hi) / 2), k = plan(mid).length, ok = k <= v.d, a = lo, b = hi; if (ok) hi = mid; else lo = mid + 1;
+      why = `The answer is between ${a} and ${b}. Test the middle, ${mid} h: ${k} ${k === 1 ? 'day' : 'days'}, which is ${ok ? 'enough' : 'not enough'}. ${lo === hi ? `Only ${lo} h is left. This is the smallest sufficient capacity.` : `Now the answer is between ${lo} and ${hi}.`}`;
+      set('c', mid); draw(mid);
+    });
+    draw(v.c);
+  });
+</script>

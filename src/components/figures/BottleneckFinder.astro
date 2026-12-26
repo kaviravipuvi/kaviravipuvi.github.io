@@ -1,0 +1,30 @@
+---
+// Load on the web servers and the database of a small design, as the number of users grows.
+import Fig from '../Fig.astro';
+import Slide from '../Slide.astro';
+---
+<Fig name="bottleneckfinder" title="Which part is overloaded first?" box="0 0 600 330" alt="Users, web servers, a cache and a database with the requests per second between them">
+  <Fragment slot="controls">
+    <Slide k="u" label="Daily users" min={0.2} max={10} step={0.2} value={2} dp={1} unit=" million" />
+    <Slide k="n" label="Web servers" min={1} max={40} value={2} />
+    <label><input type="checkbox" data-k="c" /> Cache that answers 80%</label>
+  </Fragment>
+</Fig>
+<script>
+  import { figure, controls, legend, rect, label, arrow, C } from '../../lib/fig.js';
+  figure('bottleneckfinder', (el, $) => {
+    const [v] = controls(el, () => draw()); legend(el, [['Load up to 70%', C.main, 'box'], ['70% to 100%', C.gold, 'box'], ['Overloaded', C.red, 'box']]);
+    const col = (q) => (q > 1 ? C.red : q > 0.7 ? C.gold : C.main), n0 = (q) => Math.round(q).toLocaleString('en');
+    const node = (x, y, w, a, b, fill, ink = '#fff') => rect(x, y, w, 76, fill, 'rx="8"') + label(x + w / 2, y + 32, a, ink, 16) + label(x + w / 2, y + 60, b, ink, 16);
+    function draw() {
+      const peak = (v.u * 1e6 * 10 * 4) / 86400, web = peak / (v.n * 200), q = peak * 5, db = (q * (v.c ? 0.2 : 1)) / 3000, pc = (z) => (100 * z).toFixed(0) + '%';
+      let s = node(6, 190, 116, 'Users', n0(peak) + '/s', '#e6e8e3', C.ink) + arrow(126, 228, 184, 228, C.muted, 3) + node(188, 190, 150, 'Web servers', pc(web), col(web), web > 0.7 && web <= 1 ? C.ink : '#fff') + arrow(342, 228, 440, 228, C.muted, 3) + node(444, 190, 150, 'Database', pc(db), col(db), db > 0.7 && db <= 1 ? C.ink : '#fff');
+      s += label(392, 292, n0(q * (v.c ? 0.2 : 1)) + ' queries/s', C.ink, 15);
+      s += v.c ? node(188, 30, 150, 'Cache', n0(q * 0.8) + '/s', C.main) + arrow(263, 186, 263, 112, C.muted, 3) : rect(188, 30, 150, 76, 'none', `rx="8" stroke="${C.grey}" stroke-width="2" stroke-dasharray="6 5"`) + label(263, 74, 'No cache', C.muted, 16);
+      $('[data-main]').innerHTML = s;
+      const need = Math.ceil(peak / 140), worst = db > 1 && db >= web ? 'The database is the bottleneck. More web servers do not help it; a cache or read copies do.' : web > 1 ? `The web servers are the bottleneck. At a planned load of 70%, ${need} are needed.` : web > 0.7 || db > 0.7 ? 'Everything still works, but the reserve is smaller than 30%.' : 'Every part has a reserve of at least 30%.';
+      $('[data-says]').textContent = `Peak: ${v.u.toFixed(1)} million × 10 pages × 4 / 86,400 s = ${n0(peak)} requests per second. ${worst}`;
+    }
+    draw();
+  });
+</script>
