@@ -1,0 +1,52 @@
+---
+import Base from '../layouts/Base.astro';
+import { enabled } from '../lib/firebase';
+---
+<Base title="Your progress" description="Sign in to keep your progress on all your devices.">
+  <div class="wrap read">
+    <h1>Your progress on all devices</h1>
+    {enabled ? (
+      <div data-account>
+        <p class="lede" data-who>Checking whether you are signed in.</p>
+        <p class="btn-row after">
+          <button class="btn" type="button" data-in hidden>Sign in with Google</button>
+          <button class="btn" type="button" data-now hidden>Save now</button>
+          <button class="btn plain" type="button" data-out hidden>Sign out</button>
+        </p>
+        <p class="muted" data-note aria-live="polite"></p>
+      </div>
+    ) : <p class="lede">Sign-in is not available yet. Your progress is saved in this browser. You can <a href="/tests/">save a backup</a> and open it on another device.</p>}
+    <h2>What is stored</h2>
+    <p>You can use the whole site without signing in. Your progress then stays in this browser and is not sent anywhere.</p>
+    <p>If you sign in, two things are stored with Google Firebase:</p>
+    <ul>
+      <li><strong>Your account:</strong> the name, email address and picture address of your Google account. They are needed to recognise you.</li>
+      <li><strong>Your progress:</strong> the lessons you marked as learned, the lesson you opened last, and your results for questions.</li>
+    </ul>
+    <p>The progress is used only to show it to you on your devices. There is no advertising and no tracking. Other readers cannot see it. The owner of this site can technically see the stored data in the Firebase console.</p>
+    <h2>Sign out or delete</h2>
+    <p>When you sign out, your progress is saved in your account and removed from this browser. Nobody else on a shared computer sees it.</p>
+    {enabled && <p><button class="btn plain" type="button" data-delete disabled>Delete my account and stored progress</button></p>}
+  </div>
+</Base>
+<script>
+  import { enabled } from '../lib/firebase';
+  const $ = (s: string) => document.querySelector<HTMLButtonElement>(s)!;
+  if (enabled) import('../lib/sync').then(({ watch, signIn, leave, remove, sync }) => {
+    const note = (s: string) => { $('[data-note]').textContent = s; };
+    const busy = async (b: HTMLButtonElement, fn: () => Promise<unknown>, failed: string) => {
+      b.disabled = true; note('');
+      try { await fn(); } catch (e: any) { note(['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code) ? 'The Google window was closed. Nothing has changed.' : e?.code === 'auth/popup-blocked' ? 'Your browser blocked the Google window. Allow pop-ups for this site and try again.' : `${failed} (Reason: ${e?.code || e})`); }
+      b.disabled = false;
+    };
+    watch((u) => {
+      $('[data-who]').textContent = u ? `Signed in as ${u.displayName || u.email}. Your progress is saved in your account.` : 'Sign in, and lessons, tests and interview questions continue on every device where you left them.';
+      $('[data-in]').hidden = !!u; $('[data-now]').hidden = $('[data-out]').hidden = !u; $('[data-delete]').disabled = !u;
+    });
+    addEventListener('sync-state', (e: any) => note(e.detail === 'saved' ? `Saved at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : `Your progress could not be saved online. It is safe in this browser, and the site tries again later. (Reason: ${e.detail})`));
+    $('[data-in]').addEventListener('click', (e) => busy(e.currentTarget as any, signIn, 'Signing in did not work. Check your connection and try again.'));
+    $('[data-now]').addEventListener('click', (e) => busy(e.currentTarget as any, sync, 'Your progress could not be saved online. It is safe in this browser.'));
+    $('[data-out]').addEventListener('click', (e) => busy(e.currentTarget as any, leave, 'You are still signed in, because your progress could not be saved first. Check your connection and try again.'));
+    $('[data-delete]').addEventListener('click', (e) => { if (confirm('Delete your account and the progress stored online? This cannot be undone. The copy in this browser stays.')) busy(e.currentTarget as any, () => remove().then(() => note('Deleted.')), 'Deleting did not work. Check your connection and try again.'); });
+  }).catch(() => { document.querySelector('[data-who]')!.textContent = 'The sign-in service could not be loaded. Your progress is saved in this browser.'; });
+</script>

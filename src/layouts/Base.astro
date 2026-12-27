@@ -1,10 +1,14 @@
 ---
-import '@fontsource-variable/figtree';
-import '@fontsource-variable/figtree/wght-italic.css';
+import '@fontsource-variable/newsreader/opsz.css';
+import '@fontsource-variable/newsreader/opsz-italic.css';
+import '@fontsource-variable/hanken-grotesk';
+import '@fontsource-variable/hanken-grotesk/wght-italic.css';
 import 'katex/dist/katex.min.css';
 import '../styles/global.css';
 import Branch from '../components/Branch.astro';
 import { getEssays, getTree, getTests } from '../lib/content';
+import { enabled } from '../lib/firebase';
+import { shelves } from '../data/tree';
 
 const { title, description = 'Interactive lessons on maths, statistics, AI, control, energy and finance by Kaviyarasan Ravichandran.', trail = [], current } = Astro.props;
 const name = 'Kaviyarasan Ravichandran';
@@ -18,6 +22,7 @@ const links = [
   ['Interview', '/interview/'],
   ...((await getEssays()).length ? [['Essays', '/essays/']] : []),
   ['Search', '/search/'],
+  ...(enabled ? [['Account', '/account/']] : []),
 ];
 const fullTitle = title ? `${title} | ${name}` : name;
 ---
@@ -46,13 +51,15 @@ const fullTitle = title ? `${title} | ${name}` : name;
           {links.map(([label, href]) => <a href={href} aria-current={path.startsWith(href) ? 'page' : undefined}>{label}</a>)}
         </nav>
         <nav class="tree" aria-label="Topics">
-          {tree.map((n) => <Branch node={n} open={open} current={current} tests={tests} top />)}
+          {shelves.map((s) => <Fragment><p class="shelf">{s.title}</p>{s.books.map((id) => <Branch node={tree.find((n) => n.id === id)!} open={open} current={current} tests={tests} top />)}</Fragment>)}
         </nav>
         <p class="side-foot"><a href="https://github.com/kaviravipuvi">GitHub</a></p>
       </div>
     </header>
     <main id="main"><slot /></main>
     <script>
+      import { loadLearned, setLearned } from '../lib/progress';
+      import { enabled } from '../lib/firebase';
       const menu = document.querySelector('.menu')!;
       menu.addEventListener('click', () => {
         const open = document.body.classList.toggle('menu-open');
@@ -63,19 +70,23 @@ const fullTitle = title ? `${title} | ${name}` : name;
       const side = document.querySelector<HTMLElement>('.side')!;
       const here = side.querySelector<HTMLElement>('.tree [aria-current]');
       if (here && here.offsetTop > side.clientHeight - 120) side.scrollTop = here.offsetTop - side.clientHeight / 2;
-      // Tick the lessons you have marked as learned. Saved only in this browser.
-      let done: string[] = [];
-      try { done = JSON.parse(localStorage.getItem('learned') || '[]'); } catch {}
+      // Tick the lessons you have marked as learned.
+      let done = loadLearned();
       const paint = () => document.querySelectorAll<HTMLElement>('[data-lesson]').forEach((a) => a.classList.toggle('done', done.includes(a.dataset.lesson!)));
       const mark = document.querySelector<HTMLButtonElement>('[data-mark]');
       const label = () => { if (mark) { const on = done.includes(mark.dataset.mark!); mark.textContent = on ? 'Learned. Undo?' : 'Mark as learned'; mark.classList.toggle('plain', on); } };
       mark?.addEventListener('click', () => {
         const id = mark.dataset.mark!;
-        done = done.includes(id) ? done.filter((x) => x !== id) : [...done, id];
-        try { localStorage.setItem('learned', JSON.stringify(done)); } catch {}
+        setLearned(id, !done.includes(id));
+        done = loadLearned();
         paint(); label();
       });
       paint(); label();
+      addEventListener('progress-synced', () => { done = loadLearned(); paint(); label(); });
+      // The sign-in code is loaded only for readers who have signed in on this device.
+      let user: string | null = null;
+      try { user = localStorage.getItem('sync-user'); } catch {}
+      if (enabled && user && location.pathname !== '/account/') import('../lib/sync').then(({ watch }) => watch(() => {})).catch(() => {});
     </script>
   </body>
 </html>

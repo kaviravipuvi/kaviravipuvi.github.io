@@ -12,6 +12,7 @@ export default defineConfig({
   redirects: {
     '/tough': '/tests/',
     '/topics/fitting-a-line': '/topics/linear-regression/',
+    '/topics/ai': '/topics/',
     '/guides': '/topics/',
     '/notes': '/topics/',
     '/guides/reinforcement-learning': '/topics/reinforcement-learning/',

@@ -1,12 +1,16 @@
 ---
 import Base from '../layouts/Base.astro';
 import Index from '../components/Index.astro';
-import Subjects from '../components/Subjects.astro';
+import Shelves from '../components/Shelves.astro';
+import { interviews } from '../lib/interview';
+import { enabled } from '../lib/firebase';
 import { getEssays, getQuestions, getTree, allLessons } from '../lib/content';
 
 const essays = await getEssays();
 const questions = await getQuestions();
-const start = allLessons(await getTree())[0].lesson;
+// Enough about each lesson to show where the reader stopped.
+const lessons = allLessons(await getTree()).map(({ lesson, trail }) => ({ id: lesson.id, title: lesson.data.title, book: trail[0].id, bookTitle: trail[0].title }));
+const start = lessons[0], asked = interviews.reduce((n, s) => n + s.questions.length, 0);
 const first = questions[0];
 const work = [
   { title: 'Smart energy optimization', summary: 'My day job: using AI to cut energy use and cost.' },
@@ -15,19 +19,17 @@ const work = [
 ];
 ---
 <Base>
-  <div class="wrap intro">
-    <div>
-    <h1>I write things down so I can learn them twice.</h1>
-    <p class="lede">
-      I'm Kavi, an engineer in Bangalore working on AI for energy. This is where I keep what I learn, from basic maths to language models. Every topic has something to drag, train or play with.
-    </p>
-    <p class="btn-row">
-      <a class="btn" href={`/topics/${start.id}/`}>Start from the basics</a>
-      <a class="btn plain" href="/revise/">Revise for an interview</a>
-    </p>
-    </div>
+  <div class="wrap">
+    <header class="hello">
+      <h1>Kavi’s Bookshelf</h1>
+      <p class="lede">Maths, computing, machine learning and energy, from the first definition to working code.</p>
+    </header>
+    <div class="now">
+      <a class="big" data-subject={start.book} data-go data-lessons={JSON.stringify(lessons)} href={`/topics/${start.id}/`}>
+        <span><small data-word>Start here</small><b data-title>{start.title}</b><small data-where>{start.bookTitle}</small></span>
+      </a>
   <section class="recall" aria-label="Test yourself" data-recall data-questions={JSON.stringify(questions)}>
-    <p class="prompt">Can you still answer this?</p>
+    <h2>Can you still answer this?</h2>
     <p class="question" data-q>{first.q}</p>
     <div class="answer" data-answer hidden>
       <p data-a>{first.a}</p>
@@ -38,17 +40,22 @@ const work = [
       <button class="btn plain" type="button" data-next>Another question</button>
     </div>
   </section>
-  </div>
-
-  <div class="wrap">
-    <Subjects />
+    </div>
+    <nav class="ways" aria-label="Ways to practise">
+      <a href="/interview/"><b>Interview questions</b><span>{asked}, in five levels</span></a>
+      <a href="/revise/"><b>Quick revision</b><span>Each lesson in a few lines</span></a>
+      <a href="/tests/"><b>Tests</b><span>One for each section</span></a>
+      {enabled ? <a href="/account/"><b>Your progress</b><span>Keep it on all your devices</span></a> : <a href="/search/"><b>Search</b><span>All lessons</span></a>}
+    </nav>
+    <Shelves />
     {essays.length > 0 && (
       <Fragment>
         <h2>Essays</h2>
         <Index items={essays.slice(0, 4).map((e: any) => ({ title: e.data.title, href: `/essays/${e.id}/`, summary: e.data.summary }))} />
       </Fragment>
     )}
-    <h2>Work</h2>
+    <h2>About me</h2>
+    <p class="read">I'm Kavi, an engineer in Bangalore working on AI for energy. This is where I keep what I learn. Every topic has something to drag, train or play with.</p>
     <ul class="index work">
       {work.map((w) => (
         <li>{w.href ? <a href={w.href}>{w.title}</a> : <strong>{w.title}</strong>}<p class="muted">{w.summary}</p></li>
@@ -58,6 +65,23 @@ const work = [
 </Base>
 
 <script>
+  import { readAll } from '../lib/progress';
+  // The lesson that was open last. If it is already learned, the next one after it.
+  const go = document.querySelector<HTMLAnchorElement>('[data-go]')!, lessons: any[] = JSON.parse(go.dataset.lessons!);
+  const resume = () => {
+    const { last, learned } = readAll();
+    let at = lessons.findIndex((l) => l.id === last?.id);
+    if (at < 0) return;
+    const again = !learned[lessons[at].id]?.on;
+    while (at < lessons.length - 1 && learned[lessons[at].id]?.on) at++;
+    const l = lessons[at], book = lessons.filter((x) => x.book === l.book);
+    go.href = `/topics/${l.id}/`; go.dataset.subject = l.book;
+    go.querySelector('[data-word]')!.textContent = again ? 'Continue reading' : 'Read next';
+    go.querySelector('[data-title]')!.textContent = l.title;
+    go.querySelector('[data-where]')!.textContent = `${l.bookTitle}, lesson ${book.indexOf(l) + 1} of ${book.length}`;
+  };
+  resume(); addEventListener('progress-synced', resume);
+
   const box = document.querySelector('[data-recall]') as HTMLElement;
   const list = JSON.parse(box.dataset.questions!);
   const $ = (s: string) => box.querySelector(s) as any;
