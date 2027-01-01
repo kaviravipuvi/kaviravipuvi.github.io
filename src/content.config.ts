@@ -19,6 +19,8 @@ const topics = defineCollection({
     ask: z.string().optional(),
     // Class-notes lessons: one column, read from top to bottom, without the deeper parts from src/data/deep.
     notes: z.boolean().default(false),
+    // A YouTube video about the lesson. The picture is public/videos/<lesson>.webp.
+    video: z.object({ id: z.string().length(11), title: z.string(), language: z.string(), minutes: z.number() }).optional(),
     tough: z.array(z.object({ kind: z.enum(['Maths', 'Why', 'Case']), q: z.string(), hints: z.array(z.string()).length(3), a: z.string() })).default([]) }),
 });
 
